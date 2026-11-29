@@ -1804,6 +1804,66 @@
             <div id="ai-mcp-gh-result" class="meta" style="font-size:10.5px;margin-top:4px;"></div>
           </div>
 
+          <!-- Gerrit HTTPS Access (AOSP Code Review + HTTPS Git Clone/Pull) -->
+          <div style="border:1px solid var(--border);border-radius:8px;padding:8px 12px;background:rgba(255,255,255,0.02);margin-bottom:10px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                <span style="font-size:11.5px;font-weight:600;color:var(--text);">🔧 Gerrit HTTPS Access (AOSP Code Review &amp; Git)</span>
+                <span id="ai-mcp-gerrit-badge" class="chip" style="font-size:10px;padding:1px 6px;">○ Disabled</span>
+              </div>
+              <div style="display:flex;align-items:center;gap:8px;">
+                <button type="button" class="btn btn-xs" id="btn-ai-mcp-gerrit-guide"
+                  title="Xem hướng dẫn lấy Gerrit HTTP Credentials">❓ Hướng dẫn lấy Gerrit HTTP Password</button>
+                <span id="ai-mcp-gerrit-pw-status" class="meta mono" style="font-size:10px;">Not set</span>
+              </div>
+            </div>
+
+            <div style="display:flex;align-items:center;gap:12px;margin-bottom:6px;flex-wrap:wrap;">
+              <label style="display:inline-flex;align-items:center;gap:6px;font-size:11px;font-weight:600;cursor:pointer;">
+                <input type="checkbox" id="ai-mcp-gerrit-enabled"> Enable Gerrit for AI Agent &amp; Git Sync
+              </label>
+              <label style="display:inline-flex;align-items:center;gap:6px;font-size:11px;cursor:pointer;" title="Uncheck if your corporate Gerrit uses an internal/self-signed SSL certificate">
+                <input type="checkbox" id="ai-mcp-gerrit-verify-ssl" checked> Verify SSL
+              </label>
+            </div>
+
+            <div style="display:grid;grid-template-columns:1.5fr 1fr 1.2fr;gap:6px;margin-bottom:6px;">
+              <input type="text" id="ai-mcp-gerrit-url" class="term-input mono" style="font-size:11px;padding:4px 6px;"
+                placeholder="Gerrit URL (e.g. https://gerrit.company.com)" autocomplete="off">
+              <input type="text" id="ai-mcp-gerrit-user" class="term-input mono" style="font-size:11px;padding:4px 6px;"
+                placeholder="Gerrit Username" autocomplete="off">
+              <input type="password" id="ai-mcp-gerrit-pw" class="term-input mono" style="font-size:11px;padding:4px 6px;"
+                placeholder="HTTP Password (leave empty to keep)" autocomplete="off">
+            </div>
+
+            <div id="ai-mcp-gerrit-guide-box" class="hidden"
+              style="margin-bottom:6px;background:var(--bg);border:1px solid var(--accent);border-radius:6px;padding:8px 10px;font-size:11px;line-height:1.5;">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+                <b style="color:var(--accent);">📘 Cách lấy Gerrit HTTP Password (xác thực HTTPS)</b>
+                <button type="button" class="btn btn-xs ghost" id="btn-ai-mcp-gerrit-guide-close">✕</button>
+              </div>
+              <ol style="margin:0 0 6px 18px;padding:0;">
+                <li>Đăng nhập vào trang Gerrit công ty (ví dụ <code>https://gerrit.company.com</code>).</li>
+                <li>Bấm biểu tượng bánh răng <b>Settings (⚙)</b> ở góc phải trên → chọn mục <b>HTTP Credentials</b>.</li>
+                <li>Xem đúng tên <b>Username</b> và bấm <b>Generate New Password</b> → copy chuỗi mật khẩu HTTP sinh ra.</li>
+                <li>Dán URL, Username, HTTP Password vào các ô trên → bấm <b>🔌 Test Login</b> → <b>💾 Save Gerrit</b> (lưu riêng trong <code>config/overlay/ai_agent/ai_gerrit.json</code>, git-ignored).</li>
+                <li>Nếu Gerrit nội bộ dùng chứng chỉ CA riêng bị lỗi SSL, bỏ tích <b>Verify SSL</b> rồi test lại.</li>
+              </ol>
+              <div class="meta" style="font-size:10px;">✨ Sau khi lưu: vừa dùng được tool AI (<code>gerrit_list_changes</code>, <code>gerrit_get_change_detail</code>), vừa tự xác thực HTTPS khi bấm <b>⬇ Clone / 🔄 Pull</b> nguồn repo trỏ tới Gerrit!</div>
+            </div>
+
+            <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+              <button type="button" class="btn btn-xs primary" id="btn-ai-mcp-gerrit-save">💾 Save Gerrit</button>
+              <button type="button" class="btn btn-xs" id="btn-ai-mcp-gerrit-test">🔌 Test Login</button>
+              <button type="button" class="btn btn-xs" id="btn-ai-mcp-gerrit-changes">📋 My Open CLs</button>
+              <span id="ai-mcp-gerrit-result" class="meta" style="font-size:10.5px;"></span>
+            </div>
+
+            <div id="ai-mcp-gerrit-changes-box" class="hidden"
+              style="margin-top:6px;background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:6px 8px;max-height:150px;overflow-y:auto;font-size:10.5px;">
+            </div>
+          </div>
+
           <!-- Dedicated ChromaDB Sync Card (action + live progress / sync complete) -->
           <div
             style="border:1px solid var(--border);border-radius:8px;padding:10px 12px;background:rgba(255,255,255,0.03);margin-bottom:10px;">

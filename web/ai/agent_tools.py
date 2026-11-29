@@ -20,6 +20,7 @@ from typing import List, Optional, Tuple
 from .ai_notify import _tool_read_telegram_messages, _tool_send_telegram_notify
 from .ai_email import _tool_read_emails, _tool_send_email
 from .ai_teams import _tool_read_calendar_events, _tool_read_teams_messages, _tool_send_teams_message
+from .ai_gerrit import _tool_gerrit_get_change_detail, _tool_gerrit_list_changes
 from .llm_providers import DEFAULT_MAX_TOOL_OUTPUT, _repo_root, get_ai_guardrails
 
 _CHAT_CTX = threading.local()
@@ -1118,6 +1119,8 @@ TOOL_EXECUTORS = {
     "read_teams_messages": lambda args: _tool_read_teams_messages(args),
     "send_teams_message": lambda args: _tool_send_teams_message(args),
     "read_calendar_events": lambda args: _tool_read_calendar_events(args),
+    "gerrit_list_changes": lambda args: _tool_gerrit_list_changes(args),
+    "gerrit_get_change_detail": lambda args: _tool_gerrit_get_change_detail(args),
 }
 
 def _tool_list_tasks(args: dict) -> str:
@@ -1651,6 +1654,34 @@ TOOL_SCHEMAS = [
                 "properties": {
                     "days": {"type": "integer", "description": "Number of days ahead to fetch (1 = today only, default 7, max 30)"}
                 },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "gerrit_list_changes",
+            "description": "List or search Gerrit CLs via HTTPS REST API (configured in AI Config -> MCP & Knowledge -> Gerrit HTTPS). Examples: 'status:open owner:self', 'reviewer:self status:open', 'project:platform/packages/apps/Car/OemService'.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "description": "Gerrit search query (default: 'status:open owner:self')"},
+                    "limit": {"type": "integer", "description": "Max CLs to return (default 15, max 30)"},
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "gerrit_get_change_detail",
+            "description": "Inspect a specific Gerrit CL: changed files, Code-Review/Verified labels, and inline reviewer comments (including unresolved comments).",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "change_id": {"type": "string", "description": "Gerrit CL number (e.g. '123456') or Change-Id"},
+                },
+                "required": ["change_id"],
             },
         },
     },

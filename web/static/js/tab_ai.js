@@ -562,6 +562,15 @@ async function initAI() {
     $("#btn-ai-mcp-gh-guide-close")?.addEventListener("click", () => {
       $("#ai-mcp-gh-guide-box")?.classList.add("hidden");
     });
+    $("#btn-ai-mcp-gerrit-save")?.addEventListener("click", saveAIMcpGerritConfig);
+    $("#btn-ai-mcp-gerrit-test")?.addEventListener("click", testAIMcpGerrit);
+    $("#btn-ai-mcp-gerrit-changes")?.addEventListener("click", previewAIMcpGerritChanges);
+    $("#btn-ai-mcp-gerrit-guide")?.addEventListener("click", () => {
+      $("#ai-mcp-gerrit-guide-box")?.classList.toggle("hidden");
+    });
+    $("#btn-ai-mcp-gerrit-guide-close")?.addEventListener("click", () => {
+      $("#ai-mcp-gerrit-guide-box")?.classList.add("hidden");
+    });
 
     $("#btn-ai-mcp-add-source")?.addEventListener("click", async () => {
       const addBtn = $("#btn-ai-mcp-add-source");
@@ -895,6 +904,7 @@ async function initAI() {
     updateAIKeyStatus(entry);
     loadAIMcpStatus();
     loadAIMcpGithubToken();
+    loadAIMcpGerritConfig();
     loadAIGuardrails();
     loadAITokenUsage();
     loadAINotifyConfig();
@@ -2190,6 +2200,121 @@ async function initAI() {
     }
   }
 
+  function _renderAIMcpGerritBadge(g) {
+    const badge = $("#ai-mcp-gerrit-badge");
+    const pwSt = $("#ai-mcp-gerrit-pw-status");
+    if (badge) {
+      const active = Boolean(g && g.enabled && g.base_url && g.username && g.has_password);
+      badge.textContent = active ? "● Active" : (g && g.enabled ? "⚠ Incomplete" : "○ Disabled");
+      badge.className = active ? "chip ok" : "chip";
+    }
+    if (pwSt) {
+      pwSt.textContent = (g && g.has_password) ? `✓ Saved (${g.http_password_masked || "***"})` : "Not set";
+      pwSt.style.color = (g && g.has_password) ? "#3fb950" : "";
+    }
+  }
+
+  async function loadAIMcpGerritConfig() {
+    try {
+      const res = await api("/api/ai/gerrit");
+      const g = res?.gerrit;
+      if (!g) return;
+      const en = $("#ai-mcp-gerrit-enabled");
+      if (en) en.checked = Boolean(g.enabled);
+      const vssl = $("#ai-mcp-gerrit-verify-ssl");
+      if (vssl) vssl.checked = g.verify_ssl !== false;
+      const url = $("#ai-mcp-gerrit-url");
+      if (url) url.value = g.base_url || "";
+      const usr = $("#ai-mcp-gerrit-user");
+      if (usr) usr.value = g.username || "";
+      const pw = $("#ai-mcp-gerrit-pw");
+      if (pw) pw.value = "";
+      const out = $("#ai-mcp-gerrit-result");
+      if (out) out.textContent = "";
+      _renderAIMcpGerritBadge(g);
+    } catch { /* ignore */ }
+  }
+
+  async function saveAIMcpGerritConfig() {
+    const btn = $("#btn-ai-mcp-gerrit-save");
+    if (btn) { btn.disabled = true; btn.textContent = "⏳ Saving..."; }
+    try {
+      const res = await api("/api/ai/gerrit", {
+        method: "POST",
+        body: JSON.stringify({
+          enabled: Boolean($("#ai-mcp-gerrit-enabled")?.checked),
+          verify_ssl: Boolean($("#ai-mcp-gerrit-verify-ssl")?.checked),
+          base_url: ($("#ai-mcp-gerrit-url")?.value || "").trim(),
+          username: ($("#ai-mcp-gerrit-user")?.value || "").trim(),
+          http_password: ($("#ai-mcp-gerrit-pw")?.value || "").trim(),
+        }),
+      });
+      if ($("#ai-mcp-gerrit-pw")) $("#ai-mcp-gerrit-pw").value = "";
+      if (res?.gerrit) _renderAIMcpGerritBadge(res.gerrit);
+      toast("Gerrit Settings Saved 🔧", "Saved privately in config/overlay/ai_agent/ai_gerrit.json.", "ok", 3500);
+    } catch (err) {
+      toast("Save Gerrit Failed", err.message, "err");
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = "💾 Save Gerrit"; }
+    }
+  }
+
+  async function testAIMcpGerrit() {
+    const btn = $("#btn-ai-mcp-gerrit-test");
+    const out = $("#ai-mcp-gerrit-result");
+    if (btn) { btn.disabled = true; btn.textContent = "⏳ Testing..."; }
+    if (out) { out.textContent = "Checking Gerrit /a/accounts/self…"; out.style.color = ""; }
+    try {
+      const res = await api("/api/ai/gerrit/test", {
+        method: "POST",
+        body: JSON.stringify({
+          base_url: ($("#ai-mcp-gerrit-url")?.value || "").trim(),
+          username: ($("#ai-mcp-gerrit-user")?.value || "").trim(),
+          http_password: ($("#ai-mcp-gerrit-pw")?.value || "").trim(),
+          verify_ssl: Boolean($("#ai-mcp-gerrit-verify-ssl")?.checked),
+        }),
+      });
+      if (out) { out.textContent = `✅ ${res.message || "OK"}`; out.style.color = "#3fb950"; }
+      toast("Gerrit Login OK ✅", res.message || "Authenticated!", "ok", 4000);
+    } catch (err) {
+      if (out) { out.textContent = `❌ ${err.message}`; out.style.color = "#f85149"; }
+      toast("Gerrit Login Failed", err.message, "err", 6000);
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = "🔌 Test Login"; }
+    }
+  }
+
+  async function previewAIMcpGerritChanges() {
+    const btn = $("#btn-ai-mcp-gerrit-changes");
+    const box = $("#ai-mcp-gerrit-changes-box");
+    const out = $("#ai-mcp-gerrit-result");
+    if (btn) { btn.disabled = true; btn.textContent = "⏳ Loading…"; }
+    try {
+      const res = await api("/api/ai/gerrit/changes?q=status:open+owner:self&limit=12", { cache: "no-store" });
+      const items = res.changes || [];
+      if (box) {
+        box.classList.remove("hidden");
+        box.innerHTML = items.length
+          ? items.map(ch => {
+              const cr = ch.cr ? `<span class="chip mono" style="font-size:9.5px;padding:0 5px;">CR ${esc(ch.cr)}</span>` : "";
+              const vr = ch.verified ? `<span class="chip mono" style="font-size:9.5px;padding:0 5px;">V ${esc(ch.verified)}</span>` : "";
+              return `<div style="padding:4px 0;border-bottom:1px solid rgba(255,255,255,0.06);">` +
+                `<a href="${esc(ch.url)}" target="_blank" rel="noopener noreferrer" style="color:var(--accent);font-weight:600;text-decoration:none;">#${esc(ch.number)}</a> ` +
+                `<b>${esc(ch.subject)}</b> ${cr} ${vr}` +
+                `<div class="meta mono" style="font-size:9.5px;">${esc(ch.project)} @ ${esc(ch.branch)} · ${esc(ch.updated)} · +${ch.insertions}/-${ch.deletions}</div>` +
+              `</div>`;
+            }).join("")
+          : `<div class="meta">(No open CLs found for your account.)</div>`;
+      }
+      if (out) { out.textContent = `📋 Loaded ${items.length} open CL(s)`; out.style.color = "#3fb950"; }
+    } catch (err) {
+      if (out) { out.textContent = `❌ ${err.message}`; out.style.color = "#f85149"; }
+      toast("Load Gerrit CLs Failed", err.message, "err", 5500);
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = "📋 My Open CLs"; }
+    }
+  }
+
   function renderAIMcpSourcesList() {
     const container = $("#ai-mcp-sources-list");
     if (!container) return;
@@ -2517,6 +2642,7 @@ async function initAI() {
         }
         loadAIMcpStatus();
     loadAIMcpGithubToken();
+    loadAIMcpGerritConfig();
         return;
       }
       _aiMcpSyncTimer = setTimeout(tick, 1000);

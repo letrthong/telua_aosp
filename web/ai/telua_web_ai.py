@@ -1116,6 +1116,53 @@ def api_ai_mcp_source_git_sync():
     return jsonify({"ok": True, "message": msg, "meta": meta, "sources": get_all_configured_sources()})
 
 
+@ai_bp.get("/api/ai/gerrit")
+def api_ai_gerrit_get():
+    """Get Gerrit HTTPS integration config (HTTP password masked)."""
+    from .ai_gerrit import get_ai_gerrit_public_config
+    return jsonify({"ok": True, "gerrit": get_ai_gerrit_public_config()})
+
+
+@ai_bp.post("/api/ai/gerrit")
+def api_ai_gerrit_post():
+    """Save Gerrit HTTPS integration config into config/overlay/ai_agent/ai_gerrit.json."""
+    from .ai_gerrit import save_ai_gerrit_config, get_ai_gerrit_public_config
+    data = request.get_json(silent=True) or {}
+    try:
+        save_ai_gerrit_config(data)
+    except Exception as exc:
+        return jsonify({"ok": False, "error": f"Failed to save Gerrit config: {exc}"}), 500
+    return jsonify({"ok": True, "gerrit": get_ai_gerrit_public_config()})
+
+
+@ai_bp.post("/api/ai/gerrit/test")
+def api_ai_gerrit_test():
+    """Verify Gerrit HTTPS credentials via GET /a/accounts/self."""
+    from .ai_gerrit import test_gerrit_connection
+    data = request.get_json(silent=True) or {}
+    ok, info = test_gerrit_connection(
+        base_url=str(data.get("base_url") or "").strip() or None,
+        username=str(data.get("username") or "").strip() or None,
+        http_password=str(data.get("http_password") or "").strip() or None,
+        verify_ssl=data.get("verify_ssl") if "verify_ssl" in data else None,
+    )
+    if not ok:
+        return jsonify({"ok": False, "error": info}), 400
+    return jsonify({"ok": True, "message": info})
+
+
+@ai_bp.get("/api/ai/gerrit/changes")
+def api_ai_gerrit_changes():
+    """Query Gerrit CLs for preview in AI Config -> MCP & Knowledge -> Gerrit."""
+    from .ai_gerrit import fetch_gerrit_changes
+    query = str(request.args.get("q") or "status:open owner:self").strip()
+    limit = max(1, min(int(request.args.get("limit", 12) or 12), 30))
+    ok, changes, err = fetch_gerrit_changes(query=query, limit=limit)
+    if not ok:
+        return jsonify({"ok": False, "error": err}), 400
+    return jsonify({"ok": True, "changes": changes, "count": len(changes)})
+
+
 @ai_bp.post("/api/ai/mcp/config/import")
 def api_ai_mcp_config_import():
     """Import knowledge sources from an uploaded JSON file (export format).

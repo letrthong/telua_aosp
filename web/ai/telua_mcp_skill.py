@@ -1854,6 +1854,17 @@ def sync_git_source(
 
     token, _ = get_github_token()
     auth_args = _build_git_auth_args(clone_url, token)
+    redact_secrets = [token] if token else []
+    # If the URL matches the configured corporate Gerrit HTTPS host, prefer Gerrit HTTP Credentials
+    try:
+        from .ai_gerrit import get_gerrit_git_auth_args
+        gerrit_args, gerrit_pw = get_gerrit_git_auth_args(clone_url)
+        if gerrit_args:
+            auth_args = gerrit_args
+            if gerrit_pw:
+                redact_secrets.append(gerrit_pw)
+    except Exception:
+        pass
     env = dict(os.environ)
     env["GIT_TERMINAL_PROMPT"] = "0"
 
@@ -1899,8 +1910,9 @@ def sync_git_source(
         return False, f"git {action} failed: {exc}", {}
 
     combined = ((proc.stdout or "") + "\n" + (proc.stderr or "")).strip()
-    if token:
-        combined = combined.replace(token, "***")
+    for sec in redact_secrets:
+        if sec:
+            combined = combined.replace(sec, "***")
 
     if proc.returncode != 0:
         hint = ""
