@@ -60,6 +60,15 @@ from .ai_email import (  # noqa: F401
     test_gmail_connection,
     test_outlook_connection,
 )
+from .ai_teams import (  # noqa: F401
+    fetch_teams_chats,
+    fetch_teams_messages,
+    get_ai_teams_config,
+    get_ai_teams_public_config,
+    save_ai_teams_config,
+    send_teams_chat_message,
+    send_teams_webhook,
+)
 from .llm_providers import (  # noqa: F401
     AI_CONFIG_FILE_CANDIDATES,
     AI_GUARDRAILS_CANDIDATES,
@@ -855,6 +864,70 @@ def api_ai_email_outlook_inbox():
     if not ok:
         return jsonify({"ok": False, "error": err}), 400
     return jsonify({"ok": True, "messages": msgs, "count": len(msgs)})
+
+
+@ai_bp.get("/api/ai/teams")
+def api_ai_teams_get():
+    """Get Microsoft Teams integration config (secrets masked)."""
+    return jsonify({"ok": True, "teams": get_ai_teams_public_config()})
+
+
+@ai_bp.post("/api/ai/teams")
+def api_ai_teams_post():
+    """Save Microsoft Teams integration config into config/overlay/ai_agent/ai_teams.json."""
+    data = request.get_json(silent=True) or {}
+    try:
+        save_ai_teams_config(data)
+    except Exception as exc:
+        return jsonify({"ok": False, "error": f"Failed to save MS Teams config: {exc}"}), 500
+    return jsonify({"ok": True, "teams": get_ai_teams_public_config()})
+
+
+@ai_bp.post("/api/ai/teams/test")
+def api_ai_teams_test():
+    """Test MS Teams Webhook push or Graph API connection."""
+    data = request.get_json(silent=True) or {}
+    mode = str(data.get("mode") or "webhook").strip().lower()
+    webhook_url = str(data.get("webhook_url") or "").strip() or None
+    access_token = str(data.get("access_token") or "").strip() or None
+    chat_id = str(data.get("chat_id") or "").strip() or None
+    ts = datetime.now().strftime("%d/%m/%Y %H:%M:%S")
+
+    if mode == "webhook":
+        ok, info = send_teams_webhook(
+            text=f"✅ Telua AI Agent MS Teams Webhook test succeeded at {ts}.",
+            title="Telua AI Agent — Test Notification",
+            webhook_url=webhook_url,
+        )
+        if not ok:
+            return jsonify({"ok": False, "error": info}), 400
+        return jsonify({"ok": True, "message": info})
+
+    if mode == "graph_send":
+        ok, info = send_teams_chat_message(
+            text=f"✅ [Telua AI Agent] MS Teams Graph test message at {ts}.",
+            chat_id=chat_id,
+            access_token=access_token,
+            bypass_allow_check=True,
+        )
+        if not ok:
+            return jsonify({"ok": False, "error": info}), 400
+        return jsonify({"ok": True, "message": info})
+
+    ok, chats, err = fetch_teams_chats(limit=5, access_token=access_token)
+    if not ok:
+        return jsonify({"ok": False, "error": err}), 400
+    return jsonify({"ok": True, "message": f"Connected via Microsoft Graph API ({len(chats)} recent chat(s) found)"})
+
+
+@ai_bp.get("/api/ai/teams/chats")
+def api_ai_teams_chats():
+    """List recent MS Teams chats via Microsoft Graph API so user can inspect & pick a Chat ID."""
+    limit = max(1, min(int(request.args.get("limit", 12) or 12), 30))
+    ok, chats, err = fetch_teams_chats(limit=limit)
+    if not ok:
+        return jsonify({"ok": False, "error": err}), 400
+    return jsonify({"ok": True, "chats": chats, "count": len(chats)})
 
 
 @ai_bp.post("/api/ai/guardrails")

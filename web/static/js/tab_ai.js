@@ -375,6 +375,18 @@ async function initAI() {
     $("#btn-ai-notify-read")?.addEventListener("click", readAINotifyMessages);
     $("#btn-ai-notify-get-chat-id")?.addEventListener("click", fetchAINotifyChatId);
     $("#ai-notify-bot-token")?.addEventListener("input", () => _updateAIGetChatIdBtn());
+    $("#btn-ai-notify-subtab-telegram")?.addEventListener("click", () => switchAINotifySubtab("telegram"));
+    $("#btn-ai-notify-subtab-teams")?.addEventListener("click", () => switchAINotifySubtab("teams"));
+    $("#btn-ai-teams-save")?.addEventListener("click", saveAITeamsConfig);
+    $("#btn-ai-teams-test-webhook")?.addEventListener("click", () => testAITeams("webhook"));
+    $("#btn-ai-teams-test-graph")?.addEventListener("click", () => testAITeams("graph"));
+    $("#btn-ai-teams-chats")?.addEventListener("click", previewAITeamsChats);
+    $("#btn-ai-teams-guide")?.addEventListener("click", () => {
+      $("#ai-teams-guide-box")?.classList.toggle("hidden");
+    });
+    $("#btn-ai-teams-guide-close")?.addEventListener("click", () => {
+      $("#ai-teams-guide-box")?.classList.add("hidden");
+    });
     $("#btn-ai-email-gmail-save")?.addEventListener("click", saveAIEmailGmailConfig);
     $("#btn-ai-email-gmail-test")?.addEventListener("click", () => testAIEmailGmail(false));
     $("#btn-ai-email-gmail-test-send")?.addEventListener("click", () => testAIEmailGmail(true));
@@ -876,6 +888,7 @@ async function initAI() {
     loadAIGuardrails();
     loadAITokenUsage();
     loadAINotifyConfig();
+    loadAITeamsConfig();
     loadAIEmailConfig();
     loadAISchedules();
     $("#modal-ai-config")?.classList.remove("hidden");
@@ -1090,6 +1103,159 @@ async function initAI() {
       toast("Read Telegram Failed", err.message, "err");
     } finally {
       if (btn) { btn.disabled = false; btn.textContent = "📥 Read Messages"; }
+    }
+  }
+
+  function switchAINotifySubtab(sub = "telegram") {
+    const target = sub === "teams" ? "teams" : "telegram";
+    $("#ai-notify-pane-telegram")?.classList.toggle("hidden", target !== "telegram");
+    $("#ai-notify-pane-teams")?.classList.toggle("hidden", target !== "teams");
+    $("#btn-ai-notify-subtab-telegram")?.classList.toggle("primary", target === "telegram");
+    $("#btn-ai-notify-subtab-teams")?.classList.toggle("primary", target === "teams");
+  }
+
+  function _renderAITeamsBadge(t) {
+    const badge = $("#ai-teams-status-badge");
+    const whStatus = $("#ai-teams-webhook-status");
+    const tokStatus = $("#ai-teams-token-status");
+    if (badge) {
+      const active = Boolean(t && t.enabled && (t.has_webhook || t.has_token || t.reuse_outlook_token));
+      badge.textContent = active ? "● Active" : (t && t.enabled ? "⚠ Incomplete" : "○ Disabled");
+      badge.className = active ? "chip ok" : "chip";
+    }
+    if (whStatus) {
+      whStatus.textContent = (t && t.has_webhook) ? `✓ Saved (${t.webhook_masked || "***"})` : "Not set";
+      whStatus.style.color = (t && t.has_webhook) ? "#3fb950" : "";
+    }
+    if (tokStatus) {
+      if (t && t.has_token) {
+        tokStatus.textContent = `✓ Saved (${t.access_token_masked || "***"})`;
+        tokStatus.style.color = "#3fb950";
+      } else if (t && t.reuse_outlook_token) {
+        tokStatus.textContent = "🔗 Reuse Outlook Token";
+        tokStatus.style.color = "var(--accent)";
+      } else {
+        tokStatus.textContent = "Not set";
+        tokStatus.style.color = "";
+      }
+    }
+  }
+
+  async function loadAITeamsConfig() {
+    try {
+      const res = await api("/api/ai/teams");
+      const t = res?.teams;
+      if (!t) return;
+      const en = $("#ai-teams-enabled");
+      if (en) en.checked = Boolean(t.enabled);
+      const wh = $("#ai-teams-webhook-url");
+      if (wh) wh.value = "";
+      const tok = $("#ai-teams-token");
+      if (tok) tok.value = "";
+      const reuse = $("#ai-teams-reuse-outlook");
+      if (reuse) reuse.checked = t.reuse_outlook_token !== false;
+      const cid = $("#ai-teams-chat-id");
+      if (cid) cid.value = t.default_chat_id || "";
+      const safe = $("#ai-teams-safe-mode");
+      if (safe) safe.checked = t.safe_mode !== false;
+      const allow = $("#ai-teams-allow-send");
+      if (allow) allow.checked = Boolean(t.allow_send);
+      const out = $("#ai-teams-result");
+      if (out) out.textContent = "";
+      _renderAITeamsBadge(t);
+    } catch { /* ignore */ }
+  }
+
+  async function saveAITeamsConfig() {
+    const btn = $("#btn-ai-teams-save");
+    if (btn) { btn.disabled = true; btn.textContent = "⏳ Saving..."; }
+    try {
+      const payload = {
+        enabled: Boolean($("#ai-teams-enabled")?.checked),
+        webhook_url: ($("#ai-teams-webhook-url")?.value || "").trim(),
+        access_token: ($("#ai-teams-token")?.value || "").trim(),
+        reuse_outlook_token: Boolean($("#ai-teams-reuse-outlook")?.checked),
+        default_chat_id: ($("#ai-teams-chat-id")?.value || "").trim(),
+        safe_mode: Boolean($("#ai-teams-safe-mode")?.checked),
+        allow_send: Boolean($("#ai-teams-allow-send")?.checked),
+      };
+      const res = await api("/api/ai/teams", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+      if ($("#ai-teams-webhook-url")) $("#ai-teams-webhook-url").value = "";
+      if ($("#ai-teams-token")) $("#ai-teams-token").value = "";
+      if (res?.teams) _renderAITeamsBadge(res.teams);
+      toast("MS Teams Settings Saved 💬", "Saved to config/overlay/ai_agent/ai_teams.json.", "ok", 3000);
+    } catch (err) {
+      toast("Save Teams Failed", err.message, "err");
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = "💾 Save Teams Settings"; }
+    }
+  }
+
+  async function testAITeams(mode = "webhook") {
+    const btn = mode === "webhook" ? $("#btn-ai-teams-test-webhook") : $("#btn-ai-teams-test-graph");
+    const out = $("#ai-teams-result");
+    const orig = btn ? btn.textContent : "";
+    if (btn) { btn.disabled = true; btn.textContent = "⏳ Testing..."; }
+    if (out) { out.textContent = mode === "webhook" ? "Sending test card to Webhook…" : "Testing Microsoft Graph Teams API…"; out.style.color = ""; }
+    try {
+      const res = await api("/api/ai/teams/test", {
+        method: "POST",
+        body: JSON.stringify({
+          mode,
+          webhook_url: ($("#ai-teams-webhook-url")?.value || "").trim(),
+          access_token: ($("#ai-teams-token")?.value || "").trim(),
+          chat_id: ($("#ai-teams-chat-id")?.value || "").trim(),
+        }),
+      });
+      if (out) { out.textContent = `✅ ${res.message || "OK"}`; out.style.color = "#3fb950"; }
+      toast("MS Teams Test OK ✅", res.message || "Connected!", "ok", 4000);
+    } catch (err) {
+      if (out) { out.textContent = `❌ ${err.message}`; out.style.color = "#f85149"; }
+      toast("MS Teams Test Failed", err.message, "err", 6000);
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = orig; }
+    }
+  }
+
+  async function previewAITeamsChats() {
+    const btn = $("#btn-ai-teams-chats");
+    const box = $("#ai-teams-chats-box");
+    const out = $("#ai-teams-result");
+    const cidInput = $("#ai-teams-chat-id");
+    if (btn) { btn.disabled = true; btn.textContent = "⏳ Loading…"; }
+    try {
+      const res = await api("/api/ai/teams/chats?limit=12", { cache: "no-store" });
+      const chats = res.chats || [];
+      if (box) {
+        box.classList.remove("hidden");
+        box.innerHTML = chats.length
+          ? `<div class="meta" style="font-size:10px;margin-bottom:4px;">Click a chat to fill Default Teams Chat ID:</div>` +
+            chats.map(c =>
+              `<div class="ai-teams-pick-chat" data-cid="${esc(c.chat_id)}" ` +
+                `style="padding:5px 6px;border-bottom:1px solid rgba(255,255,255,0.06);cursor:pointer;border-radius:4px;">` +
+                `<div><span class="mono meta" style="font-size:10px;">[${esc(c.last_date)}]</span> ` +
+                `<b style="color:var(--accent);">${esc(c.topic)}</b> <span class="meta" style="font-size:10px;">[${esc(c.chat_type)}]</span></div>` +
+                `<div style="font-size:11px;opacity:0.85;margin-top:2px;">${esc(c.last_text || "(no preview)")}</div>` +
+              `</div>`
+            ).join("")
+          : `<div class="meta">(No Teams chats found.)</div>`;
+        box.querySelectorAll(".ai-teams-pick-chat").forEach(el => {
+          el.addEventListener("click", () => {
+            const val = el.getAttribute("data-cid") || "";
+            if (cidInput) cidInput.value = val;
+            toast("Teams Chat ID Filled 💬", val.slice(0, 36) + (val.length > 36 ? "…" : ""), "ok", 2500);
+          });
+        });
+      }
+      if (out) { out.textContent = `📥 Loaded ${chats.length} chat(s)`; out.style.color = "#3fb950"; }
+    } catch (err) {
+      if (out) { out.textContent = `❌ ${err.message}`; out.style.color = "#f85149"; }
+      toast("Load Teams Chats Failed", err.message, "err", 5500);
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = "📥 Preview Chats"; }
     }
   }
 

@@ -19,6 +19,7 @@ from typing import List, Optional, Tuple
 
 from .ai_notify import _tool_read_telegram_messages, _tool_send_telegram_notify
 from .ai_email import _tool_read_emails, _tool_send_email
+from .ai_teams import _tool_read_teams_messages, _tool_send_teams_message
 from .llm_providers import DEFAULT_MAX_TOOL_OUTPUT, _repo_root, get_ai_guardrails
 
 _CHAT_CTX = threading.local()
@@ -1114,6 +1115,8 @@ TOOL_EXECUTORS = {
     "read_telegram_messages": lambda args: _tool_read_telegram_messages(args),
     "read_emails": lambda args: _tool_read_emails(args),
     "send_email": lambda args: _tool_send_email(args),
+    "read_teams_messages": lambda args: _tool_read_teams_messages(args),
+    "send_teams_message": lambda args: _tool_send_teams_message(args),
 }
 
 def _tool_list_tasks(args: dict) -> str:
@@ -1604,6 +1607,36 @@ TOOL_SCHEMAS = [
                     "provider": {"type": "string", "description": "Email provider: 'gmail' (default) or 'outlook'"},
                 },
                 "required": ["subject", "body"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "read_teams_messages",
+            "description": "Read recent Microsoft Teams chats or messages from a specific Teams chat via Microsoft Graph API (configured in AI Config -> Notify -> MS Teams).",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "chat_id": {"type": "string", "description": "Optional Teams chat ID (if omitted, uses default_chat_id or lists recent chats)"},
+                    "limit": {"type": "integer", "description": "Max number of chats/messages to fetch (default 10, max 25)"},
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "send_teams_message",
+            "description": "Send a notification or message to Microsoft Teams via Incoming Webhook / Workflow URL or Microsoft Graph API chat (requires 'Allow AI to send Teams messages' enabled; respects Safe Mode).",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "message": {"type": "string", "description": "Message text to send to MS Teams"},
+                    "title": {"type": "string", "description": "Optional card title when sending via Webhook"},
+                    "chat_id": {"type": "string", "description": "Optional Teams chat ID to send via Graph API instead of Webhook"},
+                },
+                "required": ["message"],
             },
         },
     },

@@ -1945,7 +1945,12 @@
 
       <!-- Tab 5: Telegram Error Notifications -->
       <div class="ai-cfg-pane hidden" id="ai-cfg-pane-notify" data-ai-cfg-pane="notify">
-        <div class="settings-section">
+        <div style="display:flex;gap:6px;align-items:center;margin-bottom:10px;flex-wrap:wrap;">
+          <button type="button" class="btn btn-3d-subtle primary" id="btn-ai-notify-subtab-telegram" style="font-size:12px;">✈️ Telegram</button>
+          <button type="button" class="btn btn-3d-subtle" id="btn-ai-notify-subtab-teams" style="font-size:12px;">💬 MS Teams</button>
+        </div>
+
+        <div class="settings-section" id="ai-notify-pane-telegram">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
             <h4 style="margin:0;">🔔 Telegram Error Notifications</h4>
             <span class="chip" id="ai-notify-status-badge" style="font-size:11px;">○ Disabled</span>
@@ -2036,6 +2041,106 @@
             </div>
             <div id="ai-notify-messages-box" class="hidden"
               style="background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:8px 10px;max-height:150px;overflow-y:auto;font-size:11px;">
+            </div>
+          </div>
+        </div>
+
+        <!-- Sub-pane 2: Microsoft Teams (Webhook + Graph API) -->
+        <div class="settings-section hidden" id="ai-notify-pane-teams">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+            <h4 style="margin:0;">💬 Microsoft Teams Integration</h4>
+            <span class="chip" id="ai-teams-status-badge" style="font-size:11px;">○ Disabled</span>
+          </div>
+          <p class="meta" style="margin-bottom:10px;">
+            Connect MS Teams via <b>Incoming Webhook / Workflow URL</b> (channel alerts) or <b>Microsoft Graph API</b> (read &amp; reply to chats via <code>read_teams_messages</code> / <code>send_teams_message</code>).
+            Stored privately in <code>config/overlay/ai_agent/ai_teams.json</code> (git-ignored).
+          </p>
+
+          <label style="display:inline-flex;align-items:center;gap:8px;font-size:12px;font-weight:600;cursor:pointer;margin-bottom:10px;">
+            <input type="checkbox" id="ai-teams-enabled"> Enable Microsoft Teams for AI Agent
+          </label>
+
+          <div style="display:flex;flex-direction:column;gap:10px;">
+            <div>
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px;flex-wrap:wrap;">
+                <label class="meta" style="font-size:11px;font-weight:600;color:var(--text);">Teams Webhook / Workflow URL (Channel Push)</label>
+                <div style="display:flex;align-items:center;gap:8px;">
+                  <button type="button" class="btn btn-xs" id="btn-ai-teams-guide"
+                    title="Xem hướng dẫn chi tiết cách kết nối Microsoft Teams">❓ Hướng dẫn kết nối MS Teams</button>
+                  <span id="ai-teams-webhook-status" class="meta mono" style="font-size:10px;">Not set</span>
+                </div>
+              </div>
+              <input type="password" id="ai-teams-webhook-url" class="term-input mono"
+                style="width:100%;box-sizing:border-box;"
+                placeholder="https://...webhook.office.com/... or Power Automate Workflow URL (leave empty to keep saved)" autocomplete="off">
+            </div>
+
+            <div id="ai-teams-guide-box" class="hidden"
+              style="background:var(--bg);border:1px solid var(--accent);border-radius:6px;padding:10px 12px;font-size:11.5px;line-height:1.55;">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+                <b style="color:var(--accent);">📘 Cách kết nối Microsoft Teams (2 cách)</b>
+                <button type="button" class="btn btn-xs ghost" id="btn-ai-teams-guide-close" title="Đóng hướng dẫn">✕</button>
+              </div>
+              <div style="margin-bottom:8px;">
+                <b>Cách A — Workflows / Incoming Webhook (Nhanh nhất — gửi cảnh báo vào Channel, không cần IT):</b>
+                <ol style="margin:4px 0 0 18px;padding:0;">
+                  <li>Mở MS Teams → chọn Channel muốn nhận thông báo → bấm dấu <b>•••</b> → chọn <b>Workflows</b>.</li>
+                  <li>Chọn mẫu <b>Post to a channel when a webhook request is received</b> → đặt tên (ví dụ <code>Telua AI</code>) → bấm <b>Add workflow</b>.</li>
+                  <li>Copy URL sinh ra → dán vào ô <b>Teams Webhook / Workflow URL</b> → bấm <b>🧪 Test Webhook</b> → <b>💾 Save Teams Settings</b>.</li>
+                </ol>
+              </div>
+              <div style="border-top:1px solid var(--border);padding-top:6px;">
+                <b>Cách B — Microsoft Graph API (Đọc &amp; gửi tin nhắn 2 chiều trong Teams Chat):</b>
+                <ol style="margin:4px 0 0 18px;padding:0;">
+                  <li>Mở <a href="https://developer.microsoft.com/en-us/graph/graph-explorer" target="_blank" rel="noopener noreferrer" style="color:var(--accent);text-decoration:underline;">Microsoft Graph Explorer</a> → đăng nhập tài khoản công ty → bật quyền <code>Chat.Read</code> (và <code>ChatMessage.Send</code> nếu muốn gửi).</li>
+                  <li>Copy <b>Access token</b> dán vào ô bên dưới <i>(hoặc tích <b>Reuse Outlook Graph Token</b> nếu bạn đã lưu token bên tab Email → Outlook)</i>.</li>
+                  <li>Bấm <b>📥 Preview Chats</b> → bấm vào 1 đoạn chat để tự điền <b>Default Chat ID</b> → bấm <b>💾 Save Teams Settings</b>.</li>
+                </ol>
+              </div>
+            </div>
+
+            <div>
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+                <label class="meta" style="font-size:11px;font-weight:600;color:var(--text);">Microsoft Graph Access Token (Optional — for reading/replying Chats)</label>
+                <span id="ai-teams-token-status" class="meta mono" style="font-size:10px;">Not set</span>
+              </div>
+              <input type="password" id="ai-teams-token" class="term-input mono"
+                style="width:100%;box-sizing:border-box;"
+                placeholder="Leave empty to reuse Outlook Graph Token or keep saved token" autocomplete="off">
+              <label style="display:inline-flex;align-items:center;gap:6px;font-size:11px;margin-top:5px;cursor:pointer;">
+                <input type="checkbox" id="ai-teams-reuse-outlook" checked>
+                <span>🔗 Reuse Microsoft Graph Token saved in <b>Email → Outlook</b> when empty</span>
+              </label>
+            </div>
+
+            <div>
+              <label class="meta" style="font-size:11px;font-weight:600;color:var(--text);display:block;margin-bottom:4px;">Default Teams Chat ID (Optional — for Graph API)</label>
+              <input type="text" id="ai-teams-chat-id" class="term-input mono"
+                style="width:100%;box-sizing:border-box;"
+                placeholder="Click '📥 Preview Chats' below to pick a Chat ID" autocomplete="off">
+            </div>
+
+            <div style="display:flex;flex-direction:column;gap:6px;background:rgba(63,185,80,0.07);border:1px solid rgba(63,185,80,0.35);border-radius:6px;padding:8px 12px;">
+              <label style="display:inline-flex;align-items:center;gap:8px;font-size:12px;font-weight:600;cursor:pointer;color:#3fb950;">
+                <input type="checkbox" id="ai-teams-safe-mode" checked>
+                <span>🛡 Safe Mode (Redact code blocks &amp; file paths)</span>
+              </label>
+              <label style="display:inline-flex;align-items:center;gap:8px;font-size:12px;cursor:pointer;">
+                <input type="checkbox" id="ai-teams-allow-send">
+                <span>✉ Allow AI Agent to send MS Teams messages (unchecked = Read-Only)</span>
+              </label>
+            </div>
+
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+              <button type="button" class="btn primary" id="btn-ai-teams-save">💾 Save Teams Settings</button>
+              <button type="button" class="btn" id="btn-ai-teams-test-webhook">🧪 Test Webhook</button>
+              <button type="button" class="btn" id="btn-ai-teams-test-graph">🔌 Test Graph API</button>
+              <button type="button" class="btn" id="btn-ai-teams-chats">📥 Preview Chats</button>
+              <span id="ai-teams-result" class="meta" style="font-size:11px;"></span>
+            </div>
+
+            <div id="ai-teams-chats-box" class="hidden"
+              style="background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:8px 10px;max-height:180px;overflow-y:auto;font-size:11px;">
             </div>
           </div>
         </div>
