@@ -46,8 +46,6 @@ def _extract_backend_api_routes() -> set:
     routes = set()
     py_files = list(WEB_DIR.glob("*.py")) + list((WEB_DIR / "ai").glob("*.py"))
     for pf in py_files:
-        if pf.name == "telua_web_ai.py" and pf.parent == WEB_DIR:
-            continue  # legacy fallback file; active blueprint lives in web/ai/telua_web_ai.py
         for m in route_re.finditer(_read_text(pf)):
             routes.add(m.group(1))
     return routes

@@ -1,0 +1,384 @@
+#!/usr/bin/env python3
+# ==============================================================================
+# Copyright (C) 2026 Thong Le <letrthong@gmail.com>
+# Author & Maintainer: Thong Le <letrthong@gmail.com>
+#
+# Contribution History:
+#   - 2026-11: Thong Le <letrthong@gmail.com> (Architecture & Domain Design)
+#   - 2026-11: Gemini 4 Neon (Medium) - Google DeepMind (Implementation & Refactoring)
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+# ==============================================================================
+"""Mock unit tests (zero network) for new AI Agent integrations:
+  - Email (Gmail App Password stripping, Read-Only guardrail, Outlook Graph Draft-Only)
+  - MS Teams (Webhook HTTPS validation, Safe Mode, Graph token reuse from Outlook)
+  - Calendar (Graceful offline state + Graph calendarView parsing)
+  - Gerrit HTTPS (XSSI `)]}'` stripping, CL labels/comments, Git Basic Auth matching)
+  - GitHub Private (PAT masking, URL normalization, HTTPS vs SSH auth headers)
+  - BI Studio <-> AI Agent (AI Analyze gate, column validation, pending chart queue)
+  - Import ZIP Bundle Validator (rejects missing manifest, extra files, count mismatch)
+"""
+
+import io
+import json
+import sys
+import tempfile
+import unittest
+import zipfile
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+ROOT = Path(__file__).resolve().parent.parent
+WEB_DIR = ROOT / "web"
+if str(WEB_DIR) not in sys.path:
+    sys.path.insert(0, str(WEB_DIR))
+
+
+def _mock_http_response(body_str: str, status: int = 200, headers: dict = None):
+    resp = MagicMock()
+    resp.status = status
+    resp.headers = headers or {}
+    resp.read.return_value = body_str.encode("utf-8")
+    resp.__enter__.return_value = resp
+    resp.__exit__.return_value = False
+    return resp
+
+
+class TestEmailIntegration(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.cfg_path = Path(self.tmp.name) / "ai_email.json"
+        self.patcher = patch("ai.ai_email._email_cfg_file", return_value=self.cfg_path)
+        self.patcher.start()
+
+    def tearDown(self):
+        self.patcher.stop()
+        self.tmp.cleanup()
+
+    def test_gmail_app_password_spaces_stripped_and_masked(self):
+        from ai.ai_email import get_ai_email_config, get_ai_email_public_config, save_ai_email_config
+
+        save_ai_email_config({
+            "active_provider": "gmail",
+            "gmail": {
+                "enabled": True,
+                "address": "dev@gmail.com",
+                "app_password": "abcd efgh ijkl mnop",
+                "allow_send": False,
+            },
+        })
+        cfg = get_ai_email_config()["gmail"]
+        self.assertEqual(cfg["app_password"], "abcdefghijklmnop")
+
+        pub = get_ai_email_public_config()["gmail"]
+        self.assertTrue(pub["has_password"])
+        self.assertNotIn("abcdefghijklmnop", pub["app_password_masked"])
+
+        # Saving again with blank app_password must keep existing password
+        save_ai_email_config({"gmail": {"address": "dev2@gmail.com", "app_password": ""}})
+        self.assertEqual(get_ai_email_config()["gmail"]["app_password"], "abcdefghijklmnop")
+
+    def test_gmail_read_only_blocks_send(self):
+        from ai.ai_email import save_ai_email_config, send_gmail_message
+
+        save_ai_email_config({
+            "gmail": {"enabled": True, "address": "dev@gmail.com", "app_password": "abcdefghijklmnop", "allow_send": False}
+        })
+        ok, err = send_gmail_message("dest@example.com", "Hi", "Body")
+        self.assertFalse(ok)
+        self.assertIn("disabled", err.lower())
+
+    def test_outlook_graph_test_and_draft_only(self):
+        from ai.ai_email import save_ai_email_config, send_outlook_message, test_outlook_connection
+
+        save_ai_email_config({
+            "outlook": {
+                "enabled": True,
+                "mode": "graph_api",
+                "address": "eng@company.com",
+                "access_token": "Bearer fake_graph_tok_12345",
+                "draft_only": True,
+                "allow_send": False,
+                "safe_mode": True,
+            }
+        })
+        with patch("urllib.request.urlopen", return_value=_mock_http_response(json.dumps({
+            "displayName": "Thong Le", "mail": "eng@company.com"
+        }))):
+            ok, msg = test_outlook_connection()
+            self.assertTrue(ok)
+            self.assertIn("eng@company.com", msg)
+
+        captured_urls = []
+
+        def fake_urlopen(req, timeout=15):
+            captured_urls.append(req.full_url)
+            return _mock_http_response(json.dumps({"id": "draft_1"}))
+
+        with patch("urllib.request.urlopen", side_effect=fake_urlopen):
+            ok, msg = send_outlook_message("boss@company.com", "Weekly", "All good")
+            self.assertTrue(ok)
+            self.assertIn("Draft", msg)
+            self.assertTrue(captured_urls[0].endswith("/me/messages"))
+
+
+class TestTeamsAndCalendarIntegration(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.teams_cfg = Path(self.tmp.name) / "ai_teams.json"
+        self.email_cfg = Path(self.tmp.name) / "ai_email.json"
+        self.p1 = patch("ai.ai_teams._teams_cfg_file", return_value=self.teams_cfg)
+        self.p2 = patch("ai.ai_email._email_cfg_file", return_value=self.email_cfg)
+        self.p1.start()
+        self.p2.start()
+
+    def tearDown(self):
+        self.p1.stop()
+        self.p2.stop()
+        self.tmp.cleanup()
+
+    def test_teams_webhook_validation_and_safe_send(self):
+        from ai.ai_teams import send_teams_webhook
+
+        ok, err = send_teams_webhook("hello", webhook_url="http://insecure.local/hook")
+        self.assertFalse(ok)
+        self.assertIn("https://", err)
+
+        with patch("urllib.request.urlopen", return_value=_mock_http_response("1", status=200)) as mock_open:
+            ok, info = send_teams_webhook("Build OK", webhook_url="https://hooks.office.com/test")
+            self.assertTrue(ok)
+            self.assertIn("HTTP 200", info)
+            sent_payload = json.loads(mock_open.call_args[0][0].data.decode("utf-8"))
+            self.assertEqual(sent_payload["attachments"][0]["content"]["type"], "AdaptiveCard")
+
+    def test_teams_reuses_outlook_token_and_calendar_parses_events(self):
+        from ai.ai_email import save_ai_email_config
+        from ai.ai_teams import fetch_calendar_events, save_ai_teams_config
+
+        # Initially disconnected -> graceful connected=False
+        ok, res, err = fetch_calendar_events(days=7)
+        self.assertTrue(ok)
+        self.assertFalse(res["connected"])
+        self.assertEqual(res["events"], [])
+
+        # Save token in Outlook; Teams should reuse it automatically
+        save_ai_email_config({"outlook": {"enabled": True, "mode": "graph_api", "access_token": "tok_shared_999"}})
+        save_ai_teams_config({"enabled": True, "reuse_outlook_token": True})
+
+        cal_resp = json.dumps({
+            "value": [{
+                "id": "ev1",
+                "subject": "AAOS Sprint Sync",
+                "start": {"dateTime": "2026-11-29T07:00:00.0000000"},
+                "end": {"dateTime": "2026-11-29T08:00:00.0000000"},
+                "organizer": {"emailAddress": {"name": "Lead"}},
+                "location": {"displayName": "MS Teams"},
+                "isOnlineMeeting": True,
+                "onlineMeeting": {"joinUrl": "https://teams.microsoft.com/l/meetup-join/abc"},
+            }]
+        })
+        with patch("urllib.request.urlopen", return_value=_mock_http_response(cal_resp)):
+            ok, res, err = fetch_calendar_events(days=7)
+            self.assertTrue(ok, err)
+            self.assertTrue(res["connected"])
+            self.assertEqual(res["source"], "graph_api")
+            self.assertEqual(len(res["events"]), 1)
+            self.assertEqual(res["events"][0]["subject"], "AAOS Sprint Sync")
+            self.assertIn("teams.microsoft.com", res["events"][0]["join_url"])
+
+
+class TestGerritIntegration(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.cfg_path = Path(self.tmp.name) / "ai_gerrit.json"
+        self.patcher = patch("ai.ai_gerrit._gerrit_cfg_file", return_value=self.cfg_path)
+        self.patcher.start()
+
+    def tearDown(self):
+        self.patcher.stop()
+        self.tmp.cleanup()
+
+    def test_gerrit_xssi_strip_and_change_detail(self):
+        from ai.ai_gerrit import (
+            fetch_gerrit_change_detail,
+            get_gerrit_git_auth_args,
+            save_ai_gerrit_config,
+            test_gerrit_connection,
+        )
+
+        save_ai_gerrit_config({
+            "enabled": True,
+            "base_url": "https://gerrit.corp.local",
+            "username": "thongle",
+            "http_password": "secret_http_pw",
+            "verify_ssl": False,
+        })
+
+        # Auth args match only the configured Gerrit host
+        args, sec = get_gerrit_git_auth_args("https://gerrit.corp.local/a/platform/car")
+        self.assertTrue(any("Authorization: Basic" in a for a in args))
+        self.assertIn("http.sslVerify=false", args)
+        self.assertEqual(sec, "secret_http_pw")
+        self.assertEqual(get_gerrit_git_auth_args("https://github.com/org/repo.git"), ([], ""))
+
+        with patch("urllib.request.urlopen", return_value=_mock_http_response(")]}'\n" + json.dumps({
+            "name": "Thong Le", "email": "thong@corp.local"
+        }))):
+            ok, msg = test_gerrit_connection()
+            self.assertTrue(ok)
+            self.assertIn("Thong Le", msg)
+
+        detail_body = ")]}'\n" + json.dumps({
+            "_number": 4242,
+            "project": "platform/packages/apps/Car/OemService",
+            "branch": "main",
+            "subject": "Fix audio ducking",
+            "status": "NEW",
+            "owner": {"name": "Thong Le"},
+            "updated": "2026-11-29 12:00:00.000000000",
+            "current_revision": "rev1",
+            "revisions": {"rev1": {"files": {"src/Audio.java": {}}}},
+            "labels": {"Code-Review": {"recommended": {"name": "Rev"}}, "Verified": {"approved": {"name": "CI"}}},
+        })
+        comments_body = ")]}'\n" + json.dumps({
+            "src/Audio.java": [{
+                "line": 88,
+                "author": {"name": "Reviewer"},
+                "updated": "2026-11-29 12:30:00.000000000",
+                "message": "Please handle null focus.",
+                "unresolved": True,
+            }]
+        })
+        with patch("urllib.request.urlopen", side_effect=[
+            _mock_http_response(detail_body),
+            _mock_http_response(comments_body),
+        ]):
+            ok, detail, err = fetch_gerrit_change_detail("4242")
+            self.assertTrue(ok, err)
+            self.assertEqual(detail["cr"], "+1")
+            self.assertEqual(detail["verified"], "+2")
+            self.assertEqual(len(detail["comments"]), 1)
+            self.assertTrue(detail["comments"][0]["unresolved"])
+
+
+class TestGitHubPrivateHelpers(unittest.TestCase):
+    def test_url_normalization_and_auth_header(self):
+        from ai.telua_mcp_skill import _build_git_auth_args, _normalize_git_clone_url
+
+        url, br = _normalize_git_clone_url("https://github.com/org/private_skill/tree/dev/Android")
+        self.assertEqual(url, "https://github.com/org/private_skill.git")
+        self.assertEqual(br, "dev")
+
+        self.assertEqual(_build_git_auth_args("git@github.com:org/repo.git", "ghp_123"), [])
+        https_args = _build_git_auth_args("https://github.com/org/repo.git", "ghp_123")
+        self.assertEqual(len(https_args), 2)
+        self.assertIn("http.extraHeader=Authorization: Basic ", https_args[1])
+
+
+class TestBIAIAnalyzeAndImportZipValidator(unittest.TestCase):
+    def test_bi_ai_analyze_gate_and_chart_queue(self):
+        import telua_web_bi as bi
+        from ai.agent_tools import _tool_bi_add_chart, _tool_bi_get_active_data
+
+        with bi._BI_AI_LOCK:
+            bi._BI_AI_CONTEXT["enabled"] = False
+            bi._BI_AI_PENDING_VISUALS.clear()
+
+        err_msg = _tool_bi_get_active_data({})
+        self.assertTrue(err_msg.startswith("[ERROR]"))
+
+        with bi._BI_AI_LOCK:
+            bi._BI_AI_CONTEXT.update({
+                "enabled": True,
+                "source_name": "sales.xlsx",
+                "active_sheet": "Q4",
+                "total_rows": 50,
+                "filtered_rows": 50,
+                "columns": [
+                    {"name": "Region", "type": "string", "unique": 3, "top_values": [{"value": "VN", "count": 20}]},
+                    {"name": "Revenue", "type": "number", "sum": 1000, "avg": 20, "min": 5, "max": 80, "count": 50},
+                ],
+                "sample_rows": [{"Region": "VN", "Revenue": 50}],
+                "visuals": [],
+            })
+
+        summary = _tool_bi_get_active_data({})
+        self.assertIn("sales.xlsx", summary)
+        self.assertIn("Revenue (number)", summary)
+
+        # Invalid column rejected
+        bad = _tool_bi_add_chart({"type": "bar", "title": "Bad", "x": "NoSuchCol", "y": "Revenue"})
+        self.assertTrue(bad.startswith("[ERROR]"))
+
+        # Valid chart queued
+        good = _tool_bi_add_chart({"type": "bar", "title": "Revenue by Region", "x": "Region", "y": "Revenue", "agg": "sum"})
+        self.assertTrue(good.startswith("[SUCCESS]"))
+        self.assertEqual(len(bi._BI_AI_PENDING_VISUALS), 1)
+
+        # Clean up shared state
+        with bi._BI_AI_LOCK:
+            bi._BI_AI_CONTEXT["enabled"] = False
+            bi._BI_AI_PENDING_VISUALS.clear()
+
+    def test_import_zip_validator_rejects_malformed_bundles(self):
+        from flask import Flask
+        from ai.telua_web_ai import ai_bp
+
+        app = Flask(__name__)
+        app.register_blueprint(ai_bp)
+        client = app.test_client()
+
+        def make_zip(file_map: dict) -> bytes:
+            buf = io.BytesIO()
+            with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as zf:
+                for k, v in file_map.items():
+                    zf.writestr(k, v if isinstance(v, str) else json.dumps(v))
+            return buf.getvalue()
+
+        # 1. Missing manifest.json -> 400
+        z_no_manifest = make_zip({"knowledge_sources.json": {"sources": []}})
+        r = client.post("/api/ai/mcp/bundle/import", data={"file": (io.BytesIO(z_no_manifest), "bad.zip")}, content_type="multipart/form-data")
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("manifest.json", r.get_json()["error"])
+
+        # 2. Unexpected extra file -> 400
+        z_extra = make_zip({
+            "manifest.json": {"bundle": "telua_knowledge_bundle", "version": 1, "files": ["knowledge_sources.json", "ai_providers.json", "mcp_state.json"]},
+            "knowledge_sources.json": {"sources": []},
+            "ai_providers.json": [],
+            "mcp_state.json": {},
+            "random.txt": "nope",
+        })
+        r = client.post("/api/ai/mcp/bundle/import", data={"file": (io.BytesIO(z_extra), "extra.zip")}, content_type="multipart/form-data")
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("unexpected", r.get_json()["error"].lower())
+
+        # 3. Manifest counts mismatch -> 400
+        z_mismatch = make_zip({
+            "manifest.json": {"bundle": "telua_knowledge_bundle", "version": 1, "files": ["knowledge_sources.json", "ai_providers.json", "mcp_state.json"], "counts": {"sources": 5, "providers": 0}},
+            "knowledge_sources.json": {"sources": []},
+            "ai_providers.json": [],
+            "mcp_state.json": {},
+        })
+        r = client.post("/api/ai/mcp/bundle/import", data={"file": (io.BytesIO(z_mismatch), "mismatch.zip")}, content_type="multipart/form-data")
+        self.assertEqual(r.status_code, 400)
+        self.assertIn("integrity", r.get_json()["error"].lower())
+
+        # 4. Valid Export-format ZIP -> 200 OK
+        z_valid = make_zip({
+            "manifest.json": {"bundle": "telua_knowledge_bundle", "version": 1, "files": ["knowledge_sources.json", "ai_providers.json", "mcp_state.json"], "counts": {"sources": 0, "providers": 0}},
+            "knowledge_sources.json": {"sources": []},
+            "ai_providers.json": [],
+            "mcp_state.json": {},
+        })
+        r = client.post("/api/ai/mcp/bundle/import", data={"file": (io.BytesIO(z_valid), "valid.zip")}, content_type="multipart/form-data")
+        self.assertEqual(r.status_code, 200)
+        self.assertTrue(r.get_json()["ok"])
+
+
+if __name__ == "__main__":
+    unittest.main()

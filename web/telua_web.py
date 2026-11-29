@@ -104,28 +104,16 @@ from telua_web_mirror import (  # noqa: E402
 from telua_web_power_controls import (  # noqa: E402
     power_bp,
 )
-try:
-    from ai.telua_web_ai import (  # noqa: E402
-        ai_bp,
-    )
-    from ai.telua_web_tasks import (  # noqa: E402
-        tasks_bp,
-    )
-    from ai.telua_web_schedule import (  # noqa: E402
-        schedule_bp,
-        ensure_scheduler_started as _ensure_ai_scheduler_started,
-    )
-except ImportError:
-    from telua_web_ai import (  # noqa: E402
-        ai_bp,
-    )
-    from telua_web_tasks import (  # noqa: E402
-        tasks_bp,
-    )
-    from telua_web_schedule import (  # noqa: E402
-        schedule_bp,
-        ensure_scheduler_started as _ensure_ai_scheduler_started,
-    )
+from ai.telua_web_ai import (  # noqa: E402
+    ai_bp,
+)
+from ai.telua_web_tasks import (  # noqa: E402
+    tasks_bp,
+)
+from ai.telua_web_schedule import (  # noqa: E402
+    schedule_bp,
+    ensure_scheduler_started as _ensure_ai_scheduler_started,
+)
 
 try:
     from flask import Flask, abort, jsonify, request, send_from_directory, send_file
