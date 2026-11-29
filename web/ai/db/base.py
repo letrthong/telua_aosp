@@ -1,6 +1,12 @@
 #!/usr/bin/env python3
 # ==============================================================================
 # Copyright (C) 2026 Thong Le <letrthong@gmail.com>
+# Author & Maintainer: Thong Le <letrthong@gmail.com>
+#
+# Contribution History:
+#   - 2026-11: Thong Le <letrthong@gmail.com> (Architecture & Domain Design)
+#   - 2026-11: Gemini 4 Neon (Medium) - Google DeepMind (Implementation & Refactoring)
+#
 # Licensed under the Apache License, Version 2.0
 # ==============================================================================
 # web/ai/db/base.py — Backend-agnostic VectorDB interface & shard helpers.
