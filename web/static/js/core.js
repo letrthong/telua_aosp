@@ -23,7 +23,7 @@ const DRAFT_KEY_PIPES = "telua_web_draft_pipelines"; // { source, pipelines, sav
 const LAST_TAB_KEY = "telua_web_last_tab";           // "files" | "pipelines" | "system"
 const LAST_SOURCE_KEY = "telua_web_last_source";     // "my" | "multi" | "car" | "dump" | "system"
 const LAST_FILE_KEY = "telua_web_last_file";         // last opened file name in Files tab
-const THEME_KEY = "telua_web_theme";                 // "vscode" | "dark" | "jade" | "ocean" | "amethyst" | "light"
+const THEME_KEY = "telua_web_theme";                 // "vscode" | "dark" | "jade" | "ocean" | "amethyst" | "light" | "cream"
 const THEME_LABELS = {
   vscode: "💻 VS Code (Dark Modern — Default)",
   dark: "🌙 Dark (GitHub)",
@@ -31,6 +31,7 @@ const THEME_LABELS = {
   ocean: "🌊 Ocean (Deep Blue)",
   amethyst: "🔮 Amethyst (Purple)",
   light: "☀️ Light",
+  cream: "☕ Warm Cream (Cozy Winter)",
 };
 
 function applyTheme(theme) {

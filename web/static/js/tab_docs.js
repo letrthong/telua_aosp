@@ -598,7 +598,8 @@ async function renderAllMermaidBlocks(container) {
   const blocks = container.querySelectorAll(".mermaid-block");
   if (!blocks || blocks.length === 0) return;
 
-  const isDark = document.documentElement.getAttribute("data-theme") !== "light";
+  const themeAttr = document.documentElement.getAttribute("data-theme");
+  const isDark = themeAttr !== "light" && themeAttr !== "cream";
   try {
     mermaid.initialize({
       startOnLoad: false,
