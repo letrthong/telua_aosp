@@ -66,7 +66,8 @@ def _extract_frontend_api_calls() -> list:
     # Matches `/api/...` inside single, double, or backtick strings (including `${encodeURIComponent(x)}`)
     url_re = re.compile(r'["\'`](/api/(?:[^"\'`\s?])+)["\'`?]')
     calls = []
-    for jf in sorted(JS_DIR.glob("*.js")):
+    for jf in sorted(JS_DIR.rglob("*.js")):
+        rel_name = jf.relative_to(JS_DIR).as_posix()
         for lineno, line in enumerate(_read_text(jf).splitlines(), 1):
             stripped = line.strip()
             if stripped.startswith("//") or stripped.startswith("*"):
@@ -79,7 +80,7 @@ def _extract_frontend_api_calls() -> list:
                 # Skip prefix-only fragments like `/api/tasks/` concatenated via `+`
                 if raw_url.endswith("/") and ("+" in line[m.end():m.end() + 10]):
                     continue
-                calls.append((jf.name, lineno, norm, raw_url))
+                calls.append((rel_name, lineno, norm, raw_url))
     return calls
 
 
@@ -94,8 +95,8 @@ class TestConfigPathsSync(unittest.TestCase):
         from ai.telua_mcp_skill import _github_token_file
 
         index_html = _read_text(STATIC_DIR / "index.html")
-        tab_ai_js = _read_text(JS_DIR / "tab_ai.js")
-        combined_ui = index_html + "\n" + tab_ai_js
+        ai_js_combined = "\n".join(_read_text(p) for p in sorted((JS_DIR / "ai").glob("*.js")))
+        combined_ui = index_html + "\n" + ai_js_combined
 
         checks = [
             ("ai_notify.json", _notify_cfg_file()),

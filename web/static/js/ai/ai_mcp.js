@@ -1,0 +1,788 @@
+/* ==============================================================================
+ * Copyright (C) 2026 Thong Le <letrthong@gmail.com>
+ * Author & Maintainer: Thong Le <letrthong@gmail.com>
+ *
+ * Contribution History:
+ *   - 2026-11: Thong Le <letrthong@gmail.com> (Architecture & Domain Design)
+ *   - 2026-11: Gemini 4 Neon (Medium) - Google DeepMind (Implementation & Refactoring)
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ * ============================================================================== */
+/* AI MCP Skills, GitHub Private, Gerrit & ChromaDB — Knowledge sources, projects, AOSP versions, GitHub PAT, Gerrit HTTPS & VectorDB sync */
+"use strict";
+
+  /* ---------------- MCP Skill & ChromaDB Integration ---------------- */
+  const DEFAULT_AOSP_VERSIONS = [
+    { id: "auto", name: "⚡ Auto-detect (A12-A16+)", api_level: null, is_auto: true },
+    { id: "a16", name: "Android 16 (Baklava / API 36)", api_level: 36 },
+    { id: "a15", name: "Android 15 (VanillaIceCream / API 35)", api_level: 35 },
+    { id: "a14", name: "Android 14 (UpsideDownCake / API 34)", api_level: 34 },
+    { id: "a13", name: "Android 13 (Tiramisu / API 33)", api_level: 33 },
+    { id: "a12", name: "Android 12 (SnowCone / API 31-32)", api_level: 32 },
+  ];
+  const DEFAULT_PROJECTS = [
+    { id: "aosp_aaos", name: "AOSP AAOS (Android Automotive)", enabled: true },
+  ];
+  let _aiProjects = [...DEFAULT_PROJECTS];
+  let _aiAospVersions = [...DEFAULT_AOSP_VERSIONS];
+  let _aiMcpSources = [];
+  let _aiChromaShards = [];
+
+  function renderAIChatContextSelects() {
+    const projSel = $("#ai-chat-project");
+    const verSel = $("#ai-chat-version");
+
+    // Build map of friendly names from configured _aiProjects (respecting enabled flag)
+    const projMeta = new Map();
+    const disabledProjs = new Set();
+    for (const p of _aiProjects) {
+      const id = (p.id || "").trim().toLowerCase();
+      if (!id) continue;
+      if (p.enabled === false) {
+        disabledProjs.add(id);
+      } else {
+        projMeta.set(id, p.name || p.id);
+      }
+    }
+
+    // Collect projects that actually exist in enabled sources or VectorDB shards
+    const activeProjCounts = new Map();
+    const enabledSources = (_aiMcpSources || []).filter(s => s.enabled !== false);
+    for (const s of enabledSources) {
+      const pid = (s.project || "aosp_aaos").trim().toLowerCase();
+      if (!pid || disabledProjs.has(pid)) continue;
+      activeProjCounts.set(pid, (activeProjCounts.get(pid) || 0) + 1);
+      if (!projMeta.has(pid)) projMeta.set(pid, pid);
+    }
+    for (const sh of (_aiChromaShards || [])) {
+      if (sh.is_legacy) continue;
+      const pid = (sh.project || "").trim().toLowerCase();
+      if (!pid || disabledProjs.has(pid)) continue;
+      if (!activeProjCounts.has(pid)) activeProjCounts.set(pid, 0);
+      if (!projMeta.has(pid)) projMeta.set(pid, pid);
+    }
+    // If no sources/shards loaded yet, fall back to enabled _aiProjects
+    const projectIds = activeProjCounts.size > 0
+      ? Array.from(activeProjCounts.keys())
+      : Array.from(projMeta.keys());
+
+    let selectedProj = "";
+    if (projSel) {
+      let savedProj = "";
+      try { savedProj = localStorage.getItem(AI_CHAT_PROJECT_KEY) || ""; } catch { /* ignore */ }
+      const cur = projSel.dataset.initialized ? projSel.value : savedProj;
+      selectedProj = projectIds.includes(cur) ? cur : "";
+      projSel.innerHTML =
+        `<option value="">All Projects (${projectIds.length})</option>` +
+        projectIds.map(pid => {
+          const label = projMeta.get(pid) || pid;
+          const cnt = activeProjCounts.get(pid);
+          const suffix = cnt ? ` (${cnt})` : "";
+          return `<option value="${esc(pid)}" ${pid === selectedProj ? "selected" : ""}>${esc(label)}${suffix}</option>`;
+        }).join("");
+      projSel.dataset.initialized = "1";
+    }
+
+    // Build AOSP Version options that actually exist for the selected project (or all projects)
+    if (verSel) {
+      const verLabelMap = new Map();
+      for (const v of _aiAospVersions) {
+        if (v.id && v.id !== "auto") verLabelMap.set(v.id.toLowerCase(), v.name || v.id);
+      }
+      const existingVers = new Set();
+      for (const s of enabledSources) {
+        const sp = (s.project || "aosp_aaos").trim().toLowerCase();
+        if (selectedProj && sp !== selectedProj) continue;
+        const v = (s.aosp_version || "").trim().toLowerCase();
+        if (v && v !== "auto") existingVers.add(v);
+      }
+      for (const sh of (_aiChromaShards || [])) {
+        if (sh.is_legacy) continue;
+        const sp = (sh.project || "").trim().toLowerCase();
+        if (selectedProj && sp !== selectedProj) continue;
+        const v = (sh.aosp_version || "").trim().toLowerCase();
+        if (v && v !== "shared") existingVers.add(v);
+      }
+      const verIds = existingVers.size > 0
+        ? Array.from(existingVers).sort()
+        : Array.from(verLabelMap.keys());
+
+      let savedVer = "";
+      try { savedVer = localStorage.getItem(AI_CHAT_VERSION_KEY) || ""; } catch { /* ignore */ }
+      const curVer = verSel.dataset.initialized ? verSel.value : savedVer;
+      const selectedVer = verIds.includes(curVer) ? curVer : "";
+      verSel.innerHTML =
+        `<option value="">All AOSP Versions</option>` +
+        verIds.map(vid =>
+          `<option value="${esc(vid)}" ${vid === selectedVer ? "selected" : ""}>${esc(verLabelMap.get(vid) || vid)}</option>`
+        ).join("");
+      verSel.dataset.initialized = "1";
+    }
+  }
+
+  function renderAIProjectsSelect(selectedId) {
+    const sel = $("#ai-mcp-new-project");
+    if (!sel) return;
+    const enabledList = _aiProjects.filter(p => p.enabled !== false);
+    const currentVal = selectedId !== undefined ? selectedId : (sel.value || (enabledList[0] && enabledList[0].id) || "");
+    const opts = enabledList.length
+      ? enabledList.map(p =>
+        `<option value="${esc(p.id)}" ${p.id === currentVal ? "selected" : ""}>${esc(p.name || p.id)} (${esc(p.id)})</option>`
+      ).join("")
+      : `<option value="" disabled selected>(No enabled projects)</option>`;
+    sel.innerHTML = opts + `<option value="__manage__" style="color:var(--accent);font-weight:600;">➕ Manage / Edit projects...</option>`;
+    renderAIChatContextSelects();
+  }
+
+  function renderAIProjectsList() {
+    const container = $("#ai-projects-list");
+    const countEl = $("#ai-project-count");
+    if (countEl) countEl.textContent = String(_aiProjects.length);
+    if (!container) return;
+
+    container.innerHTML = _aiProjects.map((p, idx) => {
+      const isEnabled = p.enabled !== false;
+      const statusChip = isEnabled
+        ? `<span class="chip ok" style="font-size:10px;padding:1px 6px;">Enabled</span>`
+        : `<span class="chip" style="font-size:10px;padding:1px 6px;background:rgba(255,255,255,0.06);color:#8b949e;">Disabled</span>`;
+      return `
+      <div style="display:flex;flex-direction:column;gap:4px;padding:6px 8px;background:var(--bg);border:1px solid ${isEnabled ? 'var(--border)' : 'rgba(255,255,255,0.06)'};border-radius:4px;opacity:${isEnabled ? '1' : '0.6'};">
+        <div style="display:flex;align-items:center;gap:8px;">
+          <input type="checkbox" class="ai-proj-toggle" data-idx="${idx}" ${isEnabled ? 'checked' : ''} title="${isEnabled ? 'Enabled (uncheck to disable)' : 'Disabled (check to enable)'}">
+          <code class="mono" style="font-size:11px;color:var(--accent);font-weight:700;flex-shrink:0;">${esc(p.id)}</code>
+          <input type="text" class="term-input ai-proj-name-input" data-idx="${idx}" value="${esc(p.name || p.id)}" style="flex:1;font-size:11px;padding:3px 6px;min-width:0;" placeholder="Project label">
+          ${statusChip}
+        </div>
+        <div style="display:flex;align-items:center;gap:6px;padding-left:22px;">
+          <span class="meta" style="font-size:10px;white-space:nowrap;">📚 Docs:</span>
+          <input type="text" class="term-input mono ai-proj-docs-input" data-idx="${idx}" value="${esc(p.docs_path || '')}" style="flex:1;font-size:10px;padding:2px 6px;min-width:0;" placeholder="Sphinx docs dir (optional, e.g. docs or D:\\work\\docs)">
+        </div>
+      </div>
+    `;
+    }).join("");
+
+    container.querySelectorAll(".ai-proj-toggle").forEach(cb => {
+      cb.addEventListener("change", (e) => {
+        const idx = parseInt(e.target.dataset.idx, 10);
+        if (_aiProjects[idx]) {
+          _aiProjects[idx].enabled = e.target.checked;
+          renderAIProjectsList();
+          renderAIProjectsSelect();
+        }
+      });
+    });
+
+    container.querySelectorAll(".ai-proj-name-input").forEach(inp => {
+      inp.addEventListener("input", (e) => {
+        const idx = parseInt(e.target.dataset.idx, 10);
+        if (_aiProjects[idx]) {
+          _aiProjects[idx].name = e.target.value;
+        }
+      });
+      inp.addEventListener("change", () => renderAIProjectsSelect());
+    });
+
+    container.querySelectorAll(".ai-proj-docs-input").forEach(inp => {
+      inp.addEventListener("input", (e) => {
+        const idx = parseInt(e.target.dataset.idx, 10);
+        if (_aiProjects[idx]) {
+          _aiProjects[idx].docs_path = e.target.value.trim();
+        }
+      });
+    });
+  }
+
+  function openAIProjectsModal() {
+    renderAIProjectsList();
+    $("#modal-ai-projects")?.classList.remove("hidden");
+  }
+
+  function renderAIAospVersionsSelect(selectedId) {
+    const sel = $("#ai-mcp-new-version");
+    if (!sel) return;
+    const currentVal = selectedId !== undefined ? selectedId : (sel.value || "auto");
+    sel.innerHTML = _aiAospVersions.map(v =>
+      `<option value="${esc(v.id)}" ${v.id === currentVal ? "selected" : ""}>${esc(v.name || v.id)}</option>`
+    ).join("") + `<option value="__manage__" style="color:var(--accent);font-weight:600;">➕ Manage / Add custom version...</option>`;
+    renderAIChatContextSelects();
+  }
+
+  function renderAIAospVersionsList() {
+    const container = $("#ai-aosp-versions-list");
+    const countEl = $("#ai-version-count");
+    if (countEl) countEl.textContent = String(_aiAospVersions.length);
+    if (!container) return;
+
+    container.innerHTML = _aiAospVersions.map((v, idx) => {
+      const isBuiltin = !v.is_custom && ["auto", "a16", "a15", "a14", "a13", "a12"].includes(v.id);
+      const tagBadge = isBuiltin
+        ? `<span class="chip" style="font-size:10px;padding:1px 5px;background:rgba(255,255,255,0.06);color:#8b949e;">Standard</span>`
+        : `<span class="chip ok" style="font-size:10px;padding:1px 5px;">Custom</span>`;
+      const apiBadge = v.api_level
+        ? `<span class="chip" style="font-size:10px;padding:1px 5px;background:rgba(74,222,128,0.12);color:#4ade80;">API ${v.api_level}</span>`
+        : '';
+      const delBtn = isBuiltin
+        ? ''
+        : `<button class="btn danger ai-ver-del" data-idx="${idx}" style="padding:1px 6px;font-size:10px;" title="Delete this custom version">🗑</button>`;
+
+      return `
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 8px;background:var(--bg);border:1px solid var(--border);border-radius:4px;">
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0;">
+          <code class="mono" style="font-size:11px;color:var(--accent);font-weight:700;">${esc(v.id)}</code>
+          <span style="font-size:11px;color:var(--text);">${esc(v.name || v.id)}</span>
+          ${apiBadge}
+          ${tagBadge}
+        </div>
+        ${delBtn}
+      </div>
+    `;
+    }).join("");
+
+    container.querySelectorAll(".ai-ver-del").forEach(btn => {
+      btn.addEventListener("click", (e) => {
+        const idx = parseInt(e.target.dataset.idx, 10);
+        const item = _aiAospVersions[idx];
+        if (!item) return;
+        if (!confirm(`Delete custom AOSP version "${item.name || item.id}"?`)) return;
+        _aiAospVersions.splice(idx, 1);
+        renderAIAospVersionsList();
+        renderAIAospVersionsSelect();
+      });
+    });
+  }
+
+  function openAospVersionsModal() {
+    renderAIAospVersionsList();
+    $("#modal-aosp-versions")?.classList.remove("hidden");
+  }
+
+  async function loadAIMcpGithubToken() {
+    try {
+      const res = await api("/api/ai/mcp/github-token");
+      const g = res?.github;
+      const st = $("#ai-mcp-gh-token-status");
+      if (st && g) {
+        st.textContent = g.has_token
+          ? `✓ Saved (${g.token_masked || "***"}${g.source === "env" ? " · env" : ""})`
+          : "Not set";
+        st.style.color = g.has_token ? "#3fb950" : "";
+      }
+      const inp = $("#ai-mcp-gh-token");
+      if (inp) inp.value = "";
+      const out = $("#ai-mcp-gh-result");
+      if (out) out.textContent = "";
+    } catch { /* ignore */ }
+  }
+
+  async function saveAIMcpGithubToken() {
+    const btn = $("#btn-ai-mcp-gh-save");
+    const tok = ($("#ai-mcp-gh-token")?.value || "").trim();
+    if (!tok) {
+      toast("GitHub Token", "Paste a GitHub PAT first.", "warn", 3000);
+      return;
+    }
+    if (btn) { btn.disabled = true; btn.textContent = "⏳ Saving..."; }
+    try {
+      const res = await api("/api/ai/mcp/github-token", {
+        method: "POST",
+        body: JSON.stringify({ token: tok }),
+      });
+      if ($("#ai-mcp-gh-token")) $("#ai-mcp-gh-token").value = "";
+      const g = res?.github;
+      const st = $("#ai-mcp-gh-token-status");
+      if (st && g) {
+        st.textContent = `✓ Saved (${g.token_masked || "***"})`;
+        st.style.color = "#3fb950";
+      }
+      toast("GitHub PAT Saved 🔐", "Stored privately in config/overlay/github_token.json.", "ok", 3500);
+    } catch (err) {
+      toast("Save Token Failed", err.message, "err");
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = "💾 Save Token"; }
+    }
+  }
+
+  async function testAIMcpGithubToken() {
+    const btn = $("#btn-ai-mcp-gh-test");
+    const out = $("#ai-mcp-gh-result");
+    if (btn) { btn.disabled = true; btn.textContent = "⏳ Testing..."; }
+    if (out) { out.textContent = "Checking GitHub API…"; out.style.color = ""; }
+    try {
+      const res = await api("/api/ai/mcp/github-token/test", {
+        method: "POST",
+        body: JSON.stringify({ token: ($("#ai-mcp-gh-token")?.value || "").trim() }),
+      });
+      if (out) { out.textContent = `✅ ${res.message || "OK"}`; out.style.color = "#3fb950"; }
+      toast("GitHub Token OK ✅", res.message || "Authenticated!", "ok", 4000);
+    } catch (err) {
+      if (out) { out.textContent = `❌ ${err.message}`; out.style.color = "#f85149"; }
+      toast("GitHub Token Failed", err.message, "err", 5500);
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = "🔌 Test Token"; }
+    }
+  }
+
+  function _renderAIMcpGerritBadge(g) {
+    const badge = $("#ai-mcp-gerrit-badge");
+    const pwSt = $("#ai-mcp-gerrit-pw-status");
+    if (badge) {
+      const active = Boolean(g && g.enabled && g.base_url && g.username && g.has_password);
+      badge.textContent = active ? "● Active" : (g && g.enabled ? "⚠ Incomplete" : "○ Disabled");
+      badge.className = active ? "chip ok" : "chip";
+    }
+    if (pwSt) {
+      pwSt.textContent = (g && g.has_password) ? `✓ Saved (${g.http_password_masked || "***"})` : "Not set";
+      pwSt.style.color = (g && g.has_password) ? "#3fb950" : "";
+    }
+  }
+
+  async function loadAIMcpGerritConfig() {
+    try {
+      const res = await api("/api/ai/gerrit");
+      const g = res?.gerrit;
+      if (!g) return;
+      const en = $("#ai-mcp-gerrit-enabled");
+      if (en) en.checked = Boolean(g.enabled);
+      const vssl = $("#ai-mcp-gerrit-verify-ssl");
+      if (vssl) vssl.checked = g.verify_ssl !== false;
+      const url = $("#ai-mcp-gerrit-url");
+      if (url) url.value = g.base_url || "";
+      const usr = $("#ai-mcp-gerrit-user");
+      if (usr) usr.value = g.username || "";
+      const pw = $("#ai-mcp-gerrit-pw");
+      if (pw) pw.value = "";
+      const out = $("#ai-mcp-gerrit-result");
+      if (out) out.textContent = "";
+      _renderAIMcpGerritBadge(g);
+    } catch { /* ignore */ }
+  }
+
+  async function saveAIMcpGerritConfig() {
+    const btn = $("#btn-ai-mcp-gerrit-save");
+    if (btn) { btn.disabled = true; btn.textContent = "⏳ Saving..."; }
+    try {
+      const res = await api("/api/ai/gerrit", {
+        method: "POST",
+        body: JSON.stringify({
+          enabled: Boolean($("#ai-mcp-gerrit-enabled")?.checked),
+          verify_ssl: Boolean($("#ai-mcp-gerrit-verify-ssl")?.checked),
+          base_url: ($("#ai-mcp-gerrit-url")?.value || "").trim(),
+          username: ($("#ai-mcp-gerrit-user")?.value || "").trim(),
+          http_password: ($("#ai-mcp-gerrit-pw")?.value || "").trim(),
+        }),
+      });
+      if ($("#ai-mcp-gerrit-pw")) $("#ai-mcp-gerrit-pw").value = "";
+      if (res?.gerrit) _renderAIMcpGerritBadge(res.gerrit);
+      toast("Gerrit Settings Saved 🔧", "Saved privately in config/overlay/ai_agent/ai_gerrit.json.", "ok", 3500);
+    } catch (err) {
+      toast("Save Gerrit Failed", err.message, "err");
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = "💾 Save Gerrit"; }
+    }
+  }
+
+  async function testAIMcpGerrit() {
+    const btn = $("#btn-ai-mcp-gerrit-test");
+    const out = $("#ai-mcp-gerrit-result");
+    if (btn) { btn.disabled = true; btn.textContent = "⏳ Testing..."; }
+    if (out) { out.textContent = "Checking Gerrit /a/accounts/self…"; out.style.color = ""; }
+    try {
+      const res = await api("/api/ai/gerrit/test", {
+        method: "POST",
+        body: JSON.stringify({
+          base_url: ($("#ai-mcp-gerrit-url")?.value || "").trim(),
+          username: ($("#ai-mcp-gerrit-user")?.value || "").trim(),
+          http_password: ($("#ai-mcp-gerrit-pw")?.value || "").trim(),
+          verify_ssl: Boolean($("#ai-mcp-gerrit-verify-ssl")?.checked),
+        }),
+      });
+      if (out) { out.textContent = `✅ ${res.message || "OK"}`; out.style.color = "#3fb950"; }
+      toast("Gerrit Login OK ✅", res.message || "Authenticated!", "ok", 4000);
+    } catch (err) {
+      if (out) { out.textContent = `❌ ${err.message}`; out.style.color = "#f85149"; }
+      toast("Gerrit Login Failed", err.message, "err", 6000);
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = "🔌 Test Login"; }
+    }
+  }
+
+  async function previewAIMcpGerritChanges() {
+    const btn = $("#btn-ai-mcp-gerrit-changes");
+    const box = $("#ai-mcp-gerrit-changes-box");
+    const out = $("#ai-mcp-gerrit-result");
+    if (btn) { btn.disabled = true; btn.textContent = "⏳ Loading…"; }
+    try {
+      const res = await api("/api/ai/gerrit/changes?q=status:open+owner:self&limit=12", { cache: "no-store" });
+      const items = res.changes || [];
+      if (box) {
+        box.classList.remove("hidden");
+        box.innerHTML = items.length
+          ? items.map(ch => {
+              const cr = ch.cr ? `<span class="chip mono" style="font-size:9.5px;padding:0 5px;">CR ${esc(ch.cr)}</span>` : "";
+              const vr = ch.verified ? `<span class="chip mono" style="font-size:9.5px;padding:0 5px;">V ${esc(ch.verified)}</span>` : "";
+              return `<div style="padding:4px 0;border-bottom:1px solid rgba(255,255,255,0.06);">` +
+                `<a href="${esc(ch.url)}" target="_blank" rel="noopener noreferrer" style="color:var(--accent);font-weight:600;text-decoration:none;">#${esc(ch.number)}</a> ` +
+                `<b>${esc(ch.subject)}</b> ${cr} ${vr}` +
+                `<div class="meta mono" style="font-size:9.5px;">${esc(ch.project)} @ ${esc(ch.branch)} · ${esc(ch.updated)} · +${ch.insertions}/-${ch.deletions}</div>` +
+              `</div>`;
+            }).join("")
+          : `<div class="meta">(No open CLs found for your account.)</div>`;
+      }
+      if (out) { out.textContent = `📋 Loaded ${items.length} open CL(s)`; out.style.color = "#3fb950"; }
+    } catch (err) {
+      if (out) { out.textContent = `❌ ${err.message}`; out.style.color = "#f85149"; }
+      toast("Load Gerrit CLs Failed", err.message, "err", 5500);
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = "📋 My Open CLs"; }
+    }
+  }
+
+  function renderAIMcpSourcesList() {
+    const container = $("#ai-mcp-sources-list");
+    if (!container) return;
+    if (!_aiMcpSources.length) {
+      container.innerHTML = `<div class="meta" style="padding:8px;text-align:center;">(No knowledge sources configured yet. Enter details below and click "➕ Add Source")</div>`;
+      return;
+    }
+    container.innerHTML = _aiMcpSources.map((s, idx) => {
+      const isOk = s.exists !== false;
+      const isPriv = (s.visibility === "private" || s.is_private === true);
+      const visBadge = `
+      <span class="chip ai-mcp-src-vis-toggle" data-idx="${idx}" style="font-size:10px;padding:1px 6px;cursor:pointer;border:1px solid ${isPriv ? 'rgba(255,165,0,0.3)' : 'rgba(56,139,253,0.3)'};background:${isPriv ? 'rgba(255,165,0,0.12)' : 'rgba(56,139,253,0.12)'};color:${isPriv ? '#f0883e' : '#58a6ff'};" title="Click to toggle between Private (stored in overlay, git-ignored) and Public (shared via git)">
+        ${isPriv ? '🔒 Private' : '🌐 Public'}
+      </span>
+    `;
+      const statusChip = isOk
+        ? `<span class="chip ok" style="font-size:10px;padding:1px 6px;">${s.count || 0} skills</span>`
+        : `<span class="chip err" style="font-size:10px;padding:1px 6px;" title="${esc(s.resolved_path || 'Directory not found on disk')}">⚠️ Directory not found</span>`;
+      const gitLink = s.repo_url
+        ? `<a href="${esc(s.repo_url)}" target="_blank" style="color:var(--accent);font-size:11px;text-decoration:none;" title="Open Git repo">↗ Git</a>`
+        : '';
+      const gitSyncBtn = s.repo_url
+        ? `<button type="button" class="btn btn-xs ai-mcp-src-git-sync" data-idx="${idx}" style="padding:2px 7px;font-size:10.5px;white-space:nowrap;" title="${isOk ? 'git pull latest changes from remote (uses saved GitHub PAT for private HTTPS repos)' : 'git clone repo into local_path (uses saved GitHub PAT for private HTTPS repos)'}">${isOk ? '🔄 Pull' : '⬇ Clone'}</button>`
+        : '';
+
+      return `
+      <div style="display:flex;align-items:center;gap:8px;padding:6px 8px;background:var(--bg);border:1px solid ${s.enabled ? 'var(--border)' : 'rgba(255,255,255,0.06)'};border-radius:6px;opacity:${s.enabled ? '1' : '0.6'};">
+        <input type="checkbox" class="ai-mcp-src-toggle" data-idx="${idx}" ${s.enabled ? 'checked' : ''} title="${s.enabled ? 'Source enabled' : 'Source disabled'}">
+        <div style="flex:1;min-width:0;">
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+            <strong style="font-size:11px;color:var(--text);">${esc(s.name || s.id)}</strong>
+            ${visBadge}
+            ${s.project ? `<span class="chip" style="font-size:10px;padding:1px 6px;background:rgba(255,255,255,0.06);color:var(--accent);" title="Project: ${esc(s.project)}">🏷️ ${esc(s.project)}</span>` : ''}
+            ${s.aosp_version ? `<span class="chip" style="font-size:10px;padding:1px 6px;background:rgba(74,222,128,0.12);color:#4ade80;border:1px solid rgba(74,222,128,0.3);" title="AOSP Version: ${esc(s.aosp_version.toUpperCase())}${s.api_level ? ` (API ${s.api_level})` : ''}">🤖 ${esc(s.aosp_version.toUpperCase())}${s.api_level ? ` (API ${s.api_level})` : ''}</span>` : ''}
+            ${statusChip}
+            ${gitLink}
+          </div>
+          <div class="mono meta" style="font-size:10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:2px;" title="${esc(s.resolved_path || s.local_path)}">
+            ${esc(s.local_path)}
+          </div>
+        </div>
+        ${gitSyncBtn}
+        <button class="btn danger ai-mcp-src-del" data-idx="${idx}" style="padding:2px 7px;font-size:11px;" title="Delete this source">🗑</button>
+      </div>
+    `;
+    }).join("");
+
+    container.querySelectorAll(".ai-mcp-src-vis-toggle").forEach(btn => {
+      btn.addEventListener("click", (e) => {
+        const idx = parseInt(e.target.dataset.idx, 10);
+        if (_aiMcpSources[idx]) {
+          const wasPriv = (_aiMcpSources[idx].visibility === "private" || _aiMcpSources[idx].is_private === true);
+          _aiMcpSources[idx].visibility = wasPriv ? "public" : "private";
+          _aiMcpSources[idx].is_private = !wasPriv;
+          renderAIMcpSourcesList();
+        }
+      });
+    });
+
+    container.querySelectorAll(".ai-mcp-src-toggle").forEach(cb => {
+      cb.addEventListener("change", (e) => {
+        const idx = parseInt(e.target.dataset.idx, 10);
+        if (_aiMcpSources[idx]) {
+          _aiMcpSources[idx].enabled = e.target.checked;
+          renderAIMcpSourcesList();
+        }
+      });
+    });
+
+    container.querySelectorAll(".ai-mcp-src-git-sync").forEach(btn => {
+      btn.addEventListener("click", async (e) => {
+        const b = e.currentTarget;
+        const idx = parseInt(b.dataset.idx, 10);
+        const src = _aiMcpSources[idx];
+        if (!src) return;
+        const origText = b.textContent;
+        b.disabled = true;
+        b.textContent = "⏳ Git…";
+        try {
+          const res = await api("/api/ai/mcp/source/git-sync", {
+            method: "POST",
+            body: JSON.stringify({
+              source_id: src.id || "",
+              repo_url: src.repo_url || "",
+              local_path: src.local_path || "",
+              branch: src.branch || "",
+            }),
+          });
+          toast("Git Sync OK 🔄", res.message || "Repository synced!", "ok", 4500);
+          await loadAIMcpStatus();
+        } catch (err) {
+          toast("Git Sync Failed ❌", err.message, "err", 6500);
+        } finally {
+          b.disabled = false;
+          b.textContent = origText;
+        }
+      });
+    });
+
+    container.querySelectorAll(".ai-mcp-src-del").forEach(btn => {
+      btn.addEventListener("click", async (e) => {
+        const idx = parseInt(e.currentTarget.dataset.idx, 10);
+        const src = _aiMcpSources[idx];
+        if (!src) return;
+        const name = src.name || src.id || "this source";
+        const ok = await confirmDialog({
+          title: "Delete Knowledge Source?",
+          message: `Are you sure you want to permanently remove "${name}"?`,
+          detail: `Path: ${src.local_path || "—"}\nProject: ${src.project || "aosp_aaos"} | AOSP: ${src.aosp_version || "shared"}`,
+          hint: "⚠️ All indexed VectorDB chunks & hash cache for this source will also be deleted. Uncheck the source instead if you only want to disable it.",
+          confirmText: "Yes, Delete",
+          cancelText: "No",
+          icon: "🗑",
+        });
+        if (!ok) return;
+
+        const [removed] = _aiMcpSources.splice(idx, 1);
+        renderAIMcpSourcesList();
+        try {
+          await api("/api/ai/mcp/config", {
+            method: "POST",
+            body: JSON.stringify({ sources: _aiMcpSources }),
+          });
+          toast("Source Deleted 🗑", `Removed "${name}" and cleaned its VectorDB data.`, "ok", 4000);
+          await loadAIMcpStatus();
+        } catch (err) {
+          _aiMcpSources.splice(idx, 0, removed);
+          renderAIMcpSourcesList();
+          toast("Delete Source Error", err.message, "err");
+        }
+      });
+    });
+  }
+
+  async function loadAIMcpStatus() {
+    try {
+      const [st, cfgRes, skillsRes] = await Promise.all([
+        api("/api/ai/chroma/status"),
+        api("/api/ai/mcp/config"),
+        api("/api/ai/mcp/skills"),
+      ]);
+
+      const pill = $("#ai-mcp-status-pill");
+      if (pill) {
+        if (st.installed) {
+          const sc = st.shard_count || (st.shards ? st.shards.length : 0);
+          pill.textContent = sc > 0
+            ? `ChromaDB: ${Number(st.doc_count || 0).toLocaleString()} docs (${sc} shard${sc > 1 ? "s" : ""})`
+            : `ChromaDB: ${Number(st.doc_count || 0).toLocaleString()} docs`;
+          if (Array.isArray(st.shards) && st.shards.length) {
+            pill.title = st.shards.map(sh => `${sh.key}: ${sh.doc_count} docs`).join("\n");
+          }
+          pill.className = "chip ok";
+        } else {
+          pill.textContent = "ChromaDB: uninitialized";
+          pill.className = "chip";
+        }
+      }
+
+      if (Array.isArray(st.shards)) {
+        _aiChromaShards = st.shards;
+      }
+
+      if (cfgRes.projects || cfgRes.config?.projects) {
+        _aiProjects = cfgRes.projects || cfgRes.config?.projects || DEFAULT_PROJECTS;
+      }
+
+      if (cfgRes.aosp_versions || cfgRes.config?.aosp_versions) {
+        _aiAospVersions = cfgRes.aosp_versions || cfgRes.config?.aosp_versions || DEFAULT_AOSP_VERSIONS;
+      }
+
+      _aiMcpSources = cfgRes.sources || [];
+      renderAIProjectsSelect();
+      renderAIAospVersionsSelect();
+      renderAIMcpSourcesList();
+
+      const schedSel = $("#ai-mcp-schedule-select");
+      if (schedSel && cfgRes.config) {
+        if (!cfgRes.config.auto_sync_enabled) {
+          schedSel.value = "manual";
+        } else if (!cfgRes.config.sync_interval_hours) {
+          schedSel.value = "startup_only";
+        } else {
+          schedSel.value = String(cfgRes.config.sync_interval_hours || "3");
+        }
+      }
+
+      const info = $("#ai-mcp-sync-info");
+      if (info) {
+        const syncTime = cfgRes.config?.last_sync || "never synced";
+        const total = cfgRes.skills_count || (skillsRes.skills && skillsRes.skills.length) || 0;
+        const sched = cfgRes.config?.auto_sync_enabled ? `Every ${cfgRes.config.sync_interval_hours || 3}h` : "manual";
+        const activeCount = (_aiMcpSources || []).filter(s => s.enabled).length;
+        info.textContent = `Total ${total} skills (${activeCount}/${_aiMcpSources.length} sources enabled) · Schedule: ${sched} · Last sync: ${syncTime}`;
+      }
+
+      const countEl = $("#ai-mcp-count");
+      if (countEl) countEl.textContent = String(skillsRes.count ?? (skillsRes.skills || []).length);
+
+      const listEl = $("#ai-mcp-skills-list");
+      if (listEl && Array.isArray(skillsRes.skills)) {
+        const more = skillsRes.truncated
+          ? `<div class="meta" style="padding:4px 0;">… showing first ${skillsRes.skills.length} of ${skillsRes.count} files</div>`
+          : "";
+        listEl.innerHTML = (skillsRes.skills.map(s =>
+          `<div style="padding:4px 0;border-bottom:1px solid rgba(255,255,255,0.06);display:flex;justify-content:space-between;align-items:baseline;gap:8px;">
+          <div>
+            <span style="color:var(--accent);font-weight:600;">[${esc(s.source_id || 'skill')}:${esc(s.category)}]</span>
+            <span class="mono">${esc(s.name)}</span>
+            ${s.title && s.title !== s.name ? `<span style="color:var(--text);opacity:0.85;margin-left:4px;">— ${esc(s.title)}</span>` : ''}
+          </div>
+          <span style="color:#8b949e;font-size:10px;flex-shrink:0;">${Math.round(s.size_bytes / 1024 * 10) / 10}KB</span>
+        </div>`
+        ).join("") + more) || "(no skill files found)";
+      }
+    } catch (err) {
+      const info = $("#ai-mcp-sync-info");
+      if (info) info.textContent = `Error reading MCP config: ${err.message}`;
+    }
+    // If a sync is running (started earlier, by the scheduler, or before a page
+    // reload) re-attach the live progress view.
+    resumeAIMcpSyncProgress();
+  }
+
+  /* ---------------- ChromaDB sync live progress ---------------- */
+  let _aiMcpSyncTimer = null;
+
+  function _fmtBytes(n) {
+    if (!n) return "0 B";
+    const u = ["B", "KB", "MB", "GB", "TB"];
+    let i = 0;
+    while (n >= 1024 && i < u.length - 1) { n /= 1024; i++; }
+    return `${n.toFixed(i ? 1 : 0)} ${u[i]}`;
+  }
+
+  function _fmtDuration(s) {
+    if (s == null) return "—";
+    s = Math.round(s);
+    const h = Math.floor(s / 3600), m = Math.floor((s % 3600) / 60), sec = s % 60;
+    return h ? `${h}h${String(m).padStart(2, "0")}m` : m ? `${m}m${String(sec).padStart(2, "0")}s` : `${sec}s`;
+  }
+
+  function setAIMcpSyncButtons(running) {
+    const btn = $("#btn-ai-mcp-sync");
+    if (btn) {
+      btn.disabled = !!running;
+      btn.textContent = running ? "⏳ Syncing..." : "🔄 Sync to ChromaDB";
+    }
+    $("#btn-ai-mcp-sync-cancel")?.classList.toggle("hidden", !running);
+  }
+
+  function renderAIMcpSyncProgress(p) {
+    const box = $("#ai-mcp-sync-progress");
+    if (!box || !p || p.phase === "idle") return;
+    box.classList.remove("hidden");
+    setAIMcpSyncButtons(p.running);
+
+    const n = (v) => Number(v || 0).toLocaleString();
+    const titles = {
+      starting: "⏳ Starting…",
+      indexing: p.scan_done ? "⚙️ Indexing into ChromaDB…" : "🔍 Scanning folders + indexing…",
+      cancelling: "⏹ Cancelling…",
+      done: "✅ Sync complete",
+      cancelled: "⏹ Sync cancelled",
+      error: "❌ Sync failed",
+    };
+    const title = $("#ai-mcp-sync-progress-title");
+    if (title) title.textContent = `${titles[p.phase] || p.phase}${p.current_source && p.running ? ` — ${p.current_source}` : ""}`;
+
+    const bar = $("#ai-mcp-sync-progress-bar");
+    const pctEl = $("#ai-mcp-sync-progress-pct");
+    let pct = p.percent;
+    if (!p.running && p.phase === "done") pct = 100;
+    if (bar) {
+      bar.style.width = `${pct != null ? pct : 0}%`;
+      bar.style.background = p.phase === "error" ? "var(--err, #f85149)" : "var(--accent)";
+    }
+    if (pctEl) {
+      pctEl.textContent = pct != null
+        ? `${pct}%${p.running && p.eta_s != null ? ` · ETA ${_fmtDuration(p.eta_s)}` : ""}`
+        : `${n(p.files_discovered)} files found…`;
+    }
+
+    const stats = $("#ai-mcp-sync-progress-stats");
+    if (stats) {
+      stats.textContent =
+        `Files ${n(p.files_processed)}/${n(p.files_discovered)}${p.scan_done ? "" : "+"}` +
+        ` · ${_fmtBytes(p.bytes_processed)}/${_fmtBytes(p.bytes_discovered)}` +
+        ` · indexed ${n(p.files_indexed)} (${n(p.chunks_written)} chunks)` +
+        ` · cached ${n(p.files_skipped)}` +
+        (p.files_too_large ? ` · too large ${n(p.files_too_large)}` : "") +
+        (p.files_failed ? ` · failed ${n(p.files_failed)}` : "") +
+        ` · ${p.files_per_s || 0} files/s, ${p.mb_per_s || 0} MB/s` +
+        ` · ${p.reader_threads || 0} readers + ${p.writer_threads || 1} shard writer${(p.writer_threads || 1) > 1 ? "s" : ""}` +
+        ` · elapsed ${_fmtDuration(p.elapsed_s)}`;
+    }
+    const fileEl = $("#ai-mcp-sync-progress-file");
+    if (fileEl) {
+      fileEl.textContent = p.running
+        ? (p.current_file ? `→ ${p.current_file}` : "")
+        : (p.last_error ? `Last error: ${p.last_error}` : "");
+      fileEl.title = fileEl.textContent;
+    }
+  }
+
+  function startAIMcpSyncPolling() {
+    if (_aiMcpSyncTimer) return;
+    const tick = async () => {
+      let p = null;
+      try {
+        const res = await api("/api/ai/mcp/sync/status");
+        p = res.progress;
+        renderAIMcpSyncProgress(p);
+      } catch (_) { /* transient network error: keep polling */ }
+      if (p && !p.running) {
+        _aiMcpSyncTimer = null;
+        setAIMcpSyncButtons(false);
+        const r = p.result || {};
+        if (p.phase === "done") {
+          toast("MCP Sync Success 🎉", `Indexed ${r.indexed ?? 0} files (${r.chunks ?? 0} chunks), ${r.skipped ?? 0} cached, in ${_fmtDuration(r.elapsed_s)}.`, "ok", 6000);
+        } else if (p.phase === "cancelled") {
+          toast("Sync Cancelled", `Indexed ${r.indexed ?? 0} files before stopping.`, "ok", 4500);
+        } else {
+          toast("Sync Error", r.error || p.last_error || "Sync failed", "err");
+        }
+        loadAIMcpStatus();
+    loadAIMcpGithubToken();
+    loadAIMcpGerritConfig();
+        return;
+      }
+      _aiMcpSyncTimer = setTimeout(tick, 1000);
+    };
+    _aiMcpSyncTimer = setTimeout(tick, 300);
+  }
+
+  async function resumeAIMcpSyncProgress() {
+    if (_aiMcpSyncTimer) return;
+    try {
+      const res = await api("/api/ai/mcp/sync/status");
+      if (res.progress && res.progress.running) {
+        renderAIMcpSyncProgress(res.progress);
+        startAIMcpSyncPolling();
+      }
+    } catch (_) { /* ignore */ }
+  }

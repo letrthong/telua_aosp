@@ -1,0 +1,269 @@
+/* ==============================================================================
+ * Copyright (C) 2026 Thong Le <letrthong@gmail.com>
+ * Author & Maintainer: Thong Le <letrthong@gmail.com>
+ *
+ * Contribution History:
+ *   - 2026-11: Thong Le <letrthong@gmail.com> (Architecture & Domain Design)
+ *   - 2026-11: Gemini 4 Neon (Medium) - Google DeepMind (Implementation & Refactoring)
+ *
+ * Licensed under the Apache License, Version 2.0 (the "License");
+ * you may not use this file except in compliance with the License.
+ * You may obtain a copy of the License at
+ *
+ *     http://www.apache.org/licenses/LICENSE-2.0
+ * ============================================================================== */
+/* AI Provider Config, Guardrails & Usage — Provider modal, API keys, token guardrails & usage stats */
+"use strict";
+
+  /* ---------------- Provider config modal ---------------- */
+  let _aiProviders = [];
+  let _aiActiveProvider = "";
+  let _aiActiveModel = "";
+
+  function switchAIConfigTab(tabName = "provider") {
+    const target = typeof tabName === "string" && tabName ? tabName : "provider";
+    document.querySelectorAll("#modal-ai-config .ai-cfg-tab").forEach(btn => {
+      const active = btn.dataset.aiCfgTab === target;
+      btn.classList.toggle("active", active);
+      btn.setAttribute("aria-selected", active ? "true" : "false");
+    });
+    document.querySelectorAll("#modal-ai-config .ai-cfg-pane").forEach(pane => {
+      pane.classList.toggle("hidden", pane.dataset.aiCfgPane !== target);
+    });
+    // Show "Save JSON" only on the API Key & Provider tab; other tabs have their own save buttons.
+    $("#btn-ai-cfg-save")?.classList.toggle("hidden", target !== "provider");
+  }
+
+  async function openAIConfigModal(initialTab = "provider") {
+    const tab = typeof initialTab === "string" ? initialTab : "provider";
+    switchAIConfigTab(tab);
+    try {
+      // Fetch BOTH: status (active selection) and raw config (full JSON with
+      // apiKey fields — the status endpoint strips keys for display).
+      const [st, raw] = await Promise.all([
+        api("/api/ai/status"),
+        api("/api/ai/config"),
+      ]);
+      _aiProviders = raw.providers || st.providers || [];
+      _aiActiveProvider = st.active_provider || (_aiProviders[0] && _aiProviders[0].name) || "";
+      const entry = _aiProviders.find(p => p.name === _aiActiveProvider);
+      _aiActiveModel = st.active_model || (entry && entry.models && entry.models[0] && entry.models[0].id) || "";
+
+      const provSel = $("#ai-cfg-provider-select");
+      if (provSel) {
+        provSel.innerHTML = _aiProviders.map(p =>
+          `<option value="${esc(p.name)}" ${p.name === _aiActiveProvider ? "selected" : ""}>${esc(p.name)}</option>`
+        ).join("") || `<option value="">(no providers configured)</option>`;
+      }
+      renderAIConfigModels();
+
+      const jsonArea = $("#ai-cfg-json");
+      if (jsonArea) jsonArea.value = JSON.stringify(_aiProviders, null, 2);
+
+    updateAIKeyStatus(entry);
+    loadAIMcpStatus();
+    loadAIMcpGithubToken();
+    loadAIMcpGerritConfig();
+    loadAIGuardrails();
+    loadAITokenUsage();
+    loadAINotifyConfig();
+    loadAITeamsConfig();
+    loadAIEmailConfig();
+    loadAISchedules();
+    $("#modal-ai-config")?.classList.remove("hidden");
+  } catch (err) {
+    toast("AI Config", err.message, "err");
+  }
+}
+
+
+  async function loadAIGuardrails() {
+    try {
+      const res = await api("/api/ai/guardrails");
+      if (res && res.guardrails) {
+        const g = res.guardrails;
+        const iterSel = $("#ai-guard-max-iter");
+        if (iterSel && g.max_iterations) iterSel.value = String(g.max_iterations);
+        const linesSel = $("#ai-guard-max-lines");
+        if (linesSel && g.max_lines_per_read) linesSel.value = String(g.max_lines_per_read);
+        const charsSel = $("#ai-guard-max-chars");
+        if (charsSel && g.max_tool_output_chars) charsSel.value = String(g.max_tool_output_chars);
+        const loopCb = $("#ai-guard-loop-breaker");
+        if (loopCb && g.loop_breaker_enabled !== undefined) loopCb.checked = Boolean(g.loop_breaker_enabled);
+      }
+    } catch {
+      /* ignore */
+    }
+  }
+
+  async function saveAIGuardrails() {
+    const iter = parseInt($("#ai-guard-max-iter")?.value || "5", 10);
+    const lines = parseInt($("#ai-guard-max-lines")?.value || "150", 10);
+    const chars = parseInt($("#ai-guard-max-chars")?.value || "6000", 10);
+    const loopBreaker = Boolean($("#ai-guard-loop-breaker")?.checked);
+
+    try {
+      const res = await api("/api/ai/guardrails", {
+        method: "POST",
+        body: JSON.stringify({
+          max_iterations: iter,
+          max_lines_per_read: lines,
+          max_tool_output_chars: chars,
+          loop_breaker_enabled: loopBreaker,
+        }),
+      });
+      if (res && res.ok) {
+        toast("Guardrails Saved 🛡", `Max: ${iter} turns | Max read: ${lines} lines | Loop Breaker: ${loopBreaker ? "ON" : "OFF"}`, "ok", 3500);
+      }
+    } catch (err) {
+      toast("Guardrails Error", err.message, "err");
+    }
+  }
+
+  async function loadAITokenUsage() {
+    try {
+      const res = await api("/api/ai/token_usage");
+      if (!res || !res.ok) return;
+
+      const cur = res.current || {};
+      const total = cur.total_tokens || 0;
+      const prompt = cur.prompt_tokens || 0;
+      const compl = cur.completion_tokens || 0;
+      const reqs = cur.requests || 0;
+
+      const fmt = n => Number(n || 0).toLocaleString();
+
+      // Update Header Badge
+      const headerBadge = $("#ai-header-token-badge");
+      if (headerBadge) {
+        headerBadge.textContent = `📊 This month: ${fmt(total)} tokens`;
+        headerBadge.title = `Month ${res.current_month || ""}: Prompt ${fmt(prompt)} | Output ${fmt(compl)} | ${fmt(reqs)} queries. Click to view history.`;
+      }
+
+      // Update Modal Badge
+      const modalBadge = $("#ai-token-current-month-badge");
+      if (modalBadge) {
+        modalBadge.textContent = `Month ${res.current_month || ""}: ${fmt(total)} tokens`;
+      }
+
+      // Update Metric Cards
+      const elTot = $("#ai-metric-total-tokens");
+      if (elTot) elTot.textContent = fmt(total);
+      const elPrompt = $("#ai-metric-prompt-tokens");
+      if (elPrompt) elPrompt.textContent = fmt(prompt);
+      const elCompl = $("#ai-metric-completion-tokens");
+      if (elCompl) elCompl.textContent = fmt(compl);
+      const elReqs = $("#ai-metric-requests");
+      if (elReqs) elReqs.textContent = fmt(reqs);
+
+      // Update History Table
+      const tbody = $("#ai-token-history-tbody");
+      if (tbody) {
+        const history = res.history || [];
+        if (!history.length) {
+          tbody.innerHTML = `<tr><td colspan="5" style="text-align:center;padding:10px;color:var(--text-muted);">No token usage recorded yet</td></tr>`;
+        } else {
+          tbody.innerHTML = history.map(h => {
+            const isCurrent = h.month === res.current_month;
+            return `
+            <tr style="${isCurrent ? 'font-weight:600;background:rgba(255,255,255,0.03);' : ''}">
+              <td style="padding:6px 10px;text-align:left;">
+                ${esc(h.month)} ${isCurrent ? '<span class="chip ok" style="font-size:10px;padding:1px 5px;margin-left:4px;">Current</span>' : ''}
+              </td>
+              <td style="padding:6px 10px;text-align:right;" class="mono">${fmt(h.prompt_tokens)}</td>
+              <td style="padding:6px 10px;text-align:right;" class="mono">${fmt(h.completion_tokens)}</td>
+              <td style="padding:6px 10px;text-align:right;color:var(--accent);" class="mono">${fmt(h.total_tokens)}</td>
+              <td style="padding:6px 10px;text-align:center;" class="mono">${fmt(h.requests)}</td>
+            </tr>
+          `;
+          }).join("");
+        }
+      }
+    } catch {
+      /* ignore network / non-fatal */
+    }
+  }
+
+  function renderAIConfigModels() {
+    const provSel = $("#ai-cfg-provider-select");
+    const modelSel = $("#ai-cfg-model-select");
+    if (!provSel || !modelSel) return;
+    _aiActiveProvider = provSel.value;
+    const entry = _aiProviders.find(p => p.name === _aiActiveProvider);
+    const models = (entry && entry.models) || [];
+    modelSel.innerHTML = models.map(m =>
+      `<option value="${esc(m.id)}" ${m.id === _aiActiveModel ? "selected" : ""}>${esc(m.name || m.id)}</option>`
+    ).join("") || `<option value="">(no models)</option>`;
+    const info = $("#ai-cfg-provider-info");
+    if (info) info.textContent = entry ? `apiType: ${entry.apiType || "chat-completions"}` : "";
+    const minfo = $("#ai-cfg-model-info");
+    const m = models.find(x => x.id === modelSel.value);
+    if (minfo) minfo.textContent = m ? `url: ${m.url || "—"}${m.url1 ? "  |  fallback: " + m.url1 : ""} · toolCalling: ${m.toolCalling ? "✓" : "✗"}` : "";
+    updateAIKeyStatus(entry);
+  }
+
+  function updateAIKeyStatus(entry) {
+    const el = $("#ai-cfg-key-status");
+    if (el) el.textContent = entry
+      ? (entry.apiKey ? "✓ API key saved for this provider." : "✗ No API key set (local endpoints may not require one).")
+      : "";
+  }
+
+  async function saveAIKey() {
+    const provSel = $("#ai-cfg-provider-select");
+    const keyInput = $("#ai-cfg-key-input");
+    if (!provSel?.value) return;
+    try {
+      await api("/api/ai/key", {
+        method: "POST",
+        body: JSON.stringify({ provider: provSel.value, apiKey: keyInput?.value || "" }),
+      });
+      const entry = _aiProviders.find(p => p.name === provSel.value);
+      if (entry) {
+        entry.apiKey = keyInput?.value || "";
+        // Keep the raw JSON textarea in sync so a later 'Save JSON' keeps the key.
+        const jsonArea = $("#ai-cfg-json");
+        if (jsonArea) jsonArea.value = JSON.stringify(_aiProviders, null, 2);
+      }
+      updateAIKeyStatus(entry);
+      if (keyInput) keyInput.value = "";
+      toast("API key saved 🔐", `Key updated for ${provSel.value}.`, "ok", 3500);
+    } catch (err) {
+      toast("Save key failed", err.message, "err");
+    }
+  }
+
+  async function saveAIConfigJson() {
+    const jsonArea = $("#ai-cfg-json");
+    const provSel = $("#ai-cfg-provider-select");
+    const modelSel = $("#ai-cfg-model-select");
+    let providers;
+    try {
+      providers = JSON.parse(jsonArea?.value || "[]");
+    } catch (err) {
+      toast("Invalid JSON", err.message, "err");
+      return;
+    }
+    try {
+      await api("/api/ai/config", {
+        method: "POST",
+        body: JSON.stringify({
+          providers,
+          activeProvider: provSel?.value || "",
+          activeModel: modelSel?.value || "",
+        }),
+      });
+      toast("AI config saved 💾", "Provider registry written to config/ai_agent/ (keys → config/overlay/ai_agent/)", "ok", 4000);
+      $("#modal-ai-config")?.classList.add("hidden");
+      initAI._statusLoaded = false;
+      // Refresh model badge
+      try {
+        const st = await api("/api/ai/status");
+        const badge = $("#ai-model-badge");
+        if (badge) badge.textContent = `model: ${st.model}`;
+      } catch { /* ignore */ }
+    } catch (err) {
+      toast("Save failed", err.message, "err");
+    }
+  }
+
