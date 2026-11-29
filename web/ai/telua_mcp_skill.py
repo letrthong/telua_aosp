@@ -1706,7 +1706,7 @@ def run_mcp_stdio_server():
 # ==============================================================================
 
 def _github_token_file() -> Path:
-    return get_toolkit_root() / "config" / "overlay" / "github_token.json"
+    return _repo_root() / "config" / "overlay" / "github_token.json"
 
 
 def _mask_gh_token(tok: str) -> str:
@@ -1852,7 +1852,7 @@ def sync_git_source(
         return False, "Source has no 'local_path' configured.", {}
 
     clone_url, eff_branch = _normalize_git_clone_url(raw_url, raw_branch)
-    root = get_toolkit_root()
+    root = _repo_root()
     target_dir = Path(raw_local)
     if not target_dir.is_absolute():
         target_dir = (root / raw_local).resolve()
