@@ -385,6 +385,28 @@ async function initAI() {
     $("#btn-ai-email-gmail-guide-close")?.addEventListener("click", () => {
       $("#ai-email-gmail-guide-box")?.classList.add("hidden");
     });
+    $("#btn-ai-email-subtab-gmail")?.addEventListener("click", () => switchAIEmailSubtab("gmail"));
+    $("#btn-ai-email-subtab-outlook")?.addEventListener("click", () => switchAIEmailSubtab("outlook"));
+    $("#ai-email-active-provider")?.addEventListener("change", async (e) => {
+      const prov = e.target.value || "gmail";
+      try {
+        await api("/api/ai/email", { method: "POST", body: JSON.stringify({ active_provider: prov }) });
+        toast("Default Email Provider Updated 📧", `AI Agent will default to: ${prov === "outlook" ? "Corporate Outlook" : "Gmail"}`, "ok", 2500);
+      } catch (err) {
+        toast("Update Failed", err.message, "err");
+      }
+    });
+    $("#ai-email-outlook-mode")?.addEventListener("change", _syncAIOutlookModeUI);
+    $("#btn-ai-email-outlook-save")?.addEventListener("click", saveAIEmailOutlookConfig);
+    $("#btn-ai-email-outlook-test")?.addEventListener("click", () => testAIEmailOutlook(false));
+    $("#btn-ai-email-outlook-test-draft")?.addEventListener("click", () => testAIEmailOutlook(true));
+    $("#btn-ai-email-outlook-inbox")?.addEventListener("click", previewAIEmailOutlookInbox);
+    $("#btn-ai-email-outlook-guide")?.addEventListener("click", () => {
+      $("#ai-email-outlook-guide-box")?.classList.toggle("hidden");
+    });
+    $("#btn-ai-email-outlook-guide-close")?.addEventListener("click", () => {
+      $("#ai-email-outlook-guide-box")?.classList.add("hidden");
+    });
     $("#btn-ai-schedule-refresh")?.addEventListener("click", loadAISchedules);
     $("#btn-ai-schedule-test-tg")?.addEventListener("click", async () => {
       const btn = $("#btn-ai-schedule-test-tg");
@@ -1071,6 +1093,44 @@ async function initAI() {
     }
   }
 
+  function switchAIEmailSubtab(sub = "gmail") {
+    const target = sub === "outlook" ? "outlook" : "gmail";
+    $("#ai-email-pane-gmail")?.classList.toggle("hidden", target !== "gmail");
+    $("#ai-email-pane-outlook")?.classList.toggle("hidden", target !== "outlook");
+    $("#btn-ai-email-subtab-gmail")?.classList.toggle("primary", target === "gmail");
+    $("#btn-ai-email-subtab-outlook")?.classList.toggle("primary", target === "outlook");
+  }
+
+  function _syncAIOutlookModeUI() {
+    const mode = $("#ai-email-outlook-mode")?.value || "graph_api";
+    const tokInput = $("#ai-email-outlook-token");
+    if (tokInput) {
+      tokInput.placeholder = mode === "desktop_com"
+        ? "Not required in Outlook Desktop COM mode"
+        : "Paste Microsoft Graph Bearer token (leave empty to keep saved)";
+      tokInput.disabled = mode === "desktop_com";
+    }
+  }
+
+  function _renderAIEmailOutlookBadge(o) {
+    const badge = $("#ai-email-outlook-badge");
+    const tokStatus = $("#ai-email-outlook-token-status");
+    if (badge) {
+      const ready = Boolean(o && o.enabled && (o.mode === "desktop_com" || o.has_token));
+      badge.textContent = ready ? "● Active" : (o && o.enabled ? "⚠ Incomplete" : "○ Disabled");
+      badge.className = ready ? "chip ok" : "chip";
+    }
+    if (tokStatus) {
+      if (o && o.mode === "desktop_com") {
+        tokStatus.textContent = "Desktop COM (no token)";
+        tokStatus.style.color = "#3fb950";
+      } else {
+        tokStatus.textContent = (o && o.has_token) ? `✓ Saved (${o.access_token_masked || "***"})` : "Not set";
+        tokStatus.style.color = (o && o.has_token) ? "#3fb950" : "";
+      }
+    }
+  }
+
   function _renderAIEmailGmailBadge(g) {
     const badge = $("#ai-email-gmail-badge");
     const pwStatus = $("#ai-email-gmail-pw-status");
@@ -1088,30 +1148,145 @@ async function initAI() {
   async function loadAIEmailConfig() {
     try {
       const res = await api("/api/ai/email");
-      const g = res?.email?.gmail;
-      if (!g) return;
-      const en = $("#ai-email-gmail-enabled");
-      if (en) en.checked = Boolean(g.enabled);
-      const addr = $("#ai-email-gmail-address");
-      if (addr) addr.value = g.address || "";
-      const pw = $("#ai-email-gmail-password");
-      if (pw) pw.value = "";
-      const ih = $("#ai-email-gmail-imap-host");
-      if (ih) ih.value = g.imap_host || "imap.gmail.com";
-      const ip = $("#ai-email-gmail-imap-port");
-      if (ip) ip.value = String(g.imap_port || 993);
-      const sh = $("#ai-email-gmail-smtp-host");
-      if (sh) sh.value = g.smtp_host || "smtp.gmail.com";
-      const sp = $("#ai-email-gmail-smtp-port");
-      if (sp) sp.value = String(g.smtp_port || 587);
-      const safe = $("#ai-email-gmail-safe-mode");
-      if (safe) safe.checked = g.safe_mode !== false;
-      const allow = $("#ai-email-gmail-allow-send");
-      if (allow) allow.checked = Boolean(g.allow_send);
-      const resEl = $("#ai-email-gmail-result");
-      if (resEl) resEl.textContent = "";
-      _renderAIEmailGmailBadge(g);
+      const em = res?.email;
+      if (!em) return;
+      const activeSel = $("#ai-email-active-provider");
+      if (activeSel) activeSel.value = em.active_provider || "gmail";
+      switchAIEmailSubtab(em.active_provider || "gmail");
+
+      const g = em.gmail;
+      if (g) {
+        const en = $("#ai-email-gmail-enabled");
+        if (en) en.checked = Boolean(g.enabled);
+        const addr = $("#ai-email-gmail-address");
+        if (addr) addr.value = g.address || "";
+        const pw = $("#ai-email-gmail-password");
+        if (pw) pw.value = "";
+        const ih = $("#ai-email-gmail-imap-host");
+        if (ih) ih.value = g.imap_host || "imap.gmail.com";
+        const ip = $("#ai-email-gmail-imap-port");
+        if (ip) ip.value = String(g.imap_port || 993);
+        const sh = $("#ai-email-gmail-smtp-host");
+        if (sh) sh.value = g.smtp_host || "smtp.gmail.com";
+        const sp = $("#ai-email-gmail-smtp-port");
+        if (sp) sp.value = String(g.smtp_port || 587);
+        const safe = $("#ai-email-gmail-safe-mode");
+        if (safe) safe.checked = g.safe_mode !== false;
+        const allow = $("#ai-email-gmail-allow-send");
+        if (allow) allow.checked = Boolean(g.allow_send);
+        const resEl = $("#ai-email-gmail-result");
+        if (resEl) resEl.textContent = "";
+        _renderAIEmailGmailBadge(g);
+      }
+
+      const o = em.outlook;
+      if (o) {
+        const oen = $("#ai-email-outlook-enabled");
+        if (oen) oen.checked = Boolean(o.enabled);
+        const omode = $("#ai-email-outlook-mode");
+        if (omode) omode.value = o.mode || "graph_api";
+        const oaddr = $("#ai-email-outlook-address");
+        if (oaddr) oaddr.value = o.address || "";
+        const otok = $("#ai-email-outlook-token");
+        if (otok) otok.value = "";
+        const osafe = $("#ai-email-outlook-safe-mode");
+        if (osafe) osafe.checked = o.safe_mode !== false;
+        const odraft = $("#ai-email-outlook-draft-only");
+        if (odraft) odraft.checked = o.draft_only !== false;
+        const oallow = $("#ai-email-outlook-allow-send");
+        if (oallow) oallow.checked = Boolean(o.allow_send);
+        const ores = $("#ai-email-outlook-result");
+        if (ores) ores.textContent = "";
+        _syncAIOutlookModeUI();
+        _renderAIEmailOutlookBadge(o);
+      }
     } catch { /* ignore */ }
+  }
+
+  async function saveAIEmailOutlookConfig() {
+    const btn = $("#btn-ai-email-outlook-save");
+    if (btn) { btn.disabled = true; btn.textContent = "⏳ Saving..."; }
+    try {
+      const payload = {
+        active_provider: $("#ai-email-active-provider")?.value || "outlook",
+        outlook: {
+          enabled: Boolean($("#ai-email-outlook-enabled")?.checked),
+          mode: ($("#ai-email-outlook-mode")?.value || "graph_api").trim(),
+          address: ($("#ai-email-outlook-address")?.value || "").trim(),
+          access_token: ($("#ai-email-outlook-token")?.value || "").trim(),
+          safe_mode: Boolean($("#ai-email-outlook-safe-mode")?.checked),
+          draft_only: Boolean($("#ai-email-outlook-draft-only")?.checked),
+          allow_send: Boolean($("#ai-email-outlook-allow-send")?.checked),
+        },
+      };
+      const res = await api("/api/ai/email", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+      if ($("#ai-email-outlook-token")) $("#ai-email-outlook-token").value = "";
+      if (res?.email?.outlook) _renderAIEmailOutlookBadge(res.email.outlook);
+      toast("Outlook Settings Saved 🏢", "Saved to config/overlay/ai_agent/ai_email.json.", "ok", 3000);
+    } catch (err) {
+      toast("Save Outlook Failed", err.message, "err");
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = "💾 Save Outlook Settings"; }
+    }
+  }
+
+  async function testAIEmailOutlook(createDraft = false) {
+    const btn = createDraft ? $("#btn-ai-email-outlook-test-draft") : $("#btn-ai-email-outlook-test");
+    const out = $("#ai-email-outlook-result");
+    const origLabel = btn ? btn.textContent : "";
+    if (btn) { btn.disabled = true; btn.textContent = createDraft ? "⏳ Creating..." : "⏳ Testing..."; }
+    if (out) { out.textContent = createDraft ? "Testing & creating test Draft…" : "Testing Corporate Outlook connection…"; out.style.color = ""; }
+    try {
+      const res = await api("/api/ai/email/outlook/test", {
+        method: "POST",
+        body: JSON.stringify({
+          mode: ($("#ai-email-outlook-mode")?.value || "graph_api").trim(),
+          address: ($("#ai-email-outlook-address")?.value || "").trim(),
+          access_token: ($("#ai-email-outlook-token")?.value || "").trim(),
+          create_draft: Boolean(createDraft),
+        }),
+      });
+      if (out) { out.textContent = `✅ ${res.message || "OK"}`; out.style.color = "#3fb950"; }
+      toast("Outlook Test OK ✅", res.message || "Connected!", "ok", 4500);
+    } catch (err) {
+      if (out) { out.textContent = `❌ ${err.message}`; out.style.color = "#f85149"; }
+      toast("Outlook Test Failed", err.message, "err", 6000);
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = origLabel; }
+    }
+  }
+
+  async function previewAIEmailOutlookInbox() {
+    const btn = $("#btn-ai-email-outlook-inbox");
+    const box = $("#ai-email-outlook-inbox-box");
+    const out = $("#ai-email-outlook-result");
+    if (btn) { btn.disabled = true; btn.textContent = "⏳ Loading…"; }
+    try {
+      const res = await api("/api/ai/email/outlook/inbox?limit=8", { cache: "no-store" });
+      const msgs = res.messages || [];
+      if (box) {
+        box.classList.remove("hidden");
+        box.innerHTML = msgs.length
+          ? msgs.map(m =>
+              `<div style="padding:5px 0;border-bottom:1px solid rgba(255,255,255,0.06);">` +
+                `<div><span class="mono meta" style="font-size:10px;">[${esc(m.date)}]</span> ` +
+                `<b style="color:var(--accent);">${esc(m.subject)}</b></div>` +
+                `<div class="meta" style="font-size:10px;">From: ${esc(m.from)}</div>` +
+                `<div style="font-size:11px;opacity:0.88;margin-top:2px;">${esc(m.snippet)}</div>` +
+              `</div>`
+            ).join("")
+          : `<div class="meta">(Outlook Inbox is empty.)</div>`;
+      }
+      if (out) { out.textContent = `📥 Loaded ${msgs.length} email(s)`; out.style.color = "#3fb950"; }
+    } catch (err) {
+      if (out) { out.textContent = `❌ ${err.message}`; out.style.color = "#f85149"; }
+      toast("Load Outlook Inbox Failed", err.message, "err", 5500);
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = "📥 Preview Inbox"; }
+    }
   }
 
   async function saveAIEmailGmailConfig() {

@@ -2041,11 +2041,26 @@
         </div>
       </div>
 
-      <!-- Tab 6: Email Integration (Gmail Step 1 + Corporate Outlook Step 2) -->
+      <!-- Tab 6: Email Integration (Gmail + Corporate Outlook sub-tabs) -->
       <div class="ai-cfg-pane hidden" id="ai-cfg-pane-email" data-ai-cfg-pane="email">
-        <div class="settings-section">
+        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;flex-wrap:wrap;">
+          <div style="display:flex;gap:6px;align-items:center;">
+            <button type="button" class="btn btn-3d-subtle ai-email-subtab active" id="btn-ai-email-subtab-gmail" data-email-subtab="gmail" style="font-size:12px;">📨 Gmail</button>
+            <button type="button" class="btn btn-3d-subtle ai-email-subtab" id="btn-ai-email-subtab-outlook" data-email-subtab="outlook" style="font-size:12px;">🏢 Outlook (Công ty)</button>
+          </div>
+          <div style="display:flex;align-items:center;gap:6px;">
+            <span class="meta" style="font-size:11px;">Default for AI Agent:</span>
+            <select id="ai-email-active-provider" class="theme-select" style="font-size:11px;padding:3px 8px;">
+              <option value="gmail">📨 Gmail</option>
+              <option value="outlook">🏢 Outlook (Công ty)</option>
+            </select>
+          </div>
+        </div>
+
+        <!-- Sub-pane 1: Gmail -->
+        <div class="settings-section" id="ai-email-pane-gmail">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
-            <h4 style="margin:0;">📨 Gmail Integration (Step 1 — IMAP / SMTP)</h4>
+            <h4 style="margin:0;">📨 Gmail Integration (IMAP / SMTP)</h4>
             <span class="chip" id="ai-email-gmail-badge" style="font-size:11px;">○ Disabled</span>
           </div>
           <p class="meta" style="margin-bottom:10px;">
@@ -2145,14 +2160,105 @@
           </div>
         </div>
 
-        <div class="settings-section" style="margin-top:12px;opacity:0.85;">
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+        <!-- Sub-pane 2: Corporate Outlook / Microsoft 365 -->
+        <div class="settings-section hidden" id="ai-email-pane-outlook">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
             <h4 style="margin:0;">🏢 Corporate Outlook / Microsoft 365</h4>
-            <span class="chip" style="font-size:10px;">⏳ Step 2</span>
+            <span class="chip" id="ai-email-outlook-badge" style="font-size:11px;">○ Disabled</span>
           </div>
-          <p class="meta" style="margin:0;font-size:11px;">
-            Planned for Step 2: supports both <b>Outlook Desktop (Windows COM — no IT OAuth needed)</b> and <b>Microsoft Graph API</b> with Read-Only &amp; Draft-first safety.
+          <p class="meta" style="margin-bottom:10px;">
+            Connect your company Outlook inbox so AI Agent can read/summarize work emails or create <b>Drafts</b> safely.
+            Stored privately in <code>config/overlay/ai_agent/ai_email.json</code> (git-ignored).
           </p>
+
+          <label style="display:inline-flex;align-items:center;gap:8px;font-size:12px;font-weight:600;cursor:pointer;margin-bottom:10px;">
+            <input type="checkbox" id="ai-email-outlook-enabled"> Enable Corporate Outlook for AI Agent
+          </label>
+
+          <div style="display:flex;flex-direction:column;gap:10px;">
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+              <div>
+                <label class="meta" style="font-size:11px;font-weight:600;color:var(--text);display:block;margin-bottom:4px;">Connection Mode</label>
+                <select id="ai-email-outlook-mode" class="theme-select" style="width:100%;box-sizing:border-box;">
+                  <option value="graph_api">🌐 Microsoft Graph API (Linux &amp; Windows — HTTPS 443)</option>
+                  <option value="desktop_com">🖥 Outlook Desktop COM (Windows local — không cần Token)</option>
+                </select>
+              </div>
+              <div>
+                <label class="meta" style="font-size:11px;font-weight:600;color:var(--text);display:block;margin-bottom:4px;">Company Email Address</label>
+                <input type="email" id="ai-email-outlook-address" class="term-input mono"
+                  style="width:100%;box-sizing:border-box;" placeholder="e.g. name@company.com" autocomplete="off">
+              </div>
+            </div>
+
+            <div id="ai-email-outlook-token-wrap">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px;flex-wrap:wrap;">
+                <label class="meta" style="font-size:11px;font-weight:600;color:var(--text);">Microsoft Graph Access Token</label>
+                <div style="display:flex;align-items:center;gap:8px;">
+                  <button type="button" class="btn btn-xs" id="btn-ai-email-outlook-guide"
+                    title="Xem hướng dẫn chi tiết cách kết nối Outlook công ty">❓ Hướng dẫn kết nối Outlook</button>
+                  <span id="ai-email-outlook-token-status" class="meta mono" style="font-size:10px;">Not set</span>
+                </div>
+              </div>
+              <input type="password" id="ai-email-outlook-token" class="term-input mono"
+                style="width:100%;box-sizing:border-box;"
+                placeholder="Paste Microsoft Graph Bearer token (leave empty to keep saved)" autocomplete="off">
+            </div>
+
+            <div id="ai-email-outlook-guide-box" class="hidden"
+              style="background:var(--bg);border:1px solid var(--accent);border-radius:6px;padding:10px 12px;font-size:11.5px;line-height:1.55;">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+                <b style="color:var(--accent);">📘 Cách kết nối Outlook công ty (2 cách)</b>
+                <button type="button" class="btn btn-xs ghost" id="btn-ai-email-outlook-guide-close" title="Đóng hướng dẫn">✕</button>
+              </div>
+              <div style="margin-bottom:8px;">
+                <b>Cách A — Microsoft Graph API (chạy được trên cả Linux &amp; Windows, qua HTTPS 443):</b>
+                <ol style="margin:4px 0 0 18px;padding:0;">
+                  <li>Mở <a href="https://developer.microsoft.com/en-us/graph/graph-explorer" target="_blank" rel="noopener noreferrer" style="color:var(--accent);text-decoration:underline;">Microsoft Graph Explorer</a> và đăng nhập bằng email công ty.</li>
+                  <li>Bấm tab <b>Access token</b> (hoặc dùng Azure CLI: <code>az account get-access-token --resource https://graph.microsoft.com --query accessToken -o tsv</code>).</li>
+                  <li>Trong tab <b>Modify permissions</b> (nếu cần), bật quyền <code>Mail.Read</code> (và <code>Mail.ReadWrite</code> để tạo Draft).</li>
+                  <li>Copy chuỗi token dán vào ô <b>Microsoft Graph Access Token</b> → bấm <b>🔌 Test Connection</b> → <b>💾 Save Outlook Settings</b>.</li>
+                </ol>
+              </div>
+              <div style="border-top:1px solid var(--border);padding-top:6px;">
+                <b>Cách B — Outlook Desktop COM (không cần Token, chỉ cần app Outlook mở trên Windows):</b>
+                <ol style="margin:4px 0 0 18px;padding:0;">
+                  <li>Chỉ áp dụng khi <code>tel web</code> chạy trực tiếp trên <b>Windows</b> có cài Classic Outlook Desktop đã đăng nhập sẵn.</li>
+                  <li>Chọn <b>Connection Mode → 🖥 Outlook Desktop COM</b> → bấm <b>🔌 Test Connection</b> → <b>💾 Save Outlook Settings</b>.</li>
+                </ol>
+              </div>
+              <div class="meta" style="font-size:10.5px;border-top:1px solid var(--border);padding-top:6px;margin-top:6px;">
+                🛡 <b>An toàn NDA công ty:</b> Mặc định bật <b>Draft-Only</b> (AI chỉ lưu thư vào mục <i>Drafts</i> để bạn tự kiểm tra rồi mới bấm gửi) và <b>Safe Mode</b> che code/đường dẫn.
+              </div>
+            </div>
+
+            <div style="display:flex;flex-direction:column;gap:6px;background:rgba(63,185,80,0.07);border:1px solid rgba(63,185,80,0.35);border-radius:6px;padding:8px 12px;">
+              <label style="display:inline-flex;align-items:center;gap:8px;font-size:12px;font-weight:600;cursor:pointer;color:#3fb950;">
+                <input type="checkbox" id="ai-email-outlook-safe-mode" checked>
+                <span>🛡 Safe Mode (Redact code blocks &amp; file paths)</span>
+              </label>
+              <label style="display:inline-flex;align-items:center;gap:8px;font-size:12px;cursor:pointer;">
+                <input type="checkbox" id="ai-email-outlook-draft-only" checked>
+                <span>📝 Draft-Only Mode (Recommended — AI saves to Outlook Drafts instead of sending directly)</span>
+              </label>
+              <label style="display:inline-flex;align-items:center;gap:8px;font-size:12px;cursor:pointer;">
+                <input type="checkbox" id="ai-email-outlook-allow-send">
+                <span>✉ Allow direct send when Draft-Only is unchecked</span>
+              </label>
+            </div>
+
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+              <button type="button" class="btn primary" id="btn-ai-email-outlook-save">💾 Save Outlook Settings</button>
+              <button type="button" class="btn" id="btn-ai-email-outlook-test">🔌 Test Connection</button>
+              <button type="button" class="btn" id="btn-ai-email-outlook-test-draft">📝 Create Test Draft</button>
+              <button type="button" class="btn" id="btn-ai-email-outlook-inbox">📥 Preview Inbox</button>
+              <span id="ai-email-outlook-result" class="meta" style="font-size:11px;"></span>
+            </div>
+
+            <div id="ai-email-outlook-inbox-box" class="hidden"
+              style="background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:8px 10px;max-height:180px;overflow-y:auto;font-size:11px;">
+            </div>
+          </div>
         </div>
       </div>
 

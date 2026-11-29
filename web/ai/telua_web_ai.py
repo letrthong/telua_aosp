@@ -51,11 +51,14 @@ from .ai_notify import (  # noqa: F401
 )
 from .ai_email import (  # noqa: F401
     fetch_gmail_messages,
+    fetch_outlook_messages,
     get_ai_email_config,
     get_ai_email_public_config,
     save_ai_email_config,
     send_gmail_message,
+    send_outlook_message,
     test_gmail_connection,
+    test_outlook_connection,
 )
 from .llm_providers import (  # noqa: F401
     AI_CONFIG_FILE_CANDIDATES,
@@ -806,6 +809,49 @@ def api_ai_email_inbox():
     unread_only = str(request.args.get("unread_only", "")).lower() in ("1", "true", "yes")
     query = str(request.args.get("query") or "").strip()
     ok, msgs, err = fetch_gmail_messages(limit=limit, query=query, unread_only=unread_only)
+    if not ok:
+        return jsonify({"ok": False, "error": err}), 400
+    return jsonify({"ok": True, "messages": msgs, "count": len(msgs)})
+
+
+@ai_bp.post("/api/ai/email/outlook/test")
+def api_ai_email_outlook_test():
+    """Test Corporate Outlook connection (Graph API or Windows Outlook Desktop COM) and optionally create a test Draft."""
+    data = request.get_json(silent=True) or {}
+    mode = str(data.get("mode") or "").strip() or None
+    access_token = str(data.get("access_token") or "").strip() or None
+    address = str(data.get("address") or "").strip()
+    create_draft = bool(data.get("create_draft", False))
+
+    ok, info = test_outlook_connection(mode=mode, access_token=access_token)
+    if not ok:
+        return jsonify({"ok": False, "error": info}), 400
+
+    if create_draft:
+        target_to = address or str(get_ai_email_config().get("outlook", {}).get("address") or "")
+        ts = datetime.now().strftime("%d/%m/%Y %H:%M:%S")
+        d_ok, d_info = send_outlook_message(
+            to_addr=target_to,
+            subject="✅ [Telua AI Agent] Outlook Test Draft",
+            body=f"Telua AI Agent Corporate Outlook test draft created at {ts}.",
+            mode=mode,
+            access_token=access_token,
+            force_draft=True,
+        )
+        if not d_ok:
+            return jsonify({"ok": False, "error": f"Connection OK, but Draft failed: {d_info}"}), 400
+        return jsonify({"ok": True, "message": f"{info} | {d_info}"})
+
+    return jsonify({"ok": True, "message": info})
+
+
+@ai_bp.get("/api/ai/email/outlook/inbox")
+def api_ai_email_outlook_inbox():
+    """Fetch recent Corporate Outlook inbox messages for preview in AI Config -> Email -> Outlook."""
+    limit = max(1, min(int(request.args.get("limit", 10) or 10), 30))
+    unread_only = str(request.args.get("unread_only", "")).lower() in ("1", "true", "yes")
+    query = str(request.args.get("query") or "").strip()
+    ok, msgs, err = fetch_outlook_messages(limit=limit, query=query, unread_only=unread_only)
     if not ok:
         return jsonify({"ok": False, "error": err}), 400
     return jsonify({"ok": True, "messages": msgs, "count": len(msgs)})
