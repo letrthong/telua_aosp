@@ -49,6 +49,14 @@ from .ai_notify import (  # noqa: F401
     get_ai_notify_config,
     save_ai_notify_config,
 )
+from .ai_email import (  # noqa: F401
+    fetch_gmail_messages,
+    get_ai_email_config,
+    get_ai_email_public_config,
+    save_ai_email_config,
+    send_gmail_message,
+    test_gmail_connection,
+)
 from .llm_providers import (  # noqa: F401
     AI_CONFIG_FILE_CANDIDATES,
     AI_GUARDRAILS_CANDIDATES,
@@ -735,6 +743,72 @@ def api_ai_notify_get_chat_id():
         "chats": result.get("chats", []),
         "raw": result.get("raw", {}),
     })
+
+
+@ai_bp.get("/api/ai/email")
+def api_ai_email_get():
+    """Get Email integration config (Gmail + Outlook, passwords masked)."""
+    return jsonify({"ok": True, "email": get_ai_email_public_config()})
+
+
+@ai_bp.post("/api/ai/email")
+def api_ai_email_post():
+    """Save Email integration config into config/overlay/ai_agent/ai_email.json."""
+    data = request.get_json(silent=True) or {}
+    try:
+        save_ai_email_config(data)
+    except Exception as exc:
+        return jsonify({"ok": False, "error": f"Failed to save email config: {exc}"}), 500
+    return jsonify({"ok": True, "email": get_ai_email_public_config()})
+
+
+@ai_bp.post("/api/ai/email/test")
+def api_ai_email_test():
+    """Test Gmail IMAP connection (and optionally send a test email to self)."""
+    data = request.get_json(silent=True) or {}
+    address = str(data.get("address") or "").strip() or None
+    app_password = str(data.get("app_password") or "").strip() or None
+    imap_host = str(data.get("imap_host") or "").strip() or None
+    imap_port = data.get("imap_port") or None
+    send_test = bool(data.get("send_test", False))
+
+    ok, info = test_gmail_connection(
+        address=address,
+        app_password=app_password,
+        imap_host=imap_host,
+        imap_port=imap_port,
+    )
+    if not ok:
+        return jsonify({"ok": False, "error": info}), 400
+
+    if send_test:
+        target_to = address or str(get_ai_email_config().get("gmail", {}).get("address") or "")
+        ts = datetime.now().strftime("%d/%m/%Y %H:%M:%S")
+        s_ok, s_info = send_gmail_message(
+            to_addr=target_to,
+            subject="✅ [Telua AI Agent] Gmail Test Email",
+            body=f"Telua AI Agent Gmail SMTP test succeeded at {ts}.",
+            address=address,
+            app_password=app_password,
+            bypass_allow_check=True,
+        )
+        if not s_ok:
+            return jsonify({"ok": False, "error": f"IMAP OK, but SMTP failed: {s_info}"}), 400
+        return jsonify({"ok": True, "message": f"{info} | {s_info}"})
+
+    return jsonify({"ok": True, "message": info})
+
+
+@ai_bp.get("/api/ai/email/inbox")
+def api_ai_email_inbox():
+    """Fetch recent Gmail inbox messages for preview in AI Config -> Email."""
+    limit = max(1, min(int(request.args.get("limit", 10) or 10), 30))
+    unread_only = str(request.args.get("unread_only", "")).lower() in ("1", "true", "yes")
+    query = str(request.args.get("query") or "").strip()
+    ok, msgs, err = fetch_gmail_messages(limit=limit, query=query, unread_only=unread_only)
+    if not ok:
+        return jsonify({"ok": False, "error": err}), 400
+    return jsonify({"ok": True, "messages": msgs, "count": len(msgs)})
 
 
 @ai_bp.post("/api/ai/guardrails")

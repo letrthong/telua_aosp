@@ -375,6 +375,16 @@ async function initAI() {
     $("#btn-ai-notify-read")?.addEventListener("click", readAINotifyMessages);
     $("#btn-ai-notify-get-chat-id")?.addEventListener("click", fetchAINotifyChatId);
     $("#ai-notify-bot-token")?.addEventListener("input", () => _updateAIGetChatIdBtn());
+    $("#btn-ai-email-gmail-save")?.addEventListener("click", saveAIEmailGmailConfig);
+    $("#btn-ai-email-gmail-test")?.addEventListener("click", () => testAIEmailGmail(false));
+    $("#btn-ai-email-gmail-test-send")?.addEventListener("click", () => testAIEmailGmail(true));
+    $("#btn-ai-email-gmail-inbox")?.addEventListener("click", previewAIEmailGmailInbox);
+    $("#btn-ai-email-gmail-guide")?.addEventListener("click", () => {
+      $("#ai-email-gmail-guide-box")?.classList.toggle("hidden");
+    });
+    $("#btn-ai-email-gmail-guide-close")?.addEventListener("click", () => {
+      $("#ai-email-gmail-guide-box")?.classList.add("hidden");
+    });
     $("#btn-ai-schedule-refresh")?.addEventListener("click", loadAISchedules);
     $("#btn-ai-schedule-test-tg")?.addEventListener("click", async () => {
       const btn = $("#btn-ai-schedule-test-tg");
@@ -844,6 +854,7 @@ async function initAI() {
     loadAIGuardrails();
     loadAITokenUsage();
     loadAINotifyConfig();
+    loadAIEmailConfig();
     loadAISchedules();
     $("#modal-ai-config")?.classList.remove("hidden");
   } catch (err) {
@@ -1057,6 +1068,138 @@ async function initAI() {
       toast("Read Telegram Failed", err.message, "err");
     } finally {
       if (btn) { btn.disabled = false; btn.textContent = "📥 Read Messages"; }
+    }
+  }
+
+  function _renderAIEmailGmailBadge(g) {
+    const badge = $("#ai-email-gmail-badge");
+    const pwStatus = $("#ai-email-gmail-pw-status");
+    if (badge) {
+      const active = Boolean(g && g.enabled && g.address && g.has_password);
+      badge.textContent = active ? "● Active" : (g && g.enabled ? "⚠ Incomplete" : "○ Disabled");
+      badge.className = active ? "chip ok" : "chip";
+    }
+    if (pwStatus) {
+      pwStatus.textContent = (g && g.has_password) ? `✓ Saved (${g.app_password_masked || "***"})` : "Not set";
+      pwStatus.style.color = (g && g.has_password) ? "#3fb950" : "";
+    }
+  }
+
+  async function loadAIEmailConfig() {
+    try {
+      const res = await api("/api/ai/email");
+      const g = res?.email?.gmail;
+      if (!g) return;
+      const en = $("#ai-email-gmail-enabled");
+      if (en) en.checked = Boolean(g.enabled);
+      const addr = $("#ai-email-gmail-address");
+      if (addr) addr.value = g.address || "";
+      const pw = $("#ai-email-gmail-password");
+      if (pw) pw.value = "";
+      const ih = $("#ai-email-gmail-imap-host");
+      if (ih) ih.value = g.imap_host || "imap.gmail.com";
+      const ip = $("#ai-email-gmail-imap-port");
+      if (ip) ip.value = String(g.imap_port || 993);
+      const sh = $("#ai-email-gmail-smtp-host");
+      if (sh) sh.value = g.smtp_host || "smtp.gmail.com";
+      const sp = $("#ai-email-gmail-smtp-port");
+      if (sp) sp.value = String(g.smtp_port || 587);
+      const safe = $("#ai-email-gmail-safe-mode");
+      if (safe) safe.checked = g.safe_mode !== false;
+      const allow = $("#ai-email-gmail-allow-send");
+      if (allow) allow.checked = Boolean(g.allow_send);
+      const resEl = $("#ai-email-gmail-result");
+      if (resEl) resEl.textContent = "";
+      _renderAIEmailGmailBadge(g);
+    } catch { /* ignore */ }
+  }
+
+  async function saveAIEmailGmailConfig() {
+    const btn = $("#btn-ai-email-gmail-save");
+    if (btn) { btn.disabled = true; btn.textContent = "⏳ Saving..."; }
+    try {
+      const payload = {
+        active_provider: "gmail",
+        gmail: {
+          enabled: Boolean($("#ai-email-gmail-enabled")?.checked),
+          address: ($("#ai-email-gmail-address")?.value || "").trim(),
+          app_password: ($("#ai-email-gmail-password")?.value || "").trim(),
+          imap_host: ($("#ai-email-gmail-imap-host")?.value || "imap.gmail.com").trim(),
+          imap_port: parseInt($("#ai-email-gmail-imap-port")?.value || "993", 10) || 993,
+          smtp_host: ($("#ai-email-gmail-smtp-host")?.value || "smtp.gmail.com").trim(),
+          smtp_port: parseInt($("#ai-email-gmail-smtp-port")?.value || "587", 10) || 587,
+          safe_mode: Boolean($("#ai-email-gmail-safe-mode")?.checked),
+          allow_send: Boolean($("#ai-email-gmail-allow-send")?.checked),
+        },
+      };
+      const res = await api("/api/ai/email", {
+        method: "POST",
+        body: JSON.stringify(payload),
+      });
+      if ($("#ai-email-gmail-password")) $("#ai-email-gmail-password").value = "";
+      if (res?.email?.gmail) _renderAIEmailGmailBadge(res.email.gmail);
+      toast("Gmail Settings Saved 📧", "Saved to config/overlay/ai_agent/ai_email.json.", "ok", 3000);
+    } catch (err) {
+      toast("Save Gmail Failed", err.message, "err");
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = "💾 Save Gmail Settings"; }
+    }
+  }
+
+  async function testAIEmailGmail(sendTest = false) {
+    const btn = sendTest ? $("#btn-ai-email-gmail-test-send") : $("#btn-ai-email-gmail-test");
+    const out = $("#ai-email-gmail-result");
+    const origLabel = btn ? btn.textContent : "";
+    if (btn) { btn.disabled = true; btn.textContent = sendTest ? "⏳ Sending..." : "⏳ Testing..."; }
+    if (out) { out.textContent = sendTest ? "Testing IMAP & sending test email…" : "Testing Gmail IMAP login…"; out.style.color = ""; }
+    try {
+      const res = await api("/api/ai/email/test", {
+        method: "POST",
+        body: JSON.stringify({
+          address: ($("#ai-email-gmail-address")?.value || "").trim(),
+          app_password: ($("#ai-email-gmail-password")?.value || "").trim(),
+          imap_host: ($("#ai-email-gmail-imap-host")?.value || "").trim(),
+          imap_port: parseInt($("#ai-email-gmail-imap-port")?.value || "993", 10) || 993,
+          send_test: Boolean(sendTest),
+        }),
+      });
+      if (out) { out.textContent = `✅ ${res.message || "OK"}`; out.style.color = "#3fb950"; }
+      toast("Gmail Test OK ✅", res.message || "Connected!", "ok", 4000);
+    } catch (err) {
+      if (out) { out.textContent = `❌ ${err.message}`; out.style.color = "#f85149"; }
+      toast("Gmail Test Failed", err.message, "err", 5500);
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = origLabel; }
+    }
+  }
+
+  async function previewAIEmailGmailInbox() {
+    const btn = $("#btn-ai-email-gmail-inbox");
+    const box = $("#ai-email-inbox-box");
+    const out = $("#ai-email-gmail-result");
+    if (btn) { btn.disabled = true; btn.textContent = "⏳ Loading…"; }
+    try {
+      const res = await api("/api/ai/email/inbox?limit=8", { cache: "no-store" });
+      const msgs = res.messages || [];
+      if (box) {
+        box.classList.remove("hidden");
+        box.innerHTML = msgs.length
+          ? msgs.map(m =>
+              `<div style="padding:5px 0;border-bottom:1px solid rgba(255,255,255,0.06);">` +
+                `<div><span class="mono meta" style="font-size:10px;">[${esc(m.date)}]</span> ` +
+                `<b style="color:var(--accent);">${esc(m.subject)}</b></div>` +
+                `<div class="meta" style="font-size:10px;">From: ${esc(m.from)}</div>` +
+                `<div style="font-size:11px;opacity:0.88;margin-top:2px;">${esc(m.snippet)}</div>` +
+              `</div>`
+            ).join("")
+          : `<div class="meta">(Inbox is empty.)</div>`;
+      }
+      if (out) { out.textContent = `📥 Loaded ${msgs.length} email(s)`; out.style.color = "#3fb950"; }
+    } catch (err) {
+      if (out) { out.textContent = `❌ ${err.message}`; out.style.color = "#f85149"; }
+      toast("Load Inbox Failed", err.message, "err", 5000);
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = "📥 Preview Inbox"; }
     }
   }
 

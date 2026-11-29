@@ -18,6 +18,7 @@ from pathlib import Path
 from typing import List, Optional, Tuple
 
 from .ai_notify import _tool_read_telegram_messages, _tool_send_telegram_notify
+from .ai_email import _tool_read_emails, _tool_send_email
 from .llm_providers import DEFAULT_MAX_TOOL_OUTPUT, _repo_root, get_ai_guardrails
 
 _CHAT_CTX = threading.local()
@@ -1111,6 +1112,8 @@ TOOL_EXECUTORS = {
     "add_task_comment": lambda args: _tool_add_task_comment(args),
     "send_telegram_notify": lambda args: _tool_send_telegram_notify(args),
     "read_telegram_messages": lambda args: _tool_read_telegram_messages(args),
+    "read_emails": lambda args: _tool_read_emails(args),
+    "send_email": lambda args: _tool_send_email(args),
 }
 
 def _tool_list_tasks(args: dict) -> str:
@@ -1567,6 +1570,40 @@ TOOL_SCHEMAS = [
                 "properties": {
                     "limit": {"type": "integer", "description": "Maximum number of recent messages to fetch (default 10, max 30)"}
                 },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "read_emails",
+            "description": "Read or search recent emails from the configured Gmail (or corporate Outlook once enabled) in AI Config -> Email. Useful for summarizing inbox updates or extracting action items into Tasks.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "provider": {"type": "string", "description": "Email provider: 'gmail' (default) or 'outlook'"},
+                    "limit": {"type": "integer", "description": "Max number of recent emails to fetch (default 10, max 25)"},
+                    "unread_only": {"type": "boolean", "description": "If true, fetch only unread emails"},
+                    "query": {"type": "string", "description": "Optional search keyword or Gmail query (e.g. 'from:boss', 'AOSP', 'newer_than:2d')"},
+                    "folder": {"type": "string", "description": "Optional mailbox folder (default: INBOX)"},
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "send_email",
+            "description": "Send an email via the configured Gmail (requires 'Allow AI to send emails' enabled in AI Config -> Email; respects Safe Mode redaction).",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "to": {"type": "string", "description": "Recipient email address (defaults to your own configured Gmail address if omitted)"},
+                    "subject": {"type": "string", "description": "Email subject line"},
+                    "body": {"type": "string", "description": "Email body text"},
+                    "provider": {"type": "string", "description": "Email provider: 'gmail' (default) or 'outlook'"},
+                },
+                "required": ["subject", "body"],
             },
         },
     },
