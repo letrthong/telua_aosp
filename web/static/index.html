@@ -658,30 +658,30 @@
       <!-- Action Commands Bar -->
       <div class="aosp-actions-bar">
         <div class="aosp-btn-group">
-          <button class="btn primary aosp-action-btn" id="btn-aosp-build" data-cmd="tel b"
+          <button class="btn btn-3d-subtle aosp-action-btn" id="btn-aosp-build" data-cmd="tel b"
             title="Execute: tel b (Full compilation 'm &lt;module&gt;', push APK, and reboot device)">
             🔨 Build &amp; Deploy (<code>tel b</code>)
           </button>
-          <button class="btn jade-btn aosp-action-btn" id="btn-aosp-fast-deploy" data-cmd="tel b -n"
+          <button class="btn btn-3d-subtle aosp-action-btn" id="btn-aosp-fast-deploy" data-cmd="tel b -n"
             title="Execute: tel b -n (Fast deploy 5-10s: push APK and restart framework without full reboot)">
             ⚡ Fast Deploy (<code>tel b -n</code>)
           </button>
-          <button class="btn jade-btn aosp-action-btn" id="btn-aosp-test" data-cmd="tel test"
+          <button class="btn btn-3d-subtle aosp-action-btn" id="btn-aosp-test" data-cmd="tel test"
             title="Execute: tel test (Run unittest suite)">
             🧪 Run Tests (<code>tel test</code>)
           </button>
-          <button class="btn aosp-action-btn" id="btn-aosp-info" data-cmd="tel info"
+          <button class="btn btn-3d-subtle aosp-action-btn" id="btn-aosp-info" data-cmd="tel info"
             title="Execute: tel info (build_apk.sh --info diagnostics)">
             ℹ️ Target Info (<code>tel info</code>)
           </button>
-          <button class="btn amethyst-btn aosp-action-btn" id="btn-aosp-upload-apk"
+          <button class="btn btn-3d-subtle aosp-action-btn" id="btn-aosp-upload-apk"
             title="Upload a built APK — filename must match OUTPUT_FILE_NAME of the active project, then adb push to DEPLOY_PATH and restart framework">
             📤 Upload APK
           </button>
           <input type="file" id="aosp-apk-file-input" class="hidden"
             accept=".apk,application/vnd.android.package-archive" />
         </div>
-        <button class="btn danger" id="btn-aosp-stop" disabled title="Stop running AOSP command (SIGINT/kill)">
+        <button class="btn btn-3d btn-3d-red" id="btn-aosp-stop" disabled title="Stop running AOSP command (SIGINT/kill)">
           ⏹ Stop
         </button>
       </div>
