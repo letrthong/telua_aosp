@@ -1213,6 +1213,38 @@ def api_ai_gerrit_changes():
     return jsonify({"ok": True, "changes": changes, "count": len(changes)})
 
 
+@ai_bp.get("/api/ai/vectordb")
+def api_ai_vectordb_get():
+    """Get active VectorDB backend config (chroma default, weaviate optional)."""
+    from .db import get_vector_db_public_config
+    return jsonify({"ok": True, "vectordb": get_vector_db_public_config()})
+
+
+@ai_bp.post("/api/ai/vectordb/test")
+def api_ai_vectordb_test():
+    """Verify connection to ChromaDB or Weaviate without switching backend."""
+    from .db import test_vector_db_connection
+    data = request.get_json(silent=True) or {}
+    backend = str(data.get("backend") or "weaviate").strip().lower()
+    url = str(data.get("url") or "").strip() or None
+    api_key = str(data.get("api_key") or "").strip() or None
+    ok, info = test_vector_db_connection(backend=backend, url=url, api_key=api_key)
+    if not ok:
+        return jsonify({"ok": False, "error": info}), 400
+    return jsonify({"ok": True, "message": info})
+
+
+@ai_bp.post("/api/ai/vectordb")
+def api_ai_vectordb_post():
+    """Save and switch active VectorDB backend (enforces Weaviate connection check before switching)."""
+    from .db import save_vector_db_config
+    data = request.get_json(silent=True) or {}
+    ok, pub_cfg, msg = save_vector_db_config(data, verify_weaviate=True)
+    if not ok:
+        return jsonify({"ok": False, "error": msg, "vectordb": pub_cfg}), 400
+    return jsonify({"ok": True, "message": msg, "vectordb": pub_cfg})
+
+
 @ai_bp.post("/api/ai/mcp/config/import")
 def api_ai_mcp_config_import():
     """Import knowledge sources from an uploaded JSON file (export format).

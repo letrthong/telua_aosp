@@ -64,6 +64,7 @@
     loadAIMcpStatus();
     loadAIMcpGithubToken();
     loadAIMcpGerritConfig();
+    loadAIVectorDbConfig();
     loadAIGuardrails();
     loadAITokenUsage();
     loadAINotifyConfig();
@@ -76,6 +77,132 @@
   }
 }
 
+
+  let _aiVdbWeaviateVerified = false;
+
+  function _getSelectedVdbBackend() {
+    return $("#ai-vdb-radio-weaviate")?.checked ? "weaviate" : "chroma";
+  }
+
+  function _syncAIVectorDbUI() {
+    const sel = _getSelectedVdbBackend();
+    const box = $("#ai-vdb-weaviate-box");
+    if (box) box.style.opacity = sel === "weaviate" ? "1" : "0.65";
+  }
+
+  function _renderAIVectorDbState(v) {
+    if (!v) return;
+    const isWeaviate = v.backend === "weaviate";
+    const badge = $("#ai-vdb-active-badge");
+    if (badge) {
+      badge.textContent = isWeaviate ? "● Active: Weaviate" : "● Active: ChromaDB";
+      badge.className = "chip ok";
+    }
+    const rChroma = $("#ai-vdb-radio-chroma");
+    const rWeav = $("#ai-vdb-radio-weaviate");
+    if (rChroma) rChroma.checked = !isWeaviate;
+    if (rWeav) rWeav.checked = isWeaviate;
+
+    const cSt = $("#ai-vdb-chroma-status");
+    if (cSt && v.chroma) {
+      cSt.textContent = v.chroma.available ? `✓ ${v.chroma.message}` : `⚠ ${v.chroma.message}`;
+      cSt.style.color = v.chroma.available ? "#3fb950" : "#f85149";
+    }
+    if (v.weaviate) {
+      const urlEl = $("#ai-vdb-weaviate-url");
+      if (urlEl) urlEl.value = v.weaviate.url || "http://localhost:8080";
+      const grpcEl = $("#ai-vdb-weaviate-grpc");
+      if (grpcEl) grpcEl.value = String(v.weaviate.grpc_port || 50051);
+      const keyEl = $("#ai-vdb-weaviate-key");
+      if (keyEl) keyEl.value = "";
+      const keySt = $("#ai-vdb-weaviate-key-status");
+      if (keySt) {
+        keySt.textContent = v.weaviate.has_api_key
+          ? `API Key: ✓ Saved (${v.weaviate.api_key_masked || "***"})`
+          : "API Key: Not set";
+        keySt.style.color = v.weaviate.has_api_key ? "#3fb950" : "";
+      }
+    }
+    _syncAIVectorDbUI();
+  }
+
+  async function loadAIVectorDbConfig() {
+    try {
+      const res = await api("/api/ai/vectordb");
+      if (res && res.vectordb) {
+        _aiVdbWeaviateVerified = res.vectordb.backend === "weaviate";
+        _renderAIVectorDbState(res.vectordb);
+        const out = $("#ai-vdb-result");
+        if (out) out.textContent = "";
+      }
+    } catch { /* ignore */ }
+  }
+
+  async function testAIVectorDbConnection() {
+    const backend = _getSelectedVdbBackend();
+    const btn = $("#btn-ai-vdb-test");
+    const out = $("#ai-vdb-result");
+    const pill = $("#ai-vdb-weaviate-verify-pill");
+    if (btn) { btn.disabled = true; btn.textContent = "⏳ Verifying…"; }
+    if (out) { out.textContent = `Checking ${backend} connection…`; out.style.color = ""; }
+    try {
+      const res = await api("/api/ai/vectordb/test", {
+        method: "POST",
+        body: JSON.stringify({
+          backend,
+          url: ($("#ai-vdb-weaviate-url")?.value || "").trim(),
+          api_key: ($("#ai-vdb-weaviate-key")?.value || "").trim(),
+        }),
+      });
+      if (backend === "weaviate") {
+        _aiVdbWeaviateVerified = true;
+        if (pill) { pill.textContent = "✓ Verified & Reachable"; pill.style.color = "#3fb950"; }
+      }
+      if (out) { out.textContent = `✅ ${res.message || "OK"}`; out.style.color = "#3fb950"; }
+      toast("VectorDB Verified ✅", res.message || "Connected!", "ok", 4000);
+    } catch (err) {
+      if (backend === "weaviate") {
+        _aiVdbWeaviateVerified = false;
+        if (pill) { pill.textContent = "✗ Unreachable"; pill.style.color = "#f85149"; }
+      }
+      if (out) { out.textContent = `❌ ${err.message}`; out.style.color = "#f85149"; }
+      toast("VectorDB Verify Failed ❌", err.message, "err", 6000);
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = "🔌 Verify Connection"; }
+    }
+  }
+
+  async function saveAIVectorDbConfig() {
+    const backend = _getSelectedVdbBackend();
+    const btn = $("#btn-ai-vdb-save");
+    const out = $("#ai-vdb-result");
+    const pill = $("#ai-vdb-weaviate-verify-pill");
+    if (btn) { btn.disabled = true; btn.textContent = backend === "weaviate" ? "⏳ Verifying & Switching…" : "⏳ Saving…"; }
+    if (out) { out.textContent = backend === "weaviate" ? "Verifying Weaviate before switching…" : "Switching to ChromaDB…"; out.style.color = ""; }
+    try {
+      const res = await api("/api/ai/vectordb", {
+        method: "POST",
+        body: JSON.stringify({
+          backend,
+          weaviate: {
+            url: ($("#ai-vdb-weaviate-url")?.value || "http://localhost:8080").trim(),
+            grpc_port: parseInt($("#ai-vdb-weaviate-grpc")?.value || "50051", 10) || 50051,
+            api_key: ($("#ai-vdb-weaviate-key")?.value || "").trim(),
+          },
+        }),
+      });
+      if (res && res.vectordb) _renderAIVectorDbState(res.vectordb);
+      if (backend === "weaviate" && pill) { pill.textContent = "✓ Verified & Active"; pill.style.color = "#3fb950"; }
+      if (out) { out.textContent = `✅ ${res.message || "Saved!"}`; out.style.color = "#3fb950"; }
+      toast("VectorDB Updated 🗄️", res.message || `Active VectorDB: ${backend}`, "ok", 4000);
+    } catch (err) {
+      if (backend === "weaviate" && pill) { pill.textContent = "✗ Verification failed (kept ChromaDB)"; pill.style.color = "#f85149"; }
+      if (out) { out.textContent = `❌ ${err.message}`; out.style.color = "#f85149"; }
+      toast("Switch VectorDB Blocked ❌", err.message, "err", 6500);
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = "💾 Save & Switch VectorDB"; }
+    }
+  }
 
   async function loadAIGuardrails() {
     try {

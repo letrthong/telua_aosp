@@ -141,6 +141,10 @@ async function initAI() {
       renderAIConfigModels();
     });
     $("#btn-ai-save-guardrails")?.addEventListener("click", saveAIGuardrails);
+    $("#btn-ai-vdb-test")?.addEventListener("click", testAIVectorDbConnection);
+    $("#btn-ai-vdb-save")?.addEventListener("click", saveAIVectorDbConfig);
+    $("#ai-vdb-radio-chroma")?.addEventListener("change", _syncAIVectorDbUI);
+    $("#ai-vdb-radio-weaviate")?.addEventListener("change", _syncAIVectorDbUI);
     $("#btn-ai-notify-save")?.addEventListener("click", saveAINotifyConfig);
     $("#btn-ai-notify-test")?.addEventListener("click", testAINotifyTelegram);
     $("#btn-ai-notify-read")?.addEventListener("click", readAINotifyMessages);

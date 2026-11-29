@@ -91,6 +91,7 @@ class TestConfigPathsSync(unittest.TestCase):
         from ai.ai_teams import _teams_cfg_file
         from ai.ai_gerrit import _gerrit_cfg_file
         from ai.telua_mcp_skill import _github_token_file
+        from ai.db import _vectordb_cfg_file
 
         index_html = _read_text(STATIC_DIR / "index.html")
         ai_js_combined = "\n".join(_read_text(p) for p in sorted((JS_DIR / "ai").glob("*.js")))
@@ -102,6 +103,7 @@ class TestConfigPathsSync(unittest.TestCase):
             ("ai_teams.json", _teams_cfg_file()),
             ("ai_gerrit.json", _gerrit_cfg_file()),
             ("github_token.json", _github_token_file()),
+            ("ai_vectordb.json", _vectordb_cfg_file()),
         ]
         for label, abs_path in checks:
             rel_path = abs_path.resolve().relative_to(ROOT.resolve()).as_posix()

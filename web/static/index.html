@@ -1647,6 +1647,8 @@
           API Key &amp; Provider</button>
         <button type="button" class="ai-cfg-tab" data-ai-cfg-tab="mcp" role="tab" aria-selected="false">📦 MCP &amp;
           Knowledge</button>
+        <button type="button" class="ai-cfg-tab" data-ai-cfg-tab="vectordb" role="tab" aria-selected="false">🗄️
+          VectorDB</button>
         <button type="button" class="ai-cfg-tab" data-ai-cfg-tab="guardrails" role="tab" aria-selected="false">🛡 Token
           Shield</button>
         <button type="button" class="ai-cfg-tab" data-ai-cfg-tab="usage" role="tab" aria-selected="false">📊 Token
@@ -1970,6 +1972,74 @@
       </div>
 
       <!-- Tab 3: Token Shield & Loop Protection (Guardrails) -->
+      <!-- Tab: VectorDB Backend Selection (ChromaDB default vs Weaviate with connection verification) -->
+      <div class="ai-cfg-pane hidden" id="ai-cfg-pane-vectordb" data-ai-cfg-pane="vectordb">
+        <div class="settings-section">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;flex-wrap:wrap;gap:6px;">
+            <h4 style="margin:0;">🗄️ VectorDB Backend Configuration</h4>
+            <span class="chip ok" id="ai-vdb-active-badge" style="font-size:11px;">● Active: ChromaDB</span>
+          </div>
+          <p class="meta" style="margin-bottom:12px;">
+            Choose the VectorDB backend used for RAG &amp; MCP Knowledge search. Stored privately in
+            <code>config/overlay/ai_agent/ai_vectordb.json</code> (git-ignored).
+            <b>ChromaDB</b> is the default local engine; switching to <b>Weaviate</b> requires a passing live connection check.
+          </p>
+
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px;">
+            <label style="display:flex;flex-direction:column;gap:4px;padding:10px 12px;border-radius:8px;border:1px solid var(--border);background:var(--bg);cursor:pointer;">
+              <div style="display:flex;align-items:center;gap:8px;font-weight:600;font-size:12px;">
+                <input type="radio" name="ai-vdb-backend" id="ai-vdb-radio-chroma" value="chroma" checked>
+                <span>🟣 ChromaDB (Default — Local)</span>
+              </div>
+              <div class="meta mono" style="font-size:10px;">web/ai/db/chroma</div>
+              <div class="meta" style="font-size:10.5px;">Sharded local SQLite DBs under <code>ai_agent/data/shards/</code>. Zero external server required.</div>
+              <span id="ai-vdb-chroma-status" class="meta" style="font-size:10px;color:#3fb950;">Checking…</span>
+            </label>
+
+            <label style="display:flex;flex-direction:column;gap:4px;padding:10px 12px;border-radius:8px;border:1px solid var(--border);background:var(--bg);cursor:pointer;">
+              <div style="display:flex;align-items:center;gap:8px;font-weight:600;font-size:12px;">
+                <input type="radio" name="ai-vdb-backend" id="ai-vdb-radio-weaviate" value="weaviate">
+                <span>🟢 Weaviate (Hybrid &amp; Multi-Tenant)</span>
+              </div>
+              <div class="meta mono" style="font-size:10px;">web/ai/db/weaviate</div>
+              <div class="meta" style="font-size:10.5px;">External Weaviate server (Docker / Cloud). Must pass connection verification before switching.</div>
+              <span id="ai-vdb-weaviate-verify-pill" class="meta" style="font-size:10px;">Not verified yet</span>
+            </label>
+          </div>
+
+          <div id="ai-vdb-weaviate-box"
+            style="border:1px solid var(--border);border-radius:8px;padding:10px 12px;background:rgba(255,255,255,0.02);margin-bottom:10px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;flex-wrap:wrap;gap:6px;">
+              <b style="font-size:11.5px;color:var(--accent);">🟢 Weaviate Server Connection</b>
+              <span id="ai-vdb-weaviate-key-status" class="meta mono" style="font-size:10px;">API Key: Not set</span>
+            </div>
+            <div style="display:grid;grid-template-columns:1.6fr 95px;gap:8px;margin-bottom:8px;">
+              <div>
+                <label class="meta" style="font-size:10.5px;display:block;margin-bottom:3px;">Weaviate URL</label>
+                <input type="text" id="ai-vdb-weaviate-url" class="term-input mono" style="width:100%;box-sizing:border-box;"
+                  value="http://localhost:8080" placeholder="http://localhost:8080 or https://xxx.weaviate.network" autocomplete="off">
+              </div>
+              <div>
+                <label class="meta" style="font-size:10.5px;display:block;margin-bottom:3px;">gRPC Port</label>
+                <input type="number" id="ai-vdb-weaviate-grpc" class="term-input mono" style="width:100%;box-sizing:border-box;"
+                  value="50051">
+              </div>
+            </div>
+            <div>
+              <label class="meta" style="font-size:10.5px;display:block;margin-bottom:3px;">Weaviate API Key (Optional — leave empty for local Docker without auth)</label>
+              <input type="password" id="ai-vdb-weaviate-key" class="term-input mono" style="width:100%;box-sizing:border-box;"
+                placeholder="Paste Weaviate API Key (leave empty to keep saved)" autocomplete="off">
+            </div>
+          </div>
+
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+            <button type="button" class="btn" id="btn-ai-vdb-test">🔌 Verify Connection</button>
+            <button type="button" class="btn primary" id="btn-ai-vdb-save">💾 Save &amp; Switch VectorDB</button>
+            <span id="ai-vdb-result" class="meta" style="font-size:11px;"></span>
+          </div>
+        </div>
+      </div>
+
       <div class="ai-cfg-pane hidden" id="ai-cfg-pane-guardrails" data-ai-cfg-pane="guardrails">
         <div class="settings-section">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">

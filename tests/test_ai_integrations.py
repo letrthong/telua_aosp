@@ -438,5 +438,56 @@ class TestSecurityBugFixes(unittest.TestCase):
             self.assertNotIn("key_hint", saved_p)
 
 
+class TestVectorDbSwitcher(unittest.TestCase):
+    """Verify ChromaDB default and mandatory Weaviate connection check before switching."""
+
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.cfg_path = Path(self.tmp.name) / "ai_vectordb.json"
+        self.patcher = patch("ai.db._vectordb_cfg_file", return_value=self.cfg_path)
+        self.patcher.start()
+
+    def tearDown(self):
+        self.patcher.stop()
+        self.tmp.cleanup()
+
+    def test_default_chroma_and_weaviate_requires_connection_verify(self):
+        from ai.db import get_vector_db_config, save_vector_db_config
+
+        # Default must be chroma
+        self.assertEqual(get_vector_db_config()["backend"], "chroma")
+
+        # Switching to unreachable Weaviate must fail and keep chroma active
+        with patch("urllib.request.urlopen", side_effect=OSError("Connection refused")):
+            ok, pub, msg = save_vector_db_config({
+                "backend": "weaviate",
+                "weaviate": {"url": "http://127.0.0.1:18080"},
+            })
+            self.assertFalse(ok)
+            self.assertIn("verification failed", msg.lower())
+            self.assertEqual(pub["backend"], "chroma")
+            self.assertEqual(get_vector_db_config()["backend"], "chroma")
+
+        # When Weaviate /v1/.well-known/ready and /v1/meta respond 200 -> switch succeeds
+        with patch("urllib.request.urlopen", side_effect=[
+            _mock_http_response("", status=200),
+            _mock_http_response(json.dumps({"version": "1.27.0"}), status=200),
+        ]):
+            ok, pub, msg = save_vector_db_config({
+                "backend": "weaviate",
+                "weaviate": {"url": "http://localhost:8080", "api_key": "wv_secret_1234"},
+            })
+            self.assertTrue(ok, msg)
+            self.assertEqual(pub["backend"], "weaviate")
+            self.assertIn("1.27.0", msg)
+            self.assertTrue(pub["weaviate"]["has_api_key"])
+            self.assertNotIn("wv_secret_1234", pub["weaviate"]["api_key_masked"])
+
+        # Switching back to chroma always succeeds without external server
+        ok, pub, _ = save_vector_db_config({"backend": "chroma"})
+        self.assertTrue(ok)
+        self.assertEqual(pub["backend"], "chroma")
+
+
 if __name__ == "__main__":
     unittest.main()
