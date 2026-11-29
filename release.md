@@ -16,6 +16,13 @@
 - **Codebase Scale:** ~99,178 lines of source code (`102,846` lines including configs and documentation) across Python, JavaScript, CSS, Shell, and HTML.
 - **Human-First Architecture:** All 13 Web Control Center tabs and CLI workflows operate **100% manually** even without AI; enabling the AI Agent (30 tools) layers intelligent automation directly on top.
 
+### Autonomous AI Agent Capabilities
+- **Code & Architecture:** read, search (`grep_search`, AST/outline perception), edit, and write source files with interactive diff approval (`write_file`, `edit_file`), plus automatic Git fix-branch creation (`create_git_fix_branch`), Git history/diff inspection, and GitHub issue filing.
+- **Documentation Auto-Update:** read and update Sphinx / Markdown / RST documentation directly inside the active Docs workspace (`read_file`, `write_file`, `edit_file`), keeping architecture docs in sync with code changes.
+- **Build, Deploy & Test Automation:** execute AOSP/AAOS builds, fast deploys, unit tests, `dumpsys`, `logcat`, and device diagnostics via `run_tel` and `get_aosp_project_info`.
+- **Email, Chat, Calendar & Code Review:** summarize and draft/send emails (Gmail & Corporate Outlook), read/notify MS Teams & 2-way Telegram, inspect upcoming meetings, and analyze Gerrit CLs & `[UNRESOLVED]` review comments.
+- **Tasks, BI & Self-Learning Knowledge:** manage `Today / 1–2w Sprint / 3M Roadmap` tasks, analyze BI Studio datasets and draw charts, run scheduled recurring workflows, and retrieve/save versioned A12–A16 knowledge in sharded ChromaDB.
+
 ---
 
 ## Highlights in `v2.11.0` (2026-11-29)
