@@ -10,57 +10,57 @@
 
 ---
 
-## Tổng quan dự án
+## Project Overview
 
-**`telua_aosp` (`tel` / `telua`)** là nền tảng phát triển & vận hành tất-cả-trong-một (**All-in-One Workbench**) cho kỹ sư **AOSP / Android Automotive (AAOS) / Embedded (QSSI, QNX, Yocto)**:
-- **Quy mô:** ~99,178 dòng source code (`102,846` dòng gồm config/docs) across Python, JavaScript, CSS, Shell, HTML.
-- **Kiến trúc Human-First:** Toàn bộ 13 tab Web UI và CLI đều hoạt động **100% thủ công** ngay cả khi tắt AI Agent; khi bật AI Agent (30 tools), mọi quy trình được tự động hóa sâu và thông minh hơn.
+**`telua_aosp` (`tel` / `telua`)** is an all-in-one developer workbench for **AOSP / Android Automotive (AAOS) / Embedded (QSSI, QNX, Yocto)** engineering:
+- **Codebase Scale:** ~99,178 lines of source code (`102,846` lines including configs and documentation) across Python, JavaScript, CSS, Shell, and HTML.
+- **Human-First Architecture:** All 13 Web Control Center tabs and CLI workflows operate **100% manually** even without AI; enabling the AI Agent (30 tools) layers intelligent automation directly on top.
 
 ---
 
-## Điểm nổi bật trong bản phát hành `v2.11.0` (2026-11-29)
+## Highlights in `v2.11.0` (2026-11-29)
 
-### 1. Tích hợp Doanh nghiệp & Cá nhân cho AI Agent (30 Tools)
-- **📧 Email (2 tab con trong `⚙ Config → 📧 Email`):**
-  - **Gmail (IMAP / SMTP):** kết nối qua Google App Password 16 ký tự (không cần Google Cloud API key), có nút hướng dẫn chi tiết, Test Connection, Preview Inbox, Read-Only mặc định & Safe Mode.
-  - **Corporate Outlook (Microsoft 365):** hỗ trợ cả **Microsoft Graph API** (Linux/Windows qua HTTPS 443) lẫn **Windows Outlook Desktop COM** (không cần token), bật sẵn **Draft-Only Mode** & **Safe Mode**.
-- **🔔 Messaging & Lịch họp:**
-  - **Telegram:** bổ sung nút **`🔍 Get Chat ID`** (tự gọi `getUpdates`, tự điền Chat ID và hiển thị raw JSON, chỉ enable khi có Bot Token).
-  - **Microsoft Teams:** tab con **💬 MS Teams** ngay trong `🔔 Notify`, hỗ trợ cả **Workflows/Incoming Webhook** lẫn **Microsoft Graph API** (tự tái dùng Graph Token từ Outlook), kèm tool `read_teams_messages` & `send_teams_message`.
-  - **📅 Meetings Calendar trong Tab Tasks:** hiển thị lịch họp Today / 7 / 14 ngày từ Teams/Outlook, nút **`🎥 Join`**, nút **`➕ To Task`** 1-click, và tool `read_calendar_events`.
+### 1. Enterprise & Personal AI Agent Integrations (30 Tools)
+- **📧 Email (`⚙ Config → 📧 Email` with 2 sub-tabs):**
+  - **Gmail (IMAP / SMTP):** connects via a 16-character Google App Password (no Google Cloud API key required), with a built-in step-by-step guide, Test Connection, Preview Inbox, Read-Only default, and Safe Mode.
+  - **Corporate Outlook (Microsoft 365):** supports both **Microsoft Graph API** (Linux/Windows over HTTPS 443) and **Windows Outlook Desktop COM** (zero token setup), with **Draft-Only Mode** and **Safe Mode** enabled by default.
+- **🔔 Messaging & Meetings Calendar:**
+  - **Telegram:** added **`🔍 Get Chat ID`** button (queries `getUpdates`, auto-fills Chat ID, displays raw JSON, enabled only when a Bot Token is present).
+  - **Microsoft Teams:** added **💬 MS Teams** sub-tab under `🔔 Notify`, supporting both **Workflows / Incoming Webhooks** and **Microsoft Graph API** (can reuse the Outlook Graph Token), plus `read_teams_messages` and `send_teams_message` tools.
+  - **📅 Meetings Calendar in Tasks Tab:** displays upcoming Teams/Outlook meetings (Today / 7 / 14 days) with **`🎥 Join`** link, 1-click **`➕ To Task`**, and `read_calendar_events` tool.
 - **📦 MCP & Knowledge (GitHub Private & Gerrit HTTPS):**
-  - **GitHub Private Repo (PAT):** quản lý token tại `config/overlay/github_token.json` (git-ignored), nút **`⬇ Clone` / `🔄 Pull`** trên từng nguồn, xác thực qua `http.extraHeader` tạm thời (không lưu vào `.git/config`).
-  - **Gerrit HTTPS:** xác thực HTTP Credentials (`/a/accounts/self`), hỗ trợ bỏ qua Verify SSL cho CA nội bộ, tự xác thực Git HTTPS khi Clone/Pull, kèm 2 tool `gerrit_list_changes` & `gerrit_get_change_detail` (đọc file sửa, điểm CR/Verified & review comments `[UNRESOLVED]`).
-  - **Export / Import ZIP Bundle:** bổ sung validate chặt chẽ `manifest.json`, danh sách file bắt buộc, schema từng file JSON và đối chiếu `counts`.
+  - **GitHub Private Repos (PAT):** private token stored in `config/overlay/github_token.json` (git-ignored), per-source **`⬇ Clone` / `🔄 Pull`** buttons, authenticated via temporary `http.extraHeader` (never persisted to `.git/config` or logs).
+  - **Gerrit HTTPS:** HTTP Credentials authentication (`/a/accounts/self`), optional **Verify SSL** toggle for internal corporate CAs, automatic HTTPS Git auth on Clone/Pull, plus `gerrit_list_changes` and `gerrit_get_change_detail` tools (changed files, CR/Verified labels, and `[UNRESOLVED]` review comments).
+  - **Export / Import ZIP Bundle:** strict integrity validation of `manifest.json`, required archive files, per-file JSON schema, and item counts.
 - **📊 BI Studio ↔ AI Agent:**
-  - Thêm checkbox **`🤖 AI Analyze`** + nút **`→ AI Agent`** trên toolbar BI Studio (giữ nguyên 100% cấu hình vẽ chart thủ công).
-  - Thêm 2 tool `bi_get_active_data` và `bi_add_chart` để AI phân tích dữ liệu đang lọc và tự vẽ thêm biểu đồ lên dashboard.
+  - Added **`🤖 AI Analyze`** checkbox + **`→ AI Agent`** shortcut on the BI Studio toolbar (preserving 100% of manual chart configurations).
+  - Added `bi_get_active_data` and `bi_add_chart` tools so the AI Agent can analyze active filtered datasets and append new charts to the dashboard.
 
-### 2. Giao diện Web UI, Theme & Trải nghiệm
-- **Bộ 7 Theme dịu mắt:**
-  - Thêm **`💻 VS Code (Dark Modern)`** và đặt làm **mặc định** cho lần mở đầu tiên.
-  - Thêm **`☕ Warm Cream (Cozy Winter)`** (tông vàng kem ấm áp cho mùa đông).
-  - Hạ độ chói / bão hòa cho **Light (Warm Paper)**, **Ocean (Muted Slate Blue)** và **Amethyst (Muted Twilight Purple)**.
-- **Hiệu ứng 3D thích ứng theo theme:** đồng bộ kiểu nút 3D nhẹ có viền ngoài tự đổi trắng (nền tối) / nâu-đen (nền sáng) cho toàn bộ thanh tab điều hướng và các nút thao tác chính ở AI Agent.
-- **Tối ưu Tab Tasks & Schedule:**
-  - Đưa tab **`📋 Tasks`** lên vị trí đầu tiên (trước `🤖 AI Agent`).
-  - Chuẩn hóa hiển thị thời gian **`dd/mm hh:mm:ss`** trên Schedule, card Tasks, chi tiết Task và comments.
-  - Tự động chèn ngày giờ hiện tại của máy vào System Prompt & Context của AI Agent (khắc phục lỗi AI đoán sai `due_date` khi tạo task).
+### 2. Web UI, Themes & Usability
+- **7 Eye-Friendly Themes:**
+  - Added **`💻 VS Code (Dark Modern)`** and set it as the **default** first-visit theme.
+  - Added **`☕ Warm Cream (Cozy Winter)`** for a soft, warm light palette.
+  - Softened **Light (Warm Paper)**, **Ocean (Muted Slate Blue)**, and **Amethyst (Muted Twilight Purple)** to reduce glare.
+- **Adaptive 3D Buttons & Tabs:** unified subtle 3D styling with theme-adaptive outer rims (light rim on dark themes, dark rim on Light / Warm Cream) across the top navigation tabs and AI Agent action buttons.
+- **Tasks & Schedule Polish:**
+  - Promoted **`📋 Tasks`** to the first tab (before `🤖 AI Agent`).
+  - Standardized timestamps to **`dd/mm hh:mm:ss`** across Schedule, Task cards, Task details, and comments.
+  - Injected live local date & time into the AI Agent system prompt and chat context (fixing hallucinated `due_date` values on AI-created tasks).
 
-### 3. CLI, Bảo mật & Chuẩn hóa mã nguồn
-- **CLI Web LAN Mode:** `tel web start -public` / `tel web restart -public` bind `0.0.0.0` và hiển thị sẵn **LAN URL** (mặc định không có `-public` vẫn giữ an toàn ở `127.0.0.1`), kèm tab-completion.
-- **Bảo mật & An toàn NDA:** toàn bộ secret (PAT, App Password, Graph Token, Gerrit HTTP Password, Bot Token) lưu trong `config/overlay/` (git-ignored); mặc định **Read-Only**, **Draft-Only**, **Safe Mode** che code/đường dẫn và duyệt diff trước khi AI ghi file.
-- **Chuẩn hóa License Header:** đồng bộ `Copyright (C) 2026 Thong Le`, `Author & Maintainer` và `Contribution History` trên toàn bộ file `.py`, `.sh`, `.js`.
+### 3. CLI, Security & Code Hygiene
+- **CLI Web LAN Mode:** `tel web start -public` / `tel web restart -public` binds `0.0.0.0` and displays the **LAN URL** (defaults to `127.0.0.1` without `-public`), with Bash tab-completion.
+- **NDA & Enterprise Safety:** all credentials (PAT, App Password, Graph Token, Gerrit HTTP Password, Bot Token) are isolated in `config/overlay/` (git-ignored); Read-Only, Draft-Only, Safe Mode redaction, and edit-diff approval are enabled by default.
+- **Unified License Headers:** standardized `Copyright (C) 2026 Thong Le`, `Author & Maintainer`, and `Contribution History` headers across all `.py`, `.sh`, and `.js` source files.
 
 ---
 
-## Nâng cấp / Khởi động nhanh
+## Quick Start / Upgrade
 
 ```bash
-# Khởi động lại Web Control Center (local only: 127.0.0.1:8788)
+# Restart Web Control Center (localhost only: 127.0.0.1:8788)
 tel web restart
 
-# Hoặc mở trên tất cả interface (LAN)
+# Or expose on all interfaces (LAN)
 tel web restart -public
 ```
-*(Sau khi restart, nhấn `Ctrl + Shift + R` trên trình duyệt để tải đầy đủ giao diện & theme mới.)*
+*(After restarting, press `Ctrl + Shift + R` in your browser to load the latest UI and themes.)*
