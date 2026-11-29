@@ -58,6 +58,20 @@
   --red: #fb7185;
 }
 
+/* Theme 6: VS Code Dark Modern */
+:root[data-theme="vscode"] {
+  --bg: #1f1f1f;
+  --bg-soft: #181818;
+  --bg-panel: #252526;
+  --border: #3c3c3c;
+  --text: #d4d4d4;
+  --text-dim: #9d9d9d;
+  --accent: #3794ff;
+  --green: #73c991;
+  --yellow: #cca700;
+  --red: #f14c4c;
+}
+
 /* Theme 5: Light (Nền Sáng) */
 :root[data-theme="light"] {
   --bg: #eef2f7;
@@ -1897,14 +1911,16 @@ code,
 
 :root[data-theme="jade"] .pl-card,
 :root[data-theme="ocean"] .pl-card,
-:root[data-theme="amethyst"] .pl-card {
+:root[data-theme="amethyst"] .pl-card,
+:root[data-theme="vscode"] .pl-card {
   border-color: var(--border);
   border-left-color: var(--accent);
 }
 
 :root[data-theme="jade"] .file-list li,
 :root[data-theme="ocean"] .file-list li,
-:root[data-theme="amethyst"] .file-list li {
+:root[data-theme="amethyst"] .file-list li,
+:root[data-theme="vscode"] .file-list li {
   background: var(--bg-panel);
   border-color: var(--border);
 }

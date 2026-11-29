@@ -23,9 +23,10 @@ const DRAFT_KEY_PIPES = "telua_web_draft_pipelines"; // { source, pipelines, sav
 const LAST_TAB_KEY = "telua_web_last_tab";           // "files" | "pipelines" | "system"
 const LAST_SOURCE_KEY = "telua_web_last_source";     // "my" | "multi" | "car" | "dump" | "system"
 const LAST_FILE_KEY = "telua_web_last_file";         // last opened file name in Files tab
-const THEME_KEY = "telua_web_theme";                 // "dark" | "jade" | "ocean" | "amethyst" | "light"
+const THEME_KEY = "telua_web_theme";                 // "dark" | "vscode" | "jade" | "ocean" | "amethyst" | "light"
 const THEME_LABELS = {
   dark: "🌙 Dark (Default)",
+  vscode: "💻 VS Code (Dark Modern)",
   jade: "💎 Jade (Emerald)",
   ocean: "🌊 Ocean (Deep Blue)",
   amethyst: "🔮 Amethyst (Purple)",
