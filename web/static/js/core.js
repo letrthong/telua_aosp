@@ -23,10 +23,10 @@ const DRAFT_KEY_PIPES = "telua_web_draft_pipelines"; // { source, pipelines, sav
 const LAST_TAB_KEY = "telua_web_last_tab";           // "files" | "pipelines" | "system"
 const LAST_SOURCE_KEY = "telua_web_last_source";     // "my" | "multi" | "car" | "dump" | "system"
 const LAST_FILE_KEY = "telua_web_last_file";         // last opened file name in Files tab
-const THEME_KEY = "telua_web_theme";                 // "dark" | "vscode" | "jade" | "ocean" | "amethyst" | "light"
+const THEME_KEY = "telua_web_theme";                 // "vscode" | "dark" | "jade" | "ocean" | "amethyst" | "light"
 const THEME_LABELS = {
-  dark: "🌙 Dark (Default)",
-  vscode: "💻 VS Code (Dark Modern)",
+  vscode: "💻 VS Code (Dark Modern — Default)",
+  dark: "🌙 Dark (GitHub)",
   jade: "💎 Jade (Emerald)",
   ocean: "🌊 Ocean (Deep Blue)",
   amethyst: "🔮 Amethyst (Purple)",
@@ -34,7 +34,7 @@ const THEME_LABELS = {
 };
 
 function applyTheme(theme) {
-  const t = THEME_LABELS[theme] ? theme : "dark";
+  const t = THEME_LABELS[theme] ? theme : "vscode";
   document.documentElement.setAttribute("data-theme", t);
   try { localStorage.setItem(THEME_KEY, t); } catch { /* ignore */ }
 }
@@ -116,9 +116,9 @@ function renderSettingsTabList() {
 function openSettingsModal() {
   const sel = $("#settings-theme-select");
   if (sel) {
-    let cur = "dark";
-    try { cur = localStorage.getItem(THEME_KEY) || "dark"; } catch { /* ignore */ }
-    sel.value = THEME_LABELS[cur] ? cur : "dark";
+    let cur = "vscode";
+    try { cur = localStorage.getItem(THEME_KEY) || "vscode"; } catch { /* ignore */ }
+    sel.value = THEME_LABELS[cur] ? cur : "vscode";
   }
   renderSettingsTabList();
   $("#modal-settings")?.classList.remove("hidden");

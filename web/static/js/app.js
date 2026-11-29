@@ -3,7 +3,7 @@
    Wires all tab listeners and boots the UI on DOM ready
    ============================================================================== */
 function wire() {
-  try { applyTheme(localStorage.getItem(THEME_KEY) || "dark"); } catch { applyTheme("dark"); }
+  try { applyTheme(localStorage.getItem(THEME_KEY) || "vscode"); } catch { applyTheme("vscode"); }
 
   // Settings modal (gear icon): theme picker + tab visibility list
   $("#btn-settings")?.addEventListener("click", openSettingsModal);
@@ -15,12 +15,12 @@ function wire() {
   });
   $("#btn-settings-reset")?.addEventListener("click", () => {
     try { localStorage.removeItem(TABS_VISIBLE_KEY); } catch { /* ignore */ }
-    applyTheme("dark");
+    applyTheme("vscode");
     const sel = $("#settings-theme-select");
-    if (sel) sel.value = "dark";
+    if (sel) sel.value = "vscode";
     applyTabVisibility();
     renderSettingsTabList();
-    toast("Settings reset ↺", "All tabs visible again, theme back to Dark.", "ok", 4000);
+    toast("Settings reset ↺", "All tabs visible again, theme back to VS Code (Dark Modern).", "ok", 4000);
   });
   $("#search")?.addEventListener("input", (e) => renderFiles(e.target.value));
   $("#btn-refresh")?.addEventListener("click", () => { refreshStatus(); refreshFiles(); });

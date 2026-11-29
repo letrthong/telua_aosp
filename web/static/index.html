@@ -7,7 +7,7 @@
   <title>Telua Web — Config Manager</title>
   <script>
     try {
-      const t = localStorage.getItem("telua_web_theme") || "dark";
+      const t = localStorage.getItem("telua_web_theme") || "vscode";
       document.documentElement.setAttribute("data-theme", t);
     } catch (e) { }
   </script>
@@ -2212,8 +2212,8 @@
       <div class="settings-section">
         <h4>🎨 Background Color (Theme)</h4>
         <select id="settings-theme-select" class="theme-select" title="Select UI color theme (saved in browser)">
-          <option value="dark">🌙 Dark (Default)</option>
-          <option value="vscode">💻 VS Code (Dark Modern)</option>
+          <option value="vscode">💻 VS Code (Dark Modern — Default)</option>
+          <option value="dark">🌙 Dark (GitHub)</option>
           <option value="jade">💎 Jade (Emerald)</option>
           <option value="ocean">🌊 Ocean (Deep Blue)</option>
           <option value="amethyst">🔮 Amethyst (Purple)</option>
