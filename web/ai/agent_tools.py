@@ -1092,6 +1092,87 @@ def _tool_create_git_fix_branch(args: dict) -> str:
         return f"[ERROR creating git fix branch] {exc}"
 
 
+def _tool_bi_get_active_data(_args: dict) -> str:
+    """Read active BI Studio dataset summary, column stats, sample rows, and current visuals."""
+    try:
+        from telua_web_bi import get_bi_ai_context
+    except Exception as exc:
+        return f"[ERROR] BI Studio module not available: {exc}"
+
+    ctx = get_bi_ai_context()
+    if not ctx.get("enabled"):
+        return (
+            "[ERROR] BI Studio '🤖 AI Analyze' is currently OFF. "
+            "Please open the '📊 BI Studio' tab, load/upload a dataset, and tick the '🤖 AI Analyze' checkbox first."
+        )
+    if not ctx.get("columns") and not ctx.get("total_rows"):
+        return "[ERROR] BI Studio '🤖 AI Analyze' is ON, but no dataset is loaded yet. Upload or select an Excel/CSV file in BI Studio."
+
+    lines = [
+        f"BI Studio Active Dataset: {ctx.get('source_name') or '(unnamed)'} | Sheet: {ctx.get('active_sheet') or 'default'}",
+        f"Rows: {ctx.get('filtered_rows', 0)} filtered / {ctx.get('total_rows', 0)} total (updated {ctx.get('updated_at')})",
+        "",
+        "Columns & Statistics:",
+    ]
+    for c in (ctx.get("columns") or []):
+        cname = c.get("name", "")
+        ctype = c.get("type", "string")
+        if ctype == "number":
+            lines.append(
+                f"  - {cname} (number): sum={c.get('sum')}, avg={c.get('avg')}, min={c.get('min')}, max={c.get('max')}, non_empty={c.get('count')}"
+            )
+        else:
+            top = c.get("top_values") or []
+            top_str = ", ".join(f"{t.get('value')}({t.get('count')})" for t in top[:6]) if top else ""
+            lines.append(f"  - {cname} ({ctype}, unique={c.get('unique', 0)}): {top_str}")
+
+    visuals = ctx.get("visuals") or []
+    lines.append("")
+    lines.append(f"Existing Charts on Dashboard ({len(visuals)}):")
+    for v in visuals:
+        lines.append(f"  - [{v.get('type')}] '{v.get('title')}' (x={v.get('x', '')}, y={v.get('y', '')}, agg={v.get('agg', '')})")
+
+    samples = ctx.get("sample_rows") or []
+    if samples:
+        lines.append("")
+        lines.append(f"Sample Rows (first {len(samples)}):")
+        for i, row in enumerate(samples[:8], 1):
+            lines.append(f"  {i}. {json.dumps(row, ensure_ascii=False)[:260]}")
+
+    return "\n".join(lines)
+
+
+def _tool_bi_add_chart(args: dict) -> str:
+    """Create a new chart in BI Studio without overwriting existing manual charts."""
+    try:
+        from telua_web_bi import get_bi_ai_context, enqueue_bi_ai_visual
+    except Exception as exc:
+        return f"[ERROR] BI Studio module not available: {exc}"
+
+    ctx = get_bi_ai_context()
+    if not ctx.get("enabled"):
+        return "[ERROR] BI Studio '🤖 AI Analyze' is OFF. Tick '🤖 AI Analyze' in the BI Studio tab first."
+
+    col_names = [str(c.get("name") or "") for c in (ctx.get("columns") or []) if c.get("name")]
+    vtype = str(args.get("type") or "bar").strip().lower()
+    x_col = str(args.get("x") or "").strip()
+    y_col = str(args.get("y") or "").strip()
+    if vtype != "table":
+        if not x_col:
+            return f"[ERROR] Missing 'x' column name. Available columns: {', '.join(col_names)}"
+        if col_names and x_col not in col_names:
+            return f"[ERROR] Column '{x_col}' not found in BI dataset. Available columns: {', '.join(col_names)}"
+        if y_col and col_names and y_col not in col_names:
+            return f"[ERROR] Column '{y_col}' not found in BI dataset. Available columns: {', '.join(col_names)}"
+
+    vis = enqueue_bi_ai_visual(args)
+    return (
+        f"[SUCCESS] Added new BI Studio chart '{vis['title']}' (id={vis['id']}, type={vis['type']}, "
+        f"x={vis.get('x', '')}, y={vis.get('y', '')}, agg={vis.get('agg', '')}). "
+        f"Switch to the '📊 BI Studio' tab to view it (all manual charts are preserved)."
+    )
+
+
 TOOL_EXECUTORS = {
     "run_tel": _tool_run_tel,
     "get_aosp_project_info": _tool_get_aosp_project_info,
@@ -1121,6 +1202,8 @@ TOOL_EXECUTORS = {
     "read_calendar_events": lambda args: _tool_read_calendar_events(args),
     "gerrit_list_changes": lambda args: _tool_gerrit_list_changes(args),
     "gerrit_get_change_detail": lambda args: _tool_gerrit_get_change_detail(args),
+    "bi_get_active_data": lambda args: _tool_bi_get_active_data(args),
+    "bi_add_chart": lambda args: _tool_bi_add_chart(args),
 }
 
 def _tool_list_tasks(args: dict) -> str:
@@ -1682,6 +1765,37 @@ TOOL_SCHEMAS = [
                     "change_id": {"type": "string", "description": "Gerrit CL number (e.g. '123456') or Change-Id"},
                 },
                 "required": ["change_id"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "bi_get_active_data",
+            "description": "Read the active BI Studio dataset summary (columns, numeric sum/avg/min/max, top categories, sample rows, and existing charts) when the user has enabled '🤖 AI Analyze' in the BI Studio tab.",
+            "parameters": {
+                "type": "object",
+                "properties": {},
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "bi_add_chart",
+            "description": "Create and add a new chart to the BI Studio dashboard (without modifying or deleting existing manual charts). Always call bi_get_active_data first to verify exact column names.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "type": {"type": "string", "description": "Chart type: 'bar', 'hbar', 'grouped_bar', 'line', 'pie', or 'table'"},
+                    "title": {"type": "string", "description": "Chart title"},
+                    "x": {"type": "string", "description": "Exact X-axis / category column name (required for non-table charts)"},
+                    "y": {"type": "string", "description": "Exact Y-axis / numeric value column name"},
+                    "y2": {"type": "string", "description": "Optional second Y column (only for 'grouped_bar')"},
+                    "agg": {"type": "string", "description": "Aggregation: 'sum' (default), 'avg', 'count', 'min', or 'max'"},
+                    "limit": {"type": "integer", "description": "Row limit for 'table' visual (default 15)"},
+                },
+                "required": ["type", "title"],
             },
         },
     },

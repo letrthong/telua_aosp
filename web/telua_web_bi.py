@@ -927,3 +927,105 @@ def api_bi_visual_config():
     except Exception as e:
         abort(500, description=f"Failed to read visual config: {str(e)}")
 
+
+# ==============================================================================
+# BI Studio <-> AI Agent Bridge (Live AI Analyze Context + AI Chart Creation)
+# ==============================================================================
+import threading as _bi_threading
+
+_BI_AI_LOCK = _bi_threading.Lock()
+_BI_AI_CONTEXT = {
+    "enabled": False,
+    "source_name": "",
+    "active_sheet": "",
+    "total_rows": 0,
+    "filtered_rows": 0,
+    "columns": [],
+    "sample_rows": [],
+    "visuals": [],
+    "updated_at": "",
+}
+_BI_AI_PENDING_VISUALS = []
+
+
+def get_bi_ai_context() -> dict:
+    """Return a shallow copy of the current BI Studio AI Analyze context."""
+    with _BI_AI_LOCK:
+        return dict(_BI_AI_CONTEXT)
+
+
+def enqueue_bi_ai_visual(vis: dict) -> dict:
+    """Queue a new AI-created visual so BI Studio appends it without disturbing manual charts."""
+    import uuid
+    from datetime import datetime as _dt
+
+    valid_types = ("bar", "hbar", "grouped_bar", "line", "pie", "table")
+    vtype = str(vis.get("type") or "bar").strip().lower()
+    if vtype not in valid_types:
+        vtype = "bar"
+    agg = str(vis.get("agg") or "sum").strip().lower()
+    if agg not in ("sum", "avg", "count", "min", "max"):
+        agg = "sum"
+
+    clean = {
+        "id": f"vis_ai_{uuid.uuid4().hex[:8]}",
+        "type": vtype,
+        "title": str(vis.get("title") or f"AI {vtype.upper()} Chart").strip(),
+        "x": str(vis.get("x") or "").strip(),
+        "y": str(vis.get("y") or "").strip(),
+        "agg": agg,
+        "created_by": "ai",
+        "created_at": _dt.now().strftime("%d/%m %H:%M:%S"),
+    }
+    if vis.get("y2"):
+        clean["y2"] = str(vis["y2"]).strip()
+    if vtype == "table":
+        clean["limit"] = max(5, min(int(vis.get("limit") or 15), 100))
+
+    with _BI_AI_LOCK:
+        _BI_AI_PENDING_VISUALS.append(clean)
+        cur_vis = list(_BI_AI_CONTEXT.get("visuals") or [])
+        cur_vis.append(clean)
+        _BI_AI_CONTEXT["visuals"] = cur_vis
+    return clean
+
+
+@bi_bp.route("/api/bi/ai-context", methods=["GET", "POST"])
+def api_bi_ai_context():
+    """Sync active BI Studio dataset summary when 'AI Analyze' checkbox is enabled."""
+    from datetime import datetime as _dt
+
+    if request.method == "POST":
+        payload = request.get_json(silent=True) or {}
+        enabled = bool(payload.get("enabled", False))
+        with _BI_AI_LOCK:
+            if not enabled:
+                _BI_AI_CONTEXT["enabled"] = False
+                _BI_AI_CONTEXT["updated_at"] = _dt.now().strftime("%d/%m %H:%M:%S")
+            else:
+                _BI_AI_CONTEXT.update({
+                    "enabled": True,
+                    "source_name": str(payload.get("source_name") or "").strip(),
+                    "active_sheet": str(payload.get("active_sheet") or "").strip(),
+                    "total_rows": int(payload.get("total_rows") or 0),
+                    "filtered_rows": int(payload.get("filtered_rows") or 0),
+                    "columns": list(payload.get("columns") or [])[:40],
+                    "sample_rows": list(payload.get("sample_rows") or [])[:12],
+                    "visuals": list(payload.get("visuals") or [])[:30],
+                    "updated_at": _dt.now().strftime("%d/%m %H:%M:%S"),
+                })
+            snap = dict(_BI_AI_CONTEXT)
+        return jsonify({"ok": True, "enabled": snap["enabled"], "filtered_rows": snap["filtered_rows"]})
+
+    return jsonify({"ok": True, "context": get_bi_ai_context()})
+
+
+@bi_bp.route("/api/bi/ai-visuals/pending", methods=["GET"])
+def api_bi_ai_visuals_pending():
+    """Pop and return any charts created by AI Agent so BI Studio renders them immediately."""
+    with _BI_AI_LOCK:
+        items = list(_BI_AI_PENDING_VISUALS)
+        _BI_AI_PENDING_VISUALS.clear()
+    return jsonify({"ok": True, "visuals": items, "count": len(items)})
+
+

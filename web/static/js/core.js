@@ -733,6 +733,7 @@ function switchTab(tab) {
   }
   if (isBi) {
     initBIDashboard();
+    if (typeof biConsumePendingAIVisuals === "function") biConsumePendingAIVisuals();
   }
   if (isAi) {
     initAI();

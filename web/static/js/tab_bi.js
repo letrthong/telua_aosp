@@ -35,6 +35,34 @@ function initBIDashboard() {
   $("#bi-file-input")?.addEventListener("change", onFileSelected);
   $("#bi-file-input-hero")?.addEventListener("change", onFileSelected);
 
+  // 🤖 AI Analyze toggle (persisted in localStorage; shares active dataset summary with AI Agent)
+  const aiToggle = $("#bi-ai-analyze-toggle");
+  const goAiBtn = $("#btn-bi-go-ai");
+  if (aiToggle) {
+    let savedOn = false;
+    try { savedOn = localStorage.getItem("telua_web_bi_ai_analyze") === "1"; } catch { /* ignore */ }
+    aiToggle.checked = savedOn;
+    if (goAiBtn) goAiBtn.classList.toggle("hidden", !savedOn);
+    aiToggle.addEventListener("change", () => {
+      const on = Boolean(aiToggle.checked);
+      try { localStorage.setItem("telua_web_bi_ai_analyze", on ? "1" : "0"); } catch { /* ignore */ }
+      if (goAiBtn) goAiBtn.classList.toggle("hidden", !on);
+      biSyncAIContext(true);
+      toast(
+        on ? "BI AI Analyze ON 🤖" : "BI AI Analyze OFF",
+        on
+          ? "Active BI Studio data is now shared with AI Agent. Switch to AI Agent to analyze or request new charts!"
+          : "Stopped sharing BI Studio data with AI Agent.",
+        on ? "ok" : "info",
+        3500
+      );
+    });
+  }
+  goAiBtn?.addEventListener("click", () => {
+    biSyncAIContext(true);
+    if (typeof switchTab === "function") switchTab("ai");
+  });
+
   // Drag & drop support
   const dropzone = $("#bi-empty-dropzone");
   const container = $("#bi-canvas-container");
@@ -1567,6 +1595,111 @@ function biRenderVisuals() {
       biRenderTable(el, vis);
     }
   });
+  biSyncAIContext(false);
+}
+
+let _biAiSyncTimer = null;
+function biSyncAIContext(immediate = false) {
+  const aiToggle = $("#bi-ai-analyze-toggle");
+  const enabled = Boolean(aiToggle && aiToggle.checked);
+  const run = () => {
+    if (!enabled) {
+      fetch("/api/bi/ai-context", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ enabled: false }),
+      }).catch(() => { });
+      return;
+    }
+    const rows = Array.isArray(biState.filteredData) && biState.filteredData.length
+      ? biState.filteredData
+      : (Array.isArray(biState.rawData) ? biState.rawData : []);
+    const allRows = Array.isArray(biState.rawData) ? biState.rawData : rows;
+    const cols = (biState.columns || []).slice(0, 40).map((c) => {
+      const name = c.name;
+      const type = c.type || "string";
+      if (type === "number") {
+        let sum = 0, cnt = 0, min = Infinity, max = -Infinity;
+        for (const r of rows) {
+          const v = Number(r[name]);
+          if (!Number.isNaN(v) && r[name] !== "" && r[name] !== null && r[name] !== undefined) {
+            sum += v;
+            cnt += 1;
+            if (v < min) min = v;
+            if (v > max) max = v;
+          }
+        }
+        return {
+          name,
+          type: "number",
+          count: cnt,
+          sum: cnt ? Number(sum.toFixed(2)) : 0,
+          avg: cnt ? Number((sum / cnt).toFixed(2)) : 0,
+          min: cnt ? Number(min.toFixed(2)) : 0,
+          max: cnt ? Number(max.toFixed(2)) : 0,
+        };
+      }
+      const freq = new Map();
+      for (const r of rows) {
+        const val = String(r[name] ?? "").trim();
+        if (!val) continue;
+        freq.set(val, (freq.get(val) || 0) + 1);
+      }
+      const top_values = Array.from(freq.entries())
+        .sort((a, b) => b[1] - a[1])
+        .slice(0, 8)
+        .map(([value, count]) => ({ value, count }));
+      return { name, type, unique: freq.size, top_values };
+    });
+
+    const visuals = (biState.visuals || []).map((v) => ({
+      id: v.id,
+      type: v.type,
+      title: v.title,
+      x: v.x || "",
+      y: v.y || "",
+      y2: v.y2 || "",
+      agg: v.agg || "",
+    }));
+
+    fetch("/api/bi/ai-context", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        enabled: true,
+        source_name: biState.filename || biState.activeSample || "BI Dataset",
+        active_sheet: biState.activeSheet || "",
+        total_rows: allRows.length,
+        filtered_rows: rows.length,
+        columns: cols,
+        sample_rows: rows.slice(0, 8),
+        visuals,
+      }),
+    }).catch(() => { });
+  };
+
+  if (_biAiSyncTimer) clearTimeout(_biAiSyncTimer);
+  if (immediate) run();
+  else _biAiSyncTimer = setTimeout(run, 250);
+}
+
+async function biConsumePendingAIVisuals() {
+  try {
+    const res = await fetch(`/api/bi/ai-visuals/pending?_t=${Date.now()}`, { cache: "no-store" });
+    const data = await res.json().catch(() => ({}));
+    const incoming = Array.isArray(data.visuals) ? data.visuals : [];
+    if (!incoming.length) return;
+    if (!Array.isArray(biState.visuals)) biState.visuals = [];
+    for (const v of incoming) {
+      const norm = {
+        ...v,
+        type: v.type === "grouped_bar" ? "combo" : (v.type || "bar"),
+      };
+      biState.visuals.push(norm);
+    }
+    biRenderVisuals();
+    toast("🤖 AI Added Chart", `Added ${incoming.length} new chart(s) from AI Agent (manual charts kept).`, "ok", 4500);
+  } catch { /* ignore */ }
 }
 
 function biPositionTooltip(e, tip) {

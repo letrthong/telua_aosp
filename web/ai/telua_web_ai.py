@@ -530,6 +530,16 @@ def api_ai_chat():
             f"deploy={dep_p}" if dep_p else "",
         ] if x)
         ctx_parts.append(f"AOSP_Tab_Profile={ap}({details})" if details else f"AOSP_Tab_Profile={ap}")
+    try:
+        from telua_web_bi import get_bi_ai_context
+        bi_ctx = get_bi_ai_context()
+        if bi_ctx.get("enabled") and bi_ctx.get("source_name"):
+            ctx_parts.append(
+                f"BI_Studio_AI_Analyze=ON({bi_ctx['source_name']}/{bi_ctx.get('active_sheet') or 'Sheet1'}, "
+                f"{bi_ctx.get('filtered_rows', 0)} rows, {len(bi_ctx.get('columns') or [])} cols)"
+            )
+    except Exception:
+        pass
     effective_msg = f"[Active Context: {' | '.join(ctx_parts)}]\n{user_msg}" if ctx_parts else user_msg
     messages.append({"role": "user", "content": effective_msg})
 
