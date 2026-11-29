@@ -1079,7 +1079,8 @@
             <input type="checkbox" id="ai-auto-confirm-coding" style="margin:0;cursor:pointer;">
             <span>⚡ Auto-Apply Edits</span>
           </label>
-          <button class="btn btn-3d-subtle" id="btn-ai-config" title="⚙ Configure AI Provider — endpoint, model &amp; API key">⚙
+          <button class="btn btn-3d-subtle" id="btn-ai-config"
+            title="⚙ Configure AI Provider — endpoint, model &amp; API key">⚙
             Config</button>
           <button class="btn btn-3d-subtle" id="btn-ai-clear"
             title="Start a new chat session (resets conversation history &amp; LLM context)">✨ New Session</button>
@@ -1246,14 +1247,18 @@
               <span id="tasks-cal-status" class="chip" style="font-size:10px;padding:1px 6px;">○ Not connected</span>
             </div>
             <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-              <select id="tasks-cal-days" class="theme-select" style="font-size:10.5px;padding:2px 6px;" title="Calendar range">
+              <select id="tasks-cal-days" class="theme-select" style="font-size:10.5px;padding:2px 6px;"
+                title="Calendar range">
                 <option value="1">Today</option>
                 <option value="7" selected>Next 7 days</option>
                 <option value="14">Next 14 days</option>
               </select>
-              <button type="button" class="btn btn-xs" id="btn-tasks-cal-refresh" title="Reload meetings from Outlook / Teams Calendar">⟳</button>
-              <button type="button" class="btn btn-xs" id="btn-tasks-cal-connect" title="Configure Outlook / MS Teams Calendar connection">⚙ Connect</button>
-              <button type="button" class="btn btn-xs ghost" id="btn-tasks-cal-toggle" title="Collapse / expand calendar">▾</button>
+              <button type="button" class="btn btn-xs" id="btn-tasks-cal-refresh"
+                title="Reload meetings from Outlook / Teams Calendar">⟳</button>
+              <button type="button" class="btn btn-xs" id="btn-tasks-cal-connect"
+                title="Configure Outlook / MS Teams Calendar connection">⚙ Connect</button>
+              <button type="button" class="btn btn-xs ghost" id="btn-tasks-cal-toggle"
+                title="Collapse / expand calendar">▾</button>
             </div>
           </div>
           <div id="tasks-cal-body" style="margin-top:6px;">
@@ -1719,11 +1724,12 @@
                 removing a source above, save changes:</span>
               <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
                 <button class="btn btn-xs ghost" id="btn-ai-mcp-export-bundle"
-                  title="Download one .zip bundle: knowledge sources + AI provider config + sync state">⬇ Export ZIP</button>
+                  title="Download one .zip bundle: knowledge sources + AI provider config + sync state">⬇ Export
+                  ZIP</button>
                 <button class="btn btn-xs ghost" id="btn-ai-mcp-import-bundle"
-                  title="Upload a .zip bundle (or .json) to merge knowledge sources, providers & state">⬆ Import ZIP</button>
-                <input type="file" id="ai-mcp-import-bundle-file" accept=".zip,.json"
-                  class="hidden">
+                  title="Upload a .zip bundle (or .json) to merge knowledge sources, providers & state">⬆ Import
+                  ZIP</button>
+                <input type="file" id="ai-mcp-import-bundle-file" accept=".zip,.json" class="hidden">
                 <button class="btn btn-3d" id="btn-ai-mcp-save-sources" style="font-size:11px;padding:5px 12px;"
                   title="Save enable/disable or visibility changes to the source list">💾 Save Sources</button>
               </div>
@@ -1778,19 +1784,24 @@
           </div>
 
           <!-- GitHub Private Repo Access (PAT for git clone / pull) -->
-          <div style="border:1px solid var(--border);border-radius:8px;padding:8px 12px;background:rgba(255,255,255,0.02);margin-bottom:10px;">
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
-              <span style="font-size:11.5px;font-weight:600;color:var(--text);">🔐 GitHub Private Repo Access (PAT)</span>
+          <div
+            style="border:1px solid var(--border);border-radius:8px;padding:8px 12px;background:rgba(255,255,255,0.02);margin-bottom:10px;">
+            <div
+              style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
+              <span style="font-size:11.5px;font-weight:600;color:var(--text);">🔐 GitHub Private Repo Access
+                (PAT)</span>
               <div style="display:flex;align-items:center;gap:8px;">
                 <button type="button" class="btn btn-xs" id="btn-ai-mcp-gh-guide"
-                  title="Xem hướng dẫn tạo Fine-grained Personal Access Token cho repo GitHub Private">❓ Hướng dẫn tạo GitHub PAT</button>
+                  title="Xem hướng dẫn tạo Fine-grained Personal Access Token cho repo GitHub Private">❓ Hướng dẫn tạo
+                  GitHub PAT</button>
                 <span id="ai-mcp-gh-token-status" class="meta mono" style="font-size:10px;">Not set</span>
               </div>
             </div>
             <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
               <input type="password" id="ai-mcp-gh-token" class="term-input mono"
                 style="flex:1;min-width:200px;font-size:11px;padding:4px 8px;"
-                placeholder="Paste GitHub PAT (ghp_... or github_pat_...) — leave empty to keep saved" autocomplete="off">
+                placeholder="Paste GitHub PAT (ghp_... or github_pat_...) — leave empty to keep saved"
+                autocomplete="off">
               <button type="button" class="btn btn-xs primary" id="btn-ai-mcp-gh-save">💾 Save Token</button>
               <button type="button" class="btn btn-xs" id="btn-ai-mcp-gh-test">🔌 Test Token</button>
             </div>
@@ -1801,22 +1812,32 @@
                 <button type="button" class="btn btn-xs ghost" id="btn-ai-mcp-gh-guide-close">✕</button>
               </div>
               <ol style="margin:0 0 6px 18px;padding:0;">
-                <li>Mở <a href="https://github.com/settings/personal-access-tokens/new" target="_blank" rel="noopener noreferrer" style="color:var(--accent);text-decoration:underline;">GitHub → Fine-grained Personal Access Tokens</a>.</li>
-                <li>Đặt tên (ví dụ <code>Telua-MCP-Read</code>), chọn <b>Repository access → Only select repositories</b> rồi tick các repo private cần sync.</li>
-                <li>Ở mục <b>Permissions → Repository permissions</b>, chọn <b>Contents: Read-only</b> → bấm <b>Generate token</b>.</li>
-                <li>Copy token (<code>github_pat_...</code>) dán vào ô trên → bấm <b>🔌 Test Token</b> → <b>💾 Save Token</b> (lưu riêng trong <code>config/overlay/github_token.json</code>, git-ignored).</li>
-                <li>Thêm nguồn với <code>Git URL</code> (HTTPS hoặc SSH <code>git@github.com:...</code>) → bấm nút <b>⬇ Clone / 🔄 Pull</b> ngay trên dòng nguồn đó!</li>
+                <li>Mở <a href="https://github.com/settings/personal-access-tokens/new" target="_blank"
+                    rel="noopener noreferrer" style="color:var(--accent);text-decoration:underline;">GitHub →
+                    Fine-grained Personal Access Tokens</a>.</li>
+                <li>Đặt tên (ví dụ <code>Telua-MCP-Read</code>), chọn <b>Repository access → Only select
+                    repositories</b> rồi tick các repo private cần sync.</li>
+                <li>Ở mục <b>Permissions → Repository permissions</b>, chọn <b>Contents: Read-only</b> → bấm <b>Generate
+                    token</b>.</li>
+                <li>Copy token (<code>github_pat_...</code>) dán vào ô trên → bấm <b>🔌 Test Token</b> → <b>💾 Save
+                    Token</b> (lưu riêng trong <code>config/overlay/github_token.json</code>, git-ignored).</li>
+                <li>Thêm nguồn với <code>Git URL</code> (HTTPS hoặc SSH <code>git@github.com:...</code>) → bấm nút <b>⬇
+                    Clone / 🔄 Pull</b> ngay trên dòng nguồn đó!</li>
               </ol>
-              <div class="meta" style="font-size:10px;">🛡 Token được truyền qua <code>http.extraHeader</code> tạm thời khi clone/pull — <b>không bao giờ lưu vào <code>.git/config</code></b> hay in ra log.</div>
+              <div class="meta" style="font-size:10px;">🛡 Token được truyền qua <code>http.extraHeader</code> tạm thời
+                khi clone/pull — <b>không bao giờ lưu vào <code>.git/config</code></b> hay in ra log.</div>
             </div>
             <div id="ai-mcp-gh-result" class="meta" style="font-size:10.5px;margin-top:4px;"></div>
           </div>
 
           <!-- Gerrit HTTPS Access (AOSP Code Review + HTTPS Git Clone/Pull) -->
-          <div style="border:1px solid var(--border);border-radius:8px;padding:8px 12px;background:rgba(255,255,255,0.02);margin-bottom:10px;">
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
+          <div
+            style="border:1px solid var(--border);border-radius:8px;padding:8px 12px;background:rgba(255,255,255,0.02);margin-bottom:10px;">
+            <div
+              style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
               <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-                <span style="font-size:11.5px;font-weight:600;color:var(--text);">🔧 Gerrit HTTPS Access (AOSP Code Review &amp; Git)</span>
+                <span style="font-size:11.5px;font-weight:600;color:var(--text);">🔧 Gerrit HTTPS Access (AOSP Code
+                  Review &amp; Git)</span>
                 <span id="ai-mcp-gerrit-badge" class="chip" style="font-size:10px;padding:1px 6px;">○ Disabled</span>
               </div>
               <div style="display:flex;align-items:center;gap:8px;">
@@ -1827,10 +1848,12 @@
             </div>
 
             <div style="display:flex;align-items:center;gap:12px;margin-bottom:6px;flex-wrap:wrap;">
-              <label style="display:inline-flex;align-items:center;gap:6px;font-size:11px;font-weight:600;cursor:pointer;">
+              <label
+                style="display:inline-flex;align-items:center;gap:6px;font-size:11px;font-weight:600;cursor:pointer;">
                 <input type="checkbox" id="ai-mcp-gerrit-enabled"> Enable Gerrit for AI Agent &amp; Git Sync
               </label>
-              <label style="display:inline-flex;align-items:center;gap:6px;font-size:11px;cursor:pointer;" title="Uncheck if your corporate Gerrit uses an internal/self-signed SSL certificate">
+              <label style="display:inline-flex;align-items:center;gap:6px;font-size:11px;cursor:pointer;"
+                title="Uncheck if your corporate Gerrit uses an internal/self-signed SSL certificate">
                 <input type="checkbox" id="ai-mcp-gerrit-verify-ssl" checked> Verify SSL
               </label>
             </div>
@@ -1840,8 +1863,9 @@
                 placeholder="Gerrit URL (e.g. https://gerrit.company.com)" autocomplete="off">
               <input type="text" id="ai-mcp-gerrit-user" class="term-input mono" style="font-size:11px;padding:4px 6px;"
                 placeholder="Gerrit Username" autocomplete="off">
-              <input type="password" id="ai-mcp-gerrit-pw" class="term-input mono" style="font-size:11px;padding:4px 6px;"
-                placeholder="HTTP Password (leave empty to keep)" autocomplete="off">
+              <input type="password" id="ai-mcp-gerrit-pw" class="term-input mono"
+                style="font-size:11px;padding:4px 6px;" placeholder="HTTP Password (leave empty to keep)"
+                autocomplete="off">
             </div>
 
             <div id="ai-mcp-gerrit-guide-box" class="hidden"
@@ -1852,12 +1876,18 @@
               </div>
               <ol style="margin:0 0 6px 18px;padding:0;">
                 <li>Đăng nhập vào trang Gerrit công ty (ví dụ <code>https://gerrit.company.com</code>).</li>
-                <li>Bấm biểu tượng bánh răng <b>Settings (⚙)</b> ở góc phải trên → chọn mục <b>HTTP Credentials</b>.</li>
-                <li>Xem đúng tên <b>Username</b> và bấm <b>Generate New Password</b> → copy chuỗi mật khẩu HTTP sinh ra.</li>
-                <li>Dán URL, Username, HTTP Password vào các ô trên → bấm <b>🔌 Test Login</b> → <b>💾 Save Gerrit</b> (lưu riêng trong <code>config/overlay/ai_agent/ai_gerrit.json</code>, git-ignored).</li>
+                <li>Bấm biểu tượng bánh răng <b>Settings (⚙)</b> ở góc phải trên → chọn mục <b>HTTP Credentials</b>.
+                </li>
+                <li>Xem đúng tên <b>Username</b> và bấm <b>Generate New Password</b> → copy chuỗi mật khẩu HTTP sinh ra.
+                </li>
+                <li>Dán URL, Username, HTTP Password vào các ô trên → bấm <b>🔌 Test Login</b> → <b>💾 Save Gerrit</b>
+                  (lưu riêng trong <code>config/overlay/ai_agent/ai_gerrit.json</code>, git-ignored).</li>
                 <li>Nếu Gerrit nội bộ dùng chứng chỉ CA riêng bị lỗi SSL, bỏ tích <b>Verify SSL</b> rồi test lại.</li>
               </ol>
-              <div class="meta" style="font-size:10px;">✨ Sau khi lưu: vừa dùng được tool AI (<code>gerrit_list_changes</code>, <code>gerrit_get_change_detail</code>), vừa tự xác thực HTTPS khi bấm <b>⬇ Clone / 🔄 Pull</b> nguồn repo trỏ tới Gerrit!</div>
+              <div class="meta" style="font-size:10px;">✨ Sau khi lưu: vừa dùng được tool AI
+                (<code>gerrit_list_changes</code>, <code>gerrit_get_change_detail</code>), vừa tự xác thực HTTPS khi bấm
+                <b>⬇ Clone / 🔄 Pull</b> nguồn repo trỏ tới Gerrit!
+              </div>
             </div>
 
             <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
@@ -2079,8 +2109,10 @@
       <!-- Tab 5: Telegram Error Notifications -->
       <div class="ai-cfg-pane hidden" id="ai-cfg-pane-notify" data-ai-cfg-pane="notify">
         <div style="display:flex;gap:6px;align-items:center;margin-bottom:10px;flex-wrap:wrap;">
-          <button type="button" class="btn btn-3d-subtle primary" id="btn-ai-notify-subtab-telegram" style="font-size:12px;">✈️ Telegram</button>
-          <button type="button" class="btn btn-3d-subtle" id="btn-ai-notify-subtab-teams" style="font-size:12px;">💬 MS Teams</button>
+          <button type="button" class="btn btn-3d-subtle primary" id="btn-ai-notify-subtab-telegram"
+            style="font-size:12px;">✈️ Telegram</button>
+          <button type="button" class="btn btn-3d-subtle" id="btn-ai-notify-subtab-teams" style="font-size:12px;">💬 MS
+            Teams</button>
         </div>
 
         <div class="settings-section" id="ai-notify-pane-telegram">
@@ -2117,27 +2149,29 @@
                 <input type="text" id="ai-notify-chat-id" class="term-input mono"
                   style="flex:1;min-width:0;box-sizing:border-box;"
                   placeholder="e.g. 123456789 (personal) or -1001234567890 (group/channel)" autocomplete="off">
-                <button type="button" class="btn" id="btn-ai-notify-get-chat-id" disabled
-                  style="white-space:nowrap;"
+                <button type="button" class="btn" id="btn-ai-notify-get-chat-id" disabled style="white-space:nowrap;"
                   title="Enter or save a Telegram Bot Token first">🔍 Get Chat ID</button>
               </div>
               <div id="ai-notify-chatid-box" class="hidden"
                 style="margin-top:6px;background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:8px 10px;font-size:11px;">
               </div>
               <div class="meta" style="font-size:10px;margin-top:4px;">
-                Tip: Send a message to your bot on Telegram first, then click <b>🔍 Get Chat ID</b> to auto-detect it from
+                Tip: Send a message to your bot on Telegram first, then click <b>🔍 Get Chat ID</b> to auto-detect it
+                from
                 <code>getUpdates</code> JSON (or check <code>@userinfobot</code>).
               </div>
             </div>
 
             <div
               style="background:rgba(63,185,80,0.08);border:1px solid rgba(63,185,80,0.4);border-radius:6px;padding:8px 12px;">
-              <label style="display:inline-flex;align-items:center;gap:8px;font-size:12px;font-weight:600;cursor:pointer;color:#3fb950;">
+              <label
+                style="display:inline-flex;align-items:center;gap:8px;font-size:12px;font-weight:600;cursor:pointer;color:#3fb950;">
                 <input type="checkbox" id="ai-notify-safe-mode" checked>
                 <span>🛡 Safe Mode (No Logs / No Code)</span>
               </label>
               <div class="meta" style="font-size:10px;margin-top:3px;">
-                Recommended for company projects: sends only short status titles &amp; timestamps to Telegram — never sends source code, file paths, or error stack traces.
+                Recommended for company projects: sends only short status titles &amp; timestamps to Telegram — never
+                sends source code, file paths, or error stack traces.
               </div>
             </div>
 
@@ -2161,7 +2195,8 @@
                 </label>
                 <label style="display:inline-flex;align-items:center;gap:8px;cursor:pointer;">
                   <input type="checkbox" id="ai-notify-bot-listen">
-                  <span>🤖 <b>2-Way Telegram Listener</b> (read messages from your Chat ID → run AI Agent &amp; reply)</span>
+                  <span>🤖 <b>2-Way Telegram Listener</b> (read messages from your Chat ID → run AI Agent &amp;
+                    reply)</span>
                 </label>
               </div>
             </div>
@@ -2185,18 +2220,22 @@
             <span class="chip" id="ai-teams-status-badge" style="font-size:11px;">○ Disabled</span>
           </div>
           <p class="meta" style="margin-bottom:10px;">
-            Connect MS Teams via <b>Incoming Webhook / Workflow URL</b> (channel alerts) or <b>Microsoft Graph API</b> (read &amp; reply to chats via <code>read_teams_messages</code> / <code>send_teams_message</code>).
+            Connect MS Teams via <b>Incoming Webhook / Workflow URL</b> (channel alerts) or <b>Microsoft Graph API</b>
+            (read &amp; reply to chats via <code>read_teams_messages</code> / <code>send_teams_message</code>).
             Stored privately in <code>config/overlay/ai_agent/ai_teams.json</code> (git-ignored).
           </p>
 
-          <label style="display:inline-flex;align-items:center;gap:8px;font-size:12px;font-weight:600;cursor:pointer;margin-bottom:10px;">
+          <label
+            style="display:inline-flex;align-items:center;gap:8px;font-size:12px;font-weight:600;cursor:pointer;margin-bottom:10px;">
             <input type="checkbox" id="ai-teams-enabled"> Enable Microsoft Teams for AI Agent
           </label>
 
           <div style="display:flex;flex-direction:column;gap:10px;">
             <div>
-              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px;flex-wrap:wrap;">
-                <label class="meta" style="font-size:11px;font-weight:600;color:var(--text);">Teams Webhook / Workflow URL (Channel Push)</label>
+              <div
+                style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px;flex-wrap:wrap;">
+                <label class="meta" style="font-size:11px;font-weight:600;color:var(--text);">Teams Webhook / Workflow
+                  URL (Channel Push)</label>
                 <div style="display:flex;align-items:center;gap:8px;">
                   <button type="button" class="btn btn-xs" id="btn-ai-teams-guide"
                     title="Xem hướng dẫn chi tiết cách kết nối Microsoft Teams">❓ Hướng dẫn kết nối MS Teams</button>
@@ -2205,56 +2244,73 @@
               </div>
               <input type="password" id="ai-teams-webhook-url" class="term-input mono"
                 style="width:100%;box-sizing:border-box;"
-                placeholder="https://...webhook.office.com/... or Power Automate Workflow URL (leave empty to keep saved)" autocomplete="off">
+                placeholder="https://...webhook.office.com/... or Power Automate Workflow URL (leave empty to keep saved)"
+                autocomplete="off">
             </div>
 
             <div id="ai-teams-guide-box" class="hidden"
               style="background:var(--bg);border:1px solid var(--accent);border-radius:6px;padding:10px 12px;font-size:11.5px;line-height:1.55;">
               <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
                 <b style="color:var(--accent);">📘 Cách kết nối Microsoft Teams (2 cách)</b>
-                <button type="button" class="btn btn-xs ghost" id="btn-ai-teams-guide-close" title="Đóng hướng dẫn">✕</button>
+                <button type="button" class="btn btn-xs ghost" id="btn-ai-teams-guide-close"
+                  title="Đóng hướng dẫn">✕</button>
               </div>
               <div style="margin-bottom:8px;">
                 <b>Cách A — Workflows / Incoming Webhook (Nhanh nhất — gửi cảnh báo vào Channel, không cần IT):</b>
                 <ol style="margin:4px 0 0 18px;padding:0;">
                   <li>Mở MS Teams → chọn Channel muốn nhận thông báo → bấm dấu <b>•••</b> → chọn <b>Workflows</b>.</li>
-                  <li>Chọn mẫu <b>Post to a channel when a webhook request is received</b> → đặt tên (ví dụ <code>Telua AI</code>) → bấm <b>Add workflow</b>.</li>
-                  <li>Copy URL sinh ra → dán vào ô <b>Teams Webhook / Workflow URL</b> → bấm <b>🧪 Test Webhook</b> → <b>💾 Save Teams Settings</b>.</li>
+                  <li>Chọn mẫu <b>Post to a channel when a webhook request is received</b> → đặt tên (ví dụ
+                    <code>Telua AI</code>) → bấm <b>Add workflow</b>.
+                  </li>
+                  <li>Copy URL sinh ra → dán vào ô <b>Teams Webhook / Workflow URL</b> → bấm <b>🧪 Test Webhook</b> →
+                    <b>💾 Save Teams Settings</b>.
+                  </li>
                 </ol>
               </div>
               <div style="border-top:1px solid var(--border);padding-top:6px;">
                 <b>Cách B — Microsoft Graph API (Đọc &amp; gửi tin nhắn 2 chiều trong Teams Chat):</b>
                 <ol style="margin:4px 0 0 18px;padding:0;">
-                  <li>Mở <a href="https://developer.microsoft.com/en-us/graph/graph-explorer" target="_blank" rel="noopener noreferrer" style="color:var(--accent);text-decoration:underline;">Microsoft Graph Explorer</a> → đăng nhập tài khoản công ty → bật quyền <code>Chat.Read</code> (và <code>ChatMessage.Send</code> nếu muốn gửi).</li>
-                  <li>Copy <b>Access token</b> dán vào ô bên dưới <i>(hoặc tích <b>Reuse Outlook Graph Token</b> nếu bạn đã lưu token bên tab Email → Outlook)</i>.</li>
-                  <li>Bấm <b>📥 Preview Chats</b> → bấm vào 1 đoạn chat để tự điền <b>Default Chat ID</b> → bấm <b>💾 Save Teams Settings</b>.</li>
+                  <li>Mở <a href="https://developer.microsoft.com/en-us/graph/graph-explorer" target="_blank"
+                      rel="noopener noreferrer" style="color:var(--accent);text-decoration:underline;">Microsoft Graph
+                      Explorer</a> → đăng nhập tài khoản công ty → bật quyền <code>Chat.Read</code> (và
+                    <code>ChatMessage.Send</code> nếu muốn gửi).
+                  </li>
+                  <li>Copy <b>Access token</b> dán vào ô bên dưới <i>(hoặc tích <b>Reuse Outlook Graph Token</b> nếu bạn
+                      đã lưu token bên tab Email → Outlook)</i>.</li>
+                  <li>Bấm <b>📥 Preview Chats</b> → bấm vào 1 đoạn chat để tự điền <b>Default Chat ID</b> → bấm <b>💾
+                      Save Teams Settings</b>.</li>
                 </ol>
               </div>
             </div>
 
             <div>
               <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
-                <label class="meta" style="font-size:11px;font-weight:600;color:var(--text);">Microsoft Graph Access Token (Optional — for reading/replying Chats)</label>
+                <label class="meta" style="font-size:11px;font-weight:600;color:var(--text);">Microsoft Graph Access
+                  Token (Optional — for reading/replying Chats)</label>
                 <span id="ai-teams-token-status" class="meta mono" style="font-size:10px;">Not set</span>
               </div>
               <input type="password" id="ai-teams-token" class="term-input mono"
                 style="width:100%;box-sizing:border-box;"
                 placeholder="Leave empty to reuse Outlook Graph Token or keep saved token" autocomplete="off">
-              <label style="display:inline-flex;align-items:center;gap:6px;font-size:11px;margin-top:5px;cursor:pointer;">
+              <label
+                style="display:inline-flex;align-items:center;gap:6px;font-size:11px;margin-top:5px;cursor:pointer;">
                 <input type="checkbox" id="ai-teams-reuse-outlook" checked>
                 <span>🔗 Reuse Microsoft Graph Token saved in <b>Email → Outlook</b> when empty</span>
               </label>
             </div>
 
             <div>
-              <label class="meta" style="font-size:11px;font-weight:600;color:var(--text);display:block;margin-bottom:4px;">Default Teams Chat ID (Optional — for Graph API)</label>
-              <input type="text" id="ai-teams-chat-id" class="term-input mono"
-                style="width:100%;box-sizing:border-box;"
+              <label class="meta"
+                style="font-size:11px;font-weight:600;color:var(--text);display:block;margin-bottom:4px;">Default Teams
+                Chat ID (Optional — for Graph API)</label>
+              <input type="text" id="ai-teams-chat-id" class="term-input mono" style="width:100%;box-sizing:border-box;"
                 placeholder="Click '📥 Preview Chats' below to pick a Chat ID" autocomplete="off">
             </div>
 
-            <div style="display:flex;flex-direction:column;gap:6px;background:rgba(63,185,80,0.07);border:1px solid rgba(63,185,80,0.35);border-radius:6px;padding:8px 12px;">
-              <label style="display:inline-flex;align-items:center;gap:8px;font-size:12px;font-weight:600;cursor:pointer;color:#3fb950;">
+            <div
+              style="display:flex;flex-direction:column;gap:6px;background:rgba(63,185,80,0.07);border:1px solid rgba(63,185,80,0.35);border-radius:6px;padding:8px 12px;">
+              <label
+                style="display:inline-flex;align-items:center;gap:8px;font-size:12px;font-weight:600;cursor:pointer;color:#3fb950;">
                 <input type="checkbox" id="ai-teams-safe-mode" checked>
                 <span>🛡 Safe Mode (Redact code blocks &amp; file paths)</span>
               </label>
@@ -2281,10 +2337,13 @@
 
       <!-- Tab 6: Email Integration (Gmail + Corporate Outlook sub-tabs) -->
       <div class="ai-cfg-pane hidden" id="ai-cfg-pane-email" data-ai-cfg-pane="email">
-        <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;flex-wrap:wrap;">
+        <div
+          style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:10px;flex-wrap:wrap;">
           <div style="display:flex;gap:6px;align-items:center;">
-            <button type="button" class="btn btn-3d-subtle ai-email-subtab active" id="btn-ai-email-subtab-gmail" data-email-subtab="gmail" style="font-size:12px;">📨 Gmail</button>
-            <button type="button" class="btn btn-3d-subtle ai-email-subtab" id="btn-ai-email-subtab-outlook" data-email-subtab="outlook" style="font-size:12px;">🏢 Outlook (Công ty)</button>
+            <button type="button" class="btn btn-3d-subtle ai-email-subtab active" id="btn-ai-email-subtab-gmail"
+              data-email-subtab="gmail" style="font-size:12px;">📨 Gmail</button>
+            <button type="button" class="btn btn-3d-subtle ai-email-subtab" id="btn-ai-email-subtab-outlook"
+              data-email-subtab="outlook" style="font-size:12px;">🏢 Outlook (Công ty)</button>
           </div>
           <div style="display:flex;align-items:center;gap:6px;">
             <span class="meta" style="font-size:11px;">Default for AI Agent:</span>
@@ -2302,27 +2361,35 @@
             <span class="chip" id="ai-email-gmail-badge" style="font-size:11px;">○ Disabled</span>
           </div>
           <p class="meta" style="margin-bottom:10px;">
-            Connect Gmail so AI Agent can read/search inbox emails (<code>read_emails</code>), summarize updates into Tasks,
-            or send reports (<code>send_email</code>). Stored privately in <code>config/overlay/ai_agent/ai_email.json</code> (git-ignored).
+            Connect Gmail so AI Agent can read/search inbox emails (<code>read_emails</code>), summarize updates into
+            Tasks,
+            or send reports (<code>send_email</code>). Stored privately in
+            <code>config/overlay/ai_agent/ai_email.json</code> (git-ignored).
           </p>
 
-          <label style="display:inline-flex;align-items:center;gap:8px;font-size:12px;font-weight:600;cursor:pointer;margin-bottom:10px;">
+          <label
+            style="display:inline-flex;align-items:center;gap:8px;font-size:12px;font-weight:600;cursor:pointer;margin-bottom:10px;">
             <input type="checkbox" id="ai-email-gmail-enabled"> Enable Gmail for AI Agent
           </label>
 
           <div style="display:flex;flex-direction:column;gap:10px;">
             <div>
-              <label class="meta" style="font-size:11px;font-weight:600;color:var(--text);display:block;margin-bottom:4px;">Gmail Address</label>
+              <label class="meta"
+                style="font-size:11px;font-weight:600;color:var(--text);display:block;margin-bottom:4px;">Gmail
+                Address</label>
               <input type="email" id="ai-email-gmail-address" class="term-input mono"
                 style="width:100%;box-sizing:border-box;" placeholder="e.g. your.name@gmail.com" autocomplete="off">
             </div>
 
             <div>
-              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px;flex-wrap:wrap;">
-                <label class="meta" style="font-size:11px;font-weight:600;color:var(--text);">Google App Password (16 chars)</label>
+              <div
+                style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px;flex-wrap:wrap;">
+                <label class="meta" style="font-size:11px;font-weight:600;color:var(--text);">Google App Password (16
+                  chars)</label>
                 <div style="display:flex;align-items:center;gap:8px;">
                   <button type="button" class="btn btn-xs" id="btn-ai-email-gmail-guide"
-                    title="Xem hướng dẫn chi tiết cách tạo Google App Password 16 ký tự">❓ Hướng dẫn lấy App Password</button>
+                    title="Xem hướng dẫn chi tiết cách tạo Google App Password 16 ký tự">❓ Hướng dẫn lấy App
+                    Password</button>
                   <span id="ai-email-gmail-pw-status" class="meta mono" style="font-size:10px;">Not set</span>
                 </div>
               </div>
@@ -2333,48 +2400,69 @@
                 style="margin-top:8px;background:var(--bg);border:1px solid var(--accent);border-radius:6px;padding:10px 12px;font-size:11.5px;line-height:1.55;">
                 <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
                   <b style="color:var(--accent);">📘 Cách lấy Google App Password (16 ký tự) — ~30 giây</b>
-                  <button type="button" class="btn btn-xs ghost" id="btn-ai-email-gmail-guide-close" title="Đóng hướng dẫn">✕</button>
+                  <button type="button" class="btn btn-xs ghost" id="btn-ai-email-gmail-guide-close"
+                    title="Đóng hướng dẫn">✕</button>
                 </div>
                 <ol style="margin:0 0 8px 18px;padding:0;">
-                  <li>Vào <a href="https://myaccount.google.com/security" target="_blank" rel="noopener noreferrer" style="color:var(--accent);text-decoration:underline;">Google Account → Security</a> và bật <b>2-Step Verification (Xác minh 2 bước)</b> <i>(bắt buộc — chưa bật 2FA sẽ không tạo được App Password)</i>.</li>
-                  <li>Mở trang <a href="https://myaccount.google.com/apppasswords" target="_blank" rel="noopener noreferrer" style="color:var(--accent);text-decoration:underline;">Google App Passwords</a> <i>(hoặc gõ <code>App passwords</code> / <code>Mật khẩu ứng dụng</code> vào ô tìm kiếm trên cùng của tài khoản Google)</i>.</li>
+                  <li>Vào <a href="https://myaccount.google.com/security" target="_blank" rel="noopener noreferrer"
+                      style="color:var(--accent);text-decoration:underline;">Google Account → Security</a> và bật
+                    <b>2-Step Verification (Xác minh 2 bước)</b> <i>(bắt buộc — chưa bật 2FA sẽ không tạo được App
+                      Password)</i>.
+                  </li>
+                  <li>Mở trang <a href="https://myaccount.google.com/apppasswords" target="_blank"
+                      rel="noopener noreferrer" style="color:var(--accent);text-decoration:underline;">Google App
+                      Passwords</a> <i>(hoặc gõ <code>App passwords</code> / <code>Mật khẩu ứng dụng</code> vào ô tìm
+                      kiếm trên cùng của tài khoản Google)</i>.</li>
                   <li>Nhập tên ứng dụng (ví dụ: <code>Telua AI</code>) → bấm <b>Create (Tạo)</b>.</li>
-                  <li>Copy chuỗi <b>16 chữ cái</b> trong khung vàng (dạng <code>abcd efgh ijkl mnop</code>) → dán vào ô <b>Google App Password</b> ở trên <i>(có thể giữ dấu cách, hệ thống tự lọc)</i>.</li>
+                  <li>Copy chuỗi <b>16 chữ cái</b> trong khung vàng (dạng <code>abcd efgh ijkl mnop</code>) → dán vào ô
+                    <b>Google App Password</b> ở trên <i>(có thể giữ dấu cách, hệ thống tự lọc)</i>.
+                  </li>
                   <li>Bấm <b>🔌 Test Connection</b> → thấy xanh OK thì bấm <b>💾 Save Gmail Settings</b>.</li>
                 </ol>
                 <div class="meta" style="font-size:10.5px;border-top:1px solid var(--border);padding-top:6px;">
-                  ⚠️ <b>Lưu ý:</b> Không dùng mật khẩu đăng nhập Gmail chính (Google chặn IMAP/SMTP bằng mật khẩu thường). Nếu báo <code>timed out</code>, có thể mạng công ty/VPN đang chặn cổng IMAP <code>993</code> / SMTP <code>587</code>.
+                  ⚠️ <b>Lưu ý:</b> Không dùng mật khẩu đăng nhập Gmail chính (Google chặn IMAP/SMTP bằng mật khẩu
+                  thường). Nếu báo <code>timed out</code>, có thể mạng công ty/VPN đang chặn cổng IMAP <code>993</code>
+                  / SMTP <code>587</code>.
                 </div>
               </div>
               <div class="meta" style="font-size:10px;margin-top:4px;">
-                Tip: Enable 2-Step Verification on Google Account → create an <b>App Password</b> (spaces are stripped automatically). Never use your main Gmail password.
+                Tip: Enable 2-Step Verification on Google Account → create an <b>App Password</b> (spaces are stripped
+                automatically). Never use your main Gmail password.
               </div>
             </div>
 
-            <details style="background:rgba(255,255,255,0.02);border:1px solid var(--border);border-radius:6px;padding:6px 10px;">
-              <summary class="meta" style="cursor:pointer;font-size:11px;font-weight:600;">⚙ Advanced IMAP / SMTP Settings (defaults work for Gmail)</summary>
+            <details
+              style="background:rgba(255,255,255,0.02);border:1px solid var(--border);border-radius:6px;padding:6px 10px;">
+              <summary class="meta" style="cursor:pointer;font-size:11px;font-weight:600;">⚙ Advanced IMAP / SMTP
+                Settings (defaults work for Gmail)</summary>
               <div style="display:grid;grid-template-columns:1fr 90px;gap:8px;margin-top:8px;">
                 <div>
                   <label class="meta" style="font-size:10px;">IMAP Host</label>
-                  <input type="text" id="ai-email-gmail-imap-host" class="term-input mono" style="width:100%;box-sizing:border-box;" value="imap.gmail.com">
+                  <input type="text" id="ai-email-gmail-imap-host" class="term-input mono"
+                    style="width:100%;box-sizing:border-box;" value="imap.gmail.com">
                 </div>
                 <div>
                   <label class="meta" style="font-size:10px;">IMAP Port</label>
-                  <input type="number" id="ai-email-gmail-imap-port" class="term-input mono" style="width:100%;box-sizing:border-box;" value="993">
+                  <input type="number" id="ai-email-gmail-imap-port" class="term-input mono"
+                    style="width:100%;box-sizing:border-box;" value="993">
                 </div>
                 <div>
                   <label class="meta" style="font-size:10px;">SMTP Host</label>
-                  <input type="text" id="ai-email-gmail-smtp-host" class="term-input mono" style="width:100%;box-sizing:border-box;" value="smtp.gmail.com">
+                  <input type="text" id="ai-email-gmail-smtp-host" class="term-input mono"
+                    style="width:100%;box-sizing:border-box;" value="smtp.gmail.com">
                 </div>
                 <div>
                   <label class="meta" style="font-size:10px;">SMTP Port</label>
-                  <input type="number" id="ai-email-gmail-smtp-port" class="term-input mono" style="width:100%;box-sizing:border-box;" value="587">
+                  <input type="number" id="ai-email-gmail-smtp-port" class="term-input mono"
+                    style="width:100%;box-sizing:border-box;" value="587">
                 </div>
               </div>
             </details>
 
-            <div style="display:flex;flex-direction:column;gap:6px;background:rgba(63,185,80,0.07);border:1px solid rgba(63,185,80,0.35);border-radius:6px;padding:8px 12px;">
-              <label style="display:inline-flex;align-items:center;gap:8px;font-size:12px;font-weight:600;cursor:pointer;color:#3fb950;">
+            <div
+              style="display:flex;flex-direction:column;gap:6px;background:rgba(63,185,80,0.07);border:1px solid rgba(63,185,80,0.35);border-radius:6px;padding:8px 12px;">
+              <label
+                style="display:inline-flex;align-items:center;gap:8px;font-size:12px;font-weight:600;cursor:pointer;color:#3fb950;">
                 <input type="checkbox" id="ai-email-gmail-safe-mode" checked>
                 <span>🛡 Safe Mode (Redact code blocks &amp; file paths when sending)</span>
               </label>
@@ -2405,33 +2493,41 @@
             <span class="chip" id="ai-email-outlook-badge" style="font-size:11px;">○ Disabled</span>
           </div>
           <p class="meta" style="margin-bottom:10px;">
-            Connect your company Outlook inbox so AI Agent can read/summarize work emails or create <b>Drafts</b> safely.
+            Connect your company Outlook inbox so AI Agent can read/summarize work emails or create <b>Drafts</b>
+            safely.
             Stored privately in <code>config/overlay/ai_agent/ai_email.json</code> (git-ignored).
           </p>
 
-          <label style="display:inline-flex;align-items:center;gap:8px;font-size:12px;font-weight:600;cursor:pointer;margin-bottom:10px;">
+          <label
+            style="display:inline-flex;align-items:center;gap:8px;font-size:12px;font-weight:600;cursor:pointer;margin-bottom:10px;">
             <input type="checkbox" id="ai-email-outlook-enabled"> Enable Corporate Outlook for AI Agent
           </label>
 
           <div style="display:flex;flex-direction:column;gap:10px;">
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
               <div>
-                <label class="meta" style="font-size:11px;font-weight:600;color:var(--text);display:block;margin-bottom:4px;">Connection Mode</label>
+                <label class="meta"
+                  style="font-size:11px;font-weight:600;color:var(--text);display:block;margin-bottom:4px;">Connection
+                  Mode</label>
                 <select id="ai-email-outlook-mode" class="theme-select" style="width:100%;box-sizing:border-box;">
                   <option value="graph_api">🌐 Microsoft Graph API (Linux &amp; Windows — HTTPS 443)</option>
                   <option value="desktop_com">🖥 Outlook Desktop COM (Windows local — không cần Token)</option>
                 </select>
               </div>
               <div>
-                <label class="meta" style="font-size:11px;font-weight:600;color:var(--text);display:block;margin-bottom:4px;">Company Email Address</label>
+                <label class="meta"
+                  style="font-size:11px;font-weight:600;color:var(--text);display:block;margin-bottom:4px;">Company
+                  Email Address</label>
                 <input type="email" id="ai-email-outlook-address" class="term-input mono"
                   style="width:100%;box-sizing:border-box;" placeholder="e.g. name@company.com" autocomplete="off">
               </div>
             </div>
 
             <div id="ai-email-outlook-token-wrap">
-              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px;flex-wrap:wrap;">
-                <label class="meta" style="font-size:11px;font-weight:600;color:var(--text);">Microsoft Graph Access Token</label>
+              <div
+                style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px;flex-wrap:wrap;">
+                <label class="meta" style="font-size:11px;font-weight:600;color:var(--text);">Microsoft Graph Access
+                  Token</label>
                 <div style="display:flex;align-items:center;gap:8px;">
                   <button type="button" class="btn btn-xs" id="btn-ai-email-outlook-guide"
                     title="Xem hướng dẫn chi tiết cách kết nối Outlook công ty">❓ Hướng dẫn kết nối Outlook</button>
@@ -2447,31 +2543,46 @@
               style="background:var(--bg);border:1px solid var(--accent);border-radius:6px;padding:10px 12px;font-size:11.5px;line-height:1.55;">
               <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
                 <b style="color:var(--accent);">📘 Cách kết nối Outlook công ty (2 cách)</b>
-                <button type="button" class="btn btn-xs ghost" id="btn-ai-email-outlook-guide-close" title="Đóng hướng dẫn">✕</button>
+                <button type="button" class="btn btn-xs ghost" id="btn-ai-email-outlook-guide-close"
+                  title="Đóng hướng dẫn">✕</button>
               </div>
               <div style="margin-bottom:8px;">
                 <b>Cách A — Microsoft Graph API (chạy được trên cả Linux &amp; Windows, qua HTTPS 443):</b>
                 <ol style="margin:4px 0 0 18px;padding:0;">
-                  <li>Mở <a href="https://developer.microsoft.com/en-us/graph/graph-explorer" target="_blank" rel="noopener noreferrer" style="color:var(--accent);text-decoration:underline;">Microsoft Graph Explorer</a> và đăng nhập bằng email công ty.</li>
-                  <li>Bấm tab <b>Access token</b> (hoặc dùng Azure CLI: <code>az account get-access-token --resource https://graph.microsoft.com --query accessToken -o tsv</code>).</li>
-                  <li>Trong tab <b>Modify permissions</b> (nếu cần), bật quyền <code>Mail.Read</code> (và <code>Mail.ReadWrite</code> để tạo Draft).</li>
-                  <li>Copy chuỗi token dán vào ô <b>Microsoft Graph Access Token</b> → bấm <b>🔌 Test Connection</b> → <b>💾 Save Outlook Settings</b>.</li>
+                  <li>Mở <a href="https://developer.microsoft.com/en-us/graph/graph-explorer" target="_blank"
+                      rel="noopener noreferrer" style="color:var(--accent);text-decoration:underline;">Microsoft Graph
+                      Explorer</a> và đăng nhập bằng email công ty.</li>
+                  <li>Bấm tab <b>Access token</b> (hoặc dùng Azure CLI:
+                    <code>az account get-access-token --resource https://graph.microsoft.com --query accessToken -o tsv</code>).
+                  </li>
+                  <li>Trong tab <b>Modify permissions</b> (nếu cần), bật quyền <code>Mail.Read</code> (và
+                    <code>Mail.ReadWrite</code> để tạo Draft).
+                  </li>
+                  <li>Copy chuỗi token dán vào ô <b>Microsoft Graph Access Token</b> → bấm <b>🔌 Test Connection</b> →
+                    <b>💾 Save Outlook Settings</b>.
+                  </li>
                 </ol>
               </div>
               <div style="border-top:1px solid var(--border);padding-top:6px;">
                 <b>Cách B — Outlook Desktop COM (không cần Token, chỉ cần app Outlook mở trên Windows):</b>
                 <ol style="margin:4px 0 0 18px;padding:0;">
-                  <li>Chỉ áp dụng khi <code>tel web</code> chạy trực tiếp trên <b>Windows</b> có cài Classic Outlook Desktop đã đăng nhập sẵn.</li>
-                  <li>Chọn <b>Connection Mode → 🖥 Outlook Desktop COM</b> → bấm <b>🔌 Test Connection</b> → <b>💾 Save Outlook Settings</b>.</li>
+                  <li>Chỉ áp dụng khi <code>tel web</code> chạy trực tiếp trên <b>Windows</b> có cài Classic Outlook
+                    Desktop đã đăng nhập sẵn.</li>
+                  <li>Chọn <b>Connection Mode → 🖥 Outlook Desktop COM</b> → bấm <b>🔌 Test Connection</b> → <b>💾 Save
+                      Outlook Settings</b>.</li>
                 </ol>
               </div>
-              <div class="meta" style="font-size:10.5px;border-top:1px solid var(--border);padding-top:6px;margin-top:6px;">
-                🛡 <b>An toàn NDA công ty:</b> Mặc định bật <b>Draft-Only</b> (AI chỉ lưu thư vào mục <i>Drafts</i> để bạn tự kiểm tra rồi mới bấm gửi) và <b>Safe Mode</b> che code/đường dẫn.
+              <div class="meta"
+                style="font-size:10.5px;border-top:1px solid var(--border);padding-top:6px;margin-top:6px;">
+                🛡 <b>An toàn NDA công ty:</b> Mặc định bật <b>Draft-Only</b> (AI chỉ lưu thư vào mục <i>Drafts</i> để
+                bạn tự kiểm tra rồi mới bấm gửi) và <b>Safe Mode</b> che code/đường dẫn.
               </div>
             </div>
 
-            <div style="display:flex;flex-direction:column;gap:6px;background:rgba(63,185,80,0.07);border:1px solid rgba(63,185,80,0.35);border-radius:6px;padding:8px 12px;">
-              <label style="display:inline-flex;align-items:center;gap:8px;font-size:12px;font-weight:600;cursor:pointer;color:#3fb950;">
+            <div
+              style="display:flex;flex-direction:column;gap:6px;background:rgba(63,185,80,0.07);border:1px solid rgba(63,185,80,0.35);border-radius:6px;padding:8px 12px;">
+              <label
+                style="display:inline-flex;align-items:center;gap:8px;font-size:12px;font-weight:600;cursor:pointer;color:#3fb950;">
                 <input type="checkbox" id="ai-email-outlook-safe-mode" checked>
                 <span>🛡 Safe Mode (Redact code blocks &amp; file paths)</span>
               </label>
@@ -2508,8 +2619,9 @@
             <h4 style="margin:0;">⏰ Scheduled AI Triggers</h4>
             <div style="display:flex;align-items:center;gap:6px;">
               <span class="chip mono" id="ai-schedule-server-time" style="font-size:10px;">🕒 Server: —</span>
-              <button type="button" class="btn" id="btn-ai-schedule-test-tg"
-                style="font-size:11px;padding:2px 8px;" title="Send a live test notification message to verify Telegram Bot config">🧪 Test Notification</button>
+              <button type="button" class="btn" id="btn-ai-schedule-test-tg" style="font-size:11px;padding:2px 8px;"
+                title="Send a live test notification message to verify Telegram Bot config">🧪 Test
+                Notification</button>
               <button type="button" class="btn ghost" id="btn-ai-schedule-refresh"
                 style="font-size:11px;padding:2px 8px;">⟳ Refresh</button>
             </div>
@@ -2561,7 +2673,8 @@
               </label>
               <div style="display:flex;align-items:center;gap:8px;">
                 <span id="ai-sched-form-status" class="meta" style="font-size:11px;"></span>
-                <button type="button" class="btn primary" id="btn-ai-sched-add" style="font-size:11px;padding:5px 12px;">➕
+                <button type="button" class="btn primary" id="btn-ai-sched-add"
+                  style="font-size:11px;padding:5px 12px;">➕
                   Add Schedule</button>
               </div>
             </div>
