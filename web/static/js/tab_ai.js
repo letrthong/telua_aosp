@@ -506,7 +506,7 @@ async function initAI() {
           if (badge && st.model) badge.textContent = `model: ${st.model}`;
         } catch { /* ignore */ }
       } catch (err) {
-        toast("Import Failed ❌", String(err.message || err), "danger", 5000);
+        toast("Import Failed ❌", String(err.message || err), "danger", 6500);
       }
     });
 

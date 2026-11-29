@@ -1042,30 +1042,157 @@ def api_ai_mcp_bundle_import():
     fname = (f.filename or "").lower()
     raw = f.read()
 
+    BUNDLE_ID = "telua_knowledge_bundle"
+    SUPPORTED_VERSIONS = (1,)
+    REQUIRED_BUNDLE_FILES = ("knowledge_sources.json", "ai_providers.json", "mcp_state.json")
+    ALLOWED_BUNDLE_FILES = ("manifest.json",) + REQUIRED_BUNDLE_FILES
+
     parts = {}  # name -> parsed JSON
     if fname.endswith(".zip"):
         try:
             with zipfile.ZipFile(io.BytesIO(raw)) as zf:
-                for name in zf.namelist():
-                    base = os.path.basename(name).lower()
-                    if base.endswith(".json") and not base.startswith("."):
-                        try:
-                            parts[base] = json.loads(zf.read(name).decode("utf-8"))
-                        except (UnicodeDecodeError, ValueError):
-                            continue
+                entries = {}
+                unexpected = []
+                for info in zf.infolist():
+                    if info.is_dir():
+                        continue
+                    norm = info.filename.replace("\\", "/")
+                    if norm.startswith("__MACOSX/") or os.path.basename(norm).startswith("."):
+                        continue
+                    if ".." in norm.split("/"):
+                        return jsonify({"ok": False, "error": f"Invalid ZIP entry path: {info.filename}"}), 400
+                    base = os.path.basename(norm).lower()
+                    if base not in ALLOWED_BUNDLE_FILES:
+                        unexpected.append(info.filename)
+                        continue
+                    entries[base] = info.filename
+
+                if unexpected:
+                    sample = ", ".join(unexpected[:5])
+                    return jsonify({
+                        "ok": False,
+                        "error": f"Invalid bundle ZIP: contains unexpected file(s) ({sample}). Please upload a ZIP exported by Telua Export ZIP.",
+                    }), 400
+
+                if "manifest.json" not in entries:
+                    return jsonify({
+                        "ok": False,
+                        "error": "Invalid bundle ZIP: missing 'manifest.json'. Only ZIP files created by Telua Export ZIP are accepted.",
+                    }), 400
+
+                for base, orig_name in entries.items():
+                    try:
+                        parts[base] = json.loads(zf.read(orig_name).decode("utf-8"))
+                    except (UnicodeDecodeError, ValueError) as exc:
+                        return jsonify({
+                            "ok": False,
+                            "error": f"Corrupt JSON inside ZIP ('{orig_name}'): {exc}",
+                        }), 400
         except zipfile.BadZipFile:
-            return jsonify({"ok": False, "error": "Invalid ZIP file."}), 400
+            return jsonify({"ok": False, "error": "Invalid ZIP file (corrupt or not a ZIP archive)."}), 400
+
+        # Validate manifest.json strictly against Export ZIP format
+        manifest = parts.get("manifest.json")
+        if not isinstance(manifest, dict):
+            return jsonify({"ok": False, "error": "Invalid 'manifest.json': expected a JSON object."}), 400
+        if manifest.get("bundle") != BUNDLE_ID:
+            return jsonify({
+                "ok": False,
+                "error": f"Invalid bundle type '{manifest.get('bundle')}'. Expected '{BUNDLE_ID}'.",
+            }), 400
+        if manifest.get("version") not in SUPPORTED_VERSIONS:
+            return jsonify({
+                "ok": False,
+                "error": f"Unsupported bundle version '{manifest.get('version')}' (supported: {SUPPORTED_VERSIONS}).",
+            }), 400
+
+        manifest_files = manifest.get("files")
+        if not isinstance(manifest_files, list) or not all(isinstance(x, str) for x in manifest_files):
+            return jsonify({"ok": False, "error": "Invalid 'manifest.json': 'files' must be a list of filenames."}), 400
+        missing_files = [rf for rf in REQUIRED_BUNDLE_FILES if rf not in parts]
+        if missing_files:
+            return jsonify({
+                "ok": False,
+                "error": f"Incomplete bundle ZIP: missing required file(s): {', '.join(missing_files)}.",
+            }), 400
+        for mf in manifest_files:
+            if mf.lower() not in parts:
+                return jsonify({
+                    "ok": False,
+                    "error": f"Bundle ZIP mismatch: manifest lists '{mf}' but it is missing from the archive.",
+                }), 400
+
+        # Strict schema validation for each bundle JSON file
+        src_obj = parts.get("knowledge_sources.json")
+        if not isinstance(src_obj, dict) or not isinstance(src_obj.get("sources"), list):
+            return jsonify({
+                "ok": False,
+                "error": "Invalid 'knowledge_sources.json': expected {\"sources\": [...]}.",
+            }), 400
+        for idx, s in enumerate(src_obj["sources"]):
+            if not isinstance(s, dict):
+                return jsonify({
+                    "ok": False,
+                    "error": f"Invalid 'knowledge_sources.json': sources[{idx}] must be an object.",
+                }), 400
+
+        prov_obj = parts.get("ai_providers.json")
+        if not isinstance(prov_obj, list):
+            return jsonify({
+                "ok": False,
+                "error": "Invalid 'ai_providers.json': expected a JSON array of providers.",
+            }), 400
+        for idx, p in enumerate(prov_obj):
+            if not isinstance(p, dict) or not str(p.get("name") or "").strip():
+                return jsonify({
+                    "ok": False,
+                    "error": f"Invalid 'ai_providers.json': entry [{idx}] must be an object with a non-empty 'name'.",
+                }), 400
+
+        st_obj = parts.get("mcp_state.json")
+        if not isinstance(st_obj, dict):
+            return jsonify({
+                "ok": False,
+                "error": "Invalid 'mcp_state.json': expected a JSON object.",
+            }), 400
+
+        # Verify manifest counts match actual payload
+        counts = manifest.get("counts")
+        if isinstance(counts, dict):
+            if "sources" in counts and int(counts["sources"]) != len(src_obj["sources"]):
+                return jsonify({
+                    "ok": False,
+                    "error": f"Bundle integrity error: manifest says {counts['sources']} sources, found {len(src_obj['sources'])}.",
+                }), 400
+            if "providers" in counts and int(counts["providers"]) != len(prov_obj):
+                return jsonify({
+                    "ok": False,
+                    "error": f"Bundle integrity error: manifest says {counts['providers']} providers, found {len(prov_obj)}.",
+                }), 400
+
     elif fname.endswith(".json"):
         try:
             data = json.loads(raw.decode("utf-8"))
         except (UnicodeDecodeError, ValueError) as exc:
             return jsonify({"ok": False, "error": f"Invalid JSON file: {exc}"}), 400
-        if isinstance(data, dict) and isinstance(data.get("sources"), list):
+        if isinstance(data, dict) and isinstance(data.get("sources"), list) and all(isinstance(s, dict) for s in data["sources"]):
             parts["knowledge_sources.json"] = data
-        elif isinstance(data, list):
+        elif (
+            isinstance(data, list)
+            and data
+            and all(
+                isinstance(p, dict)
+                and str(p.get("name") or "").strip()
+                and any(k in p for k in ("models", "vendor", "apiType", "apiKey"))
+                for p in data
+            )
+        ):
             parts["ai_providers.json"] = data
         else:
-            return jsonify({"ok": False, "error": "Unrecognized JSON content."}), 400
+            return jsonify({
+                "ok": False,
+                "error": "Unrecognized JSON format. Expected knowledge_sources.json ({\"sources\": [...]}) or ai_providers.json ([{\"name\": ..., \"models\": [...]}]).",
+            }), 400
     else:
         return jsonify({"ok": False, "error": "Expected a .zip bundle or .json file."}), 400
 
