@@ -6,12 +6,16 @@ Component:   Telua Web AI Agent (web/ai/*)
 Repo:        /home/xxx/telua_aosp
 Reporter:    Code review session (Copilot agent)
 Severity:    P1 = Critical | P2 = Major | P3 = Minor
-Status:      OPEN (all items)
+Status:      BUG-001, BUG-002, BUG-003 FIXED (2026-11-29) | BUG-004, BUG-005 OPEN (P2/P3)
 ================================================================================
 
 --------------------------------------------------------------------------------
-BUG-001 [P1][Security] Private skills leak into LLM cloud context
+BUG-001 [P1][Security] [FIXED 2026-11-29] Private skills leak into LLM cloud context
 --------------------------------------------------------------------------------
+Resolution:
+  Added `allow_private_in_rag` guardrail (default: False) in llm_providers.py,
+  enforced `_filter_rag_records()` in `_tool_search_knowledge` and
+  `/api/ai/chroma/query`, and added regression test `test_bug001_*`.
 Module:   web/ai/telua_web_ai.py
 Location: _tool_search_knowledge (~line 647), /api/ai/chroma/query (~line 1905)
 
@@ -44,8 +48,12 @@ Suggested fix:
     never returned by search_knowledge.
 
 --------------------------------------------------------------------------------
-BUG-002 [P1][Security] API key exposed via GET /api/ai/config (no auth)
+BUG-002 [P1][Security] [FIXED 2026-11-29] API key exposed via GET /api/ai/config (no auth)
 --------------------------------------------------------------------------------
+Resolution:
+  GET /api/ai/config now masks every `apiKey` via `_sanitize_providers_for_client()`
+  (returning `has_key` + `key_hint`), and POST /api/ai/config preserves the stored
+  secret server-side on masked round-trips. Verified by `test_bug002_*`.
 Module:   web/ai/telua_web_ai.py
 Location: GET /api/ai/config (~lines 1504-1509)
 
@@ -74,8 +82,11 @@ Suggested fix:
     to a non-loopback host.
 
 --------------------------------------------------------------------------------
-BUG-003 [P2][Reliability] Global ChromaDB lock blocks HTTP requests for minutes
+BUG-003 [P2][Reliability] [FIXED 2026-11-29] Global ChromaDB lock blocks HTTP requests for minutes
 --------------------------------------------------------------------------------
+Resolution:
+  `telua_mcp_skill.py` now uses non-blocking `_CHROMA_LOCK.acquire(blocking=False)`
+  with background worker threads, live progress polling, and Cancel Sync support.
 Module:   web/ai/telua_mcp_skill.py
 Location: _CHROMA_LOCK (~line 654), sync_skills_to_chroma (~line 655)
 

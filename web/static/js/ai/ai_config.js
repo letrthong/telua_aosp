@@ -90,6 +90,8 @@
         if (charsSel && g.max_tool_output_chars) charsSel.value = String(g.max_tool_output_chars);
         const loopCb = $("#ai-guard-loop-breaker");
         if (loopCb && g.loop_breaker_enabled !== undefined) loopCb.checked = Boolean(g.loop_breaker_enabled);
+        const privRagCb = $("#ai-guard-allow-private-rag");
+        if (privRagCb) privRagCb.checked = Boolean(g.allow_private_in_rag);
       }
     } catch {
       /* ignore */
@@ -101,6 +103,7 @@
     const lines = parseInt($("#ai-guard-max-lines")?.value || "150", 10);
     const chars = parseInt($("#ai-guard-max-chars")?.value || "6000", 10);
     const loopBreaker = Boolean($("#ai-guard-loop-breaker")?.checked);
+    const allowPrivateRag = Boolean($("#ai-guard-allow-private-rag")?.checked);
 
     try {
       const res = await api("/api/ai/guardrails", {
@@ -110,10 +113,11 @@
           max_lines_per_read: lines,
           max_tool_output_chars: chars,
           loop_breaker_enabled: loopBreaker,
+          allow_private_in_rag: allowPrivateRag,
         }),
       });
       if (res && res.ok) {
-        toast("Guardrails Saved 🛡", `Max: ${iter} turns | Max read: ${lines} lines | Loop Breaker: ${loopBreaker ? "ON" : "OFF"}`, "ok", 3500);
+        toast("Guardrails Saved 🛡", `Max: ${iter} turns | Private RAG: ${allowPrivateRag ? "ON" : "OFF (Safe)"} | Loop Breaker: ${loopBreaker ? "ON" : "OFF"}`, "ok", 3500);
       }
     } catch (err) {
       toast("Guardrails Error", err.message, "err");
@@ -204,9 +208,13 @@
 
   function updateAIKeyStatus(entry) {
     const el = $("#ai-cfg-key-status");
-    if (el) el.textContent = entry
-      ? (entry.apiKey ? "✓ API key saved for this provider." : "✗ No API key set (local endpoints may not require one).")
-      : "";
+    if (!el) return;
+    if (!entry) { el.textContent = ""; return; }
+    const hasKey = Boolean(entry.has_key || entry.apiKey);
+    const hint = entry.key_hint ? ` (${entry.key_hint})` : "";
+    el.textContent = hasKey
+      ? `✓ API key saved for this provider${hint}.`
+      : "✗ No API key set (local endpoints may not require one).";
   }
 
   async function saveAIKey() {

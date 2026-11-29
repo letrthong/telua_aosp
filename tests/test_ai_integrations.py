@@ -380,5 +380,63 @@ class TestBIAIAnalyzeAndImportZipValidator(unittest.TestCase):
         self.assertTrue(r.get_json()["ok"])
 
 
+class TestSecurityBugFixes(unittest.TestCase):
+    """Regression tests for BUG-001 (private RAG filter) and BUG-002 (masked API keys)."""
+
+    def test_bug001_private_skills_filtered_from_rag_by_default(self):
+        from ai.agent_tools import _filter_rag_records
+
+        recs = [
+            {"id": "1", "text": "public android guide", "meta": {"is_private": False, "visibility": "public"}},
+            {"id": "2", "text": "CONFIDENTIAL OEM SECRET", "meta": {"is_private": True, "visibility": "private"}},
+            {"id": "3", "text": "public java rule", "meta": {"visibility": "public"}},
+        ]
+        # Default (allow_private=False): confidential doc must never be returned
+        safe = _filter_rag_records(recs, allow_private=False, limit=4)
+        self.assertEqual([r["id"] for r in safe], ["1", "3"])
+        self.assertFalse(any("CONFIDENTIAL" in r["text"] for r in safe))
+
+        # Opt-in (allow_private=True, e.g. local/internal LLM): all docs returned
+        full = _filter_rag_records(recs, allow_private=True, limit=4)
+        self.assertEqual([r["id"] for r in full], ["1", "2", "3"])
+
+    def test_bug002_get_config_masks_apikey_and_post_preserves_secret(self):
+        from flask import Flask
+        from ai.telua_web_ai import ai_bp
+
+        app = Flask(__name__)
+        app.register_blueprint(ai_bp)
+        client = app.test_client()
+
+        stored = [{
+            "name": "TestProvider",
+            "apiType": "chat-completions",
+            "apiKey": "sk-super-secret-plaintext-9999",
+            "models": [{"id": "m1", "name": "Model 1", "url": "https://api.example.com/v1/chat/completions"}],
+        }]
+        written = {}
+
+        def fake_write(provs):
+            written["providers"] = provs
+
+        with patch("ai.telua_web_ai._read_providers_json", return_value=stored), \
+             patch("ai.telua_web_ai._write_providers_json", side_effect=fake_write):
+            # 1. GET /api/ai/config must NOT expose plaintext apiKey
+            r_get = client.get("/api/ai/config")
+            self.assertEqual(r_get.status_code, 200)
+            p_out = r_get.get_json()["providers"][0]
+            self.assertTrue(p_out["has_key"])
+            self.assertNotEqual(p_out["apiKey"], "sk-super-secret-plaintext-9999")
+            self.assertNotIn("plaintext", p_out["apiKey"])
+
+            # 2. POST /api/ai/config echoing the masked key must preserve original secret
+            r_post = client.post("/api/ai/config", json={"providers": [p_out]})
+            self.assertEqual(r_post.status_code, 200)
+            saved_p = written["providers"][0]
+            self.assertEqual(saved_p["apiKey"], "sk-super-secret-plaintext-9999")
+            self.assertNotIn("has_key", saved_p)
+            self.assertNotIn("key_hint", saved_p)
+
+
 if __name__ == "__main__":
     unittest.main()

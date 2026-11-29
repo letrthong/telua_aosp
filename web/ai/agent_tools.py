@@ -757,18 +757,36 @@ def _format_knowledge_hit(idx: int, rec: dict) -> str:
     return f"[{idx}] (Shard: {shard_lbl} | Project: {proj} | AOSP: {ver_disp} | Source: {src_disp} | Topic: {topic})\n{rec.get('text', '')}"
 
 
+def _is_private_rag_record(rec: dict) -> bool:
+    meta = rec.get("meta") or {}
+    if bool(meta.get("is_private")):
+        return True
+    return str(meta.get("visibility") or "").strip().lower() == "private"
+
+
+def _filter_rag_records(records: list, allow_private: bool, limit: int) -> list:
+    if allow_private:
+        return list(records or [])[:limit]
+    return [r for r in (records or []) if not _is_private_rag_record(r)][:limit]
+
+
 def _tool_search_knowledge(args: dict) -> str:
     """Search sharded VectorDB knowledge base with automatic project / aosp_version(s) / source_id isolation.
 
     Pass `aosp_versions: ["a12", "a14", "a16"]` to compare multiple Android versions in a single call.
+    Private/NDA skills (`is_private=True`) are excluded by default unless `allow_private_in_rag` is enabled
+    in Guardrails (BUG-001 protection).
     """
     query = str(args.get("query", "")).strip()
     if not query:
         return "[ERROR] missing 'query' parameter"
     try:
         from .db import get_vector_db
+        from .llm_providers import get_ai_guardrails
         vdb = get_vector_db(base_dir=CHROMA_DATA_DIR)
+        allow_private = bool(get_ai_guardrails().get("allow_private_in_rag", False))
         n_results = max(1, min(int(args.get("n_results", 4)), 10))
+        fetch_n = n_results if allow_private else min(n_results * 3, 25)
         project = _clean_filter_val(args.get("project")) or _clean_filter_val(getattr(_CHAT_CTX, "project", ""))
         source_id = _clean_filter_val(args.get("source_id"))
 
@@ -776,16 +794,18 @@ def _tool_search_knowledge(args: dict) -> str:
         if len(versions) >= 2:
             # Multi-version comparison mode: query each version shard independently and group results
             per_ver = max(1, min(n_results, 5))
+            per_ver_fetch = per_ver if allow_private else min(per_ver * 3, 15)
             sections = []
             for ver in versions[:6]:
-                recs, _ = vdb.query(
+                raw_recs, _ = vdb.query(
                     query_text=query,
-                    n_results=per_ver,
+                    n_results=per_ver_fetch,
                     project=project,
                     aosp_version=ver,
                     source_id=source_id,
                     collection_name=CHROMA_COLLECTION_NAME,
                 )
+                recs = _filter_rag_records(raw_recs, allow_private, per_ver)
                 if not recs:
                     sections.append(f"=== AOSP VERSION: {ver} (0 matches) ===")
                 else:
@@ -800,14 +820,15 @@ def _tool_search_knowledge(args: dict) -> str:
         )
         where = _build_chroma_where(project=project, aosp_version=aosp_version, source_id=source_id)
 
-        records, _queried_shards = vdb.query(
+        raw_records, _queried_shards = vdb.query(
             query_text=query,
-            n_results=n_results,
+            n_results=fetch_n,
             project=project,
             aosp_version=aosp_version,
             source_id=source_id,
             collection_name=CHROMA_COLLECTION_NAME,
         )
+        records = _filter_rag_records(raw_records, allow_private, n_results)
         if not records:
             filt_str = f" with filter {where}" if where else ""
             return f"(No knowledge records matched query: '{query}'{filt_str})"

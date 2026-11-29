@@ -296,11 +296,35 @@ def api_ai_status():
     })
 
 
+def _sanitize_providers_for_client(providers: list) -> list:
+    """Return provider entries with plaintext apiKey masked (BUG-002 fix).
+
+    Preserves `${input:...}` environment placeholders; replaces real secrets with
+    a masked hint so GET /api/ai/config never leaks plaintext API keys over HTTP.
+    """
+    import re
+    sanitized = []
+    for p in (providers or []):
+        if not isinstance(p, dict):
+            continue
+        item = dict(p)
+        raw_key = str(item.get("apiKey") or "").strip()
+        is_env_ref = bool(re.match(r"^\$\{input:[^}]+\}$", raw_key))
+        item["has_key"] = bool(raw_key)
+        if raw_key and not is_env_ref:
+            masked = _mask_secret(raw_key)
+            item["apiKey"] = masked
+            item["key_hint"] = masked
+        else:
+            item["key_hint"] = raw_key
+        sanitized.append(item)
+    return sanitized
+
+
 @ai_bp.get("/api/ai/config")
 def api_ai_config_get():
-    """Return the RAW provider registry JSON (including apiKey field so the
-    settings dialog can round-trip the file without wiping stored keys)."""
-    return jsonify({"ok": True, "providers": _read_providers_json()})
+    """Return provider registry JSON with API keys masked (BUG-002 fix)."""
+    return jsonify({"ok": True, "providers": _sanitize_providers_for_client(_read_providers_json())})
 
 
 @ai_bp.get("/api/ai/template")
@@ -332,14 +356,25 @@ def api_ai_config():
                 return jsonify({"ok": False,
                                 "error": f"Provider '{p.get('name')}' has a model without 'id'."}), 400
 
-    # Preserve stored apiKey when the submitted JSON omits it (the Web UI
-    # never displays keys, so an edited JSON may arrive without them).
+    # Preserve stored apiKey when the submitted JSON omits it or submits the masked
+    # placeholder returned by GET /api/ai/config (BUG-002 safe round-trip).
     existing = {p.get("name"): p for p in _read_providers_json() if isinstance(p, dict)}
     for p in providers:
-        if not p.get("apiKey"):
-            prev = existing.get(p.get("name")) or {}
-            if prev.get("apiKey"):
-                p["apiKey"] = prev["apiKey"]
+        p.pop("has_key", None)
+        p.pop("key_hint", None)
+        prev = existing.get(p.get("name")) or {}
+        prev_key = str(prev.get("apiKey") or "").strip()
+        sub_key = str(p.get("apiKey") or "").strip()
+        is_masked_echo = bool(
+            prev_key
+            and (
+                not sub_key
+                or sub_key == _mask_secret(prev_key)
+                or sub_key.startswith("****")
+            )
+        )
+        if is_masked_echo:
+            p["apiKey"] = prev_key
     try:
         _write_providers_json(providers)
     except Exception as exc:
@@ -1672,7 +1707,10 @@ def api_ai_chroma_query():
         return jsonify({"ok": False, "error": "Missing 'query'."}), 400
     try:
         from .db import get_vector_db
+        from .agent_tools import _filter_rag_records
         vdb = get_vector_db(base_dir=CHROMA_DATA_DIR)
+        allow_private = bool(get_ai_guardrails().get("allow_private_in_rag", False))
+        fetch_n = n_results if allow_private else min(n_results * 3, 50)
         project = _clean_filter_val(data.get("project"))
         source_id = _clean_filter_val(data.get("source_id"))
         versions = _parse_version_list(data.get("aosp_versions"))
@@ -1681,14 +1719,15 @@ def api_ai_chroma_query():
             all_records = []
             queried = []
             for ver in versions[:6]:
-                recs, q = vdb.query(
+                raw_recs, q = vdb.query(
                     query_text=query,
-                    n_results=n_results,
+                    n_results=fetch_n,
                     project=project,
                     aosp_version=ver,
                     source_id=source_id,
                     collection_name=CHROMA_COLLECTION_NAME,
                 )
+                recs = _filter_rag_records(raw_recs, allow_private, n_results)
                 by_version[ver] = recs
                 all_records.extend(recs)
                 queried.extend(q)
@@ -1698,25 +1737,28 @@ def api_ai_chroma_query():
                 "records": all_records,
                 "by_version": by_version,
                 "count": len(all_records),
+                "allow_private_in_rag": allow_private,
                 "shards_queried": list(dict.fromkeys(queried)),
                 "filter": {"project": project, "aosp_versions": versions, "source_id": source_id},
             })
 
         aosp_version = (versions[0] if len(versions) == 1 else "") or _clean_filter_val(data.get("aosp_version"))
         where = _build_chroma_where(project=project, aosp_version=aosp_version, source_id=source_id)
-        records, queried = vdb.query(
+        raw_records, queried = vdb.query(
             query_text=query,
-            n_results=n_results,
+            n_results=fetch_n,
             project=project,
             aosp_version=aosp_version,
             source_id=source_id,
             collection_name=CHROMA_COLLECTION_NAME,
         )
+        records = _filter_rag_records(raw_records, allow_private, n_results)
         return jsonify({
             "ok": True,
             "backend": vdb.backend_name,
             "records": records,
             "count": len(records),
+            "allow_private_in_rag": allow_private,
             "shards_queried": queried,
             "filter": where,
         })

@@ -1994,11 +1994,18 @@
           </div>
 
           <div
-            style="display:flex;justify-content:space-between;align-items:center;background:rgba(255,255,255,0.02);padding:8px 10px;border-radius:6px;border:1px solid var(--border);">
-            <label style="font-size:11px;display:flex;align-items:center;gap:6px;cursor:pointer;">
-              <input type="checkbox" id="ai-guard-loop-breaker" checked>
-              <span>🛑 Enable <b>Loop Breaker</b> (Halts duplicate tool calls with identical arguments)</span>
-            </label>
+            style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;background:rgba(255,255,255,0.02);padding:8px 10px;border-radius:6px;border:1px solid var(--border);">
+            <div style="display:flex;flex-direction:column;gap:6px;">
+              <label style="font-size:11px;display:flex;align-items:center;gap:6px;cursor:pointer;">
+                <input type="checkbox" id="ai-guard-loop-breaker" checked>
+                <span>🛑 Enable <b>Loop Breaker</b> (Halts duplicate tool calls with identical arguments)</span>
+              </label>
+              <label style="font-size:11px;display:flex;align-items:center;gap:6px;cursor:pointer;"
+                title="Default OFF (Safe): private/NDA skills are excluded from VectorDB RAG search so they never leak to public cloud LLMs. Enable ONLY when using a local or internal company LLM.">
+                <input type="checkbox" id="ai-guard-allow-private-rag">
+                <span>🔓 Allow <b>Private/NDA skills</b> in RAG search (enable only for local / internal LLM)</span>
+              </label>
+            </div>
             <button class="btn primary" id="btn-ai-save-guardrails" style="font-size:11px;padding:4px 12px;">💾 Save
               Guardrails</button>
           </div>

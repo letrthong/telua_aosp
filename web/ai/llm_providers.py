@@ -76,6 +76,7 @@ DEFAULT_GUARDRAILS = {
     "max_lines_per_read": 150,
     "max_tool_output_chars": 6000,
     "loop_breaker_enabled": True,
+    "allow_private_in_rag": False,
 }
 
 AI_GUARDRAILS_CANDIDATES = _ai_cfg_candidates("ai_guardrails.json")
