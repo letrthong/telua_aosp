@@ -554,6 +554,15 @@ async function initAI() {
       }
     });
 
+    $("#btn-ai-mcp-gh-save")?.addEventListener("click", saveAIMcpGithubToken);
+    $("#btn-ai-mcp-gh-test")?.addEventListener("click", testAIMcpGithubToken);
+    $("#btn-ai-mcp-gh-guide")?.addEventListener("click", () => {
+      $("#ai-mcp-gh-guide-box")?.classList.toggle("hidden");
+    });
+    $("#btn-ai-mcp-gh-guide-close")?.addEventListener("click", () => {
+      $("#ai-mcp-gh-guide-box")?.classList.add("hidden");
+    });
+
     $("#btn-ai-mcp-add-source")?.addEventListener("click", async () => {
       const addBtn = $("#btn-ai-mcp-add-source");
       const nameInput = $("#ai-mcp-new-name");
@@ -885,6 +894,7 @@ async function initAI() {
 
     updateAIKeyStatus(entry);
     loadAIMcpStatus();
+    loadAIMcpGithubToken();
     loadAIGuardrails();
     loadAITokenUsage();
     loadAINotifyConfig();
@@ -2114,6 +2124,72 @@ async function initAI() {
     $("#modal-aosp-versions")?.classList.remove("hidden");
   }
 
+  async function loadAIMcpGithubToken() {
+    try {
+      const res = await api("/api/ai/mcp/github-token");
+      const g = res?.github;
+      const st = $("#ai-mcp-gh-token-status");
+      if (st && g) {
+        st.textContent = g.has_token
+          ? `✓ Saved (${g.token_masked || "***"}${g.source === "env" ? " · env" : ""})`
+          : "Not set";
+        st.style.color = g.has_token ? "#3fb950" : "";
+      }
+      const inp = $("#ai-mcp-gh-token");
+      if (inp) inp.value = "";
+      const out = $("#ai-mcp-gh-result");
+      if (out) out.textContent = "";
+    } catch { /* ignore */ }
+  }
+
+  async function saveAIMcpGithubToken() {
+    const btn = $("#btn-ai-mcp-gh-save");
+    const tok = ($("#ai-mcp-gh-token")?.value || "").trim();
+    if (!tok) {
+      toast("GitHub Token", "Paste a GitHub PAT first.", "warn", 3000);
+      return;
+    }
+    if (btn) { btn.disabled = true; btn.textContent = "⏳ Saving..."; }
+    try {
+      const res = await api("/api/ai/mcp/github-token", {
+        method: "POST",
+        body: JSON.stringify({ token: tok }),
+      });
+      if ($("#ai-mcp-gh-token")) $("#ai-mcp-gh-token").value = "";
+      const g = res?.github;
+      const st = $("#ai-mcp-gh-token-status");
+      if (st && g) {
+        st.textContent = `✓ Saved (${g.token_masked || "***"})`;
+        st.style.color = "#3fb950";
+      }
+      toast("GitHub PAT Saved 🔐", "Stored privately in config/overlay/github_token.json.", "ok", 3500);
+    } catch (err) {
+      toast("Save Token Failed", err.message, "err");
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = "💾 Save Token"; }
+    }
+  }
+
+  async function testAIMcpGithubToken() {
+    const btn = $("#btn-ai-mcp-gh-test");
+    const out = $("#ai-mcp-gh-result");
+    if (btn) { btn.disabled = true; btn.textContent = "⏳ Testing..."; }
+    if (out) { out.textContent = "Checking GitHub API…"; out.style.color = ""; }
+    try {
+      const res = await api("/api/ai/mcp/github-token/test", {
+        method: "POST",
+        body: JSON.stringify({ token: ($("#ai-mcp-gh-token")?.value || "").trim() }),
+      });
+      if (out) { out.textContent = `✅ ${res.message || "OK"}`; out.style.color = "#3fb950"; }
+      toast("GitHub Token OK ✅", res.message || "Authenticated!", "ok", 4000);
+    } catch (err) {
+      if (out) { out.textContent = `❌ ${err.message}`; out.style.color = "#f85149"; }
+      toast("GitHub Token Failed", err.message, "err", 5500);
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = "🔌 Test Token"; }
+    }
+  }
+
   function renderAIMcpSourcesList() {
     const container = $("#ai-mcp-sources-list");
     if (!container) return;
@@ -2135,6 +2211,9 @@ async function initAI() {
       const gitLink = s.repo_url
         ? `<a href="${esc(s.repo_url)}" target="_blank" style="color:var(--accent);font-size:11px;text-decoration:none;" title="Open Git repo">↗ Git</a>`
         : '';
+      const gitSyncBtn = s.repo_url
+        ? `<button type="button" class="btn btn-xs ai-mcp-src-git-sync" data-idx="${idx}" style="padding:2px 7px;font-size:10.5px;white-space:nowrap;" title="${isOk ? 'git pull latest changes from remote (uses saved GitHub PAT for private HTTPS repos)' : 'git clone repo into local_path (uses saved GitHub PAT for private HTTPS repos)'}">${isOk ? '🔄 Pull' : '⬇ Clone'}</button>`
+        : '';
 
       return `
       <div style="display:flex;align-items:center;gap:8px;padding:6px 8px;background:var(--bg);border:1px solid ${s.enabled ? 'var(--border)' : 'rgba(255,255,255,0.06)'};border-radius:6px;opacity:${s.enabled ? '1' : '0.6'};">
@@ -2152,6 +2231,7 @@ async function initAI() {
             ${esc(s.local_path)}
           </div>
         </div>
+        ${gitSyncBtn}
         <button class="btn danger ai-mcp-src-del" data-idx="${idx}" style="padding:2px 7px;font-size:11px;" title="Delete this source">🗑</button>
       </div>
     `;
@@ -2175,6 +2255,36 @@ async function initAI() {
         if (_aiMcpSources[idx]) {
           _aiMcpSources[idx].enabled = e.target.checked;
           renderAIMcpSourcesList();
+        }
+      });
+    });
+
+    container.querySelectorAll(".ai-mcp-src-git-sync").forEach(btn => {
+      btn.addEventListener("click", async (e) => {
+        const b = e.currentTarget;
+        const idx = parseInt(b.dataset.idx, 10);
+        const src = _aiMcpSources[idx];
+        if (!src) return;
+        const origText = b.textContent;
+        b.disabled = true;
+        b.textContent = "⏳ Git…";
+        try {
+          const res = await api("/api/ai/mcp/source/git-sync", {
+            method: "POST",
+            body: JSON.stringify({
+              source_id: src.id || "",
+              repo_url: src.repo_url || "",
+              local_path: src.local_path || "",
+              branch: src.branch || "",
+            }),
+          });
+          toast("Git Sync OK 🔄", res.message || "Repository synced!", "ok", 4500);
+          await loadAIMcpStatus();
+        } catch (err) {
+          toast("Git Sync Failed ❌", err.message, "err", 6500);
+        } finally {
+          b.disabled = false;
+          b.textContent = origText;
         }
       });
     });
@@ -2406,6 +2516,7 @@ async function initAI() {
           toast("Sync Error", r.error || p.last_error || "Sync failed", "err");
         }
         loadAIMcpStatus();
+    loadAIMcpGithubToken();
         return;
       }
       _aiMcpSyncTimer = setTimeout(tick, 1000);

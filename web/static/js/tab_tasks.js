@@ -668,7 +668,29 @@ function initTasksTab() {
     });
 
     $("#btn-tasks-new")?.addEventListener("click", () => openTaskEditModal(null));
-    $("#btn-tasks-refresh")?.addEventListener("click", loadTasks);
+    $("#btn-tasks-refresh")?.addEventListener("click", () => {
+      loadTasks();
+      loadTasksCalendar();
+    });
+    $("#tasks-cal-days")?.addEventListener("change", loadTasksCalendar);
+    $("#btn-tasks-cal-refresh")?.addEventListener("click", loadTasksCalendar);
+    $("#btn-tasks-cal-connect")?.addEventListener("click", () => {
+      if (typeof openAIConfigModal === "function") {
+        openAIConfigModal("email");
+        setTimeout(() => {
+          if (typeof switchAIEmailSubtab === "function") switchAIEmailSubtab("outlook");
+        }, 60);
+      } else {
+        toast("Connect Calendar", "Open AI Agent → ⚙ Config → Email (Outlook) or Notify (MS Teams).", "info", 4000);
+      }
+    });
+    $("#btn-tasks-cal-toggle")?.addEventListener("click", () => {
+      const body = $("#tasks-cal-body");
+      const btn = $("#btn-tasks-cal-toggle");
+      if (!body) return;
+      const hidden = body.classList.toggle("hidden");
+      if (btn) btn.textContent = hidden ? "▸" : "▾";
+    });
     $("#btn-tasks-ai-today")?.addEventListener("click", () => {
       askAIAboutTasks(
         "Dùng tool list_tasks(horizon='current') xem các task hiện tại (Today & 1-2 tuần), sau đó đề xuất kế hoạch hôm nay (Today) nên làm những việc nào trước theo thứ tự ưu tiên và giúp pin các task quan trọng vào Today nếu cần."
@@ -742,4 +764,109 @@ function initTasksTab() {
 
   // Always refresh on tab focus so tasks created/updated by AI Agent show up immediately
   loadTasks();
+  loadTasksCalendar();
+}
+
+async function loadTasksCalendar() {
+  const statusEl = $("#tasks-cal-status");
+  const bodyEl = $("#tasks-cal-body");
+  if (!bodyEl) return;
+  const days = parseInt($("#tasks-cal-days")?.value || "7", 10) || 7;
+
+  try {
+    const res = await fetch(`/api/ai/calendar/events?days=${days}&_t=${Date.now()}`, { cache: "no-store" });
+    const data = await res.json().catch(() => ({}));
+    if (!res.ok || !data.ok) {
+      if (statusEl) {
+        statusEl.textContent = "⚠ Calendar Error";
+        statusEl.className = "chip err";
+      }
+      bodyEl.innerHTML = `<div class="meta" style="font-size:11px;color:#f85149;">❌ ${esc(data.error || "Failed to load calendar")}</div>`;
+      return;
+    }
+
+    if (!data.connected) {
+      if (statusEl) {
+        statusEl.textContent = "○ Not connected";
+        statusEl.className = "chip";
+      }
+      bodyEl.innerHTML =
+        `<div class="meta" style="font-size:11px;">` +
+          `Chưa kết nối lịch họp. Bấm <b>⚙ Connect</b> để cấu hình <b>Outlook (Graph Token có quyền <code>Calendars.Read</code> hoặc Outlook Desktop COM)</b>.` +
+        `</div>`;
+      return;
+    }
+
+    const events = data.events || [];
+    const srcLabel = data.source === "desktop_com" ? "Outlook Desktop" : "Microsoft Graph";
+    if (statusEl) {
+      statusEl.textContent = `● ${srcLabel} (${events.length})`;
+      statusEl.className = "chip ok";
+    }
+
+    if (events.length === 0) {
+      bodyEl.innerHTML = `<div class="meta" style="font-size:11px;">Không có lịch họp nào trong ${days === 1 ? "hôm nay" : `${days} ngày tới`}.</div>`;
+      return;
+    }
+
+    bodyEl.innerHTML = `<div style="display:flex;flex-direction:column;gap:5px;max-height:170px;overflow-y:auto;">` +
+      events.map((ev, idx) => {
+        const todayBadge = ev.is_today
+          ? `<span class="chip" style="font-size:9.5px;padding:1px 5px;background:rgba(227,179,65,0.2);color:#e3b341;">☀ Today</span>`
+          : "";
+        const joinBtn = ev.join_url
+          ? `<a href="${esc(ev.join_url)}" target="_blank" rel="noopener noreferrer" class="btn btn-xs" style="padding:1px 6px;font-size:10px;text-decoration:none;" title="Join Teams meeting">🎥 Join</a>`
+          : "";
+        const metaTxt = [ev.organizer ? `👤 ${ev.organizer}` : "", ev.location ? `📍 ${ev.location}` : ""].filter(Boolean).join(" · ");
+        return `
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 8px;background:var(--bg);border:1px solid var(--border);border-radius:6px;flex-wrap:wrap;">
+            <div style="min-width:0;flex:1;">
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                <span class="mono" style="font-size:10.5px;color:var(--accent);font-weight:600;">${esc(ev.start)}–${esc(ev.end)}</span>
+                ${todayBadge}
+                <b style="font-size:11.5px;color:var(--text);">${esc(ev.subject)}</b>
+              </div>
+              ${metaTxt ? `<div class="meta" style="font-size:10px;margin-top:2px;">${esc(metaTxt)}</div>` : ""}
+            </div>
+            <div style="display:flex;align-items:center;gap:5px;flex-shrink:0;">
+              ${joinBtn}
+              <button type="button" class="btn btn-xs tasks-cal-to-task" data-idx="${idx}"
+                style="padding:1px 7px;font-size:10px;" title="Create a Task from this meeting">➕ To Task</button>
+            </div>
+          </div>`;
+      }).join("") + `</div>`;
+
+    bodyEl.querySelectorAll(".tasks-cal-to-task").forEach(btn => {
+      btn.addEventListener("click", async () => {
+        const ev = events[parseInt(btn.dataset.idx, 10)];
+        if (!ev) return;
+        btn.disabled = true;
+        try {
+          await api("/api/tasks", {
+            method: "POST",
+            body: JSON.stringify({
+              title: `[Meeting] ${ev.subject} (${ev.start})`,
+              horizon: ev.is_today ? "today" : "sprint_2w",
+              is_today: Boolean(ev.is_today),
+              priority: "medium",
+              due_date: ev.date_ymd || "",
+              notes: [ev.organizer ? `Organizer: ${ev.organizer}` : "", ev.location ? `Location: ${ev.location}` : "", ev.join_url ? `Join: ${ev.join_url}` : ""].filter(Boolean).join("\n"),
+            }),
+          });
+          toast("Task Created 📅", `Added meeting "${ev.subject}" to Tasks!`, "ok", 3000);
+          await loadTasks();
+        } catch (err) {
+          toast("Create Task Failed", err.message, "err");
+        } finally {
+          btn.disabled = false;
+        }
+      });
+    });
+  } catch (err) {
+    if (statusEl) {
+      statusEl.textContent = "○ Offline";
+      statusEl.className = "chip";
+    }
+    bodyEl.innerHTML = `<div class="meta" style="font-size:11px;">Không tải được lịch họp (${esc(err.message)}).</div>`;
+  }
 }

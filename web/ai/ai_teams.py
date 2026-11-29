@@ -410,3 +410,154 @@ def _tool_send_teams_message(args: dict) -> str:
     else:
         ok, info = send_teams_chat_message(text=text)
     return f"[SUCCESS] {info}" if ok else f"[ERROR] {info}"
+
+
+# ==============================================================================
+# Upcoming Meetings / Calendar (Microsoft Graph API + Windows Outlook Desktop COM)
+# ==============================================================================
+
+def fetch_calendar_events(
+    days: int = 7,
+    access_token: Optional[str] = None,
+) -> Tuple[bool, dict, str]:
+    """Fetch upcoming calendar meetings from Microsoft Graph API or Windows Outlook Desktop COM.
+
+    Returns: (ok, {"connected": bool, "source": "graph_api"|"desktop_com"|"none", "events": [...]}, error_msg)
+    """
+    from datetime import timedelta, timezone
+
+    days = max(1, min(int(days or 7), 30))
+    now_local = datetime.now().astimezone()
+    start_dt = now_local.replace(hour=0, minute=0, second=0, microsecond=0)
+    end_dt = start_dt + timedelta(days=days)
+    today_ymd = now_local.strftime("%Y-%m-%d")
+
+    tok = _resolve_teams_token(access_token)
+    if tok:
+        start_iso = start_dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        end_iso = end_dt.astimezone(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+        params = {
+            "startDateTime": start_iso,
+            "endDateTime": end_iso,
+            "$top": "30",
+            "$orderby": "start/dateTime asc",
+            "$select": "id,subject,start,end,organizer,location,isOnlineMeeting,onlineMeeting,isAllDay",
+        }
+        path = f"/me/calendarView?{urllib.parse.urlencode(params)}"
+        ok, data, err = _teams_graph_request("GET", path, tok)
+        if not ok:
+            return False, {"connected": True, "source": "graph_api", "events": []}, err
+
+        events = []
+        for ev in (data.get("value") or []):
+            s_raw = str(((ev.get("start") or {}).get("dateTime") or ""))
+            e_raw = str(((ev.get("end") or {}).get("dateTime") or ""))
+            s_fmt, e_fmt, ev_ymd = s_raw, e_raw, ""
+            try:
+                # Graph returns UTC dateTime without 'Z' unless Prefer header is set
+                s_clean = s_raw.split(".")[0]
+                if not s_clean.endswith("Z") and "+" not in s_clean:
+                    s_clean += "+00:00"
+                sdt = datetime.fromisoformat(s_clean.replace("Z", "+00:00")).astimezone()
+                s_fmt = sdt.strftime("%d/%m %H:%M")
+                ev_ymd = sdt.strftime("%Y-%m-%d")
+            except Exception:
+                pass
+            try:
+                e_clean = e_raw.split(".")[0]
+                if not e_clean.endswith("Z") and "+" not in e_clean:
+                    e_clean += "+00:00"
+                edt = datetime.fromisoformat(e_clean.replace("Z", "+00:00")).astimezone()
+                e_fmt = edt.strftime("%H:%M")
+            except Exception:
+                pass
+            org = (((ev.get("organizer") or {}).get("emailAddress") or {}).get("name") or "")
+            loc = str(((ev.get("location") or {}).get("displayName") or "")).strip()
+            join_url = str(((ev.get("onlineMeeting") or {}).get("joinUrl") or "")).strip()
+            events.append({
+                "id": str(ev.get("id") or ""),
+                "subject": str(ev.get("subject") or "(No title)"),
+                "start": s_fmt,
+                "end": e_fmt,
+                "date_ymd": ev_ymd,
+                "is_today": ev_ymd == today_ymd,
+                "is_all_day": bool(ev.get("isAllDay", False)),
+                "organizer": org,
+                "location": loc,
+                "is_online": bool(ev.get("isOnlineMeeting") or join_url),
+                "join_url": join_url,
+            })
+        return True, {"connected": True, "source": "graph_api", "events": events}, ""
+
+    # Fallback: Windows Outlook Desktop COM if configured in Email -> Outlook
+    try:
+        from .ai_email import get_ai_email_config, _run_outlook_powershell
+        o = (get_ai_email_config().get("outlook") or {})
+        if o.get("enabled") and o.get("mode") == "desktop_com":
+            ps = f"""
+$ErrorActionPreference = 'Stop'
+[Console]::OutputEncoding = [System.Text.Encoding]::UTF8
+$ol = New-Object -ComObject Outlook.Application
+$ns = $ol.GetNamespace('MAPI')
+$cal = $ns.GetDefaultFolder(9)
+$items = $cal.Items
+$items.IncludeRecurrences = $true
+$items.Sort('[Start]')
+$start = (Get-Date).Date
+$end = $start.AddDays({days})
+$filter = "[Start] >= '" + $start.ToString('g') + "' AND [Start] <= '" + $end.ToString('g') + "'"
+$restricted = $items.Restrict($filter)
+$out = @()
+foreach ($it in $restricted) {{
+    if ($out.Count -ge 25) {{ break }}
+    try {{
+        $s = $it.Start
+        $e = $it.End
+        $out += [PSCustomObject]@{{
+            id = [string]$it.EntryID
+            subject = if ($it.Subject) {{ [string]$it.Subject }} else {{ '(No title)' }}
+            start = $s.ToString('dd/MM HH:mm')
+            end = $e.ToString('HH:mm')
+            date_ymd = $s.ToString('yyyy-MM-dd')
+            is_today = ($s.ToString('yyyy-MM-dd') -eq '{today_ymd}')
+            is_all_day = [bool]$it.AllDayEvent
+            organizer = [string]$it.Organizer
+            location = [string]$it.Location
+            is_online = ([string]$it.Location -match 'Teams|http')
+            join_url = ''
+        }}
+    }} catch {{ continue }}
+}}
+if ($out.Count -eq 0) {{ Write-Output '[]' }} else {{ $out | ConvertTo-Json -Compress -Depth 3 }}
+"""
+            ok, out, err = _run_outlook_powershell(ps, timeout=20)
+            if not ok:
+                return False, {"connected": True, "source": "desktop_com", "events": []}, err
+            parsed = json.loads(out) if out else []
+            if isinstance(parsed, dict):
+                parsed = [parsed]
+            return True, {"connected": True, "source": "desktop_com", "events": parsed}, ""
+    except Exception:
+        pass
+
+    return True, {"connected": False, "source": "none", "events": []}, ""
+
+
+def _tool_read_calendar_events(args: dict) -> str:
+    """Read upcoming Teams/Outlook Calendar meetings (Today or next N days)."""
+    days = max(1, min(int(args.get("days") or 7), 30))
+    ok, res, err = fetch_calendar_events(days=days)
+    if not ok:
+        return f"[ERROR] Failed to read calendar: {err}"
+    if not res.get("connected"):
+        return "[ERROR] Calendar not connected. Configure Microsoft Graph Token (with Calendars.Read) in AI Config -> Notify -> MS Teams or Email -> Outlook."
+    events = res.get("events") or []
+    if not events:
+        return f"(No meetings scheduled in the next {days} day(s).)"
+    lines = [f"Found {len(events)} upcoming meeting(s) (next {days} day(s), via {res.get('source')}):"]
+    for i, ev in enumerate(events, 1):
+        tag = " [TODAY]" if ev.get("is_today") else ""
+        org = f" | Org: {ev['organizer']}" if ev.get("organizer") else ""
+        loc = f" | Loc: {ev['location']}" if ev.get("location") else ""
+        lines.append(f"{i}. {ev['start']}–{ev['end']}{tag}: {ev['subject']}{org}{loc}")
+    return "\n".join(lines)

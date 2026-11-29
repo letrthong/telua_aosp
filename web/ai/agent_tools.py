@@ -19,7 +19,7 @@ from typing import List, Optional, Tuple
 
 from .ai_notify import _tool_read_telegram_messages, _tool_send_telegram_notify
 from .ai_email import _tool_read_emails, _tool_send_email
-from .ai_teams import _tool_read_teams_messages, _tool_send_teams_message
+from .ai_teams import _tool_read_calendar_events, _tool_read_teams_messages, _tool_send_teams_message
 from .llm_providers import DEFAULT_MAX_TOOL_OUTPUT, _repo_root, get_ai_guardrails
 
 _CHAT_CTX = threading.local()
@@ -1117,6 +1117,7 @@ TOOL_EXECUTORS = {
     "send_email": lambda args: _tool_send_email(args),
     "read_teams_messages": lambda args: _tool_read_teams_messages(args),
     "send_teams_message": lambda args: _tool_send_teams_message(args),
+    "read_calendar_events": lambda args: _tool_read_calendar_events(args),
 }
 
 def _tool_list_tasks(args: dict) -> str:
@@ -1637,6 +1638,19 @@ TOOL_SCHEMAS = [
                     "chat_id": {"type": "string", "description": "Optional Teams chat ID to send via Graph API instead of Webhook"},
                 },
                 "required": ["message"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "read_calendar_events",
+            "description": "Read upcoming Teams / Outlook Calendar meetings for today or the next N days (requires Microsoft Graph Token with Calendars.Read or Outlook Desktop COM).",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "days": {"type": "integer", "description": "Number of days ahead to fetch (1 = today only, default 7, max 30)"}
+                },
             },
         },
     },

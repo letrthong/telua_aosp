@@ -61,6 +61,7 @@ from .ai_email import (  # noqa: F401
     test_outlook_connection,
 )
 from .ai_teams import (  # noqa: F401
+    fetch_calendar_events,
     fetch_teams_chats,
     fetch_teams_messages,
     get_ai_teams_config,
@@ -930,6 +931,27 @@ def api_ai_teams_chats():
     return jsonify({"ok": True, "chats": chats, "count": len(chats)})
 
 
+@ai_bp.get("/api/ai/calendar/events")
+def api_ai_calendar_events():
+    """Fetch upcoming Teams/Outlook Calendar meetings for the Tasks tab widget."""
+    days = max(1, min(int(request.args.get("days", 7) or 7), 30))
+    ok, res, err = fetch_calendar_events(days=days)
+    if not ok:
+        return jsonify({
+            "ok": False,
+            "connected": bool(res.get("connected", True)),
+            "source": res.get("source", "graph_api"),
+            "error": err,
+            "events": [],
+        }), 400
+    return jsonify({
+        "ok": True,
+        "connected": bool(res.get("connected", False)),
+        "source": res.get("source", "none"),
+        "events": res.get("events", []),
+    })
+
+
 @ai_bp.post("/api/ai/guardrails")
 def api_ai_guardrails_post():
     """Update token guardrails configuration."""
@@ -1041,6 +1063,57 @@ def api_ai_mcp_config_post():
     updated = save_mcp_skill_config(data)
     invalidate_skill_scan_cache()
     return jsonify({"ok": True, "config": updated})
+
+
+@ai_bp.get("/api/ai/mcp/github-token")
+def api_ai_mcp_github_token_get():
+    """Get GitHub PAT status (masked) for private repository cloning/pulling."""
+    from .telua_mcp_skill import get_github_token_public_status
+    return jsonify({"ok": True, "github": get_github_token_public_status()})
+
+
+@ai_bp.post("/api/ai/mcp/github-token")
+def api_ai_mcp_github_token_post():
+    """Save or clear GitHub PAT in git-ignored config/overlay/github_token.json."""
+    from .telua_mcp_skill import save_github_token
+    data = request.get_json(silent=True) or {}
+    clear = bool(data.get("clear", False))
+    token = str(data.get("token") or "").strip()
+    try:
+        st = save_github_token(token=token, clear=clear)
+    except ValueError as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 400
+    except Exception as exc:
+        return jsonify({"ok": False, "error": f"Failed to save GitHub token: {exc}"}), 500
+    return jsonify({"ok": True, "github": st})
+
+
+@ai_bp.post("/api/ai/mcp/github-token/test")
+def api_ai_mcp_github_token_test():
+    """Verify GitHub PAT against https://api.github.com/user."""
+    from .telua_mcp_skill import test_github_token
+    data = request.get_json(silent=True) or {}
+    token = str(data.get("token") or "").strip() or None
+    ok, info = test_github_token(token=token)
+    if not ok:
+        return jsonify({"ok": False, "error": info}), 400
+    return jsonify({"ok": True, "message": info})
+
+
+@ai_bp.post("/api/ai/mcp/source/git-sync")
+def api_ai_mcp_source_git_sync():
+    """Clone or pull a Knowledge source Git repo (supports Public & Private GitHub repos)."""
+    from .telua_mcp_skill import sync_git_source, get_all_configured_sources
+    data = request.get_json(silent=True) or {}
+    ok, msg, meta = sync_git_source(
+        source_id=str(data.get("source_id") or "").strip(),
+        repo_url=str(data.get("repo_url") or "").strip(),
+        local_path=str(data.get("local_path") or "").strip(),
+        branch=str(data.get("branch") or "").strip(),
+    )
+    if not ok:
+        return jsonify({"ok": False, "error": msg, "meta": meta}), 400
+    return jsonify({"ok": True, "message": msg, "meta": meta, "sources": get_all_configured_sources()})
 
 
 @ai_bp.post("/api/ai/mcp/config/import")
