@@ -3030,9 +3030,10 @@
       </div>
       <div class="bi-modal-form" style="display:flex;flex-direction:column;gap:12px;">
         <div>
-          <label class="meta" style="display:block;margin-bottom:4px;">Visual Type:</label>
+          <label class="meta" style="display:block;margin-bottom:4px;">Visual Type (Chọn loại biểu đồ):</label>
           <div class="term-quick-bar" id="bi-visual-type-select" style="border:none;padding:0;gap:6px;flex-wrap:wrap;">
             <button type="button" class="term-chip active" data-vtype="combo">📊📈 Combo (Bar + Line)</button>
+            <button type="button" class="term-chip" data-vtype="grouped_bar">📊📊 Grouped Compare (A vs B)</button>
             <button type="button" class="term-chip" data-vtype="bar">📊 Column (Bar)</button>
             <button type="button" class="term-chip" data-vtype="hbar">📶 Horizontal Bar</button>
             <button type="button" class="term-chip" data-vtype="line">📈 Line (Trend)</button>
@@ -3041,19 +3042,20 @@
           </div>
         </div>
 
+        <div id="bi-visual-guide" class="bi-chart-guide"></div>
+
         <div>
           <label for="bi-visual-title-input" class="meta" style="display:block;margin-bottom:4px;">Visual Title:</label>
           <input id="bi-visual-title-input" type="text" class="term-input" style="width:100%;box-sizing:border-box;"
             placeholder="e.g. Revenue & Profit by Product">
         </div>
 
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
-          <div>
-            <label for="bi-visual-x-select" class="meta" style="display:block;margin-bottom:4px;">X-Axis (Category /
-              Dimension):</label>
+        <div id="bi-visual-fields-row1" style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+          <div id="bi-visual-x-group">
+            <label for="bi-visual-x-select" id="bi-visual-x-label" class="meta" style="display:block;margin-bottom:4px;">X-Axis (Category / Dimension):</label>
             <select id="bi-visual-x-select" class="theme-select" style="width:100%;"></select>
           </div>
-          <div>
+          <div id="bi-visual-agg-group">
             <label for="bi-visual-agg-select" class="meta" style="display:block;margin-bottom:4px;">Aggregation:</label>
             <select id="bi-visual-agg-select" class="theme-select" style="width:100%;">
               <option value="sum" selected>SUM (Total)</option>
@@ -3066,19 +3068,24 @@
           </div>
         </div>
 
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
-          <div>
-            <label for="bi-visual-y-select" class="meta" style="display:block;margin-bottom:4px;">Y-Axis 1
-              (Measure):</label>
+        <div id="bi-visual-fields-row2" style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+          <div id="bi-visual-y-group">
+            <label for="bi-visual-y-select" id="bi-visual-y-label" class="meta" style="display:block;margin-bottom:4px;">Y-Axis 1 (Measure):</label>
             <select id="bi-visual-y-select" class="theme-select" style="width:100%;"></select>
           </div>
           <div id="bi-visual-y2-group">
-            <label for="bi-visual-y2-select" class="meta" style="display:block;margin-bottom:4px;">Y-Axis 2 (Line
-              Measure for Combo):</label>
+            <label for="bi-visual-y2-select" id="bi-visual-y2-label" class="meta" style="display:block;margin-bottom:4px;">Y-Axis 2 (Line — Right Axis):</label>
             <select id="bi-visual-y2-select" class="theme-select" style="width:100%;">
               <option value="">(None)</option>
             </select>
           </div>
+        </div>
+
+        <div id="bi-visual-series-group">
+          <label for="bi-visual-series-select" id="bi-visual-series-label" class="meta" style="display:block;margin-bottom:4px;">Series / Compare By (So sánh Khu vực A vs B — tùy chọn):</label>
+          <select id="bi-visual-series-select" class="theme-select" style="width:100%;">
+            <option value="">(None — Không tách nhóm)</option>
+          </select>
         </div>
       </div>
 
@@ -3159,6 +3166,7 @@
                 Type):</label>
               <div class="term-quick-bar" id="bi-gui-type-chips" style="border:none;padding:0;gap:6px;flex-wrap:wrap;">
                 <button type="button" class="term-chip active" data-vtype="combo">📊📈 Combo (Bar + Line)</button>
+                <button type="button" class="term-chip" data-vtype="grouped_bar">📊📊 Grouped Compare (A vs B)</button>
                 <button type="button" class="term-chip" data-vtype="bar">📊 Column (Bar)</button>
                 <button type="button" class="term-chip" data-vtype="hbar">📶 Horizontal Bar</button>
                 <button type="button" class="term-chip" data-vtype="line">📈 Line (Trend)</button>
@@ -3166,6 +3174,8 @@
                 <button type="button" class="term-chip" data-vtype="table">▦ Data Table</button>
               </div>
             </div>
+
+            <div id="bi-gui-guide" class="bi-chart-guide"></div>
 
             <!-- Title & Width -->
             <div style="display:grid;grid-template-columns:1fr auto;gap:10px;align-items:end;">
@@ -3182,25 +3192,31 @@
             </div>
 
             <!-- Dimensions & Measures -->
-            <div style="display:grid;grid-template-columns:1fr 1fr 1fr 1fr;gap:8px;">
-              <div>
-                <label for="bi-gui-x-select" class="meta" style="display:block;margin-bottom:4px;font-size:11px;">Trục X
+            <div id="bi-gui-fields-grid" style="display:grid;grid-template-columns:repeat(auto-fit, minmax(150px, 1fr));gap:8px;">
+              <div id="bi-gui-x-group">
+                <label for="bi-gui-x-select" id="bi-gui-x-label" class="meta" style="display:block;margin-bottom:4px;font-size:11px;">Trục X
                   (Phân loại):</label>
                 <select id="bi-gui-x-select" class="theme-select" style="width:100%;font-size:12px;"></select>
               </div>
-              <div>
-                <label for="bi-gui-y-select" class="meta" style="display:block;margin-bottom:4px;font-size:11px;">Trục Y
+              <div id="bi-gui-y-group">
+                <label for="bi-gui-y-select" id="bi-gui-y-label" class="meta" style="display:block;margin-bottom:4px;font-size:11px;">Trục Y
                   (Chỉ số):</label>
                 <select id="bi-gui-y-select" class="theme-select" style="width:100%;font-size:12px;"></select>
               </div>
               <div id="bi-gui-y2-group">
-                <label for="bi-gui-y2-select" class="meta" style="display:block;margin-bottom:4px;font-size:11px;">Trục
-                  Y2 (Combo Line):</label>
+                <label for="bi-gui-y2-select" id="bi-gui-y2-label" class="meta" style="display:block;margin-bottom:4px;font-size:11px;">Trục
+                  Y2 (Line — Trục phải):</label>
                 <select id="bi-gui-y2-select" class="theme-select" style="width:100%;font-size:12px;">
                   <option value="">(None)</option>
                 </select>
               </div>
-              <div>
+              <div id="bi-gui-series-group">
+                <label for="bi-gui-series-select" id="bi-gui-series-label" class="meta" style="display:block;margin-bottom:4px;font-size:11px;">So sánh (Series A vs B):</label>
+                <select id="bi-gui-series-select" class="theme-select" style="width:100%;font-size:12px;">
+                  <option value="">(None)</option>
+                </select>
+              </div>
+              <div id="bi-gui-agg-group">
                 <label for="bi-gui-agg-select" class="meta" style="display:block;margin-bottom:4px;font-size:11px;">Hàm
                   gom nhóm (Agg):</label>
                 <select id="bi-gui-agg-select" class="theme-select" style="width:100%;font-size:12px;">

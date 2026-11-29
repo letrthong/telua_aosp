@@ -2223,11 +2223,11 @@ code,
   color: var(--accent);
   border: 1px solid var(--border);
   border-radius: 6px;
-  padding: 3px 9px;
+  padding: 4px 10px;
   font-family: var(--mono);
   font-size: 12px;
   cursor: pointer;
-  transition: border-color .15s, background .15s, color .15s;
+  transition: border-color .15s, background .15s, color .15s, box-shadow .15s, transform .12s;
 }
 
 .term-chip:hover {
@@ -2236,9 +2236,47 @@ code,
   color: #ffffff;
 }
 
+.term-chip.active {
+  background: linear-gradient(135deg, var(--accent), #2563eb);
+  color: #ffffff !important;
+  border-color: var(--accent);
+  font-weight: 700;
+  box-shadow: 0 0 0 2px rgba(56, 189, 248, .35), 0 4px 12px rgba(37, 99, 235, .42);
+  transform: translateY(-1px);
+}
+
 :root[data-theme="light"] .term-chip:hover,
 :root[data-theme="cream"] .term-chip:hover {
   color: var(--accent);
+}
+
+:root[data-theme="light"] .term-chip.active,
+:root[data-theme="cream"] .term-chip.active {
+  background: linear-gradient(135deg, var(--accent), #1d4ed8);
+  color: #ffffff !important;
+  box-shadow: 0 0 0 2px rgba(37, 99, 235, .25), 0 3px 10px rgba(37, 99, 235, .3);
+}
+
+.bi-chart-guide {
+  background: rgba(56, 189, 248, 0.08);
+  border: 1px solid rgba(56, 189, 248, 0.3);
+  border-left: 3px solid var(--accent);
+  border-radius: 6px;
+  padding: 8px 11px;
+  font-size: 11.5px;
+  line-height: 1.5;
+  color: var(--text);
+}
+
+.bi-chart-guide strong {
+  color: var(--accent);
+}
+
+.bi-chart-guide .bi-guide-example {
+  display: block;
+  margin-top: 3px;
+  color: var(--text-dim);
+  font-size: 11px;
 }
 
 .term-screen {

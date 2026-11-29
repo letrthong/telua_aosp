@@ -259,9 +259,7 @@ function initBIDashboard() {
     btn.addEventListener("click", () => {
       document.querySelectorAll("#bi-gui-type-chips .term-chip").forEach((b) => b.classList.remove("active"));
       btn.classList.add("active");
-      const vtype = btn.dataset.vtype;
-      const y2Group = $("#bi-gui-y2-group");
-      if (y2Group) y2Group.style.display = vtype === "combo" ? "block" : "none";
+      biUpdateVisualFormGuide("gui", btn.dataset.vtype);
     });
   });
 
@@ -358,12 +356,10 @@ function initBIDashboard() {
 
   // Visual type chip picker in modal
   document.querySelectorAll("#bi-visual-type-select .term-chip").forEach((btn) => {
-    btn.addEventListener("click", (e) => {
+    btn.addEventListener("click", () => {
       document.querySelectorAll("#bi-visual-type-select .term-chip").forEach((b) => b.classList.remove("active"));
       btn.classList.add("active");
-      const vtype = btn.dataset.vtype;
-      const y2Group = $("#bi-visual-y2-group");
-      if (y2Group) y2Group.style.display = vtype === "combo" ? "block" : "none";
+      biUpdateVisualFormGuide("visual", btn.dataset.vtype);
     });
   });
 
@@ -1306,6 +1302,169 @@ function biAggregate(data, xCol, yCol, agg = "sum") {
   });
 }
 
+function biAggregateBySeries(data, xCol, seriesCol, yCol, agg = "sum") {
+  const yColObj = biState.columns.find((c) => c.name === yCol);
+  const isNumeric = yColObj ? yColObj.type === "number" : false;
+  const effectiveAgg = (!isNumeric && (!agg || agg === "sum")) ? "count" : (agg || "sum");
+
+  const catTotals = new Map();
+  const seriesTotals = new Map();
+  const cellMap = new Map();
+
+  data.forEach((r) => {
+    const xKey = String(r[xCol] ?? "—");
+    const sKey = String(r[seriesCol] ?? "—");
+    const num = Number(r[yCol]) || 0;
+    const rawVal = r[yCol];
+
+    catTotals.set(xKey, (catTotals.get(xKey) || 0) + (num !== 0 ? Math.abs(num) : 1));
+    seriesTotals.set(sKey, (seriesTotals.get(sKey) || 0) + (num !== 0 ? Math.abs(num) : 1));
+
+    const ck = `${xKey}\u0000${sKey}`;
+    let cell = cellMap.get(ck);
+    if (!cell) {
+      cell = { count: 0, sum: 0, min: Infinity, max: -Infinity, distinctSet: new Set() };
+      cellMap.set(ck, cell);
+    }
+    cell.count += 1;
+    cell.sum += num;
+    if (rawVal !== undefined && rawVal !== null && String(rawVal).trim() !== "") {
+      cell.distinctSet.add(String(rawVal));
+    }
+    if (num < cell.min) cell.min = num;
+    if (num > cell.max) cell.max = num;
+  });
+
+  const categories = Array.from(catTotals.keys()).slice(0, 10);
+  const seriesList = Array.from(seriesTotals.entries())
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 6)
+    .map(([k]) => k);
+
+  const matrix = {};
+  categories.forEach((cat) => {
+    matrix[cat] = {};
+    seriesList.forEach((s) => {
+      const g = cellMap.get(`${cat}\u0000${s}`);
+      if (!g) {
+        matrix[cat][s] = 0;
+        return;
+      }
+      let val = 0;
+      if (effectiveAgg === "sum") val = g.sum !== 0 ? g.sum : g.count;
+      else if (effectiveAgg === "avg") val = g.count > 0 ? (g.sum !== 0 ? g.sum / g.count : 1) : 0;
+      else if (effectiveAgg === "count") val = g.count;
+      else if (effectiveAgg === "distinct" || effectiveAgg === "distinct_count") val = g.distinctSet.size;
+      else if (effectiveAgg === "min") val = g.min !== Infinity ? g.min : 0;
+      else if (effectiveAgg === "max") val = g.max !== -Infinity ? g.max : 0;
+      matrix[cat][s] = Math.round(val * 100) / 100;
+    });
+  });
+
+  return { categories, seriesList, matrix };
+}
+
+const BI_CHART_GUIDES = {
+  combo: {
+    html: `<strong>📊📈 Combo (Trụ + Đường — Dual Y-Axis):</strong> Kết hợp <b>trụ (Y1 — trục trái)</b> và <b>đường (Y2 — trục phải)</b>. Có thể chọn thêm <b>So sánh (Series)</b> để vẽ nhiều trụ A vs B kèm đường Line!`
+      + `<span class="bi-guide-example">Ví dụ: X = Tháng · Y1 (Trụ) = Doanh thu · Y2 (Đường) = Tỷ lệ % · Series = Khu vực (A vs B)</span>`,
+    xLabel: "Trục X (Tháng / Danh mục):",
+    yLabel: "Trục Y1 — Trụ (Bar, trục trái):",
+    y2Label: "Trục Y2 — Đường (Line, trục phải):",
+    seriesLabel: "So sánh nhóm A vs B (Tùy chọn):",
+    showX: true, showY: true, showY2: true, showSeries: true, showAgg: true,
+    placeholder: "vd: Doanh thu (Trụ) vs Biên lợi nhuận (Đường)",
+  },
+  grouped_bar: {
+    html: `<strong>📊📊 Grouped Compare (So sánh Khu vực A vs B):</strong> Vẽ nhiều trụ đứng cạnh nhau để so sánh trực tiếp giữa các nhóm/khu vực trên từng mốc X.`
+      + `<span class="bi-guide-example">Ví dụ: X = Tháng · Series = Khu vực (Bắc / Trung / Nam) · Y = Doanh thu</span>`,
+    xLabel: "Trục X (Tháng / Nhóm chính):",
+    yLabel: "Trục Y (Chỉ số đo):",
+    y2Label: "Trục Y2 (So sánh 2 chỉ số nếu không chọn Series):",
+    seriesLabel: "So sánh giữa (Khu vực A vs B) ★:",
+    showX: true, showY: true, showY2: false, showSeries: true, showAgg: true,
+    placeholder: "vd: So sánh Doanh thu Khu vực A vs B theo Tháng",
+  },
+  bar: {
+    html: `<strong>📊 Column (Biểu đồ cột dọc):</strong> So sánh giá trị giữa các danh mục. Nếu chọn thêm <b>Series</b>, biểu đồ tự động tách thành cột nhóm A vs B.`
+      + `<span class="bi-guide-example">Ví dụ: X = Khu vực · Y = Doanh số · Agg = SUM</span>`,
+    xLabel: "Trục X (Danh mục):",
+    yLabel: "Trục Y (Giá trị cột):",
+    seriesLabel: "Tách nhóm so sánh A vs B (Tùy chọn):",
+    showX: true, showY: true, showY2: false, showSeries: true, showAgg: true,
+    placeholder: "vd: Tổng sản lượng theo Khu vực",
+  },
+  hbar: {
+    html: `<strong>📶 Horizontal Bar (Biểu đồ thanh ngang):</strong> Phù hợp xếp hạng Top N hoặc khi tên danh mục dài.`
+      + `<span class="bi-guide-example">Ví dụ: X = Tên sản phẩm · Y = Số lượng bán · Agg = SUM</span>`,
+    xLabel: "Danh mục (Trục dọc):",
+    yLabel: "Giá trị (Độ dài thanh):",
+    showX: true, showY: true, showY2: false, showSeries: false, showAgg: true,
+    placeholder: "vd: Top 8 Sản phẩm bán chạy",
+  },
+  line: {
+    html: `<strong>📈 Line (Xu hướng theo thời gian):</strong> Theo dõi biến động tăng/giảm. Chọn thêm <b>Series</b> để vẽ <b>nhiều đường</b> so sánh Khu vực A vs B!`
+      + `<span class="bi-guide-example">Ví dụ: X = Tháng/Ngày · Y = Doanh thu · Series = Khu vực (A vs B)</span>`,
+    xLabel: "Trục X (Thời gian / Mốc):",
+    yLabel: "Trục Y (Giá trị đường):",
+    seriesLabel: "So sánh nhiều đường A vs B (Tùy chọn):",
+    showX: true, showY: true, showY2: false, showSeries: true, showAgg: true,
+    placeholder: "vd: Xu hướng tăng trưởng Khu vực A vs B",
+  },
+  pie: {
+    html: `<strong>🍩 Donut / Pie (Tỷ trọng phần trăm):</strong> Chia tổng giá trị thành các lát cắt %. Chỉ cần chọn <b>Phân loại (X)</b> và <b>Giá trị (Y)</b>.`
+      + `<span class="bi-guide-example">Ví dụ: Phân loại = Khu vực · Giá trị = Doanh thu · Agg = SUM (hoặc COUNT để đếm số dòng)</span>`,
+    xLabel: "Phân loại lát cắt (Category):",
+    yLabel: "Giá trị tính % (Value):",
+    showX: true, showY: true, showY2: false, showSeries: false, showAgg: true,
+    placeholder: "vd: Tỷ trọng theo Khu vực (%)",
+  },
+  table: {
+    html: `<strong>▦ Data Table (Bảng dữ liệu chi tiết):</strong> Hiển thị trực tiếp các dòng dữ liệu theo bộ lọc hiện tại — <b>không cần chọn trục X / Y</b>.`
+      + `<span class="bi-guide-example">Chỉ cần đặt Tiêu đề rồi nhấn Thêm / Lưu.</span>`,
+    showX: false, showY: false, showY2: false, showSeries: false, showAgg: false,
+    placeholder: "vd: Bảng dữ liệu chi tiết",
+  },
+};
+
+function biUpdateVisualFormGuide(prefix, vtype) {
+  const cfg = BI_CHART_GUIDES[vtype] || BI_CHART_GUIDES.bar;
+  const guideEl = $(`#bi-${prefix}-guide`);
+  if (guideEl) guideEl.innerHTML = cfg.html;
+
+  const setShow = (id, show) => {
+    const el = $(id);
+    if (el) el.style.display = show ? "block" : "none";
+  };
+  setShow(`#bi-${prefix}-x-group`, cfg.showX);
+  setShow(`#bi-${prefix}-y-group`, cfg.showY);
+  setShow(`#bi-${prefix}-y2-group`, cfg.showY2);
+  setShow(`#bi-${prefix}-series-group`, cfg.showSeries);
+  setShow(`#bi-${prefix}-agg-group`, cfg.showAgg);
+
+  if (prefix === "visual") {
+    const r1 = $("#bi-visual-fields-row1");
+    const r2 = $("#bi-visual-fields-row2");
+    if (r1) r1.style.display = (cfg.showX || cfg.showAgg) ? "grid" : "none";
+    if (r2) r2.style.display = (cfg.showY || cfg.showY2) ? "grid" : "none";
+  } else if (prefix === "gui") {
+    const grid = $("#bi-gui-fields-grid");
+    if (grid) grid.style.display = (cfg.showX || cfg.showY || cfg.showAgg) ? "grid" : "none";
+  }
+
+  const setLabel = (id, txt) => {
+    const el = $(id);
+    if (el && txt) el.textContent = txt;
+  };
+  setLabel(`#bi-${prefix}-x-label`, cfg.xLabel);
+  setLabel(`#bi-${prefix}-y-label`, cfg.yLabel);
+  setLabel(`#bi-${prefix}-y2-label`, cfg.y2Label);
+  setLabel(`#bi-${prefix}-series-label`, cfg.seriesLabel);
+
+  const titleEl = $(`#bi-${prefix}-title-input`);
+  if (titleEl && cfg.placeholder) titleEl.placeholder = cfg.placeholder;
+}
+
 function biToggleChartFilter(colName, value) {
   if (!colName || value === undefined || value === null) return;
   const strVal = String(value);
@@ -1597,8 +1756,11 @@ function biRenderVisuals() {
 
     if (vis.type === "combo") {
       biRenderComboChart(el, vis);
+    } else if (vis.type === "grouped_bar") {
+      biRenderGroupedBarChart(el, vis);
     } else if (vis.type === "bar") {
-      biRenderBarChart(el, vis, false);
+      if (vis.series) biRenderGroupedBarChart(el, vis);
+      else biRenderBarChart(el, vis, false);
     } else if (vis.type === "hbar") {
       biRenderBarChart(el, vis, true);
     } else if (vis.type === "line") {
@@ -1673,6 +1835,7 @@ function biSyncAIContext(immediate = false) {
       x: v.x || "",
       y: v.y || "",
       y2: v.y2 || "",
+      series: v.series || "",
       agg: v.agg || "",
     }));
 
@@ -1707,7 +1870,7 @@ async function biConsumePendingAIVisuals() {
     for (const v of incoming) {
       const norm = {
         ...v,
-        type: v.type === "grouped_bar" ? "combo" : (v.type || "bar"),
+        type: v.type || "bar",
       };
       biState.visuals.push(norm);
     }
@@ -1758,30 +1921,69 @@ function biHideTooltip() {
 
 function biRenderComboChart(container, vis) {
   const data = biState.filteredData;
-  const groups1 = biAggregate(data, vis.x, vis.y, vis.agg);
+  const hasSeries = Boolean(vis.series && vis.series !== vis.x);
   const groups2 = vis.y2 ? biAggregate(data, vis.x, vis.y2, vis.agg) : [];
   const map2 = {};
   groups2.forEach((g) => { map2[g.key] = g.val; });
 
-  const categories = groups1.slice(0, 10);
+  let categories = [];
+  let seriesList = [];
+  let matrix = {};
+  let maxBar = 1;
+
+  if (hasSeries) {
+    const res = biAggregateBySeries(data, vis.x, vis.series, vis.y, vis.agg);
+    categories = res.categories.map((k) => ({ key: k }));
+    seriesList = res.seriesList;
+    matrix = res.matrix;
+    categories.forEach((c) => {
+      seriesList.forEach((s) => {
+        const v = matrix[c.key]?.[s] || 0;
+        if (v > maxBar) maxBar = v;
+      });
+    });
+  } else {
+    const groups1 = biAggregate(data, vis.x, vis.y, vis.agg);
+    categories = groups1.slice(0, 10);
+    maxBar = Math.max(...categories.map((c) => c.val), 1);
+  }
+
   if (categories.length === 0) {
     container.innerHTML = `<span class="meta">No data matching active filters.</span>`;
     return;
   }
 
-  const maxBar = Math.max(...categories.map((c) => c.val), 1);
-  const maxLine = Math.max(...categories.map((c) => map2[c.key] || 0), 1);
+  const hasLine = Boolean(vis.y2);
+  const maxLine = hasLine ? Math.max(...categories.map((c) => map2[c.key] || 0), 1) : 1;
 
-  const w = 500;
-  const h = 260;
-  const pad = { top: 30, right: 40, bottom: 50, left: 50 };
+  const w = 520;
+  const h = 275;
+  const pad = { top: 38, right: hasLine ? 52 : 24, bottom: 50, left: 52 };
   const chartW = w - pad.left - pad.right;
   const chartH = h - pad.top - pad.bottom;
-  const barW = Math.max(12, Math.min(32, (chartW / categories.length) * 0.55));
 
   let svg = `<svg class="bi-chart-svg" viewBox="0 0 ${w} ${h}">`;
 
-  // Gridlines
+  // Top Legend (Series or Y1 Bar + Y2 Line)
+  const legendItems = hasSeries
+    ? seriesList.map((s, i) => ({ label: s, color: BI_PALETTES[i % BI_PALETTES.length], kind: "bar" }))
+    : [{ label: `${vis.y || "Bar"} (Bar)`, color: BI_PALETTES[0], kind: "bar" }];
+  if (hasLine) {
+    legendItems.push({ label: `${vis.y2} (Line)`, color: BI_PALETTES[2], kind: "line" });
+  }
+  let lx = pad.left;
+  legendItems.slice(0, 7).forEach((item) => {
+    const txt = item.label.length > 13 ? item.label.slice(0, 12) + "…" : item.label;
+    if (item.kind === "line") {
+      svg += `<line x1="${lx}" y1="14" x2="${lx + 12}" y2="14" stroke="${item.color}" stroke-width="2.5"/><circle cx="${lx + 6}" cy="14" r="3" fill="${item.color}"/>`;
+    } else {
+      svg += `<rect x="${lx}" y="9" width="10" height="10" rx="2" fill="${item.color}"/>`;
+    }
+    svg += `<text x="${lx + 15}" y="17.5" fill="var(--text-dim)" font-size="9.5">${txt}</text>`;
+    lx += Math.max(58, txt.length * 5.6 + 24);
+  });
+
+  // Gridlines + Dual Y-Axis labels (Left = Bar, Right = Line)
   for (let i = 0; i <= 4; i++) {
     const yPos = pad.top + (chartH / 4) * i;
     const valBar = Math.round(maxBar * (1 - i / 4));
@@ -1789,50 +1991,77 @@ function biRenderComboChart(container, vis) {
       <line x1="${pad.left}" y1="${yPos}" x2="${w - pad.right}" y2="${yPos}" stroke="rgba(255,255,255,0.08)" stroke-dasharray="3"/>
       <text x="${pad.left - 8}" y="${yPos + 4}" fill="var(--text-dim)" font-size="10" text-anchor="end">${biFormatNumber(valBar)}</text>
     `;
+    if (hasLine) {
+      const valLine = Math.round(maxLine * (1 - i / 4) * 10) / 10;
+      svg += `<text x="${w - pad.right + 8}" y="${yPos + 4}" fill="${BI_PALETTES[2]}" font-size="9.5" text-anchor="start">${biFormatNumber(valLine)}</text>`;
+    }
   }
 
-  // Bars (Measure 1)
   const linePoints = [];
   const activeFilterSet = biState.activeSlicers[vis.x];
   const isFiltered = activeFilterSet && activeFilterSet.size > 0;
+  const slotW = chartW / categories.length;
 
   categories.forEach((cat, idx) => {
-    const xCenter = pad.left + (chartW / categories.length) * (idx + 0.5);
-    const bHeight = (cat.val / maxBar) * chartH;
-    const yTop = pad.top + chartH - bHeight;
-    const xBar = xCenter - barW / 2;
+    const xCenter = pad.left + slotW * (idx + 0.5);
     const isSelected = isFiltered && activeFilterSet.has(cat.key);
-    const opacity = isFiltered ? (isSelected ? "1.0" : "0.25") : "0.85";
-    const strokeAttr = isSelected ? `stroke="#ffffff" stroke-width="2.5"` : "";
+    const opacity = isFiltered ? (isSelected ? "1.0" : "0.25") : "0.88";
+    const strokeAttr = isSelected ? `stroke="#ffffff" stroke-width="2"` : "";
+
+    if (hasSeries && seriesList.length > 0) {
+      const groupW = slotW * 0.78;
+      const subW = Math.max(6, Math.min(22, (groupW / seriesList.length) - 2));
+      const totalBarsW = seriesList.length * subW + (seriesList.length - 1) * 2;
+      const startX = xCenter - totalBarsW / 2;
+      seriesList.forEach((sName, sIdx) => {
+        const val = matrix[cat.key]?.[sName] || 0;
+        const bHeight = (val / maxBar) * chartH;
+        const yTop = pad.top + chartH - bHeight;
+        const xBar = startX + sIdx * (subW + 2);
+        const color = BI_PALETTES[sIdx % BI_PALETTES.length];
+        svg += `
+          <rect class="bi-bar-rect" x="${xBar}" y="${yTop}" width="${subW}" height="${bHeight}" fill="${color}" rx="2.5"
+            ${strokeAttr}
+            data-cat="${cat.key}" data-series="${sName}" data-val1="${val}" data-val2="${map2[cat.key] || 0}" style="cursor:pointer;transition:all 0.15s;opacity:${opacity};">
+          </rect>
+        `;
+      });
+    } else {
+      const barW = Math.max(12, Math.min(32, slotW * 0.55));
+      const bHeight = (cat.val / maxBar) * chartH;
+      const yTop = pad.top + chartH - bHeight;
+      const xBar = xCenter - barW / 2;
+      svg += `
+        <rect class="bi-bar-rect" x="${xBar}" y="${yTop}" width="${barW}" height="${bHeight}" fill="${BI_PALETTES[0]}" rx="3"
+          ${strokeAttr}
+          data-cat="${cat.key}" data-val1="${cat.val}" data-val2="${map2[cat.key] || 0}" style="cursor:pointer;transition:all 0.15s;opacity:${opacity};">
+        </rect>
+      `;
+    }
 
     svg += `
-      <rect class="bi-bar-rect" x="${xBar}" y="${yTop}" width="${barW}" height="${bHeight}" fill="${BI_PALETTES[0]}" rx="3"
-        ${strokeAttr}
-        data-cat="${cat.key}" data-val1="${cat.val}" data-val2="${map2[cat.key] || 0}" style="cursor:pointer;transition:all 0.15s;opacity:${opacity};">
-      </rect>
-      <text x="${xCenter}" y="${h - pad.bottom + 16}" fill="${isSelected ? 'var(--text)' : 'var(--text-dim)'}" font-size="10" font-weight="${isSelected ? '700' : '400'}" text-anchor="middle"
-        transform="rotate(0, ${xCenter}, ${h - pad.bottom + 16})">${cat.key.length > 9 ? cat.key.substring(0, 8) + '…' : cat.key}</text>
+      <text x="${xCenter}" y="${h - pad.bottom + 16}" fill="${isSelected ? 'var(--text)' : 'var(--text-dim)'}" font-size="10" font-weight="${isSelected ? '700' : '400'}" text-anchor="middle">${cat.key.length > 9 ? cat.key.substring(0, 8) + '…' : cat.key}</text>
     `;
 
-    // Measure 2 (Line point)
-    const val2 = map2[cat.key] || 0;
-    const yLine = pad.top + chartH - (val2 / maxBar) * chartH; // or scale to maxLine
-    linePoints.push({ x: xCenter, y: yLine, val2, cat: cat.key });
+    if (hasLine) {
+      const val2 = map2[cat.key] || 0;
+      const yLine = pad.top + chartH - (val2 / maxLine) * chartH;
+      linePoints.push({ x: xCenter, y: yLine, val2, cat: cat.key });
+    }
   });
 
-  // Polyline for Measure 2
-  if (linePoints.length > 1) {
+  if (hasLine && linePoints.length > 1) {
     const ptsStr = linePoints.map((p) => `${p.x},${p.y}`).join(" ");
-    svg += `<polyline points="${ptsStr}" fill="none" stroke="${BI_PALETTES[2]}" stroke-width="3" stroke-linecap="round"/>`;
+    svg += `<polyline points="${ptsStr}" fill="none" stroke="${BI_PALETTES[2]}" stroke-width="2.8" stroke-linecap="round"/>`;
   }
-
-  // Circles for line points
-  linePoints.forEach((p) => {
-    svg += `
-      <circle cx="${p.x}" cy="${p.y}" r="4" fill="${BI_PALETTES[2]}" stroke="#fff" stroke-width="1.5"
-        data-cat="${p.cat}" data-val2="${p.val2}" style="cursor:pointer;"></circle>
-    `;
-  });
+  if (hasLine) {
+    linePoints.forEach((p) => {
+      svg += `
+        <circle cx="${p.x}" cy="${p.y}" r="4.2" fill="${BI_PALETTES[2]}" stroke="#fff" stroke-width="1.5"
+          data-cat="${p.cat}" data-val2="${p.val2}" style="cursor:pointer;"></circle>
+      `;
+    });
+  }
 
   svg += `</svg>`;
   container.innerHTML = svg;
@@ -1844,16 +2073,135 @@ function biRenderComboChart(container, vis) {
     });
     el.addEventListener("mouseenter", (e) => {
       const cat = el.dataset.cat;
-      const v1 = el.dataset.val1 ? `${vis.y}: <b>${biFormatNumber(Number(el.dataset.val1))}</b>` : "";
-      const v2 = el.dataset.val2 ? `${vis.y2 || "Metric 2"}: <b>${biFormatNumber(Number(el.dataset.val2))}</b>` : "";
+      const sLabel = el.dataset.series ? `${el.dataset.series} (${vis.y})` : vis.y;
+      const v1 = el.dataset.val1 !== undefined ? `${sLabel}: <b>${biFormatNumber(Number(el.dataset.val1))}</b>` : "";
+      const v2 = hasLine && el.dataset.val2 !== undefined ? `${vis.y2}: <b>${biFormatNumber(Number(el.dataset.val2))}</b>` : "";
       biShowTooltip(e, cat, v1, v2);
     });
-    el.addEventListener("mousemove", (e) => {
-      if (biState.tooltipEl) {
-        biState.tooltipEl.style.left = `${e.clientX + 12}px`;
-        biState.tooltipEl.style.top = `${e.clientY + 12}px`;
+    el.addEventListener("mousemove", (e) => biMoveTooltip(e));
+    el.addEventListener("mouseleave", () => biHideTooltip());
+  });
+}
+
+function biRenderGroupedBarChart(container, vis) {
+  const data = biState.filteredData;
+  const hasSeries = Boolean(vis.series && vis.series !== vis.x);
+
+  let categories = [];
+  let seriesList = [];
+  let matrix = {};
+
+  if (hasSeries) {
+    const res = biAggregateBySeries(data, vis.x, vis.series, vis.y, vis.agg);
+    categories = res.categories;
+    seriesList = res.seriesList;
+    matrix = res.matrix;
+  } else if (vis.y2 && vis.y2 !== vis.y) {
+    // Compare Y vs Y2 side-by-side when no Series column is chosen
+    const g1 = biAggregate(data, vis.x, vis.y, vis.agg).slice(0, 10);
+    const g2 = biAggregate(data, vis.x, vis.y2, vis.agg);
+    const m2 = Object.fromEntries(g2.map((g) => [g.key, g.val]));
+    categories = g1.map((g) => g.key);
+    seriesList = [vis.y, vis.y2];
+    categories.forEach((cat, i) => {
+      matrix[cat] = { [vis.y]: g1[i].val, [vis.y2]: m2[cat] || 0 };
+    });
+  } else {
+    // Fallback to standard bar chart if neither series nor y2 is set
+    biRenderBarChart(container, vis, false);
+    return;
+  }
+
+  if (categories.length === 0 || seriesList.length === 0) {
+    container.innerHTML = `<span class="meta">No data matching active filters.</span>`;
+    return;
+  }
+
+  let maxVal = 1;
+  categories.forEach((cat) => {
+    seriesList.forEach((s) => {
+      const v = matrix[cat]?.[s] || 0;
+      if (v > maxVal) maxVal = v;
+    });
+  });
+
+  const w = 520;
+  const h = 275;
+  const pad = { top: 38, right: 24, bottom: 50, left: 52 };
+  const chartW = w - pad.left - pad.right;
+  const chartH = h - pad.top - pad.bottom;
+
+  let svg = `<svg class="bi-chart-svg" viewBox="0 0 ${w} ${h}">`;
+
+  // Top Legend for Series (e.g. Area A, Area B, Area C)
+  let lx = pad.left;
+  seriesList.forEach((sName, sIdx) => {
+    const color = BI_PALETTES[sIdx % BI_PALETTES.length];
+    const txt = sName.length > 13 ? sName.slice(0, 12) + "…" : sName;
+    svg += `<rect x="${lx}" y="9" width="10" height="10" rx="2" fill="${color}"/>`;
+    svg += `<text x="${lx + 14}" y="17.5" fill="var(--text-dim)" font-size="9.5">${txt}</text>`;
+    lx += Math.max(58, txt.length * 5.8 + 22);
+  });
+
+  // Gridlines
+  for (let i = 0; i <= 4; i++) {
+    const yPos = pad.top + (chartH / 4) * i;
+    svg += `
+      <line x1="${pad.left}" y1="${yPos}" x2="${w - pad.right}" y2="${yPos}" stroke="rgba(255,255,255,0.08)" stroke-dasharray="3"/>
+      <text x="${pad.left - 8}" y="${yPos + 4}" fill="var(--text-dim)" font-size="10" text-anchor="end">${biFormatNumber(Math.round(maxVal * (1 - i / 4)))}</text>
+    `;
+  }
+
+  const activeFilterSet = biState.activeSlicers[vis.x];
+  const isFiltered = activeFilterSet && activeFilterSet.size > 0;
+  const slotW = chartW / categories.length;
+  const groupW = slotW * 0.78;
+  const subW = Math.max(6, Math.min(24, (groupW / seriesList.length) - 2));
+  const totalBarsW = seriesList.length * subW + (seriesList.length - 1) * 2;
+
+  categories.forEach((cat, idx) => {
+    const xCenter = pad.left + slotW * (idx + 0.5);
+    const startX = xCenter - totalBarsW / 2;
+    const isSelected = isFiltered && activeFilterSet.has(cat);
+    const opacity = isFiltered ? (isSelected ? "1.0" : "0.25") : "0.9";
+    const strokeAttr = isSelected ? `stroke="#ffffff" stroke-width="2"` : "";
+
+    seriesList.forEach((sName, sIdx) => {
+      const val = matrix[cat]?.[sName] || 0;
+      const bHeight = (val / maxVal) * chartH;
+      const yTop = pad.top + chartH - bHeight;
+      const xBar = startX + sIdx * (subW + 2);
+      const color = BI_PALETTES[sIdx % BI_PALETTES.length];
+      svg += `
+        <rect class="bi-bar-rect" x="${xBar}" y="${yTop}" width="${subW}" height="${bHeight}" fill="${color}" rx="2.5"
+          ${strokeAttr}
+          data-cat="${cat}" data-series="${sName}" data-val="${val}" style="cursor:pointer;opacity:${opacity};transition:all 0.15s;"></rect>
+      `;
+    });
+
+    svg += `<text x="${xCenter}" y="${h - pad.bottom + 16}" fill="${isSelected ? 'var(--text)' : 'var(--text-dim)'}" font-size="10" font-weight="${isSelected ? '700' : '400'}" text-anchor="middle">${cat.length > 9 ? cat.slice(0, 8) + '…' : cat}</text>`;
+  });
+
+  svg += `</svg>`;
+  container.innerHTML = svg;
+
+  container.querySelectorAll(".bi-bar-rect").forEach((el) => {
+    el.addEventListener("click", () => {
+      if (hasSeries && el.dataset.series) {
+        biToggleChartFilter(vis.series, el.dataset.series);
+      } else if (el.dataset.cat) {
+        biToggleChartFilter(vis.x, el.dataset.cat);
       }
     });
+    el.addEventListener("mouseenter", (e) => {
+      biShowTooltip(
+        e,
+        `${el.dataset.cat} · ${el.dataset.series}`,
+        `${vis.y}: <b>${biFormatNumber(Number(el.dataset.val))}</b>`,
+        hasSeries ? `<span style="font-size:10px;color:var(--text-dim);">Click to filter by ${vis.series}</span>` : null
+      );
+    });
+    el.addEventListener("mousemove", (e) => biMoveTooltip(e));
     el.addEventListener("mouseleave", () => biHideTooltip());
   });
 }
@@ -1956,6 +2304,84 @@ function biRenderBarChart(container, vis, isHorizontal = false) {
 
 function biRenderLineChart(container, vis) {
   const data = biState.filteredData;
+  const hasSeries = Boolean(vis.series && vis.series !== vis.x);
+
+  if (hasSeries) {
+    const { categories, seriesList, matrix } = biAggregateBySeries(data, vis.x, vis.series, vis.y, vis.agg);
+    if (categories.length === 0 || seriesList.length === 0) {
+      container.innerHTML = `<span class="meta">No data available.</span>`;
+      return;
+    }
+    let maxVal = 1;
+    let minVal = 0;
+    categories.forEach((cat) => {
+      seriesList.forEach((s) => {
+        const v = matrix[cat]?.[s] || 0;
+        if (v > maxVal) maxVal = v;
+        if (v < minVal) minVal = v;
+      });
+    });
+    const range = maxVal - minVal || 1;
+    const w = 520;
+    const h = 275;
+    const pad = { top: 38, right: 24, bottom: 50, left: 52 };
+    const chartW = w - pad.left - pad.right;
+    const chartH = h - pad.top - pad.bottom;
+
+    let svg = `<svg class="bi-chart-svg" viewBox="0 0 ${w} ${h}">`;
+    let lx = pad.left;
+    seriesList.forEach((sName, sIdx) => {
+      const color = BI_PALETTES[sIdx % BI_PALETTES.length];
+      const txt = sName.length > 13 ? sName.slice(0, 12) + "…" : sName;
+      svg += `<line x1="${lx}" y1="14" x2="${lx + 12}" y2="14" stroke="${color}" stroke-width="2.5"/><circle cx="${lx + 6}" cy="14" r="3" fill="${color}"/>`;
+      svg += `<text x="${lx + 15}" y="17.5" fill="var(--text-dim)" font-size="9.5">${txt}</text>`;
+      lx += Math.max(58, txt.length * 5.8 + 24);
+    });
+
+    for (let i = 0; i <= 4; i++) {
+      const yPos = pad.top + (chartH / 4) * i;
+      svg += `
+        <line x1="${pad.left}" y1="${yPos}" x2="${w - pad.right}" y2="${yPos}" stroke="rgba(255,255,255,0.08)" stroke-dasharray="3"/>
+        <text x="${pad.left - 8}" y="${yPos + 4}" fill="var(--text-dim)" font-size="10" text-anchor="end">${biFormatNumber(Math.round(maxVal - (range / 4) * i))}</text>
+      `;
+    }
+
+    seriesList.forEach((sName, sIdx) => {
+      const color = BI_PALETTES[sIdx % BI_PALETTES.length];
+      const pts = categories.map((cat, idx) => {
+        const val = matrix[cat]?.[sName] || 0;
+        const x = pad.left + (chartW / (categories.length - 1 || 1)) * idx;
+        const y = pad.top + chartH - ((val - minVal) / range) * chartH;
+        return { x, y, cat, val };
+      });
+      if (pts.length > 1) {
+        svg += `<path d="M ${pts.map((p) => `${p.x} ${p.y}`).join(" L ")}" fill="none" stroke="${color}" stroke-width="2.4" stroke-linecap="round"/>`;
+      }
+      pts.forEach((p) => {
+        svg += `<circle class="bi-line-point" cx="${p.x}" cy="${p.y}" r="4" fill="${color}" stroke="#fff" stroke-width="1.3" data-cat="${p.cat}" data-series="${sName}" data-val="${p.val}" style="cursor:pointer;"></circle>`;
+      });
+    });
+
+    categories.forEach((cat, idx) => {
+      const x = pad.left + (chartW / (categories.length - 1 || 1)) * idx;
+      svg += `<text x="${x}" y="${h - pad.bottom + 16}" fill="var(--text-dim)" font-size="10" text-anchor="middle">${cat.length > 8 ? cat.slice(0, 7) + '…' : cat}</text>`;
+    });
+
+    svg += `</svg>`;
+    container.innerHTML = svg;
+    container.querySelectorAll(".bi-line-point").forEach((el) => {
+      el.addEventListener("click", () => {
+        if (el.dataset.series) biToggleChartFilter(vis.series, el.dataset.series);
+      });
+      el.addEventListener("mouseenter", (e) => {
+        biShowTooltip(e, `${el.dataset.cat} · ${el.dataset.series}`, `${vis.y}: <b>${biFormatNumber(Number(el.dataset.val))}</b>`);
+      });
+      el.addEventListener("mousemove", (e) => biMoveTooltip(e));
+      el.addEventListener("mouseleave", () => biHideTooltip());
+    });
+    return;
+  }
+
   const groups = biAggregate(data, vis.x, vis.y, vis.agg);
   const items = groups.slice(0, 14);
 
@@ -2388,6 +2814,7 @@ function biRenderTable(container, vis) {
           const xSelect = $("#bi-gui-x-select");
           const ySelect = $("#bi-gui-y-select");
           const y2Select = $("#bi-gui-y2-select");
+          const seriesSelect = $("#bi-gui-series-select");
 
           const numCols = biState.columns.filter((c) => c.type === "number");
           const strCols = biState.columns.filter((c) => c.type !== "number");
@@ -2398,15 +2825,16 @@ function biRenderTable(container, vis) {
             if (strCols.length > 0) xSelect.value = strCols[0].name;
           }
           if (ySelect) {
-            ySelect.innerHTML = numCols.length > 0
-              ? numCols.map((c) => `<option value="${c.name}">${c.name} (num)</option>`).join("")
-              : allCols.map((c) => `<option value="${c.name}">${c.name}</option>`).join("");
             ySelect.innerHTML = allCols.map((c) => `<option value="${c.name}">${c.name}${c.type === 'number' ? ' (num)' : ''}</option>`).join("");
             if (numCols.length > 0) ySelect.value = numCols[0].name;
           }
           if (y2Select) {
             y2Select.innerHTML = `<option value="">(None)</option>` +
               numCols.map((c) => `<option value="${c.name}">${c.name}</option>`).join("");
+          }
+          if (seriesSelect) {
+            seriesSelect.innerHTML = `<option value="">(None — Không tách nhóm)</option>` +
+              allCols.map((c) => `<option value="${c.name}">${c.name} (${c.type})</option>`).join("");
           }
 
           biResetConfigForm();
@@ -2440,6 +2868,7 @@ function biRenderTable(container, vis) {
                     x: v.x || "",
                     y: v.y || "",
                     y2: v.y2 || undefined,
+                    series: v.series || undefined,
                     agg: v.agg || "sum",
                     isWide: !!v.isWide,
                     limit: v.limit || 15,
@@ -2477,6 +2906,7 @@ function biRenderTable(container, vis) {
               x: v.x,
               y: v.y,
               ...(v.y2 ? { y2: v.y2 } : {}),
+              ...(v.series ? { series: v.series } : {}),
               agg: v.agg || "sum",
               isWide: !!v.isWide,
               ...(v.limit ? { limit: v.limit } : {}),
@@ -2513,6 +2943,7 @@ function biRenderTable(container, vis) {
           listEl.innerHTML = visuals.map((vis, idx) => {
             let typeIcon = "📊";
             if (vis.type === "combo") typeIcon = "📊📈";
+            else if (vis.type === "grouped_bar") typeIcon = "📊📊";
             else if (vis.type === "hbar") typeIcon = "📶";
             else if (vis.type === "line") typeIcon = "📈";
             else if (vis.type === "pie") typeIcon = "🍩";
@@ -2521,7 +2952,7 @@ function biRenderTable(container, vis) {
             const widthLabel = vis.isWide ? "2 cột (Full)" : "1 cột";
             const dimMeasure = vis.type === "table"
               ? `Grid · Top ${vis.limit || 15} rows`
-              : `X: <strong>${vis.x || '—'}</strong> · Y: <strong>${vis.y || '—'}</strong> (${(vis.agg || 'sum').toUpperCase()})${vis.y2 ? ` · Y2: <strong>${vis.y2}</strong>` : ''}`;
+              : `X: <strong>${vis.x || '—'}</strong> · Y: <strong>${vis.y || '—'}</strong> (${(vis.agg || 'sum').toUpperCase()})${vis.y2 ? ` · Y2: <strong>${vis.y2}</strong>` : ''}${vis.series ? ` · Series: <strong>${vis.series}</strong>` : ''}`;
 
             const isFirst = idx === 0;
             const isLast = idx === visuals.length - 1;
@@ -2613,8 +3044,7 @@ function biRenderTable(container, vis) {
             const isMatch = chip.dataset.vtype === vis.type;
             chip.classList.toggle("active", isMatch);
           });
-          const y2Group = $("#bi-gui-y2-group");
-          if (y2Group) y2Group.style.display = vis.type === "combo" ? "block" : "none";
+          biUpdateVisualFormGuide("gui", vis.type || "bar");
 
           const titleInput = $("#bi-gui-title-input");
           if (titleInput) titleInput.value = vis.title || "";
@@ -2629,7 +3059,10 @@ function biRenderTable(container, vis) {
           if (ySel && vis.y) ySel.value = vis.y;
 
           const y2Sel = $("#bi-gui-y2-select");
-          if (y2Sel && vis.y2) y2Sel.value = vis.y2;
+          if (y2Sel) y2Sel.value = vis.y2 || "";
+
+          const seriesSel = $("#bi-gui-series-select");
+          if (seriesSel) seriesSel.value = vis.series || "";
 
           const aggSel = $("#bi-gui-agg-select");
           if (aggSel && vis.agg) aggSel.value = vis.agg;
@@ -2652,12 +3085,13 @@ function biRenderTable(container, vis) {
           const wideBox = $("#bi-gui-wide-checkbox");
           if (wideBox) wideBox.checked = false;
 
-          // Default to combo or bar
+          // Default to combo
           document.querySelectorAll("#bi-gui-type-chips .term-chip").forEach((chip, idx) => {
             chip.classList.toggle("active", idx === 0);
           });
-          const y2Group = $("#bi-gui-y2-group");
-          if (y2Group) y2Group.style.display = "block";
+          const seriesSel = $("#bi-gui-series-select");
+          if (seriesSel) seriesSel.value = "";
+          biUpdateVisualFormGuide("gui", "combo");
 
           const formTitle = $("#bi-gui-form-title");
           if (formTitle) formTitle.textContent = "＋ Thêm Biểu Đồ Mới (Add Chart)";
@@ -2676,12 +3110,14 @@ function biRenderTable(container, vis) {
           const x = $("#bi-gui-x-select")?.value || "";
           const y = $("#bi-gui-y-select")?.value || "";
           const y2 = $("#bi-gui-y2-select")?.value || "";
+          const series = $("#bi-gui-series-select")?.value || "";
           const agg = $("#bi-gui-agg-select")?.value || "sum";
 
           if (!title) {
             if (type === "table") title = `Data Grid (${biState.activeSheet || 'Table'})`;
-            else if (type === "combo") title = `${y} vs ${y2 || 'Line'} by ${x}`;
-            else title = `${y} by ${x}`;
+            else if (type === "combo") title = `${y} vs ${y2 || 'Line'} by ${x}${series ? ` (${series})` : ''}`;
+            else if (type === "grouped_bar") title = `${y} by ${x} (${series || 'Compare'})`;
+            else title = `${y} by ${x}${series ? ` (${series})` : ''}`;
           }
 
           if (biState._editingVisualId) {
@@ -2694,6 +3130,7 @@ function biRenderTable(container, vis) {
                 x,
                 y,
                 ...(y2 ? { y2 } : { y2: undefined }),
+                ...(series ? { series } : { series: undefined }),
                 agg,
                 isWide,
               };
@@ -2707,6 +3144,7 @@ function biRenderTable(container, vis) {
               x,
               y,
               ...(y2 ? { y2 } : {}),
+              ...(series ? { series } : {}),
               agg,
               isWide,
               limit: 15,
@@ -2751,6 +3189,7 @@ function biRenderTable(container, vis) {
             x: v.x || "",
             y: v.y || "",
             y2: v.y2 || undefined,
+            series: v.series || undefined,
             agg: v.agg || "sum",
             isWide: !!v.isWide,
             limit: v.limit || 15,
@@ -2791,6 +3230,7 @@ function biRenderTable(container, vis) {
               x: v.x,
               y: v.y,
               ...(v.y2 ? { y2: v.y2 } : {}),
+              ...(v.series ? { series: v.series } : {}),
               agg: v.agg || "sum",
               isWide: !!v.isWide,
               ...(v.limit ? { limit: v.limit } : {}),
@@ -2830,17 +3270,17 @@ function biRenderTable(container, vis) {
           const xSelect = $("#bi-visual-x-select");
           const ySelect = $("#bi-visual-y-select");
           const y2Select = $("#bi-visual-y2-select");
+          const seriesSelect = $("#bi-visual-series-select");
 
           const numCols = biState.columns.filter((c) => c.type === "number");
+          const strCols = biState.columns.filter((c) => c.type !== "number");
           const allCols = biState.columns;
 
           if (xSelect) {
             xSelect.innerHTML = allCols.map((c) => `<option value="${c.name}">${c.name} (${c.type})</option>`).join("");
+            if (strCols.length > 0) xSelect.value = strCols[0].name;
           }
           if (ySelect) {
-            ySelect.innerHTML = numCols.length > 0
-              ? numCols.map((c) => `<option value="${c.name}">${c.name}</option>`).join("")
-              : allCols.map((c) => `<option value="${c.name}">${c.name}</option>`).join("");
             ySelect.innerHTML = allCols.map((c) => `<option value="${c.name}">${c.name}${c.type === 'number' ? ' (num)' : ''}</option>`).join("");
             if (numCols.length > 0) ySelect.value = numCols[0].name;
           }
@@ -2848,6 +3288,13 @@ function biRenderTable(container, vis) {
             y2Select.innerHTML = `<option value="">(None)</option>` +
               numCols.map((c) => `<option value="${c.name}">${c.name}</option>`).join("");
           }
+          if (seriesSelect) {
+            seriesSelect.innerHTML = `<option value="">(None — Không tách nhóm)</option>` +
+              allCols.map((c) => `<option value="${c.name}">${c.name} (${c.type})</option>`).join("");
+          }
+
+          const activeBtn = document.querySelector("#bi-visual-type-select .term-chip.active");
+          biUpdateVisualFormGuide("visual", activeBtn ? activeBtn.dataset.vtype : "combo");
 
           modal.classList.remove("hidden");
         }
@@ -2855,11 +3302,16 @@ function biRenderTable(container, vis) {
         function biSaveNewVisual() {
           const activeTypeBtn = document.querySelector("#bi-visual-type-select .term-chip.active");
           const type = activeTypeBtn ? activeTypeBtn.dataset.vtype : "bar";
-          const title = $("#bi-visual-title-input")?.value.trim() || `${type.toUpperCase()} Visual`;
-          const x = $("#bi-visual-x-select")?.value;
-          const y = $("#bi-visual-y-select")?.value;
+          const x = $("#bi-visual-x-select")?.value || "";
+          const y = $("#bi-visual-y-select")?.value || "";
           const y2 = $("#bi-visual-y2-select")?.value || null;
+          const series = $("#bi-visual-series-select")?.value || null;
           const agg = $("#bi-visual-agg-select")?.value || "sum";
+          const title = $("#bi-visual-title-input")?.value.trim()
+            || (type === "table" ? `Data Table (${biState.activeSheet || "Grid"})`
+              : type === "grouped_bar" ? `${y} by ${x} (${series || "Compare"})`
+              : type === "combo" ? `${y} vs ${y2 || "Line"} by ${x}`
+              : `${y} by ${x}${series ? ` (${series})` : ""}`);
 
           biState.visuals.push({
             id: `vis_${Date.now()}`,
@@ -2867,7 +3319,8 @@ function biRenderTable(container, vis) {
             title,
             x,
             y,
-            y2,
+            ...(y2 ? { y2 } : {}),
+            ...(series ? { series } : {}),
             agg,
           });
 

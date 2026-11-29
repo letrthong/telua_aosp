@@ -1814,12 +1814,13 @@ TOOL_SCHEMAS = [
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "type": {"type": "string", "description": "Chart type: 'bar', 'hbar', 'grouped_bar', 'line', 'pie', or 'table'"},
+                    "type": {"type": "string", "description": "Chart type: 'combo' (Bar + Line dual Y-axis), 'grouped_bar' (compare A vs B side-by-side), 'bar', 'hbar', 'line', 'pie', or 'table'"},
                     "title": {"type": "string", "description": "Chart title"},
                     "x": {"type": "string", "description": "Exact X-axis / category column name (required for non-table charts)"},
                     "y": {"type": "string", "description": "Exact Y-axis / numeric value column name"},
-                    "y2": {"type": "string", "description": "Optional second Y column (only for 'grouped_bar')"},
-                    "agg": {"type": "string", "description": "Aggregation: 'sum' (default), 'avg', 'count', 'min', or 'max'"},
+                    "y2": {"type": "string", "description": "Optional second Y column for right-axis Line in 'combo' charts"},
+                    "series": {"type": "string", "description": "Optional grouping/comparison column (e.g. Region A vs B) for 'grouped_bar', 'combo', 'bar', or multi-series 'line'"},
+                    "agg": {"type": "string", "description": "Aggregation: 'sum' (default), 'avg', 'count', 'distinct', 'min', or 'max'"},
                     "limit": {"type": "integer", "description": "Row limit for 'table' visual (default 15)"},
                 },
                 "required": ["type", "title"],

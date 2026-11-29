@@ -964,12 +964,12 @@ def enqueue_bi_ai_visual(vis: dict) -> dict:
     import uuid
     from datetime import datetime as _dt
 
-    valid_types = ("bar", "hbar", "grouped_bar", "line", "pie", "table")
+    valid_types = ("combo", "grouped_bar", "bar", "hbar", "line", "pie", "table")
     vtype = str(vis.get("type") or "bar").strip().lower()
     if vtype not in valid_types:
         vtype = "bar"
     agg = str(vis.get("agg") or "sum").strip().lower()
-    if agg not in ("sum", "avg", "count", "min", "max"):
+    if agg not in ("sum", "avg", "count", "distinct", "min", "max"):
         agg = "sum"
 
     clean = {
@@ -984,6 +984,8 @@ def enqueue_bi_ai_visual(vis: dict) -> dict:
     }
     if vis.get("y2"):
         clean["y2"] = str(vis["y2"]).strip()
+    if vis.get("series"):
+        clean["series"] = str(vis["series"]).strip()
     if vtype == "table":
         clean["limit"] = max(5, min(int(vis.get("limit") or 15), 100))
 
