@@ -971,6 +971,47 @@ code,
     inset 0 1px 2px rgba(0, 0, 0, 0.25);
 }
 
+/* Subtle tactile 3D button (theme-tinted, clearly visible without being loud) */
+.btn.btn-3d-subtle {
+  position: relative;
+  color: var(--text);
+  font-weight: 600;
+  border: 1px solid color-mix(in srgb, var(--accent) 52%, var(--border));
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--accent) 24%, var(--bg-panel)) 0%,
+    color-mix(in srgb, var(--accent) 10%, var(--bg-panel)) 100%
+  );
+  box-shadow:
+    0 3px 0 color-mix(in srgb, var(--accent) 32%, #000),
+    0 5px 10px rgba(0, 0, 0, 0.35),
+    inset 0 1px 0 rgba(255, 255, 255, 0.26);
+  transition: transform 0.1s ease, box-shadow 0.1s ease, border-color 0.15s ease, background 0.15s ease;
+}
+
+.btn.btn-3d-subtle:hover:not(:disabled) {
+  border-color: color-mix(in srgb, var(--accent) 80%, #fff);
+  background: linear-gradient(
+    180deg,
+    color-mix(in srgb, var(--accent) 34%, var(--bg-panel)) 0%,
+    color-mix(in srgb, var(--accent) 16%, var(--bg-panel)) 100%
+  );
+  transform: translateY(-1px);
+  box-shadow:
+    0 4px 0 color-mix(in srgb, var(--accent) 38%, #000),
+    0 7px 14px rgba(0, 0, 0, 0.42),
+    0 0 10px color-mix(in srgb, var(--accent) 28%, transparent),
+    inset 0 1px 0 rgba(255, 255, 255, 0.34);
+}
+
+.btn.btn-3d-subtle:active:not(:disabled) {
+  transform: translateY(2px);
+  box-shadow:
+    0 1px 0 color-mix(in srgb, var(--accent) 32%, #000),
+    0 2px 4px rgba(0, 0, 0, 0.3),
+    inset 0 1px 2px rgba(0, 0, 0, 0.25);
+}
+
 .profile-list {
   display: flex;
   flex-direction: column;
