@@ -43,9 +43,9 @@ function applyTheme(theme) {
 /* ---------------- Settings: tab visibility (default: all visible) -------- */
 const TABS_VISIBLE_KEY = "telua_web_tabs_visible";   // JSON { tabId: bool } — missing = visible (default)
 const SETTINGS_TABS = [
+  { id: "tasks", icon: "📋", label: "Tasks", desc: "Today, 1–2w Sprint & 3M Roadmap" },
   { id: "ai", icon: "🤖", label: "AI Agent", desc: "LLM chat + tel/adb tools" },
   { id: "docs", icon: "📚", label: "Docs", desc: "Sphinx Doc-as-Code" },
-  { id: "tasks", icon: "📋", label: "Tasks", desc: "Today, 1–2w Sprint & 3M Roadmap" },
   { id: "aosp", icon: "🤖", label: "AOSP", desc: "Build, Deploy & Test Center" },
   { id: "terminal", icon: "💻", label: "Terminal", desc: "Interactive Web CLI" },
   { id: "logcat", icon: "📱", label: "Logcat", desc: "Live logcat stream & filter" },
