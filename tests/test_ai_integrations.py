@@ -488,6 +488,68 @@ class TestVectorDbSwitcher(unittest.TestCase):
         self.assertTrue(ok)
         self.assertEqual(pub["backend"], "chroma")
 
+    def test_weaviate_store_full_crud_and_hybrid_query(self):
+        from ai.db.weaviate.store import WeaviateVectorDB
+
+        store = WeaviateVectorDB(config={"url": "http://localhost:8080", "api_key": "wv_key"})
+        calls = []
+
+        def fake_urlopen(req, timeout=15):
+            path = req.full_url.replace("http://localhost:8080", "")
+            body = json.loads(req.data.decode("utf-8")) if req.data else None
+            calls.append((req.get_method(), path, body))
+            if path == "/v1/.well-known/ready":
+                return _mock_http_response("", status=200)
+            if path.startswith("/v1/schema/") and path.endswith("/tenants") and req.get_method() == "GET":
+                return _mock_http_response(json.dumps([{"name": "aosp_aaos__a16"}]), status=200)
+            if path.startswith("/v1/schema/") and req.get_method() == "GET":
+                return _mock_http_response(json.dumps({"class": "TeluaKnowledge"}), status=200)
+            if path == "/v1/graphql":
+                q = (body or {}).get("query", "")
+                if "Aggregate" in q:
+                    return _mock_http_response(json.dumps({"data": {"Aggregate": {"TeluaKnowledge": [{"meta": {"count": 2}}]}}}), status=200)
+                return _mock_http_response(json.dumps({
+                    "data": {"Get": {"TeluaKnowledge": [{
+                        "doc_id": "doc_1",
+                        "text": "CarAudioService focus guide",
+                        "source_id": "telua_skill",
+                        "project": "aosp_aaos",
+                        "aosp_version": "a16",
+                        "visibility": "public",
+                        "is_private": False,
+                        "meta_json": json.dumps({"source_id": "telua_skill", "is_private": False}),
+                        "_additional": {"id": "u1", "score": "0.85"},
+                    }]}}
+                }), status=200)
+            if path.startswith("/v1/batch/objects") and req.get_method() == "DELETE":
+                return _mock_http_response(json.dumps({"results": {"successful": 2}}), status=200)
+            return _mock_http_response(json.dumps({"ok": True}), status=200)
+
+        with patch("urllib.request.urlopen", side_effect=fake_urlopen):
+            ok, err = store.is_available()
+            self.assertTrue(ok, err)
+
+            # Upsert + Add
+            sk = store.add("doc_1", "CarAudioService focus guide", {"source_id": "telua_skill"}, project="aosp_aaos", aosp_version="a16")
+            self.assertEqual(sk, "aosp_aaos__a16")
+
+            # Hybrid Query
+            recs, shards = store.query("audio focus", n_results=3, project="aosp_aaos", aosp_version="a16", source_id="telua_skill")
+            self.assertEqual(shards, ["aosp_aaos__a16"])
+            self.assertEqual(len(recs), 1)
+            self.assertEqual(recs[0]["id"], "doc_1")
+            self.assertAlmostEqual(recs[0]["distance"], 0.15, places=2)
+
+            # Status
+            st = store.status()
+            self.assertEqual(st["backend"], "weaviate")
+            self.assertEqual(st["doc_count"], 2)
+            self.assertEqual(st["shard_count"], 1)
+
+            # Delete by source & Drop shard
+            self.assertEqual(store.delete_by_source("telua_skill", project="aosp_aaos", aosp_version="a16"), 2)
+            self.assertTrue(store.drop_shard("aosp_aaos", "a16"))
+
 
 if __name__ == "__main__":
     unittest.main()
