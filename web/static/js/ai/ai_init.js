@@ -405,8 +405,6 @@ async function initAI() {
       }
       let aospVer = verInput?.value || "";
       if (aospVer === "auto" || aospVer === "__manage__" || aospVer === "custom") aospVer = "";
-      const verObj = _aiAospVersions.find(v => v.id === (verInput?.value || ""));
-      const apiLevel = verObj?.api_level || null;
 
       const newSrc = {
         id: cleanId,
@@ -415,7 +413,6 @@ async function initAI() {
         repo_url: url,
         project: project,
         aosp_version: aospVer,
-        api_level: apiLevel,
         enabled: true,
         exists: true,
         count: 0,
@@ -536,7 +533,6 @@ async function initAI() {
     $("#btn-ai-version-add")?.addEventListener("click", () => {
       const idInput = $("#ai-version-new-id");
       const nameInput = $("#ai-version-new-name");
-      const apiInput = $("#ai-version-new-api");
       const id = (idInput?.value || "").trim().toLowerCase().replace(/[^a-z0-9_\-]/g, "_");
       if (!id) {
         toast("Invalid ID", "Please enter a valid version ID (alphanumeric, e.g. a14_qssi).", "err");
@@ -549,19 +545,16 @@ async function initAI() {
         return;
       }
       const name = (nameInput?.value || "").trim() || id;
-      const apiLevel = apiInput?.value ? parseInt(apiInput.value, 10) : null;
 
       _aiAospVersions.push({
         id: id,
         name: name,
-        api_level: apiLevel,
         is_custom: true,
         is_auto: false,
       });
 
       if (idInput) idInput.value = "";
       if (nameInput) nameInput.value = "";
-      if (apiInput) apiInput.value = "";
 
       renderAIAospVersionsList();
       renderAIAospVersionsSelect(id);

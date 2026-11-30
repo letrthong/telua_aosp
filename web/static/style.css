@@ -5590,6 +5590,8 @@ code,
   font-family: inherit;
   font-size: var(--vscode-font-size);
   line-height: var(--vscode-line-height);
+  font-variant-ligatures: none;
+  font-feature-settings: "liga" 0, "calt" 0;
   tab-size: 4;
   white-space: pre;
   overflow: auto;

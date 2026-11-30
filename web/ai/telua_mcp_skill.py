@@ -64,12 +64,17 @@ DEFAULT_SOURCES = [
 ]
 
 DEFAULT_AOSP_VERSIONS = [
-    {"id": "auto", "name": "⚡ Auto-detect (A12-A16+)", "api_level": None, "is_auto": True},
-    {"id": "a16", "name": "Android 16 (Baklava / API 36)", "api_level": 36},
-    {"id": "a15", "name": "Android 15 (VanillaIceCream / API 35)", "api_level": 35},
-    {"id": "a14", "name": "Android 14 (UpsideDownCake / API 34)", "api_level": 34},
-    {"id": "a13", "name": "Android 13 (Tiramisu / API 33)", "api_level": 33},
-    {"id": "a12", "name": "Android 12 (SnowCone / API 31-32)", "api_level": 32},
+    {"id": "auto", "name": "⚡ Auto-detect (A12-A16+)", "is_auto": True},
+    {"id": "a16", "name": "Android 16 (Baklava)"},
+    {"id": "a15", "name": "Android 15 (VanillaIceCream)"},
+    {"id": "a14", "name": "Android 14 (UpsideDownCake)"},
+    {"id": "a13", "name": "Android 13 (Tiramisu)"},
+    {"id": "a12", "name": "Android 12 (SnowCone)"},
+    {"id": "v1", "name": "Version 1 (v1)"},
+    {"id": "v2", "name": "Version 2 (v2)"},
+    {"id": "v3", "name": "Version 3 (v3)"},
+    {"id": "v4", "name": "Version 4 (v4)"},
+    {"id": "v5", "name": "Version 5 (v5)"},
 ]
 
 DEFAULT_PROJECTS = [

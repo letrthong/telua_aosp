@@ -1909,9 +1909,9 @@
                     style="padding:4px 7px;font-size:11px;white-space:nowrap;">⚙️</button>
                 </div>
                 <select id="ai-mcp-new-visibility" class="theme-select" style="font-size:11px;padding:4px 6px;"
-                  title="Git Privacy Mode">
-                  <option value="private" selected>🔒 Private (No Git)</option>
-                  <option value="public">🌐 Public (Git)</option>
+                  title="Data Visibility: Private (stored in local overlay, protected by Private RAG Shield) vs Public (shared config)">
+                  <option value="private" selected>🔒 Private</option>
+                  <option value="public">🌐 Public</option>
                 </select>
               </div>
               <div style="display:flex;justify-content:flex-end;">
@@ -3070,14 +3070,12 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
       <div class="settings-section"
         style="background:rgba(255,255,255,0.02);border:1px dashed var(--border);border-radius:6px;padding:8px;">
         <span style="font-size:11px;font-weight:600;color:var(--accent);display:block;margin-bottom:6px;">➕ Add Custom
-          AOSP Version:</span>
-        <div style="display:grid;grid-template-columns:1fr 1.6fr 90px auto;gap:6px;align-items:center;">
+          Version / Target:</span>
+        <div style="display:grid;grid-template-columns:1fr 1.8fr auto;gap:6px;align-items:center;">
           <input type="text" id="ai-version-new-id" class="term-input mono" style="font-size:11px;padding:4px 6px;"
-            placeholder="ID (e.g. a14_qssi)">
+            placeholder="ID (e.g. a14_qssi, v2.0, main)">
           <input type="text" id="ai-version-new-name" class="term-input" style="font-size:11px;padding:4px 6px;"
-            placeholder="Label (e.g. Android 14 QSSI Car)">
-          <input type="number" id="ai-version-new-api" class="term-input mono" style="font-size:11px;padding:4px 6px;"
-            placeholder="API (e.g. 34)">
+            placeholder="Label (e.g. Android 14 QSSI Car / Release 2.0)">
           <button type="button" class="btn primary" id="btn-ai-version-add"
             style="font-size:11px;padding:4px 10px;white-space:nowrap;">➕ Add</button>
         </div>

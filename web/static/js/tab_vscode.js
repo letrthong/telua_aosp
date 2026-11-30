@@ -142,13 +142,14 @@ function vscodeHighlightCode(code, lang) {
 
   if (lang === "xml") {
     return src.replace(
-      /(<!--[\s\S]*?-->)|(<\/?[A-Za-z0-9_.:-]+)|(\s[A-Za-z0-9_.:-]+)(?==)|("[^"]*"|'[^']*')|(\/?>)/g,
-      (m, cmt, tag, attr, str, close) => {
+      /(<!--[\s\S]*?-->)|(<\/?[A-Za-z0-9_.:-]+)|(\s[A-Za-z0-9_.:-]+)(?==)|("[^"]*"|'[^']*')|(\/?>)|([&<>])/g,
+      (m, cmt, tag, attr, str, close, htmlCh) => {
         if (cmt) return `<span class="tok-cmt">${vscodeEscapeHtml(cmt)}</span>`;
         if (tag) return `<span class="tok-tag">${vscodeEscapeHtml(tag)}</span>`;
         if (attr) return `<span class="tok-attr">${vscodeEscapeHtml(attr)}</span>`;
         if (str) return `<span class="tok-str">${vscodeEscapeHtml(str)}</span>`;
         if (close) return `<span class="tok-tag">${vscodeEscapeHtml(close)}</span>`;
+        if (htmlCh) return vscodeEscapeHtml(htmlCh);
         return vscodeEscapeHtml(m);
       }
     );
@@ -156,12 +157,13 @@ function vscodeHighlightCode(code, lang) {
 
   if (lang === "json") {
     return src.replace(
-      /("(?:\\.|[^"\\])*")\s*:|("(?:\\.|[^"\\])*")|\b(true|false|null)\b|(-?\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b)/g,
-      (m, key, str, kw, num) => {
+      /("(?:\\.|[^"\\])*")\s*:|("(?:\\.|[^"\\])*")|\b(true|false|null)\b|(-?\b\d+(?:\.\d+)?(?:[eE][+-]?\d+)?\b)|([&<>])/g,
+      (m, key, str, kw, num, htmlCh) => {
         if (key) return `<span class="tok-key">${vscodeEscapeHtml(key)}</span>:`;
         if (str) return `<span class="tok-str">${vscodeEscapeHtml(str)}</span>`;
         if (kw) return `<span class="tok-kw">${kw}</span>`;
         if (num) return `<span class="tok-num">${num}</span>`;
+        if (htmlCh) return vscodeEscapeHtml(htmlCh);
         return vscodeEscapeHtml(m);
       }
     );
@@ -169,13 +171,14 @@ function vscodeHighlightCode(code, lang) {
 
   if (lang === "css") {
     return src.replace(
-      /(\/\*[\s\S]*?\*\/)|("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|([.#][A-Za-z_-][A-Za-z0-9_-]*)|([a-z-]+)(?=\s*:)|(#(?:[0-9a-fA-F]{3,8})\b|\b\d+(?:\.\d+)?(?:px|em|rem|%|vh|vw|s|ms)?\b)/g,
-      (m, cmt, str, sel, prop, num) => {
+      /(\/\*[\s\S]*?\*\/)|("(?:\\.|[^"\\])*"|'(?:\\.|[^'\\])*')|([.#][A-Za-z_-][A-Za-z0-9_-]*)|([a-z-]+)(?=\s*:)|(#(?:[0-9a-fA-F]{3,8})\b|\b\d+(?:\.\d+)?(?:px|em|rem|%|vh|vw|s|ms)?\b)|([&<>])/g,
+      (m, cmt, str, sel, prop, num, htmlCh) => {
         if (cmt) return `<span class="tok-cmt">${vscodeEscapeHtml(cmt)}</span>`;
         if (str) return `<span class="tok-str">${vscodeEscapeHtml(str)}</span>`;
         if (sel) return `<span class="tok-ty">${vscodeEscapeHtml(sel)}</span>`;
         if (prop) return `<span class="tok-attr">${vscodeEscapeHtml(prop)}</span>`;
         if (num) return `<span class="tok-num">${vscodeEscapeHtml(num)}</span>`;
+        if (htmlCh) return vscodeEscapeHtml(htmlCh);
         return vscodeEscapeHtml(m);
       }
     );
@@ -185,10 +188,10 @@ function vscodeHighlightCode(code, lang) {
   const isHashComment = (lang === "python" || lang === "bash" || lang === "makefile" || lang === "yaml");
 
   const re = isHashComment
-    ? /(#[^\n]*)|("""[\s\S]*?"""|'''[\s\S]*?'''|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')|(@[A-Za-z_]\w*)|(\$\{?[A-Za-z_]\w*\}?)|(\b\d+(?:\.\d+)?\b)|(\b[A-Za-z_]\w*\b)/g
-    : /(\/\/[^\n]*|\/\*[\s\S]*?\*\/)|("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`)|(@[A-Za-z_]\w*|#[a-zA-Z_]\w*)|(\b0x[0-9a-fA-F]+\b|\b\d+(?:\.\d+)?[fFdDlL]?\b)|(\b[A-Za-z_]\w*\b)/g;
+    ? /(#[^\n]*)|("""[\s\S]*?"""|'''[\s\S]*?'''|"(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*')|(@[A-Za-z_]\w*)|(\$\{?[A-Za-z_]\w*\}?)|(\b\d+(?:\.\d+)?\b)|(\b[A-Za-z_]\w*\b)|([&<>])/g
+    : /(\/\/[^\n]*|\/\*[\s\S]*?\*\/)|("(?:\\.|[^"\\\n])*"|'(?:\\.|[^'\\\n])*'|`(?:\\.|[^`\\])*`)|(@[A-Za-z_]\w*|#[a-zA-Z_]\w*)|(\b0x[0-9a-fA-F]+\b|\b\d+(?:\.\d+)?[fFdDlL]?\b)|(\b[A-Za-z_]\w*\b)|([&<>])/g;
 
-  return src.replace(re, (m, cmt, str, ann, numOrVar, ident, extraIdent) => {
+  return src.replace(re, (m, cmt, str, ann, numOrVar, ident, extraIdent, htmlCh) => {
     if (cmt) return `<span class="tok-cmt">${vscodeEscapeHtml(cmt)}</span>`;
     if (str) return `<span class="tok-str">${vscodeEscapeHtml(str)}</span>`;
     if (ann) {
@@ -196,7 +199,7 @@ function vscodeHighlightCode(code, lang) {
       return `<span class="tok-ann">${vscodeEscapeHtml(ann)}</span>`;
     }
     if (isHashComment) {
-      // groups: cmt, str, ann, $var, num, ident
+      // groups: cmt, str, ann, $var, num, ident, htmlCh
       if (numOrVar) return `<span class="tok-attr">${vscodeEscapeHtml(numOrVar)}</span>`;
       if (ident) return `<span class="tok-num">${vscodeEscapeHtml(ident)}</span>`;
       if (extraIdent) {
@@ -204,14 +207,17 @@ function vscodeHighlightCode(code, lang) {
         if (/^[A-Z][A-Za-z0-9_]*$/.test(extraIdent)) return `<span class="tok-ty">${vscodeEscapeHtml(extraIdent)}</span>`;
         return vscodeEscapeHtml(extraIdent);
       }
+      if (htmlCh) return vscodeEscapeHtml(htmlCh);
       return vscodeEscapeHtml(m);
     }
+    // groups: cmt, str, ann, num, ident, htmlCh (extraIdent is htmlCh here)
     if (numOrVar) return `<span class="tok-num">${vscodeEscapeHtml(numOrVar)}</span>`;
     if (ident) {
       if (kwSet.has(ident)) return `<span class="tok-kw">${vscodeEscapeHtml(ident)}</span>`;
       if (/^[A-Z][A-Za-z0-9_]*$/.test(ident)) return `<span class="tok-ty">${vscodeEscapeHtml(ident)}</span>`;
       return vscodeEscapeHtml(ident);
     }
+    if (extraIdent) return vscodeEscapeHtml(extraIdent);
     return vscodeEscapeHtml(m);
   });
 }
@@ -1138,48 +1144,316 @@ async function vscodePrefetchSymbols(tab) {
   } catch { /* best effort */ }
 }
 
-function vscodeExtractLocalSymbols(text, lang) {
-  const out = [];
-  const seen = new Set();
-  const add = (label, kind, detail, insertText) => {
-    if (!label || label.length < 2 || seen.has(label)) return;
-    seen.add(label);
-    out.push({ label, kind, detail, insertText: insertText || label, source: "current" });
+const VSCODE_TYPE_MEMBERS = {
+  // Common Java / Android standard types
+  String: [
+    { label: "length", kind: "method", detail: "int length()", insertText: "length()" },
+    { label: "isEmpty", kind: "method", detail: "boolean isEmpty()", insertText: "isEmpty()" },
+    { label: "equals", kind: "method", detail: "boolean equals(Object anObject)", insertText: "equals(" },
+    { label: "equalsIgnoreCase", kind: "method", detail: "boolean equalsIgnoreCase(String another)", insertText: "equalsIgnoreCase(" },
+    { label: "contains", kind: "method", detail: "boolean contains(CharSequence s)", insertText: "contains(" },
+    { label: "startsWith", kind: "method", detail: "boolean startsWith(String prefix)", insertText: "startsWith(" },
+    { label: "endsWith", kind: "method", detail: "boolean endsWith(String suffix)", insertText: "endsWith(" },
+    { label: "substring", kind: "method", detail: "String substring(int beginIndex, int endIndex)", insertText: "substring(" },
+    { label: "split", kind: "method", detail: "String[] split(String regex)", insertText: "split(" },
+    { label: "trim", kind: "method", detail: "String trim()", insertText: "trim()" },
+    { label: "replace", kind: "method", detail: "String replace(CharSequence target, CharSequence replacement)", insertText: "replace(" },
+    { label: "indexOf", kind: "method", detail: "int indexOf(String str)", insertText: "indexOf(" },
+    { label: "format", kind: "method", detail: "String format(String format, Object... args)", insertText: "format(" },
+  ],
+  List: [
+    { label: "add", kind: "method", detail: "boolean add(E e)", insertText: "add(" },
+    { label: "get", kind: "method", detail: "E get(int index)", insertText: "get(" },
+    { label: "set", kind: "method", detail: "E set(int index, E element)", insertText: "set(" },
+    { label: "remove", kind: "method", detail: "E remove(int index)", insertText: "remove(" },
+    { label: "size", kind: "method", detail: "int size()", insertText: "size()" },
+    { label: "isEmpty", kind: "method", detail: "boolean isEmpty()", insertText: "isEmpty()" },
+    { label: "contains", kind: "method", detail: "boolean contains(Object o)", insertText: "contains(" },
+    { label: "clear", kind: "method", detail: "void clear()", insertText: "clear()" },
+    { label: "stream", kind: "method", detail: "Stream<E> stream()", insertText: "stream()" },
+  ],
+  Map: [
+    { label: "put", kind: "method", detail: "V put(K key, V value)", insertText: "put(" },
+    { label: "get", kind: "method", detail: "V get(Object key)", insertText: "get(" },
+    { label: "getOrDefault", kind: "method", detail: "V getOrDefault(Object key, V defaultValue)", insertText: "getOrDefault(" },
+    { label: "containsKey", kind: "method", detail: "boolean containsKey(Object key)", insertText: "containsKey(" },
+    { label: "remove", kind: "method", detail: "V remove(Object key)", insertText: "remove(" },
+    { label: "keySet", kind: "method", detail: "Set<K> keySet()", insertText: "keySet()" },
+    { label: "values", kind: "method", detail: "Collection<V> values()", insertText: "values()" },
+    { label: "entrySet", kind: "method", detail: "Set<Map.Entry<K,V>> entrySet()", insertText: "entrySet()" },
+    { label: "size", kind: "method", detail: "int size()", insertText: "size()" },
+    { label: "isEmpty", kind: "method", detail: "boolean isEmpty()", insertText: "isEmpty()" },
+    { label: "clear", kind: "method", detail: "void clear()", insertText: "clear()" },
+  ],
+  StringBuilder: [
+    { label: "append", kind: "method", detail: "StringBuilder append(Object obj)", insertText: "append(" },
+    { label: "toString", kind: "method", detail: "String toString()", insertText: "toString()" },
+    { label: "length", kind: "method", detail: "int length()", insertText: "length()" },
+    { label: "setLength", kind: "method", detail: "void setLength(int newLength)", insertText: "setLength(" },
+  ],
+  Log: [
+    { label: "d", kind: "method", detail: "int d(String tag, String msg)", insertText: "d(" },
+    { label: "i", kind: "method", detail: "int i(String tag, String msg)", insertText: "i(" },
+    { label: "w", kind: "method", detail: "int w(String tag, String msg)", insertText: "w(" },
+    { label: "e", kind: "method", detail: "int e(String tag, String msg, Throwable tr)", insertText: "e(" },
+    { label: "v", kind: "method", detail: "int v(String tag, String msg)", insertText: "v(" },
+  ],
+  Context: [
+    { label: "getSystemService", kind: "method", detail: "Object getSystemService(String name)", insertText: "getSystemService(" },
+    { label: "getPackageName", kind: "method", detail: "String getPackageName()", insertText: "getPackageName()" },
+    { label: "getResources", kind: "method", detail: "Resources getResources()", insertText: "getResources()" },
+    { label: "getContentResolver", kind: "method", detail: "ContentResolver getContentResolver()", insertText: "getContentResolver()" },
+    { label: "checkCallingOrSelfPermission", kind: "method", detail: "int checkCallingOrSelfPermission(String permission)", insertText: "checkCallingOrSelfPermission(" },
+    { label: "registerReceiver", kind: "method", detail: "Intent registerReceiver(BroadcastReceiver receiver, IntentFilter filter)", insertText: "registerReceiver(" },
+  ],
+  Handler: [
+    { label: "post", kind: "method", detail: "boolean post(Runnable r)", insertText: "post(" },
+    { label: "postDelayed", kind: "method", detail: "boolean postDelayed(Runnable r, long delayMillis)", insertText: "postDelayed(" },
+    { label: "sendMessage", kind: "method", detail: "boolean sendMessage(Message msg)", insertText: "sendMessage(" },
+    { label: "removeCallbacks", kind: "method", detail: "void removeCallbacks(Runnable r)", insertText: "removeCallbacks(" },
+  ],
+  // Common C++ STL types
+  string: [
+    { label: "size", kind: "method", detail: "size_t size() const", insertText: "size()" },
+    { label: "length", kind: "method", detail: "size_t length() const", insertText: "length()" },
+    { label: "empty", kind: "method", detail: "bool empty() const", insertText: "empty()" },
+    { label: "c_str", kind: "method", detail: "const char* c_str() const", insertText: "c_str()" },
+    { label: "substr", kind: "method", detail: "std::string substr(size_t pos, size_t len)", insertText: "substr(" },
+    { label: "find", kind: "method", detail: "size_t find(const std::string& str, size_t pos = 0)", insertText: "find(" },
+    { label: "append", kind: "method", detail: "std::string& append(const std::string& str)", insertText: "append(" },
+    { label: "clear", kind: "method", detail: "void clear()", insertText: "clear()" },
+  ],
+  vector: [
+    { label: "push_back", kind: "method", detail: "void push_back(const T& value)", insertText: "push_back(" },
+    { label: "emplace_back", kind: "method", detail: "T& emplace_back(Args&&... args)", insertText: "emplace_back(" },
+    { label: "size", kind: "method", detail: "size_t size() const", insertText: "size()" },
+    { label: "empty", kind: "method", detail: "bool empty() const", insertText: "empty()" },
+    { label: "clear", kind: "method", detail: "void clear()", insertText: "clear()" },
+    { label: "reserve", kind: "method", detail: "void reserve(size_t new_cap)", insertText: "reserve(" },
+    { label: "begin", kind: "method", detail: "iterator begin()", insertText: "begin()" },
+    { label: "end", kind: "method", detail: "iterator end()", insertText: "end()" },
+    { label: "at", kind: "method", detail: "T& at(size_t pos)", insertText: "at(" },
+    { label: "erase", kind: "method", detail: "iterator erase(const_iterator pos)", insertText: "erase(" },
+  ],
+  map: [
+    { label: "find", kind: "method", detail: "iterator find(const Key& key)", insertText: "find(" },
+    { label: "emplace", kind: "method", detail: "pair<iterator,bool> emplace(Args&&... args)", insertText: "emplace(" },
+    { label: "insert", kind: "method", detail: "pair<iterator,bool> insert(const value_type& val)", insertText: "insert(" },
+    { label: "erase", kind: "method", detail: "size_t erase(const Key& key)", insertText: "erase(" },
+    { label: "count", kind: "method", detail: "size_t count(const Key& key) const", insertText: "count(" },
+    { label: "size", kind: "method", detail: "size_t size() const", insertText: "size()" },
+    { label: "empty", kind: "method", detail: "bool empty() const", insertText: "empty()" },
+    { label: "clear", kind: "method", detail: "void clear()", insertText: "clear()" },
+  ],
+};
+VSCODE_TYPE_MEMBERS.ArrayList = VSCODE_TYPE_MEMBERS.List;
+VSCODE_TYPE_MEMBERS.LinkedList = VSCODE_TYPE_MEMBERS.List;
+VSCODE_TYPE_MEMBERS.Set = VSCODE_TYPE_MEMBERS.List;
+VSCODE_TYPE_MEMBERS.HashSet = VSCODE_TYPE_MEMBERS.List;
+VSCODE_TYPE_MEMBERS.HashMap = VSCODE_TYPE_MEMBERS.Map;
+VSCODE_TYPE_MEMBERS.ConcurrentHashMap = VSCODE_TYPE_MEMBERS.Map;
+VSCODE_TYPE_MEMBERS.SparseArray = VSCODE_TYPE_MEMBERS.Map;
+VSCODE_TYPE_MEMBERS.unordered_map = VSCODE_TYPE_MEMBERS.map;
+
+function vscodeStripTypeName(rawType) {
+  let t = String(rawType || "").trim();
+  if (!t) return "";
+  // Unwrap C++ smart pointers: std::unique_ptr<Foo>, std::shared_ptr<Foo>, sp<Foo>, wp<Foo>, Optional<Foo>
+  const smart = t.match(/^(?:(?:std|android)::)?(?:unique_ptr|shared_ptr|weak_ptr|sp|wp|Optional)\s*<\s*([^<>,]+?)\s*>/);
+  if (smart) t = smart[1].trim();
+  // Strip generics <...> and array brackets []
+  t = t.replace(/<[^>]*>/g, "").replace(/\[\]/g, "");
+  // Strip C++ qualifiers & pointers/refs
+  t = t.replace(/\b(?:const|volatile|final|static|mutable|typename|struct|class)\b/g, "").replace(/[*&]/g, "").trim();
+  // Keep last namespace/package segment (std::string -> string, android.content.Context -> Context)
+  const parts = t.split(/::|\./);
+  return (parts[parts.length - 1] || "").trim();
+}
+
+function vscodeFindEnclosingClass(text, pos, lang) {
+  const before = text.slice(0, pos);
+  if (lang === "java" || lang === "kotlin") {
+    let cls = "";
+    let superCls = "";
+    for (const m of before.matchAll(/\b(?:class|interface|enum|record|object)\s+([A-Za-z_]\w*)(?:\s+extends\s+([A-Za-z_]\w*))?/g)) {
+      cls = m[1];
+      superCls = m[2] || "";
+    }
+    return { cls, superCls };
+  }
+  if (lang === "cpp") {
+    // Check out-of-line C++ method definition like "void AudioService::setVolume(...) {"
+    let cls = "";
+    let superCls = "";
+    let lastPos = -1;
+    for (const m of before.matchAll(/\b(?:class|struct)\s+([A-Za-z_]\w*)(?:\s*:\s*(?:public|protected|private)?\s*([A-Za-z_]\w*))?\s*\{/g)) {
+      if (m.index > lastPos) {
+        lastPos = m.index;
+        cls = m[1];
+        superCls = m[2] || "";
+      }
+    }
+    for (const m of before.matchAll(/\b([A-Za-z_]\w*)::~?[A-Za-z_]\w*\s*\([^)\n]{0,110}\)\s*(?:const\s*)?(?:noexcept\s*)?(?:override\s*)?\{/g)) {
+      if (m.index > lastPos) {
+        lastPos = m.index;
+        cls = m[1];
+      }
+    }
+    return { cls, superCls };
+  }
+  return { cls: "", superCls: "" };
+}
+
+function vscodeExtractVarTypes(text, pos, lang) {
+  const map = new Map();
+  const skip = new Set([
+    "if", "for", "while", "switch", "catch", "return", "new", "throw", "else", "case",
+    "public", "private", "protected", "static", "final", "void", "class", "interface",
+    "package", "import", "using", "namespace", "typedef", "typename", "virtual", "override",
+    "const", "constexpr", "auto", "var", "val", "true", "false", "null", "nullptr",
+  ]);
+  const setVar = (name, rawType) => {
+    if (!name || skip.has(name)) return;
+    const clean = vscodeStripTypeName(rawType);
+    if (!clean || skip.has(clean)) return;
+    map.set(name, clean);
   };
 
-  // Methods / functions in current buffer
+  // Scan class fields across the whole file + local/param declarations up to cursor
   if (lang === "java" || lang === "kotlin") {
-    for (const m of text.matchAll(/\b(?:class|interface|enum|record)\s+([A-Za-z_]\w*)/g)) {
-      add(m[1], "class", `local class ${m[1]}`, m[1]);
+    // Java fields & local vars: Type<T> name [= ; , )]
+    for (const m of text.matchAll(/(?:^|[({;,]\s*)(?:(?:public|private|protected|static|final|volatile|transient)\s+)*([A-Za-z_][\w$.]*(?:<[^>\n]{1,60}>)?(?:\[\])?)\s+([a-zA-Z_]\w*)\s*(?=[=;,):])/gm)) {
+      setVar(m[2], m[1]);
     }
-    for (const m of text.matchAll(/(?:public|private|protected|static|final|synchronized|override|fun)\s+(?:[\w<>\[\],.?]+\s+)*([a-zA-Z_]\w*)\s*(\([^)\n]{0,40}\))/g)) {
-      if (!["if", "for", "while", "switch", "catch", "return", "new"].includes(m[1])) {
-        add(m[1], "method", `${m[1]}${m[2]}`, `${m[1]}(`);
+    // Java `var x = new Foo(...)`
+    for (const m of text.slice(0, pos).matchAll(/\bvar\s+([a-zA-Z_]\w*)\s*=\s*new\s+([A-Za-z_][\w$.]*)/g)) {
+      setVar(m[1], m[2]);
+    }
+    // Kotlin `val/var x: Type`
+    if (lang === "kotlin") {
+      for (const m of text.matchAll(/\b(?:val|var)\s+([a-zA-Z_]\w*)\s*:\s*([A-Za-z_][\w$.<>,? ]*)/g)) {
+        setVar(m[1], m[2]);
       }
     }
   } else if (lang === "cpp") {
-    for (const m of text.matchAll(/\b(?:class|struct|enum(?:\s+class)?|namespace)\s+([A-Za-z_]\w*)/g)) {
-      add(m[1], "class", `local ${m[1]}`, m[1]);
+    // C++ declarations: [const] Type[*&] name [= ; , ) {]
+    for (const m of text.matchAll(/(?:^|[({;,]\s*)(?:(?:static|const|constexpr|mutable|extern)\s+)*((?:[A-Za-z_]\w*::)*[A-Za-z_]\w*(?:<[^>\n]{1,60}>)?\s*[*&]*)\s+([a-zA-Z_]\w*)\s*(?=[=;,){}])/gm)) {
+      setVar(m[2], m[1]);
     }
+    // C++ `auto ptr = std::make_shared<Foo>(...)` / `make_unique<Foo>` / `new Foo`
+    for (const m of text.slice(0, pos).matchAll(/\bauto\s*[*&]?\s+([a-zA-Z_]\w*)\s*=\s*(?:(?:std::)?make_(?:shared|unique)\s*<\s*([A-Za-z_][\w:]*)\s*>|new\s+([A-Za-z_][\w:]*))/g)) {
+      setVar(m[1], m[2] || m[3]);
+    }
+  }
+  return map;
+}
+
+function vscodeExtractLocalSymbols(text, lang) {
+  const out = [];
+  const seen = new Set();
+  const add = (label, kind, detail, insertText, owner = "", symType = "") => {
+    const key = `${owner}::${label}::${kind}`;
+    if (!label || label.length < 2 || seen.has(key)) return;
+    seen.add(key);
+    out.push({ label, kind, detail, insertText: insertText || label, owner, type: symType, source: "current" });
+  };
+
+  if (lang === "java" || lang === "kotlin") {
+    const classSpans = [];
+    for (const m of text.matchAll(/\b(class|interface|enum|record|object)\s+([A-Za-z_]\w*)/g)) {
+      classSpans.push({ pos: m.index, name: m[2] });
+      add(m[2], "class", `${m[1]} ${m[2]}`, m[2]);
+    }
+    const ownerAt = (idx) => {
+      let cur = "";
+      for (const s of classSpans) {
+        if (s.pos <= idx) cur = s.name;
+        else break;
+      }
+      return cur;
+    };
+    const skipKw = new Set(["if", "for", "while", "switch", "catch", "return", "new", "throw", "else", "synchronized"]);
+    for (const m of text.matchAll(/^[ \t]*(?:(?:public|private|protected|static|final|synchronized|abstract|override|suspend|open|internal|default|native)\s+)*(?:<[^>]+>\s+)?(?:(fun)\s+|([A-Za-z_][\w<>\[\],.?]*)\s+)([a-zA-Z_]\w*)\s*(\([^)\n]{0,110}\))\s*(?:throws\s+[\w.,\s]+)?(?:\{|;)/gm)) {
+      const retType = (m[2] || "fun").trim();
+      const name = m[3];
+      const params = m[4].replace(/\s+/g, " ").trim();
+      if (!skipKw.has(name) && !skipKw.has(retType)) {
+        add(name, "method", `${retType} ${name}${params}`, params === "()" ? `${name}()` : `${name}(`, ownerAt(m.index), retType);
+      }
+    }
+    for (const m of text.matchAll(/^[ \t]*(?:(?:public|private|protected|static|final|volatile|transient)\s+)+([A-Za-z_][\w<>\[\],.?]*)\s+([a-zA-Z_]\w*)\s*(?:=|;)/gm)) {
+      if (!skipKw.has(m[2]) && !skipKw.has(m[1])) {
+        add(m[2], "field", `${m[1]} ${m[2]}`, m[2], ownerAt(m.index), m[1]);
+      }
+    }
+  } else if (lang === "cpp") {
+    const classSpans = [];
+    for (const m of text.matchAll(/\b(class|struct|enum(?:\s+class)?|namespace)\s+([A-Za-z_]\w*)/g)) {
+      if (m[1] === "class" || m[1] === "struct") classSpans.push({ pos: m.index, name: m[2] });
+      add(m[2], "class", `${m[1]} ${m[2]}`, m[2]);
+    }
+    const ownerAt = (idx) => {
+      let cur = "";
+      for (const s of classSpans) {
+        if (s.pos <= idx) cur = s.name;
+        else break;
+      }
+      return cur;
+    };
     for (const m of text.matchAll(/^[ \t]*#\s*define\s+([A-Za-z_]\w*)/gm)) {
       add(m[1], "macro", `#define ${m[1]}`, m[1]);
     }
-    for (const m of text.matchAll(/(?:[\w:*&<>]+\s+)+(?:[\w:]+::)?([A-Za-z_]\w*)\s*(\([^)\n]{0,40}\))\s*(?:const\s*)?(?:\{|;)/g)) {
-      if (!["if", "for", "while", "switch", "catch", "return", "sizeof"].includes(m[1])) {
-        add(m[1], "function", `${m[1]}${m[2]}`, `${m[1]}(`);
+    const cppSkip = new Set(["if", "for", "while", "switch", "catch", "return", "sizeof", "alignof", "delete", "new"]);
+    for (const m of text.matchAll(/^[ \t]*(?:(?:virtual|static|inline|explicit|constexpr|extern|const)\s+)*([A-Za-z_][\w:*&<>]*)\s+(?:([A-Za-z_]\w*)::)?([A-Za-z_~]\w*)\s*(\([^)\n]{0,110}\))\s*(?:const\s*)?(?:noexcept\s*)?(?:override\s*)?(?:final\s*)?(?:=\s*0\s*)?(?:\{|;)/gm)) {
+      const retType = m[1].trim();
+      const qualCls = (m[2] || "").trim();
+      const name = m[3];
+      const params = m[4].replace(/\s+/g, " ").trim();
+      if (!cppSkip.has(name) && !cppSkip.has(retType)) {
+        const owner = qualCls || ownerAt(m.index);
+        add(name, owner ? "method" : "function", `${retType} ${name}${params}`, params === "()" ? `${name}()` : `${name}(`, owner, retType);
+      }
+    }
+    if (classSpans.length) {
+      for (const m of text.matchAll(/^[ \t]+(?:(?:mutable|static|const|constexpr)\s+)*([A-Za-z_][\w:*&<>]*)\s+([a-zA-Z_]\w*)\s*(?:=|;|\[)/gm)) {
+        const ftype = m[1].trim();
+        const fname = m[2].trim();
+        if (!cppSkip.has(fname) && !cppSkip.has(ftype) && !["return", "using", "typedef", "friend", "public", "private", "protected"].includes(ftype)) {
+          const owner = ownerAt(m.index);
+          if (owner) add(fname, "field", `${ftype} ${fname}`, fname, owner, ftype);
+        }
       }
     }
   } else if (lang === "python") {
     for (const m of text.matchAll(/^[ \t]*class\s+([A-Za-z_]\w*)/gm)) add(m[1], "class", `class ${m[1]}`, m[1]);
-    for (const m of text.matchAll(/^[ \t]*(?:async\s+)?def\s+([A-Za-z_]\w*)\s*(\([^)\n]{0,40}\))/gm)) add(m[1], "function", `def ${m[1]}${m[2]}`, `${m[1]}(`);
+    for (const m of text.matchAll(/^[ \t]*(?:async\s+)?def\s+([A-Za-z_]\w*)\s*(\([^)\n]{0,90}\))/gm)) add(m[1], "function", `def ${m[1]}${m[2]}`, `${m[1]}(`);
   }
 
   // Also gather local identifiers (variables / constants) so user never has to retype long names
   for (const m of text.matchAll(/\b([A-Za-z_][A-Za-z0-9_]{3,})\b/g)) {
     add(m[1], "keyword", "local", m[1]);
-    if (out.length >= 160) break;
+    if (out.length >= 220) break;
   }
   return out;
+}
+
+function vscodeDetectMemberAccess(before, lang) {
+  // Match `<receiver><op><memberPrefix>` at the end of `before`
+  // Java/Kotlin: only `.` is a member operator (`->` is lambda, NOT member access)
+  // C/C++: `->`, `.`, `::` are member/scope operators (`this.` is invalid in C++, only `this->`)
+  if (lang === "cpp") {
+    const m = before.match(/([A-Za-z_]\w*)\s*(->|\.|::)([A-Za-z0-9_]*)$/);
+    if (!m) return null;
+    const [, receiver, op, prefix] = m;
+    if (receiver === "this" && op === ".") return null; // In C++, `this` is a pointer -> must use `this->`
+    return { receiver, op, prefix };
+  }
+  if (lang === "java" || lang === "kotlin" || lang === "javascript" || lang === "python") {
+    const m = before.match(/([A-Za-z_]\w*)\s*(\.)([A-Za-z0-9_]*)$/);
+    if (!m) return null;
+    return { receiver: m[1], op: m[2], prefix: m[3] };
+  }
+  return null;
 }
 
 function vscodeTriggerAutocomplete(forceShow = false) {
@@ -1192,42 +1466,114 @@ function vscodeTriggerAutocomplete(forceShow = false) {
 
   const pos = ta.selectionStart || 0;
   const val = ta.value || "";
-  let ws = pos;
-  while (ws > 0 && /[A-Za-z0-9_#.:]/.test(val[ws - 1])) ws--;
-  // Narrow to last token after dot/colon if any, unless matching builtin like Log.d or std::vector
-  const fullPrefix = val.slice(ws, pos);
+  const before = val.slice(0, pos);
+  const memberCtx = vscodeDetectMemberAccess(before, tab.lang);
+
   let shortStart = pos;
   while (shortStart > 0 && /[A-Za-z0-9_]/.test(val[shortStart - 1])) shortStart--;
   const shortPrefix = val.slice(shortStart, pos);
 
-  const triggeredByDot = pos > 0 && (val[pos - 1] === "." || val.slice(pos - 2, pos) === "->" || val.slice(pos - 2, pos) === "::");
-  if (!forceShow && !triggeredByDot && shortPrefix.length < 2) {
+  const triggeredByOp = Boolean(memberCtx && memberCtx.prefix.length === 0);
+  if (!forceShow && !memberCtx && shortPrefix.length < 2) {
     vscodeHideAutocomplete();
     return;
   }
 
-  const q = (fullPrefix.includes(".") || fullPrefix.includes("::") || fullPrefix.startsWith("#")) ? fullPrefix.toLowerCase() : shortPrefix.toLowerCase();
-  const replaceStart = (q === fullPrefix.toLowerCase() && fullPrefix.length > shortPrefix.length) ? ws : shortStart;
+  const localSyms = vscodeExtractLocalSymbols(val, tab.lang);
+  const wsSyms = vscodeState.workspaceSymbols.get(`${tab.root}::${tab.lang}`) || [];
+  const builtins = VSCODE_BUILTIN_SUGGESTIONS[tab.lang] || [];
 
-  const pool = [];
-  const seen = new Set();
-  const pushAll = (arr) => {
-    for (const it of (arr || [])) {
-      const k = `${it.label}::${it.kind}`;
-      if (seen.has(k)) continue;
-      seen.add(k);
-      pool.push(it);
+  let pool = [];
+  let q = shortPrefix.toLowerCase();
+  let replaceStart = shortStart;
+
+  if (memberCtx) {
+    const { receiver, op, prefix } = memberCtx;
+    q = prefix.toLowerCase();
+    replaceStart = pos - prefix.length;
+
+    // Resolve receiver -> target class/type name
+    let targetClass = "";
+    if (receiver === "this" || receiver === "self") {
+      targetClass = vscodeFindEnclosingClass(val, pos, tab.lang).cls;
+    } else if (receiver === "super") {
+      targetClass = vscodeFindEnclosingClass(val, pos, tab.lang).superCls;
+    } else if (op === "::") {
+      targetClass = receiver;
+    } else {
+      const varTypes = vscodeExtractVarTypes(val, pos, tab.lang);
+      targetClass = varTypes.get(receiver) || "";
+      // Also check if receiver itself is a known class name (static access like Log.d, AudioManager.STREAM_MUSIC)
+      if (!targetClass && /^[A-Z]/.test(receiver)) {
+        targetClass = receiver;
+      }
     }
-  };
 
-  pushAll(VSCODE_BUILTIN_SUGGESTIONS[tab.lang]);
-  pushAll(vscodeState.workspaceSymbols.get(`${tab.root}::${tab.lang}`));
-  pushAll(vscodeExtractLocalSymbols(val, tab.lang));
+    const seen = new Set();
+    const pushMember = (arr) => {
+      for (const it of (arr || [])) {
+        const k = `${it.label}::${it.kind}`;
+        if (seen.has(k)) continue;
+        seen.add(k);
+        pool.push(it);
+      }
+    };
+
+    const allKnown = [...localSyms, ...wsSyms];
+    if (targetClass) {
+      const tLow = targetClass.toLowerCase();
+      // 1. Exact owner match (methods with params + fields of that class)
+      pushMember(allKnown.filter((s) => s.owner && s.owner.toLowerCase() === tLow && (s.kind === "method" || s.kind === "function" || s.kind === "field")));
+      // 2. Built-in standard type methods (String, List, Map, Log, Context, std::string, std::vector...)
+      if (VSCODE_TYPE_MEMBERS[targetClass]) {
+        pushMember(VSCODE_TYPE_MEMBERS[targetClass]);
+      }
+      // 3. Builtins like "Log.d" or "std::vector" matching receiver + op
+      const recvOp = `${receiver}${op}`.toLowerCase();
+      pushMember(
+        builtins
+          .filter((b) => b.label.toLowerCase().startsWith(recvOp))
+          .map((b) => ({
+            ...b,
+            label: b.label.slice(recvOp.length),
+            insertText: (b.insertText || b.label).startsWith(receiver + op)
+              ? (b.insertText || b.label).slice(recvOp.length)
+              : (b.insertText || b.label),
+          }))
+      );
+    }
+
+    // Fallback: if no specific class members found (e.g. external framework class),
+    // show methods & fields from current file + workspace so user still gets parameter hints
+    if (!pool.length) {
+      pushMember(allKnown.filter((s) => s.kind === "method" || s.kind === "function" || s.kind === "field"));
+    }
+  } else {
+    let ws = pos;
+    while (ws > 0 && /[A-Za-z0-9_#.:]/.test(val[ws - 1])) ws--;
+    const fullPrefix = val.slice(ws, pos);
+    q = (fullPrefix.startsWith("#") || fullPrefix.includes("::")) ? fullPrefix.toLowerCase() : shortPrefix.toLowerCase();
+    replaceStart = (q === fullPrefix.toLowerCase() && fullPrefix.length > shortPrefix.length) ? ws : shortStart;
+
+    const seen = new Set();
+    const pushAll = (arr) => {
+      for (const it of (arr || [])) {
+        const k = `${it.label}::${it.kind}`;
+        if (seen.has(k)) continue;
+        seen.add(k);
+        pool.push(it);
+      }
+    };
+    pushAll(builtins);
+    pushAll(wsSyms);
+    pushAll(localSyms);
+  }
 
   const matches = pool.filter((it) => {
-    const lbl = it.label.toLowerCase();
+    const lbl = (it.label || "").toLowerCase();
+    if (!lbl) return false;
     if (!q) return true;
-    if (lbl === q) return false; // already typed exact match
+    if (!triggeredByOp && lbl === q) return false; // already typed exact match
     return lbl.startsWith(q) || lbl.includes(q);
   });
 
@@ -1237,11 +1583,11 @@ function vscodeTriggerAutocomplete(forceShow = false) {
     const aStarts = q && al.startsWith(q) ? 0 : 1;
     const bStarts = q && bl.startsWith(q) ? 0 : 1;
     if (aStarts !== bStarts) return aStarts - bStarts;
-    const kindRank = (k) => (k === "method" || k === "function" ? 0 : k === "class" ? 1 : k === "macro" || k === "snippet" ? 2 : 3);
+    const kindRank = (k) => (k === "method" || k === "function" ? 0 : k === "field" ? 1 : k === "class" ? 2 : k === "macro" || k === "snippet" ? 3 : 4);
     return kindRank(a.kind) - kindRank(b.kind) || al.localeCompare(bl);
   });
 
-  const top = matches.slice(0, 12);
+  const top = matches.slice(0, 15);
   if (!top.length) {
     vscodeHideAutocomplete();
     return;
@@ -1283,7 +1629,7 @@ function vscodePositionAutocomplete(ta, pos) {
 function vscodeRenderAutocomplete() {
   const popup = $("#vscode-ac-popup");
   if (!popup || !vscodeState.acVisible) return;
-  const badgeChar = (k) => (k === "class" ? "C" : k === "method" || k === "function" ? "ƒ" : k === "macro" ? "#" : k === "snippet" ? "⚡" : "v");
+  const badgeChar = (k) => (k === "class" ? "C" : k === "method" || k === "function" ? "ƒ" : k === "field" ? "•" : k === "macro" ? "#" : k === "snippet" ? "⚡" : "v");
   popup.innerHTML = vscodeState.acItems.map((it, idx) => `
     <div class="vscode-ac-item${idx === vscodeState.acIndex ? " active" : ""}" data-idx="${idx}">
       <span class="vscode-ac-badge kind-${it.kind}">${badgeChar(it.kind)}</span>

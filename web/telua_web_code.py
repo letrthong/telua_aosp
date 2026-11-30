@@ -502,57 +502,146 @@ def _iter_candidate_files(base: Path, current_fp: Optional[Path], allowed_exts: 
 
 
 def _extract_symbols_from_text(text: str, lang: str, source_name: str) -> List[dict]:
-    """Extract classes, methods, functions, and macros from source text for autocomplete."""
+    """Extract classes, methods (with params & owner), fields, functions, and macros for autocomplete."""
     out: List[dict] = []
     seen = set()
 
-    def _add(label: str, kind: str, detail: str, insert_text: str):
-        key = (label, kind)
+    def _add(label: str, kind: str, detail: str, insert_text: str, owner: str = "", sym_type: str = ""):
+        key = (owner, label, kind)
         if not label or len(label) < 2 or key in seen:
             return
         seen.add(key)
-        out.append({
+        item = {
             "label": label,
             "kind": kind,
-            "detail": detail[:90],
+            "detail": detail[:110],
             "insertText": insert_text,
             "source": source_name,
-        })
+        }
+        if owner:
+            item["owner"] = owner
+        if sym_type:
+            item["type"] = sym_type
+        out.append(item)
 
     if lang in ("java", "kotlin"):
+        # Track class/interface/enum/record declarations and their positions to assign owners
+        class_spans: List[Tuple[int, str]] = []
         for m in re.finditer(r"\b(class|interface|enum|record|object)\s+([A-Za-z_]\w*)", text):
-            _add(m.group(2), "class", f"{m.group(1)} {m.group(2)}", m.group(2))
+            cls_name = m.group(2)
+            class_spans.append((m.start(), cls_name))
+            _add(cls_name, "class", f"{m.group(1)} {cls_name}", cls_name)
+
+        def _owner_at(pos: int) -> str:
+            cur = ""
+            for sp, cname in class_spans:
+                if sp <= pos:
+                    cur = cname
+                else:
+                    break
+            return cur
+
+        _skip_kw = {"if", "for", "while", "switch", "catch", "return", "new", "throw", "else", "synchronized", "assert"}
         for m in re.finditer(
-            r"^[ \t]*(?:(?:public|private|protected|static|final|synchronized|abstract|override|suspend|open|internal)\s+)+(?:[\w<>\[\],.?]+\s+)+(?:fun\s+)?([a-zA-Z_]\w*)\s*(\([^)\n]{0,70}\))",
+            r"^[ \t]*(?:(?:public|private|protected|static|final|synchronized|abstract|override|suspend|open|internal|default|native)\s+)*"
+            r"(?:<[^>]+>\s+)?(?:(fun)\s+|([A-Za-z_][\w<>\[\],.?]*)\s+)"
+            r"([a-zA-Z_]\w*)\s*(\([^)\n]{0,110}\))\s*(?:throws\s+[\w.,\s]+)?(?:\{|;)",
             text, re.M
         ):
-            name, params = m.group(1), m.group(2)
-            if name in ("if", "for", "while", "switch", "catch", "return", "new", "throw"):
+            ret_type = (m.group(2) or "fun").strip()
+            name, params = m.group(3), m.group(4)
+            if name in _skip_kw or ret_type in _skip_kw:
                 continue
-            _add(name, "method", f"{name}{params}", f"{name}()" if params == "()" else f"{name}(")
+            owner = _owner_at(m.start())
+            clean_params = re.sub(r"\s+", " ", params).strip()
+            _add(
+                name,
+                "method",
+                f"{ret_type} {name}{clean_params}",
+                f"{name}()" if clean_params == "()" else f"{name}(",
+                owner=owner,
+                sym_type=ret_type,
+            )
+
+        # Class fields / member variables (Java)
+        for m in re.finditer(
+            r"^[ \t]*(?:(?:public|private|protected|static|final|volatile|transient)\s+)+"
+            r"([A-Za-z_][\w<>\[\],.?]*)\s+([a-zA-Z_]\w*)\s*(?:=|;)",
+            text, re.M
+        ):
+            ftype, fname = m.group(1), m.group(2)
+            if fname in _skip_kw or ftype in _skip_kw:
+                continue
+            owner = _owner_at(m.start())
+            _add(fname, "field", f"{ftype} {fname}", fname, owner=owner, sym_type=ftype)
+
     elif lang == "cpp":
+        class_spans: List[Tuple[int, str]] = []
         for m in re.finditer(r"\b(class|struct|enum(?:\s+class)?|namespace)\s+([A-Za-z_]\w*)", text):
-            _add(m.group(2), "class", f"{m.group(1)} {m.group(2)}", m.group(2))
+            cname = m.group(2)
+            if m.group(1) in ("class", "struct"):
+                class_spans.append((m.start(), cname))
+            _add(cname, "class", f"{m.group(1)} {cname}", cname)
+
+        def _cpp_owner_at(pos: int) -> str:
+            cur = ""
+            for sp, cname in class_spans:
+                if sp <= pos:
+                    cur = cname
+                else:
+                    break
+            return cur
+
         for m in re.finditer(r"^[ \t]*#\s*define\s+([A-Za-z_]\w*)", text, re.M):
             _add(m.group(1), "macro", f"#define {m.group(1)}", m.group(1))
+
+        _cpp_skip = {"if", "for", "while", "switch", "catch", "return", "sizeof", "alignof", "decltype", "delete", "new"}
         for m in re.finditer(
-            r"^[ \t]*(?:(?:virtual|static|inline|explicit|constexpr|extern|const)\s+)*(?:[\w:*&<>]+\s+)+(?:[\w:]+::)?([A-Za-z_]\w*)\s*(\([^)\n]{0,70}\))\s*(?:const\s*)?(?:override\s*)?(?:\{|;)",
+            r"^[ \t]*(?:(?:virtual|static|inline|explicit|constexpr|extern|const)\s+)*"
+            r"([A-Za-z_][\w:*&<>]*)\s+(?:([A-Za-z_]\w*)::)?([A-Za-z_~]\w*)\s*(\([^)\n]{0,110}\))\s*(?:const\s*)?(?:noexcept\s*)?(?:override\s*)?(?:final\s*)?(?:=\s*0\s*)?(?:\{|;)",
             text, re.M
         ):
-            name, params = m.group(1), m.group(2)
-            if name in ("if", "for", "while", "switch", "catch", "return", "sizeof", "alignof"):
+            ret_type = m.group(1).strip()
+            qual_cls = (m.group(2) or "").strip()
+            name, params = m.group(3), m.group(4)
+            if name in _cpp_skip or ret_type in _cpp_skip:
                 continue
-            _add(name, "function", f"{name}{params}", f"{name}()" if params == "()" else f"{name}(")
+            owner = qual_cls or _cpp_owner_at(m.start())
+            clean_params = re.sub(r"\s+", " ", params).strip()
+            kind = "method" if owner else "function"
+            _add(
+                name,
+                kind,
+                f"{ret_type} {name}{clean_params}",
+                f"{name}()" if clean_params == "()" else f"{name}(",
+                owner=owner,
+                sym_type=ret_type,
+            )
+
+        # C++ member variables inside class/struct (e.g. "int mCount;" or "std::string mName_ = ...;")
+        if class_spans:
+            for m in re.finditer(
+                r"^[ \t]+(?:(?:mutable|static|const|constexpr)\s+)*"
+                r"([A-Za-z_][\w:*&<>]*)\s+([a-zA-Z_]\w*)\s*(?:=|;|\[)",
+                text, re.M
+            ):
+                ftype, fname = m.group(1).strip(), m.group(2).strip()
+                if fname in _cpp_skip or ftype in _cpp_skip or ftype in ("return", "using", "typedef", "friend", "public", "private", "protected"):
+                    continue
+                owner = _cpp_owner_at(m.start())
+                if owner:
+                    _add(fname, "field", f"{ftype} {fname}", fname, owner=owner, sym_type=ftype)
+
     elif lang == "python":
         for m in re.finditer(r"^[ \t]*class\s+([A-Za-z_]\w*)", text, re.M):
             _add(m.group(1), "class", f"class {m.group(1)}", m.group(1))
-        for m in re.finditer(r"^[ \t]*(?:async\s+)?def\s+([A-Za-z_]\w*)\s*(\([^)\n]{0,70}\))", text, re.M):
+        for m in re.finditer(r"^[ \t]*(?:async\s+)?def\s+([A-Za-z_]\w*)\s*(\([^)\n]{0,90}\))", text, re.M):
             name, params = m.group(1), m.group(2)
             _add(name, "function", f"def {name}{params}", f"{name}(")
     elif lang == "javascript":
         for m in re.finditer(r"\bclass\s+([A-Za-z_]\w*)", text):
             _add(m.group(1), "class", f"class {m.group(1)}", m.group(1))
-        for m in re.finditer(r"\b(?:async\s+)?function\s+([A-Za-z_]\w*)\s*(\([^)\n]{0,70}\))", text):
+        for m in re.finditer(r"\b(?:async\s+)?function\s+([A-Za-z_]\w*)\s*(\([^)\n]{0,90}\))", text):
             _add(m.group(1), "function", f"function {m.group(1)}{m.group(2)}", f"{m.group(1)}(")
 
     return out
@@ -630,15 +719,15 @@ def api_code_symbols():
             text = raw.decode("utf-8", errors="replace")
             file_lang = detect_language(fp.name)
             for sym in _extract_symbols_from_text(text, file_lang, fp.name):
-                k = (sym["label"], sym["kind"])
+                k = (sym.get("owner", ""), sym["label"], sym["kind"])
                 if k not in seen:
                     seen.add(k)
                     symbols.append(sym)
-                    if len(symbols) >= 350:
+                    if len(symbols) >= 600:
                         break
         except Exception:
             continue
-        if len(symbols) >= 350:
+        if len(symbols) >= 600:
             break
 
     return jsonify({"ok": True, "lang": lang, "symbols": symbols})

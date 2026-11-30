@@ -43,12 +43,17 @@
   }
 
   const DEFAULT_AOSP_VERSIONS = [
-    { id: "auto", name: "⚡ Auto-detect (A12-A16+)", api_level: null, is_auto: true },
-    { id: "a16", name: "Android 16 (Baklava / API 36)", api_level: 36 },
-    { id: "a15", name: "Android 15 (VanillaIceCream / API 35)", api_level: 35 },
-    { id: "a14", name: "Android 14 (UpsideDownCake / API 34)", api_level: 34 },
-    { id: "a13", name: "Android 13 (Tiramisu / API 33)", api_level: 33 },
-    { id: "a12", name: "Android 12 (SnowCone / API 31-32)", api_level: 32 },
+    { id: "auto", name: "⚡ Auto-detect (A12-A16+)", is_auto: true },
+    { id: "a16", name: "Android 16 (Baklava)" },
+    { id: "a15", name: "Android 15 (VanillaIceCream)" },
+    { id: "a14", name: "Android 14 (UpsideDownCake)" },
+    { id: "a13", name: "Android 13 (Tiramisu)" },
+    { id: "a12", name: "Android 12 (SnowCone)" },
+    { id: "v1", name: "Version 1 (v1)" },
+    { id: "v2", name: "Version 2 (v2)" },
+    { id: "v3", name: "Version 3 (v3)" },
+    { id: "v4", name: "Version 4 (v4)" },
+    { id: "v5", name: "Version 5 (v5)" },
   ];
   const DEFAULT_PROJECTS = [
     { id: "aosp_aaos", name: "AOSP AAOS (Android Automotive)", enabled: true },
@@ -244,13 +249,10 @@
     if (!container) return;
 
     container.innerHTML = _aiAospVersions.map((v, idx) => {
-      const isBuiltin = !v.is_custom && ["auto", "a16", "a15", "a14", "a13", "a12"].includes(v.id);
+      const isBuiltin = !v.is_custom && ["auto", "a16", "a15", "a14", "a13", "a12", "v1", "v2", "v3", "v4", "v5"].includes(v.id);
       const tagBadge = isBuiltin
         ? `<span class="chip" style="font-size:10px;padding:1px 5px;background:rgba(255,255,255,0.06);color:#8b949e;">Standard</span>`
         : `<span class="chip ok" style="font-size:10px;padding:1px 5px;">Custom</span>`;
-      const apiBadge = v.api_level
-        ? `<span class="chip" style="font-size:10px;padding:1px 5px;background:rgba(74,222,128,0.12);color:#4ade80;">API ${v.api_level}</span>`
-        : '';
       const delBtn = isBuiltin
         ? ''
         : `<button class="btn danger ai-ver-del" data-idx="${idx}" style="padding:1px 6px;font-size:10px;" title="Delete this custom version">🗑</button>`;
@@ -260,7 +262,6 @@
         <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;min-width:0;">
           <code class="mono" style="font-size:11px;color:var(--accent);font-weight:700;">${esc(v.id)}</code>
           <span style="font-size:11px;color:var(--text);">${esc(v.name || v.id)}</span>
-          ${apiBadge}
           ${tagBadge}
         </div>
         ${delBtn}
@@ -649,7 +650,7 @@
             <strong style="font-size:11px;color:var(--text);">${esc(s.name || s.id)}</strong>
             ${visBadge}
             ${s.project ? `<span class="chip" style="font-size:10px;padding:1px 6px;background:rgba(255,255,255,0.06);color:var(--accent);" title="Project: ${esc(s.project)}">🏷️ ${esc(s.project)}</span>` : ''}
-            ${s.aosp_version ? `<span class="chip" style="font-size:10px;padding:1px 6px;background:rgba(74,222,128,0.12);color:#4ade80;border:1px solid rgba(74,222,128,0.3);" title="AOSP Version: ${esc(s.aosp_version.toUpperCase())}${s.api_level ? ` (API ${s.api_level})` : ''}">🤖 ${esc(s.aosp_version.toUpperCase())}${s.api_level ? ` (API ${s.api_level})` : ''}</span>` : ''}
+            ${s.aosp_version ? `<span class="chip" style="font-size:10px;padding:1px 6px;background:rgba(74,222,128,0.12);color:#4ade80;border:1px solid rgba(74,222,128,0.3);" title="Version / Target: ${esc(s.aosp_version.toUpperCase())}">🏷️ ${esc(s.aosp_version.toUpperCase())}</span>` : ''}
             ${statusChip}
             ${gitLink}
           </div>
