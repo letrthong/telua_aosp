@@ -104,6 +104,9 @@ from telua_web_mirror import (  # noqa: E402
 from telua_web_power_controls import (  # noqa: E402
     power_bp,
 )
+from telua_web_code import (  # noqa: E402
+    code_bp,
+)
 from ai.telua_web_ai import (  # noqa: E402
     ai_bp,
 )
@@ -164,6 +167,7 @@ app.register_blueprint(aosp_bp)
 app.register_blueprint(bi_bp)
 app.register_blueprint(mirror_bp)
 app.register_blueprint(power_bp)
+app.register_blueprint(code_bp)
 app.register_blueprint(ai_bp)
 app.register_blueprint(tasks_bp)
 app.register_blueprint(schedule_bp)

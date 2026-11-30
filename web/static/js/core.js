@@ -59,6 +59,7 @@ const TABS_VISIBLE_KEY = "telua_web_tabs_visible";   // JSON { tabId: bool } —
 const SETTINGS_TABS = [
   { id: "tasks", icon: "📋", label: "Tasks", desc: "Today, 1–2w Sprint & 3M Roadmap" },
   { id: "ai", icon: "🤖", label: "AI Agent", desc: "LLM chat + tel/adb tools" },
+  { id: "vscode", icon: "🧩", label: "Visual Code", desc: "AOSP folder explorer & syntax editor" },
   { id: "docs", icon: "📚", label: "Docs", desc: "Sphinx Doc-as-Code" },
   { id: "aosp", icon: "🤖", label: "AOSP", desc: "Build, Deploy & Test Center" },
   { id: "terminal", icon: "💻", label: "Terminal", desc: "Interactive Web CLI" },
@@ -706,14 +707,15 @@ function switchTab(tab) {
   const isDocs = tab === "docs";
   const isBi = tab === "bi";
   const isAi = tab === "ai";
+  const isVscode = tab === "vscode";
   const isTasks = tab === "tasks";
   const isFlow = tab === "flow";
   const isMirror = tab === "mirror";
   const isPower = tab === "power";
-  const isPipelinesView = !isFiles && !isAosp && !isTerminal && !isLogcat && !isDocs && !isBi && !isAi && !isTasks && !isFlow && !isMirror && !isPower;
+  const isPipelinesView = !isFiles && !isAosp && !isTerminal && !isLogcat && !isDocs && !isBi && !isAi && !isVscode && !isTasks && !isFlow && !isMirror && !isPower;
 
-  // Collapse Config Files sidebar in Docs, AOSP, Terminal, Logcat, BI, Mirror, Power, Tasks & Flow views to give maximum full-width canvas
-  $(".layout")?.classList.toggle("no-sidebar", isDocs || isAosp || isTerminal || isLogcat || isBi || isAi || isTasks || isFlow || isMirror || isPower);
+  // Collapse Config Files sidebar in Docs, AOSP, Terminal, Logcat, BI, Visual Code, Mirror, Power, Tasks & Flow views to give maximum full-width canvas
+  $(".layout")?.classList.toggle("no-sidebar", isDocs || isAosp || isTerminal || isLogcat || isBi || isAi || isVscode || isTasks || isFlow || isMirror || isPower);
 
   $("#view-files")?.classList.toggle("hidden", !isFiles);
   $("#view-aosp")?.classList.toggle("hidden", !isAosp);
@@ -723,6 +725,7 @@ function switchTab(tab) {
   $("#view-docs")?.classList.toggle("hidden", !isDocs);
   $("#view-bi")?.classList.toggle("hidden", !isBi);
   $("#view-ai")?.classList.toggle("hidden", !isAi);
+  $("#view-vscode")?.classList.toggle("hidden", !isVscode);
   $("#view-tasks")?.classList.toggle("hidden", !isTasks);
   $("#view-flow")?.classList.toggle("hidden", !isFlow);
   $("#view-mirror")?.classList.toggle("hidden", !isMirror);
@@ -752,6 +755,10 @@ function switchTab(tab) {
   if (isAi) {
     initAI();
     setTimeout(() => $("#ai-input")?.focus(), 40);
+    return;
+  }
+  if (isVscode) {
+    if (typeof initVscodeTab === "function") initVscodeTab();
     return;
   }
   if (isTasks) {

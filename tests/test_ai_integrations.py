@@ -551,5 +551,57 @@ class TestVectorDbSwitcher(unittest.TestCase):
             self.assertTrue(store.drop_shard("aosp_aaos", "a16"))
 
 
+class TestVisualCodeExplorer(unittest.TestCase):
+    def test_code_tree_read_save_and_path_traversal_block(self):
+        from flask import Flask
+        import telua_web_code as code_mod
+
+        app = Flask(__name__)
+        app.register_blueprint(code_mod.code_bp)
+        client = app.test_client()
+
+        with tempfile.TemporaryDirectory() as tmp:
+            aosp_dir = Path(tmp) / "aosp_src"
+            (aosp_dir / "java").mkdir(parents=True)
+            (aosp_dir / "java" / "CarAudio.java").write_text("public class CarAudio {}\n", encoding="utf-8")
+            (aosp_dir / "tool.py").write_text("def hello():\n    return 1\n", encoding="utf-8")
+
+            fake_info = {"project": "aaos_demo", "aosp_root_dir": str(aosp_dir), "source_path": ""}
+            with patch.object(code_mod, "_parse_aosp_info", return_value=fake_info), \
+                 patch.object(code_mod, "_project_source_dir", return_value=aosp_dir):
+                # Info
+                r_info = client.get("/api/code/info")
+                self.assertEqual(r_info.status_code, 200)
+                d_info = r_info.get_json()
+                self.assertEqual(d_info["default_root"], "project")
+
+                # Tree listing
+                r_tree = client.get("/api/code/tree?root=project&path=")
+                self.assertEqual(r_tree.status_code, 200)
+                names = [x["name"] for x in r_tree.get_json()["items"]]
+                self.assertEqual(names[0], "java")
+                self.assertIn("tool.py", names)
+
+                # Read Java file + language detection
+                r_get = client.get("/api/code/file?root=project&path=java/CarAudio.java")
+                self.assertEqual(r_get.status_code, 200)
+                d_get = r_get.get_json()
+                self.assertEqual(d_get["language"], "java")
+                self.assertIn("CarAudio", d_get["content"])
+
+                # Edit & Save file
+                r_save = client.post("/api/code/file", json={
+                    "root": "project",
+                    "path": "tool.py",
+                    "content": "def hello():\n    return 42\n",
+                })
+                self.assertEqual(r_save.status_code, 200)
+                self.assertIn("return 42", (aosp_dir / "tool.py").read_text(encoding="utf-8"))
+
+                # Path traversal must be blocked
+                r_bad = client.get("/api/code/file?root=project&path=../../etc/passwd")
+                self.assertEqual(r_bad.status_code, 400)
+
+
 if __name__ == "__main__":
     unittest.main()

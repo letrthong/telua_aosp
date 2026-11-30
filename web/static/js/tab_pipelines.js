@@ -56,17 +56,19 @@ function syncTopTabs() {
   const isDocs = !$("#view-docs")?.classList.contains("hidden");
   const isBi = !$("#view-bi")?.classList.contains("hidden");
   const isAi = !$("#view-ai")?.classList.contains("hidden");
+  const isVscode = !$("#view-vscode")?.classList.contains("hidden");
   const isTasks = !$("#view-tasks")?.classList.contains("hidden");
   const isFlow = !$("#view-flow")?.classList.contains("hidden");
   const isMirror = !$("#view-mirror")?.classList.contains("hidden");
   const isPower = !$("#view-power")?.classList.contains("hidden");
-  const isSystem = !isFiles && !isAosp && !isTerminal && !isLogcat && !isDocs && !isBi && !isAi && !isTasks && !isFlow && !isMirror && !isPower && (state.plSource === "system" || state.plSource === "docker");
-  const isPipelines = !isFiles && !isAosp && !isTerminal && !isLogcat && !isDocs && !isBi && !isAi && !isTasks && !isFlow && !isMirror && !isPower && !isSystem;
+  const isSystem = !isFiles && !isAosp && !isTerminal && !isLogcat && !isDocs && !isBi && !isAi && !isVscode && !isTasks && !isFlow && !isMirror && !isPower && (state.plSource === "system" || state.plSource === "docker");
+  const isPipelines = !isFiles && !isAosp && !isTerminal && !isLogcat && !isDocs && !isBi && !isAi && !isVscode && !isTasks && !isFlow && !isMirror && !isPower && !isSystem;
   $("#tab-files")?.classList.toggle("active", isFiles);
   $("#tab-pipelines")?.classList.toggle("active", isPipelines);
   $("#tab-system")?.classList.toggle("active", isSystem);
   $("#tab-aosp")?.classList.toggle("active", isAosp);
   $("#tab-terminal")?.classList.toggle("active", isTerminal);
+  $("#tab-vscode")?.classList.toggle("active", isVscode);
   const logcatTab = $("#tab-logcat");
   if (logcatTab) {
     logcatTab.classList.toggle("active", isLogcat);

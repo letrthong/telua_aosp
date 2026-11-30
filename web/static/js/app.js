@@ -111,6 +111,7 @@ function wire() {
   $("#tab-docs")?.addEventListener("click", () => switchTab("docs"));
   $("#tab-bi")?.addEventListener("click", () => switchTab("bi"));
   $("#tab-ai")?.addEventListener("click", () => switchTab("ai"));
+  $("#tab-vscode")?.addEventListener("click", () => switchTab("vscode"));
   $("#tab-tasks")?.addEventListener("click", () => switchTab("tasks"));
   $("#tab-flow")?.addEventListener("click", () => switchTab("flow"));
   $("#tab-mirror")?.addEventListener("click", () => switchTab("mirror"));

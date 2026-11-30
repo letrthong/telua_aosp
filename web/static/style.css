@@ -4927,3 +4927,371 @@ code,
 .flow-log-ok { color: #4ade80; }
 .flow-log-warn { color: #fbbf24; }
 .flow-log-err { color: #f87171; }
+
+/* ============================================================================
+   Visual Code Tab (AOSP Source Explorer & Syntax-Highlighted Editor)
+   ============================================================================ */
+.vscode-pane {
+  display: flex;
+  flex-direction: column;
+  height: calc(100vh - 68px);
+  min-height: 540px;
+  padding: 0 !important;
+  overflow: hidden;
+}
+
+.vscode-topbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 8px 12px;
+  border-bottom: 1px solid var(--border);
+  background: var(--bg-soft, var(--panel));
+  flex-wrap: wrap;
+}
+
+.vscode-topbar-left,
+.vscode-topbar-right {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  min-width: 0;
+}
+
+.vscode-workbench {
+  flex: 1;
+  display: grid;
+  grid-template-columns: 290px 1fr;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.vscode-sidebar {
+  display: flex;
+  flex-direction: column;
+  border-right: 1px solid var(--border);
+  background: var(--panel);
+  min-height: 0;
+  overflow: hidden;
+}
+
+.vscode-sidebar-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 10px;
+  border-bottom: 1px solid var(--border);
+}
+
+.vscode-sidebar-title {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  color: var(--text-dim);
+}
+
+.vscode-search-wrap {
+  padding: 6px 8px;
+  border-bottom: 1px solid var(--border);
+}
+
+.vscode-search-wrap input {
+  width: 100%;
+  box-sizing: border-box;
+  font-size: 12px;
+  padding: 5px 8px;
+}
+
+.vscode-tree {
+  flex: 1;
+  overflow-y: auto;
+  overflow-x: hidden;
+  padding: 4px 0;
+  font-size: 12.5px;
+  user-select: none;
+}
+
+.vscode-tree-row {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text);
+  border-left: 2px solid transparent;
+  transition: background 0.1s;
+}
+
+.vscode-tree-row:hover {
+  background: rgba(88, 166, 255, 0.1);
+}
+
+.vscode-tree-row.active {
+  background: rgba(56, 189, 248, 0.18);
+  border-left-color: var(--accent);
+  color: var(--text);
+  font-weight: 600;
+}
+
+.vscode-tree-chevron {
+  display: inline-block;
+  width: 12px;
+  font-size: 10px;
+  color: var(--text-dim);
+  text-align: center;
+  flex-shrink: 0;
+}
+
+.vscode-tree-icon {
+  flex-shrink: 0;
+  font-size: 13px;
+}
+
+.vscode-tree-name {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vscode-tree-subpath {
+  margin-left: auto;
+  font-size: 10px;
+  color: var(--text-dim);
+  padding-left: 6px;
+  max-width: 110px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+.vscode-editor-area {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 0;
+  background: var(--bg);
+}
+
+.vscode-open-tabs {
+  display: flex;
+  align-items: stretch;
+  overflow-x: auto;
+  background: var(--panel);
+  border-bottom: 1px solid var(--border);
+  min-height: 32px;
+}
+
+.vscode-file-tab {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 6px 10px;
+  font-size: 12px;
+  cursor: pointer;
+  color: var(--text-dim);
+  border-right: 1px solid var(--border);
+  border-top: 2px solid transparent;
+  white-space: nowrap;
+  transition: background 0.12s, color 0.12s;
+}
+
+.vscode-file-tab:hover {
+  background: rgba(255, 255, 255, 0.04);
+  color: var(--text);
+}
+
+.vscode-file-tab.active {
+  background: var(--bg);
+  color: var(--text);
+  border-top-color: var(--accent);
+  font-weight: 600;
+}
+
+.vscode-tab-close {
+  border: none;
+  background: transparent;
+  color: var(--text-dim);
+  cursor: pointer;
+  font-size: 12px;
+  padding: 0 3px;
+  border-radius: 3px;
+  line-height: 1;
+}
+
+.vscode-tab-close:hover {
+  background: rgba(248, 113, 113, 0.22);
+  color: #f87171;
+}
+
+.vscode-breadcrumb {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding: 4px 12px;
+  font-size: 11.5px;
+  color: var(--text-dim);
+  border-bottom: 1px solid var(--border);
+  background: var(--bg);
+}
+
+.vscode-lang-badge {
+  font-size: 10px;
+  font-weight: 700;
+  padding: 1px 7px;
+  border-radius: 4px;
+  background: rgba(56, 189, 248, 0.16);
+  color: var(--accent);
+  letter-spacing: 0.05em;
+}
+
+.vscode-code-stage {
+  flex: 1;
+  position: relative;
+  min-height: 0;
+  overflow: hidden;
+}
+
+.vscode-empty-state {
+  height: 100%;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  padding: 24px;
+}
+
+.vscode-editor-wrap {
+  --vscode-font-size: 13px;
+  --vscode-line-height: 20px;
+  display: flex;
+  height: 100%;
+  width: 100%;
+  overflow: hidden;
+  font-family: var(--mono, "Cascadia Code", "Fira Code", Consolas, monospace);
+  font-size: var(--vscode-font-size);
+  line-height: var(--vscode-line-height);
+}
+
+.vscode-gutter {
+  width: 54px;
+  flex-shrink: 0;
+  padding: 10px 10px 10px 6px;
+  text-align: right;
+  color: var(--text-dim);
+  opacity: 0.65;
+  background: var(--panel);
+  border-right: 1px solid var(--border);
+  overflow: hidden;
+  white-space: pre;
+  user-select: none;
+  font-size: var(--vscode-font-size);
+  line-height: var(--vscode-line-height);
+}
+
+.vscode-code-surface {
+  position: relative;
+  flex: 1;
+  min-width: 0;
+  height: 100%;
+  overflow: hidden;
+}
+
+.vscode-highlight,
+.vscode-textarea {
+  position: absolute;
+  inset: 0;
+  margin: 0;
+  padding: 10px 14px;
+  border: none;
+  outline: none;
+  font-family: inherit;
+  font-size: var(--vscode-font-size);
+  line-height: var(--vscode-line-height);
+  tab-size: 4;
+  white-space: pre;
+  overflow: auto;
+  box-sizing: border-box;
+  letter-spacing: 0;
+  word-spacing: 0;
+}
+
+.vscode-highlight {
+  pointer-events: none;
+  color: var(--text);
+  background: transparent;
+  z-index: 1;
+}
+
+.vscode-textarea {
+  color: transparent;
+  caret-color: var(--accent);
+  background: transparent;
+  resize: none;
+  z-index: 2;
+}
+
+.vscode-textarea::selection {
+  background: rgba(56, 189, 248, 0.28);
+  color: transparent;
+}
+
+.vscode-statusbar {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 4px 12px;
+  font-size: 11px;
+  color: var(--text-dim);
+  background: var(--panel);
+  border-top: 1px solid var(--border);
+}
+
+.vscode-sb-left,
+.vscode-sb-right {
+  display: flex;
+  align-items: center;
+  gap: 14px;
+}
+
+/* VS Code Dark+ Syntax Token Colors */
+.tok-kw  { color: #c586c0; font-weight: 600; }
+.tok-ty  { color: #4ec9b0; }
+.tok-fn  { color: #dcdcaa; }
+.tok-str { color: #ce9178; }
+.tok-num { color: #b5cea8; }
+.tok-cmt { color: #6a9955; font-style: italic; }
+.tok-ann { color: #d7ba7d; }
+.tok-tag { color: #569cd6; }
+.tok-attr{ color: #9cdcfe; }
+.tok-key { color: #9cdcfe; }
+
+/* Light / Cream Theme Syntax Token Colors */
+:root[data-theme="light"] .tok-kw,
+:root[data-theme="cream"] .tok-kw  { color: #af00db; }
+:root[data-theme="light"] .tok-ty,
+:root[data-theme="cream"] .tok-ty  { color: #267f99; }
+:root[data-theme="light"] .tok-fn,
+:root[data-theme="cream"] .tok-fn  { color: #795e26; }
+:root[data-theme="light"] .tok-str,
+:root[data-theme="cream"] .tok-str { color: #a31515; }
+:root[data-theme="light"] .tok-num,
+:root[data-theme="cream"] .tok-num { color: #098658; }
+:root[data-theme="light"] .tok-cmt,
+:root[data-theme="cream"] .tok-cmt { color: #008000; }
+:root[data-theme="light"] .tok-ann,
+:root[data-theme="cream"] .tok-ann { color: #811f3f; }
+:root[data-theme="light"] .tok-tag,
+:root[data-theme="cream"] .tok-tag { color: #800000; }
+:root[data-theme="light"] .tok-attr,
+:root[data-theme="cream"] .tok-attr{ color: #e50000; }
+:root[data-theme="light"] .tok-key,
+:root[data-theme="cream"] .tok-key { color: #0451a5; }
+
+@media (max-width: 900px) {
+  .vscode-workbench {
+    grid-template-columns: 220px 1fr;
+  }
+}

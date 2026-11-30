@@ -31,6 +31,9 @@
           Tasks</button>
         <button class="tab" id="tab-ai"
           title="AI Agent — chat với LLM, tự chạy tel/adb/file tools để build &amp; debug">🤖 AI Agent</button>
+        <button class="tab" id="tab-vscode"
+          title="Visual Code — duyệt cây thư mục từ đường dẫn AOSP, chỉnh sửa &amp; lưu code có tô màu cú pháp (Java, Python, C++, XML, Bash...)">🧩
+          Visual Code</button>
         <button class="tab" id="tab-docs" title="Sphinx Doc-as-Code — WYSIWYG Quill.js &amp; RST Converter">📚
           Docs</button>
         <button class="tab" id="tab-aosp"
@@ -1115,6 +1118,82 @@
       <div class="ai-input-bar">
         <textarea id="ai-input" rows="2" placeholder="Ask AI agent… (Enter = Send, Shift+Enter = New line)"></textarea>
         <button class="btn primary" id="btn-ai-send" title="Send message to AI agent">➤ Send</button>
+      </div>
+    </section>
+
+    <!-- ============ Visual Code (AOSP Source Explorer & Syntax Editor) ============ -->
+    <section class="editor-pane hidden vscode-pane" id="view-vscode">
+      <div class="vscode-topbar">
+        <div class="vscode-topbar-left">
+          <span class="mono" style="color:var(--accent);font-weight:700;font-size:13.5px;">🧩 Visual Code</span>
+          <select id="vscode-root-select" class="theme-select" style="font-size:12px;max-width:290px;"
+            title="Chọn thư mục gốc (Project Source / AOSP Root / Telua Toolkit)"></select>
+          <span id="vscode-root-path" class="meta mono" style="font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:340px;" title=""></span>
+        </div>
+        <div class="vscode-topbar-right">
+          <button class="btn btn-xs ghost" id="btn-vscode-refresh" title="Tải lại cây thư mục">⟳ Refresh</button>
+          <button class="btn btn-xs ghost" id="btn-vscode-font-dec" title="Giảm cỡ chữ">A-</button>
+          <button class="btn btn-xs ghost" id="btn-vscode-font-inc" title="Tăng cỡ chữ">A+</button>
+          <button class="btn btn-xs ghost" id="btn-vscode-reload" disabled title="Tải lại file từ ổ đĩa (bỏ thay đổi chưa lưu)">↺ Reload</button>
+          <button class="btn btn-xs btn-3d" id="btn-vscode-save" disabled title="Lưu file (Ctrl+S)">💾 Save</button>
+        </div>
+      </div>
+
+      <div class="vscode-workbench">
+        <!-- Left Sidebar: AOSP Folder Tree -->
+        <aside class="vscode-sidebar">
+          <div class="vscode-sidebar-head">
+            <span class="vscode-sidebar-title">EXPLORER</span>
+            <button class="btn btn-xs ghost" id="btn-vscode-collapse-all" title="Thu gọn tất cả thư mục">⊟</button>
+          </div>
+          <div class="vscode-search-wrap">
+            <input id="vscode-search" type="search" class="term-input" placeholder="🔍 Tìm tên file (vd: Audio, .java, .py)…" autocomplete="off">
+          </div>
+          <div id="vscode-tree" class="vscode-tree">
+            <div class="meta" style="padding:12px;font-size:12px;">Đang tải cấu trúc thư mục…</div>
+          </div>
+        </aside>
+
+        <!-- Right Pane: Multi-tab Syntax-Highlighted Editor -->
+        <div class="vscode-editor-area">
+          <div id="vscode-open-tabs" class="vscode-open-tabs">
+            <span class="meta" style="padding:6px 12px;font-size:11.5px;">Chọn file bên trái để xem &amp; chỉnh sửa code</span>
+          </div>
+          <div class="vscode-breadcrumb">
+            <span id="vscode-breadcrumb-path" class="mono">—</span>
+            <span id="vscode-lang-badge" class="vscode-lang-badge hidden">PLAINTEXT</span>
+          </div>
+
+          <div class="vscode-code-stage" id="vscode-code-stage">
+            <div id="vscode-empty-state" class="vscode-empty-state">
+              <div style="font-size:36px;opacity:0.6;margin-bottom:8px;">🧩</div>
+              <div style="font-weight:700;font-size:14px;color:var(--text);">Telua Visual Code</div>
+              <div class="meta" style="font-size:12px;margin-top:4px;max-width:420px;text-align:center;">
+                Duyệt cây thư mục từ đường dẫn <b>AOSP</b> bên trái và mở bất kỳ file <code>.java</code>, <code>.kt</code>, <code>.py</code>, <code>.cpp</code>, <code>.xml</code>, <code>.sh</code>, <code>Android.bp</code> nào để chỉnh sửa có tô màu cú pháp &amp; nhấn <code>Ctrl+S</code> để lưu.
+              </div>
+            </div>
+            <div class="vscode-editor-wrap hidden" id="vscode-editor-wrap">
+              <div class="vscode-gutter" id="vscode-gutter" aria-hidden="true">1</div>
+              <div class="vscode-code-surface">
+                <pre class="vscode-highlight" id="vscode-highlight" aria-hidden="true"><code id="vscode-highlight-code"></code></pre>
+                <textarea class="vscode-textarea" id="vscode-textarea" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off"></textarea>
+              </div>
+            </div>
+          </div>
+
+          <div class="vscode-statusbar">
+            <div class="vscode-sb-left">
+              <span id="vscode-sb-status">Ready</span>
+              <span id="vscode-sb-dirty" class="dirty hidden">● Unsaved changes</span>
+            </div>
+            <div class="vscode-sb-right">
+              <span id="vscode-sb-cursor">Ln 1, Col 1</span>
+              <span id="vscode-sb-stats">0 lines · 0 B</span>
+              <span>UTF-8</span>
+              <span id="vscode-sb-lang">Plain Text</span>
+            </div>
+          </div>
+        </div>
       </div>
     </section>
 
@@ -3485,6 +3564,7 @@ RANK,FASKey,BRAND,Vehicle Series,Vehicle Type,Latest Popul.,MY,% of VIO,MVP,Bran
   <script src="/static/js/ai/ai_init.js"></script>
   <script src="/static/js/tab_tasks.js"></script>
   <script src="/static/js/tab_flow.js"></script>
+  <script src="/static/js/tab_vscode.js"></script>
   <script src="/static/js/app.js"></script>
 </body>
 
