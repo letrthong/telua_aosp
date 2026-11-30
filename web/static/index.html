@@ -2069,6 +2069,10 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
 (Note: Only disable for trusted internal Gerrit servers.)">
                   <input type="checkbox" id="ai-mcp-gerrit-verify-ssl" checked> Verify SSL
                 </label>
+                <label style="display:inline-flex;align-items:center;gap:6px;font-size:11px;cursor:pointer;"
+                  title="Enabled by default: Allows AI Agent to create a Sphinx .rst review report with a PlantUML sequence diagram inside the review/ chapter (e.g. review/cl_<number>.rst) when reviewing Gerrit CLs. All other documentation chapters remain strictly read-only.">
+                  <input type="checkbox" id="ai-mcp-gerrit-review-docs" checked> 📝 Allow Review Docs (.rst + Sequence)
+                </label>
                 <span class="meta" id="ai-mcp-gerrit-ssl-hint" style="font-size:10px;color:#d29922;display:none;">
                   ⚠ SSL error? Uncheck <b>Verify SSL</b> and test again (for internal Gerrit using a private CA or expired certificate).
                 </span>

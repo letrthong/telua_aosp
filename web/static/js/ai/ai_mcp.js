@@ -376,6 +376,8 @@
       if (en) en.checked = Boolean(g.enabled);
       const vssl = $("#ai-mcp-gerrit-verify-ssl");
       if (vssl) vssl.checked = g.verify_ssl !== false;
+      const rdocs = $("#ai-mcp-gerrit-review-docs");
+      if (rdocs) rdocs.checked = g.allow_review_docs !== false;
       const url = $("#ai-mcp-gerrit-url");
       if (url) url.value = g.base_url || "";
       const usr = $("#ai-mcp-gerrit-user");
@@ -397,6 +399,7 @@
         body: JSON.stringify({
           enabled: Boolean($("#ai-mcp-gerrit-enabled")?.checked),
           verify_ssl: Boolean($("#ai-mcp-gerrit-verify-ssl")?.checked),
+          allow_review_docs: Boolean($("#ai-mcp-gerrit-review-docs")?.checked),
           base_url: ($("#ai-mcp-gerrit-url")?.value || "").trim(),
           username: ($("#ai-mcp-gerrit-user")?.value || "").trim(),
           http_password: ($("#ai-mcp-gerrit-pw")?.value || "").trim(),

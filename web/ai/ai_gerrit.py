@@ -41,6 +41,7 @@ _DEFAULT_GERRIT_CFG = {
     "username": "",
     "http_password": "",
     "verify_ssl": True,
+    "allow_review_docs": True,
 }
 
 
@@ -74,6 +75,7 @@ def get_ai_gerrit_public_config() -> dict:
         "has_password": bool(pw),
         "http_password_masked": _mask_secret(pw),
         "verify_ssl": bool(cfg.get("verify_ssl", True)),
+        "allow_review_docs": bool(cfg.get("allow_review_docs", True)),
     }
 
 
@@ -96,6 +98,8 @@ def save_ai_gerrit_config(updates: dict) -> dict:
             cfg["enabled"] = bool(updates["enabled"])
         if "verify_ssl" in updates:
             cfg["verify_ssl"] = bool(updates["verify_ssl"])
+        if "allow_review_docs" in updates:
+            cfg["allow_review_docs"] = bool(updates["allow_review_docs"])
         if "base_url" in updates:
             cfg["base_url"] = str(updates["base_url"] or "").strip().rstrip("/")
         if "username" in updates:

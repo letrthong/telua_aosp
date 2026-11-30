@@ -33,11 +33,28 @@ def _get_tool_schemas():
 
 
 def _build_system_prompt() -> str:
-    """Return SYSTEM_PROMPT augmented with the live local date/time so the LLM
-    never hallucinates dates when creating tasks or schedules."""
+    """Return SYSTEM_PROMPT augmented with the live local date/time and runtime flags
+    (such as Gerrit review docs generation)."""
     now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S (%A)")
+    allow_review_docs = True
+    try:
+        from .ai_gerrit import get_ai_gerrit_config
+        allow_review_docs = bool(get_ai_gerrit_config().get("allow_review_docs", True))
+    except Exception:
+        allow_review_docs = True
+
+    review_docs_policy = (
+        "Gerrit Review Docs (ENABLED): When reviewing a Gerrit CL, you ARE permitted to create or update "
+        "a Sphinx `.rst` review report with a PlantUML sequence diagram (`.. uml::`) inside the `review/` "
+        "chapter of Active_Docs_Dir (e.g., `review/cl_<number>.rst` and register it in `review/index.rst`), "
+        "while keeping all other architecture/documentation chapters strictly READ-ONLY."
+        if allow_review_docs else
+        "Gerrit Review Docs (DISABLED): Do NOT create or modify `.rst` files during Gerrit CL reviews; "
+        "output the review summary and sequence diagram only in chat."
+    )
     return (
         f"{SYSTEM_PROMPT}\n\n"
+        f"{review_docs_policy}\n\n"
         f"Current local date & time: {now_str}. "
         f"Always use this exact current date when setting `due_date` (YYYY-MM-DD) "
         f"or interpreting relative dates (today, tomorrow, this week) — never guess a date."
