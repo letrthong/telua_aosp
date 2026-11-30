@@ -618,6 +618,50 @@ class TestVisualCodeExplorer(unittest.TestCase):
                 r_trav = client.post("/api/code/create", json={"root": "project", "parent": "", "name": "../evil.py", "is_dir": False})
                 self.assertEqual(r_trav.status_code, 400)
 
+                # Go to Definition & Symbols for Java and C++
+                (aosp_dir / "java" / "CarAudio.java").write_text(
+                    "public class CarAudio {\n    public void setVolume(int level) {}\n}\n",
+                    encoding="utf-8",
+                )
+                (aosp_dir / "java" / "Main.java").write_text(
+                    "public class Main {\n    void run(CarAudio a) { a.setVolume(5); }\n}\n",
+                    encoding="utf-8",
+                )
+                (aosp_dir / "native").mkdir(parents=True)
+                (aosp_dir / "native" / "audio_hal.h").write_text(
+                    "#define AUDIO_MAX_GAIN 100\nstruct AudioStream {\n    int openStream(int ch);\n};\n",
+                    encoding="utf-8",
+                )
+                (aosp_dir / "native" / "audio_hal.cpp").write_text(
+                    "int AudioStream::openStream(int ch) { return AUDIO_MAX_GAIN; }\n",
+                    encoding="utf-8",
+                )
+
+                # Java cross-file Go to Definition
+                r_jdef = client.get("/api/code/definition?root=project&symbol=setVolume&current_path=java/Main.java&lang=java")
+                self.assertEqual(r_jdef.status_code, 200)
+                j_matches = r_jdef.get_json()["matches"]
+                self.assertTrue(any(m["path"] == "java/CarAudio.java" and m["line"] == 2 for m in j_matches))
+
+                # C++ cross-file Go to Definition (#define macro + struct)
+                r_cdef = client.get("/api/code/definition?root=project&symbol=AUDIO_MAX_GAIN&current_path=native/audio_hal.cpp&lang=cpp")
+                self.assertEqual(r_cdef.status_code, 200)
+                c_matches = r_cdef.get_json()["matches"]
+                self.assertTrue(any(m["path"] == "native/audio_hal.h" and m["line"] == 1 and m["kind"] == "macro" for m in c_matches))
+
+                # Autocomplete symbols extraction (Java & C++)
+                r_jsym = client.get("/api/code/symbols?root=project&current_path=java/Main.java&lang=java")
+                self.assertEqual(r_jsym.status_code, 200)
+                j_labels = [s["label"] for s in r_jsym.get_json()["symbols"]]
+                self.assertIn("CarAudio", j_labels)
+                self.assertIn("setVolume", j_labels)
+
+                r_csym = client.get("/api/code/symbols?root=project&current_path=native/audio_hal.cpp&lang=cpp")
+                self.assertEqual(r_csym.status_code, 200)
+                c_labels = [s["label"] for s in r_csym.get_json()["symbols"]]
+                self.assertIn("AudioStream", c_labels)
+                self.assertIn("AUDIO_MAX_GAIN", c_labels)
+
 
 if __name__ == "__main__":
     unittest.main()

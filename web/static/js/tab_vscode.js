@@ -31,6 +31,13 @@ const vscodeState = {
   searchTimer: null,
   searchQuery: "",
   searchResults: [],
+  navHistory: [],              // [{ root, path, line, col }] for Go Back (Alt+Left)
+  workspaceSymbols: new Map(), // "root::lang" -> [{ label, kind, detail, insertText, source }]
+  acItems: [],
+  acIndex: 0,
+  acWordStart: 0,
+  acVisible: false,
+  edCtxSymbol: "",
 };
 
 const VSCODE_LANG_LABELS = {
@@ -276,9 +283,35 @@ function vscodeWireEvents() {
 
   document.addEventListener("click", (e) => {
     if (!e.target.closest("#vscode-ctx-menu")) vscodeHideContextMenu();
+    if (!e.target.closest("#vscode-editor-ctx-menu")) vscodeHideEditorContextMenu();
+    if (!e.target.closest("#vscode-ac-popup")) vscodeHideAutocomplete();
   });
   document.addEventListener("keydown", (e) => {
-    if (e.key === "Escape") vscodeHideContextMenu();
+    if (e.key === "Escape") {
+      vscodeHideContextMenu();
+      vscodeHideEditorContextMenu();
+      vscodeHideAutocomplete();
+      $("#vscode-def-picker")?.classList.add("hidden");
+    }
+  });
+
+  $("#btn-vscode-goto-def")?.addEventListener("click", () => vscodeGoToDefinition());
+  $("#btn-vscode-back")?.addEventListener("click", () => vscodeGoBack());
+  $("#btn-vscode-def-picker-close")?.addEventListener("click", () => $("#vscode-def-picker")?.classList.add("hidden"));
+
+  $("#btn-vscode-ed-goto-def")?.addEventListener("click", () => {
+    const sym = vscodeState.edCtxSymbol;
+    vscodeHideEditorContextMenu();
+    vscodeGoToDefinition(sym);
+  });
+  $("#btn-vscode-ed-suggest")?.addEventListener("click", () => {
+    vscodeHideEditorContextMenu();
+    vscodeTriggerAutocomplete(true);
+    $("#vscode-textarea")?.focus();
+  });
+  $("#btn-vscode-ed-go-back")?.addEventListener("click", () => {
+    vscodeHideEditorContextMenu();
+    vscodeGoBack();
   });
 
   $("#vscode-search")?.addEventListener("input", (e) => {
@@ -310,6 +343,7 @@ function vscodeWireEvents() {
     vscodeSyncEditorRender();
     vscodeRenderOpenTabs();
     vscodeUpdateButtonsAndStatus();
+    vscodeTriggerAutocomplete(false);
   });
 
   ta?.addEventListener("scroll", () => {
@@ -320,15 +354,77 @@ function vscodeWireEvents() {
     if (gutter) {
       gutter.scrollTop = ta.scrollTop;
     }
+    vscodeHideAutocomplete();
   });
 
   ta?.addEventListener("keyup", () => vscodeUpdateCursorPos());
-  ta?.addEventListener("click", () => vscodeUpdateCursorPos());
+  ta?.addEventListener("click", (e) => {
+    vscodeUpdateCursorPos();
+    if (e.ctrlKey || e.metaKey) {
+      // Ctrl+Click -> Go to Definition!
+      const sym = vscodeWordAtCursor();
+      if (sym) {
+        e.preventDefault();
+        vscodeGoToDefinition(sym);
+      }
+    }
+  });
+
+  // Right-click inside code editor -> Go to Definition / Trigger Suggest
+  ta?.addEventListener("contextmenu", (e) => {
+    const tab = vscodeGetActiveTab();
+    if (!tab) return;
+    e.preventDefault();
+    const sym = vscodeWordAtCursor();
+    vscodeState.edCtxSymbol = sym;
+    vscodeShowEditorContextMenu(e.clientX, e.clientY, sym);
+  });
 
   ta?.addEventListener("keydown", (e) => {
+    // Autocomplete popup keyboard navigation
+    if (vscodeState.acVisible) {
+      if (e.key === "ArrowDown") {
+        e.preventDefault();
+        vscodeState.acIndex = (vscodeState.acIndex + 1) % vscodeState.acItems.length;
+        vscodeRenderAutocomplete();
+        return;
+      }
+      if (e.key === "ArrowUp") {
+        e.preventDefault();
+        vscodeState.acIndex = (vscodeState.acIndex - 1 + vscodeState.acItems.length) % vscodeState.acItems.length;
+        vscodeRenderAutocomplete();
+        return;
+      }
+      if (e.key === "Enter" || e.key === "Tab") {
+        e.preventDefault();
+        vscodeAcceptAutocomplete(vscodeState.acIndex);
+        return;
+      }
+      if (e.key === "Escape") {
+        e.preventDefault();
+        vscodeHideAutocomplete();
+        return;
+      }
+    }
+
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
       e.preventDefault();
       vscodeSaveActiveFile();
+      return;
+    }
+    if (e.key === "F12") {
+      e.preventDefault();
+      vscodeGoToDefinition();
+      return;
+    }
+    if (e.altKey && e.key === "ArrowLeft") {
+      e.preventDefault();
+      vscodeGoBack();
+      return;
+    }
+    if (e.ctrlKey && e.code === "Space") {
+      e.preventDefault();
+      vscodeTriggerAutocomplete(true);
       return;
     }
     if (e.key === "Tab") {
@@ -646,6 +742,7 @@ function vscodeActivateTabUI() {
   vscodeSyncEditorRender();
   vscodeUpdateButtonsAndStatus();
   vscodeUpdateCursorPos();
+  vscodePrefetchSymbols(tab);
 }
 
 function vscodeSyncEditorRender() {
@@ -731,14 +828,19 @@ function vscodeUpdateButtonsAndStatus() {
   const tab = vscodeGetActiveTab();
   const btnSave = $("#btn-vscode-save");
   const btnReload = $("#btn-vscode-reload");
+  const btnGoto = $("#btn-vscode-goto-def");
+  const btnBack = $("#btn-vscode-back");
   const sbStatus = $("#vscode-sb-status");
   const sbDirty = $("#vscode-sb-dirty");
   const sbStats = $("#vscode-sb-stats");
   const sbLang = $("#vscode-sb-lang");
 
+  if (btnBack) btnBack.disabled = vscodeState.navHistory.length === 0;
+
   if (!tab) {
     if (btnSave) btnSave.disabled = true;
     if (btnReload) btnReload.disabled = true;
+    if (btnGoto) btnGoto.disabled = true;
     if (sbStatus) sbStatus.textContent = "Ready";
     sbDirty?.classList.add("hidden");
     if (sbStats) sbStats.textContent = "0 lines · 0 B";
@@ -753,6 +855,7 @@ function vscodeUpdateButtonsAndStatus() {
 
   if (btnSave) btnSave.disabled = tab.readonly || !isDirty;
   if (btnReload) btnReload.disabled = false;
+  if (btnGoto) btnGoto.disabled = false;
   if (sbStatus) sbStatus.textContent = tab.readonly ? "Read-only" : (isDirty ? "Editing" : "Saved ✓");
   sbDirty?.classList.toggle("hidden", !isDirty);
   if (sbStats) sbStats.textContent = `${lines} lines · ${sizeStr}`;
@@ -809,3 +912,400 @@ async function vscodeReloadActiveFile() {
     toast("Reload thất bại", err.message, "err", 3500);
   }
 }
+
+/* ==============================================================================
+   Code Intelligence: Go to Definition (F12 / Right-Click) & IntelliSense
+   ============================================================================== */
+const VSCODE_BUILTIN_SUGGESTIONS = {
+  java: [
+    { label: "Log.d", kind: "method", detail: "android.util.Log.d(TAG, msg)", insertText: "Log.d(TAG, )" },
+    { label: "Log.i", kind: "method", detail: "android.util.Log.i(TAG, msg)", insertText: "Log.i(TAG, )" },
+    { label: "Log.w", kind: "method", detail: "android.util.Log.w(TAG, msg)", insertText: "Log.w(TAG, )" },
+    { label: "Log.e", kind: "method", detail: "android.util.Log.e(TAG, msg, tr)", insertText: "Log.e(TAG, )" },
+    { label: "Slog.d", kind: "method", detail: "android.util.Slog.d(TAG, msg)", insertText: "Slog.d(TAG, )" },
+    { label: "Slog.e", kind: "method", detail: "android.util.Slog.e(TAG, msg)", insertText: "Slog.e(TAG, )" },
+    { label: "@Override", kind: "snippet", detail: "Override superclass method", insertText: "@Override\n" },
+    { label: "@Nullable", kind: "snippet", detail: "android.annotation.Nullable", insertText: "@Nullable " },
+    { label: "@NonNull", kind: "snippet", detail: "android.annotation.NonNull", insertText: "@NonNull " },
+    { label: "System.out.println", kind: "method", detail: "Print line to stdout", insertText: "System.out.println()" },
+    { label: "StringBuilder", kind: "class", detail: "java.lang.StringBuilder", insertText: "StringBuilder" },
+    { label: "ArrayList", kind: "class", detail: "java.util.ArrayList<T>", insertText: "ArrayList<>()" },
+    { label: "HashMap", kind: "class", detail: "java.util.HashMap<K, V>", insertText: "HashMap<>()" },
+    { label: "SparseArray", kind: "class", detail: "android.util.SparseArray<E>", insertText: "SparseArray<>()" },
+    { label: "CarAudioManager", kind: "class", detail: "android.car.media.CarAudioManager", insertText: "CarAudioManager" },
+    { label: "ServiceManager.getService", kind: "method", detail: "android.os.ServiceManager", insertText: "ServiceManager.getService()" },
+    { label: "synchronized", kind: "snippet", detail: "synchronized (mLock) { ... }", insertText: "synchronized (mLock) {\n    \n}" },
+    { label: "try-catch", kind: "snippet", detail: "try { } catch (Exception e) { }", insertText: "try {\n    \n} catch (Exception e) {\n    Log.e(TAG, \"Error\", e);\n}" },
+  ],
+  cpp: [
+    { label: "ALOGD", kind: "macro", detail: "Android debug log ALOGD(fmt, ...)", insertText: "ALOGD(\"\");" },
+    { label: "ALOGI", kind: "macro", detail: "Android info log ALOGI(fmt, ...)", insertText: "ALOGI(\"\");" },
+    { label: "ALOGW", kind: "macro", detail: "Android warn log ALOGW(fmt, ...)", insertText: "ALOGW(\"\");" },
+    { label: "ALOGE", kind: "macro", detail: "Android error log ALOGE(fmt, ...)", insertText: "ALOGE(\"\");" },
+    { label: "std::vector", kind: "class", detail: "std::vector<T>", insertText: "std::vector<>" },
+    { label: "std::string", kind: "class", detail: "std::string", insertText: "std::string" },
+    { label: "std::unique_ptr", kind: "class", detail: "std::unique_ptr<T>", insertText: "std::unique_ptr<>" },
+    { label: "std::shared_ptr", kind: "class", detail: "std::shared_ptr<T>", insertText: "std::shared_ptr<>" },
+    { label: "std::make_unique", kind: "function", detail: "std::make_unique<T>(args...)", insertText: "std::make_unique<>()" },
+    { label: "std::make_shared", kind: "function", detail: "std::make_shared<T>(args...)", insertText: "std::make_shared<>()" },
+    { label: "std::lock_guard", kind: "class", detail: "std::lock_guard<std::mutex> lock(mMutex);", insertText: "std::lock_guard<std::mutex> lock(mMutex);" },
+    { label: "std::unordered_map", kind: "class", detail: "std::unordered_map<K, V>", insertText: "std::unordered_map<>" },
+    { label: "status_t", kind: "class", detail: "android::status_t", insertText: "status_t" },
+    { label: "NO_ERROR", kind: "macro", detail: "android::OK / NO_ERROR", insertText: "NO_ERROR" },
+    { label: "nullptr", kind: "snippet", detail: "C++ null pointer literal", insertText: "nullptr" },
+    { label: "#include", kind: "snippet", detail: "#include <header>", insertText: "#include <>" },
+  ],
+  python: [
+    { label: "def", kind: "snippet", detail: "def func_name(args):", insertText: "def ():\n    pass" },
+    { label: "class", kind: "snippet", detail: "class ClassName:", insertText: "class :\n    def __init__(self):\n        pass" },
+    { label: "isinstance", kind: "function", detail: "isinstance(obj, classinfo)", insertText: "isinstance()" },
+    { label: "enumerate", kind: "function", detail: "enumerate(iterable, start=0)", insertText: "enumerate()" },
+    { label: "Path", kind: "class", detail: "pathlib.Path", insertText: "Path()" },
+    { label: "json.loads", kind: "function", detail: "Parse JSON string", insertText: "json.loads()" },
+    { label: "json.dumps", kind: "function", detail: "Serialize to JSON string", insertText: "json.dumps()" },
+    { label: "subprocess.run", kind: "function", detail: "Run shell/process command", insertText: "subprocess.run([], capture_output=True, text=True)" },
+  ],
+  javascript: [
+    { label: "console.log", kind: "method", detail: "Log to console", insertText: "console.log()" },
+    { label: "document.querySelector", kind: "method", detail: "Find first matching element", insertText: "document.querySelector()" },
+    { label: "addEventListener", kind: "method", detail: "Attach DOM event listener", insertText: "addEventListener(\"click\", () => {})" },
+    { label: "JSON.stringify", kind: "method", detail: "Object to JSON string", insertText: "JSON.stringify()" },
+    { label: "JSON.parse", kind: "method", detail: "JSON string to object", insertText: "JSON.parse()" },
+    { label: "fetch", kind: "function", detail: "async fetch(url, opts)", insertText: "await fetch()" },
+  ],
+};
+
+function vscodeWordAtCursor() {
+  const ta = $("#vscode-textarea");
+  if (!ta) return "";
+  const val = ta.value || "";
+  const pos = ta.selectionStart || 0;
+  let s = pos;
+  let e = pos;
+  while (s > 0 && /[A-Za-z0-9_]/.test(val[s - 1])) s--;
+  while (e < val.length && /[A-Za-z0-9_]/.test(val[e])) e++;
+  return val.slice(s, e);
+}
+
+function vscodeShowEditorContextMenu(x, y, symbol) {
+  const menu = $("#vscode-editor-ctx-menu");
+  if (!menu) return;
+  const hdr = $("#vscode-ed-ctx-sym");
+  if (hdr) hdr.textContent = symbol ? `🎯 ${symbol}` : "🧩 Editor Actions";
+  const gotoBtn = $("#btn-vscode-ed-goto-def");
+  if (gotoBtn) gotoBtn.disabled = !symbol;
+  const backBtn = $("#btn-vscode-ed-go-back");
+  if (backBtn) backBtn.disabled = vscodeState.navHistory.length === 0;
+
+  menu.classList.remove("hidden");
+  const mw = menu.offsetWidth || 220;
+  const mh = menu.offsetHeight || 130;
+  menu.style.left = `${Math.max(8, Math.min(x, window.innerWidth - mw - 10))}px`;
+  menu.style.top = `${Math.max(8, Math.min(y, window.innerHeight - mh - 10))}px`;
+}
+
+function vscodeHideEditorContextMenu() {
+  $("#vscode-editor-ctx-menu")?.classList.add("hidden");
+}
+
+function vscodePushNavHistory() {
+  const tab = vscodeGetActiveTab();
+  const ta = $("#vscode-textarea");
+  if (!tab || !ta) return;
+  const before = ta.value.slice(0, ta.selectionStart || 0);
+  const lines = before.split("\n");
+  vscodeState.navHistory.push({
+    root: tab.root,
+    path: tab.path,
+    line: lines.length,
+    col: lines[lines.length - 1].length + 1,
+  });
+  if (vscodeState.navHistory.length > 30) vscodeState.navHistory.shift();
+  vscodeUpdateButtonsAndStatus();
+}
+
+async function vscodeGoBack() {
+  const prev = vscodeState.navHistory.pop();
+  vscodeUpdateButtonsAndStatus();
+  if (!prev) return;
+  await vscodeJumpToLocation(prev.root, prev.path, prev.line, prev.col, false);
+}
+
+async function vscodeJumpToLocation(rootId, relPath, lineNum, colNum = 1, pushHistory = true) {
+  if (pushHistory) vscodePushNavHistory();
+  await vscodeOpenFile(rootId, relPath);
+  const ta = $("#vscode-textarea");
+  if (!ta) return;
+  const lines = (ta.value || "").split("\n");
+  const targetLine = Math.max(1, Math.min(lineNum || 1, lines.length));
+  let offset = 0;
+  for (let i = 0; i < targetLine - 1; i++) offset += lines[i].length + 1;
+  const colOff = Math.max(0, Math.min((colNum || 1) - 1, (lines[targetLine - 1] || "").length));
+  const startPos = offset + colOff;
+  let endPos = startPos;
+  while (endPos < ta.value.length && /[A-Za-z0-9_]/.test(ta.value[endPos])) endPos++;
+
+  ta.focus();
+  ta.setSelectionRange(startPos, endPos > startPos ? endPos : startPos);
+
+  const lineH = Math.round(vscodeState.fontSize * 1.54);
+  const scrollTarget = Math.max(0, (targetLine - 6) * lineH);
+  ta.scrollTop = scrollTarget;
+  const hi = $("#vscode-highlight");
+  const gutter = $("#vscode-gutter");
+  if (hi) hi.scrollTop = scrollTarget;
+  if (gutter) gutter.scrollTop = scrollTarget;
+  vscodeUpdateCursorPos();
+}
+
+async function vscodeGoToDefinition(explicitSymbol = "") {
+  const tab = vscodeGetActiveTab();
+  if (!tab) return;
+  const symbol = (explicitSymbol || vscodeWordAtCursor() || "").trim();
+  if (!symbol) {
+    toast("Go to Definition", "Đặt con trỏ lên tên hàm / class / struct cần tra cứu trước.", "info", 2500);
+    return;
+  }
+
+  try {
+    const qs = new URLSearchParams({
+      root: tab.root,
+      symbol,
+      current_path: tab.path,
+      lang: tab.lang || "",
+    });
+    const data = await api(`/api/code/definition?${qs.toString()}`);
+    const matches = data.matches || [];
+    if (!matches.length) {
+      toast("Không tìm thấy định nghĩa", `Không tìm thấy nơi định nghĩa '${symbol}' trong workspace hiện tại.`, "warn", 3200);
+      return;
+    }
+    if (matches.length === 1) {
+      const m = matches[0];
+      await vscodeJumpToLocation(tab.root, m.path, m.line, m.col, true);
+      toast("🎯 Go to Definition", `${m.name}:${m.line} (${m.kind})`, "ok", 2200);
+      return;
+    }
+    // Multiple definitions -> show sleek Definition Picker
+    const picker = $("#vscode-def-picker");
+    const titleEl = $("#vscode-def-picker-title");
+    const listEl = $("#vscode-def-picker-list");
+    if (!picker || !listEl) return;
+    if (titleEl) titleEl.textContent = `🎯 Definitions of '${symbol}' (${matches.length})`;
+    listEl.innerHTML = matches.map((m, idx) => `
+      <div class="vscode-def-item" data-idx="${idx}">
+        <div class="vscode-def-item-loc">${vscodeEscapeHtml(m.path)}:${m.line} <span class="tag" style="font-size:9.5px;margin-left:4px;">${m.kind}</span></div>
+        <div class="vscode-def-item-sig mono">${vscodeEscapeHtml(m.signature)}</div>
+      </div>
+    `).join("");
+    listEl.querySelectorAll(".vscode-def-item").forEach((el) => {
+      el.addEventListener("click", async () => {
+        const m = matches[Number(el.dataset.idx)];
+        picker.classList.add("hidden");
+        if (m) await vscodeJumpToLocation(tab.root, m.path, m.line, m.col, true);
+      });
+    });
+    picker.classList.remove("hidden");
+  } catch (err) {
+    toast("Go to Definition lỗi", err.message, "err", 3500);
+  }
+}
+
+async function vscodePrefetchSymbols(tab) {
+  if (!tab) return;
+  const cacheKey = `${tab.root}::${tab.lang}`;
+  if (vscodeState.workspaceSymbols.has(cacheKey)) return;
+  try {
+    const qs = new URLSearchParams({
+      root: tab.root,
+      current_path: tab.path,
+      lang: tab.lang || "",
+    });
+    const data = await api(`/api/code/symbols?${qs.toString()}`);
+    vscodeState.workspaceSymbols.set(cacheKey, data.symbols || []);
+  } catch { /* best effort */ }
+}
+
+function vscodeExtractLocalSymbols(text, lang) {
+  const out = [];
+  const seen = new Set();
+  const add = (label, kind, detail, insertText) => {
+    if (!label || label.length < 2 || seen.has(label)) return;
+    seen.add(label);
+    out.push({ label, kind, detail, insertText: insertText || label, source: "current" });
+  };
+
+  // Methods / functions in current buffer
+  if (lang === "java" || lang === "kotlin") {
+    for (const m of text.matchAll(/\b(?:class|interface|enum|record)\s+([A-Za-z_]\w*)/g)) {
+      add(m[1], "class", `local class ${m[1]}`, m[1]);
+    }
+    for (const m of text.matchAll(/(?:public|private|protected|static|final|synchronized|override|fun)\s+(?:[\w<>\[\],.?]+\s+)*([a-zA-Z_]\w*)\s*(\([^)\n]{0,40}\))/g)) {
+      if (!["if", "for", "while", "switch", "catch", "return", "new"].includes(m[1])) {
+        add(m[1], "method", `${m[1]}${m[2]}`, `${m[1]}(`);
+      }
+    }
+  } else if (lang === "cpp") {
+    for (const m of text.matchAll(/\b(?:class|struct|enum(?:\s+class)?|namespace)\s+([A-Za-z_]\w*)/g)) {
+      add(m[1], "class", `local ${m[1]}`, m[1]);
+    }
+    for (const m of text.matchAll(/^[ \t]*#\s*define\s+([A-Za-z_]\w*)/gm)) {
+      add(m[1], "macro", `#define ${m[1]}`, m[1]);
+    }
+    for (const m of text.matchAll(/(?:[\w:*&<>]+\s+)+(?:[\w:]+::)?([A-Za-z_]\w*)\s*(\([^)\n]{0,40}\))\s*(?:const\s*)?(?:\{|;)/g)) {
+      if (!["if", "for", "while", "switch", "catch", "return", "sizeof"].includes(m[1])) {
+        add(m[1], "function", `${m[1]}${m[2]}`, `${m[1]}(`);
+      }
+    }
+  } else if (lang === "python") {
+    for (const m of text.matchAll(/^[ \t]*class\s+([A-Za-z_]\w*)/gm)) add(m[1], "class", `class ${m[1]}`, m[1]);
+    for (const m of text.matchAll(/^[ \t]*(?:async\s+)?def\s+([A-Za-z_]\w*)\s*(\([^)\n]{0,40}\))/gm)) add(m[1], "function", `def ${m[1]}${m[2]}`, `${m[1]}(`);
+  }
+
+  // Also gather local identifiers (variables / constants) so user never has to retype long names
+  for (const m of text.matchAll(/\b([A-Za-z_][A-Za-z0-9_]{3,})\b/g)) {
+    add(m[1], "keyword", "local", m[1]);
+    if (out.length >= 160) break;
+  }
+  return out;
+}
+
+function vscodeTriggerAutocomplete(forceShow = false) {
+  const tab = vscodeGetActiveTab();
+  const ta = $("#vscode-textarea");
+  if (!tab || !ta || tab.readonly) {
+    vscodeHideAutocomplete();
+    return;
+  }
+
+  const pos = ta.selectionStart || 0;
+  const val = ta.value || "";
+  let ws = pos;
+  while (ws > 0 && /[A-Za-z0-9_#.:]/.test(val[ws - 1])) ws--;
+  // Narrow to last token after dot/colon if any, unless matching builtin like Log.d or std::vector
+  const fullPrefix = val.slice(ws, pos);
+  let shortStart = pos;
+  while (shortStart > 0 && /[A-Za-z0-9_]/.test(val[shortStart - 1])) shortStart--;
+  const shortPrefix = val.slice(shortStart, pos);
+
+  const triggeredByDot = pos > 0 && (val[pos - 1] === "." || val.slice(pos - 2, pos) === "->" || val.slice(pos - 2, pos) === "::");
+  if (!forceShow && !triggeredByDot && shortPrefix.length < 2) {
+    vscodeHideAutocomplete();
+    return;
+  }
+
+  const q = (fullPrefix.includes(".") || fullPrefix.includes("::") || fullPrefix.startsWith("#")) ? fullPrefix.toLowerCase() : shortPrefix.toLowerCase();
+  const replaceStart = (q === fullPrefix.toLowerCase() && fullPrefix.length > shortPrefix.length) ? ws : shortStart;
+
+  const pool = [];
+  const seen = new Set();
+  const pushAll = (arr) => {
+    for (const it of (arr || [])) {
+      const k = `${it.label}::${it.kind}`;
+      if (seen.has(k)) continue;
+      seen.add(k);
+      pool.push(it);
+    }
+  };
+
+  pushAll(VSCODE_BUILTIN_SUGGESTIONS[tab.lang]);
+  pushAll(vscodeState.workspaceSymbols.get(`${tab.root}::${tab.lang}`));
+  pushAll(vscodeExtractLocalSymbols(val, tab.lang));
+
+  const matches = pool.filter((it) => {
+    const lbl = it.label.toLowerCase();
+    if (!q) return true;
+    if (lbl === q) return false; // already typed exact match
+    return lbl.startsWith(q) || lbl.includes(q);
+  });
+
+  matches.sort((a, b) => {
+    const al = a.label.toLowerCase();
+    const bl = b.label.toLowerCase();
+    const aStarts = q && al.startsWith(q) ? 0 : 1;
+    const bStarts = q && bl.startsWith(q) ? 0 : 1;
+    if (aStarts !== bStarts) return aStarts - bStarts;
+    const kindRank = (k) => (k === "method" || k === "function" ? 0 : k === "class" ? 1 : k === "macro" || k === "snippet" ? 2 : 3);
+    return kindRank(a.kind) - kindRank(b.kind) || al.localeCompare(bl);
+  });
+
+  const top = matches.slice(0, 12);
+  if (!top.length) {
+    vscodeHideAutocomplete();
+    return;
+  }
+
+  vscodeState.acItems = top;
+  vscodeState.acIndex = 0;
+  vscodeState.acWordStart = replaceStart;
+  vscodeState.acVisible = true;
+  vscodePositionAutocomplete(ta, pos);
+  vscodeRenderAutocomplete();
+}
+
+function vscodePositionAutocomplete(ta, pos) {
+  const popup = $("#vscode-ac-popup");
+  if (!popup) return;
+  const before = (ta.value || "").slice(0, pos);
+  const lines = before.split("\n");
+  const lineIdx = lines.length - 1;
+  const colIdx = lines[lineIdx].length;
+  const lineH = Math.round(vscodeState.fontSize * 1.54);
+  const charW = vscodeState.fontSize * 0.62;
+
+  let top = 10 + (lineIdx + 1) * lineH - ta.scrollTop + 4;
+  let left = 14 + colIdx * charW - ta.scrollLeft;
+
+  const surface = ta.parentElement;
+  if (surface) {
+    const maxTop = Math.max(10, surface.clientHeight - 235);
+    const maxLeft = Math.max(10, surface.clientWidth - 310);
+    if (top > maxTop) top = Math.max(8, top - 240);
+    left = Math.max(10, Math.min(left, maxLeft));
+  }
+  popup.style.top = `${top}px`;
+  popup.style.left = `${left}px`;
+  popup.classList.remove("hidden");
+}
+
+function vscodeRenderAutocomplete() {
+  const popup = $("#vscode-ac-popup");
+  if (!popup || !vscodeState.acVisible) return;
+  const badgeChar = (k) => (k === "class" ? "C" : k === "method" || k === "function" ? "ƒ" : k === "macro" ? "#" : k === "snippet" ? "⚡" : "v");
+  popup.innerHTML = vscodeState.acItems.map((it, idx) => `
+    <div class="vscode-ac-item${idx === vscodeState.acIndex ? " active" : ""}" data-idx="${idx}">
+      <span class="vscode-ac-badge kind-${it.kind}">${badgeChar(it.kind)}</span>
+      <span class="vscode-ac-label">${vscodeEscapeHtml(it.label)}</span>
+      <span class="vscode-ac-detail">${vscodeEscapeHtml(it.detail || it.source || "")}</span>
+    </div>
+  `).join("");
+
+  popup.querySelectorAll(".vscode-ac-item").forEach((el) => {
+    el.addEventListener("mousedown", (e) => {
+      e.preventDefault();
+      vscodeAcceptAutocomplete(Number(el.dataset.idx));
+    });
+  });
+}
+
+function vscodeAcceptAutocomplete(idx) {
+  const ta = $("#vscode-textarea");
+  const item = vscodeState.acItems[idx];
+  if (!ta || !item) return;
+  const pos = ta.selectionStart || 0;
+  const start = vscodeState.acWordStart;
+  const insert = item.insertText || item.label;
+  const val = ta.value;
+  ta.value = val.slice(0, start) + insert + val.slice(pos);
+  const newPos = start + insert.length - (insert.endsWith("()") ? 1 : 0);
+  ta.selectionStart = ta.selectionEnd = newPos;
+  vscodeHideAutocomplete();
+  ta.focus();
+  ta.dispatchEvent(new Event("input"));
+}
+
+function vscodeHideAutocomplete() {
+  vscodeState.acVisible = false;
+  $("#vscode-ac-popup")?.classList.add("hidden");
+}
+

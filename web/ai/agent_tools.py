@@ -1200,6 +1200,33 @@ def _tool_bi_add_chart(args: dict) -> str:
     )
 
 
+def _tool_vscode_get_active_file(_args: dict) -> str:
+    """Return the currently open file, cursor line, selected text, and code snippet from Visual Code tab."""
+    try:
+        from telua_web_code import get_code_ai_context
+    except Exception as exc:
+        return f"[ERROR] Visual Code module not available: {exc}"
+
+    ctx = get_code_ai_context()
+    af = ctx.get("active_file")
+    if not isinstance(af, dict) or not af.get("path"):
+        return "[INFO] No file is currently open in the '🧩 Visual Code' tab."
+
+    parts = [
+        f"Active Visual Code File: {af['path']}",
+        f"Absolute Path: {af.get('abs_path') or '(relative to workspace root)'}",
+        f"Root: {af.get('root')} | Language: {af.get('language')} | Cursor: Ln {af.get('line', 1)}, Col {af.get('col', 1)} | Total Lines: {af.get('total_lines', 0)} | Unsaved: {af.get('dirty', False)}",
+    ]
+    open_files = ctx.get("open_files") or []
+    if open_files:
+        parts.append(f"Open Tabs ({len(open_files)}): {', '.join(open_files)}")
+    if af.get("selected_text"):
+        parts.append(f"\n--- Selected Code ---\n{af['selected_text']}")
+    if af.get("content_snippet"):
+        parts.append(f"\n--- File Content Snippet ---\n{af['content_snippet']}")
+    return "\n".join(parts)
+
+
 TOOL_EXECUTORS = {
     "run_tel": _tool_run_tel,
     "get_aosp_project_info": _tool_get_aosp_project_info,
@@ -1231,6 +1258,7 @@ TOOL_EXECUTORS = {
     "gerrit_get_change_detail": lambda args: _tool_gerrit_get_change_detail(args),
     "bi_get_active_data": lambda args: _tool_bi_get_active_data(args),
     "bi_add_chart": lambda args: _tool_bi_add_chart(args),
+    "vscode_get_active_file": lambda args: _tool_vscode_get_active_file(args),
 }
 
 def _tool_list_tasks(args: dict) -> str:
@@ -1824,6 +1852,17 @@ TOOL_SCHEMAS = [
                     "limit": {"type": "integer", "description": "Row limit for 'table' visual (default 15)"},
                 },
                 "required": ["type", "title"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "vscode_get_active_file",
+            "description": "Inspect the currently active file open in the Visual Code tab, including its exact path, language, cursor line, highlighted/selected code, open tabs, and live code snippet. Call this whenever the user asks about the file or code they currently have open.",
+            "parameters": {
+                "type": "object",
+                "properties": {},
             },
         },
     },

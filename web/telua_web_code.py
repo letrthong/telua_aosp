@@ -20,6 +20,9 @@
 # ==============================================================================
 
 import os
+import re
+import threading
+from datetime import datetime
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
@@ -357,4 +360,350 @@ def api_code_create():
         })
     except Exception as exc:
         return jsonify({"ok": False, "error": str(exc)}), 500
+
+
+# ==============================================================================
+# Code Intelligence: Go-to-Definition & Autocomplete Symbol Indexer
+# ==============================================================================
+
+_SOURCE_EXTS_BY_LANG = {
+    "java": {".java", ".kt", ".aidl"},
+    "kotlin": {".kt", ".kts", ".java"},
+    "cpp": {".h", ".hpp", ".hh", ".c", ".cc", ".cpp", ".cxx", ".hal"},
+    "python": {".py"},
+    "javascript": {".js", ".mjs", ".ts"},
+    "bash": {".sh", ".bash"},
+}
+
+_ALL_CODE_EXTS = {".java", ".kt", ".h", ".hpp", ".c", ".cc", ".cpp", ".py", ".js", ".ts", ".aidl", ".hal", ".sh"}
+
+
+def _build_def_patterns(symbol: str, lang: str) -> List[Tuple[str, re.Pattern]]:
+    esc = re.escape(symbol)
+    pats: List[Tuple[str, re.Pattern]] = []
+    if lang in ("java", "kotlin", ""):
+        pats.extend([
+            ("class", re.compile(rf"\b(?:class|interface|enum|record|object)\s+{esc}\b")),
+            ("method", re.compile(rf"^\s*(?:(?:public|private|protected|static|final|synchronized|abstract|native|default|override|suspend|open|inline|internal)\s+)*(?:[\w<>\[\],.?]+\s+)?(?:fun\s+)?{esc}\s*\(")),
+        ])
+    if lang in ("cpp", ""):
+        pats.extend([
+            ("class", re.compile(rf"\b(?:class|struct|enum(?:\s+class)?|union|namespace)\s+{esc}\b")),
+            ("macro", re.compile(rf"^\s*#\s*define\s+{esc}\b")),
+            ("type", re.compile(rf"\b(?:typedef\b[^;]*\b{esc}\s*;|using\s+{esc}\s*=)")),
+            ("function", re.compile(rf"^\s*(?:template\s*<[^>]*>\s*)?(?:(?:virtual|static|inline|explicit|constexpr|extern|friend|const)\s+)*(?:[\w:*&<>]+\s+)+(?:[\w:]+::)?{esc}\s*\(")),
+        ])
+    if lang in ("python", ""):
+        pats.extend([
+            ("class", re.compile(rf"^\s*class\s+{esc}\b")),
+            ("function", re.compile(rf"^\s*(?:async\s+)?def\s+{esc}\s*\(")),
+        ])
+    if lang in ("javascript", ""):
+        pats.extend([
+            ("class", re.compile(rf"\bclass\s+{esc}\b")),
+            ("function", re.compile(rf"\b(?:async\s+)?function\s+{esc}\s*\(|\b(?:const|let|var)\s+{esc}\s*=\s*(?:async\s*)?(?:\([^)]*\)|[A-Za-z_]\w*)\s*=>")),
+        ])
+    if lang in ("bash", ""):
+        pats.append(("function", re.compile(rf"^\s*(?:function\s+{esc}\b|{esc}\s*\(\s*\))")))
+    return pats
+
+
+def _scan_file_for_definition(fp: Path, base: Path, symbol: str, pats: List[Tuple[str, re.Pattern]], is_current: bool) -> List[dict]:
+    found: List[dict] = []
+    try:
+        if fp.stat().st_size > MAX_FILE_BYTES:
+            return found
+        raw = fp.read_bytes()
+        if _is_probably_binary(raw):
+            return found
+        lines = raw.decode("utf-8", errors="replace").splitlines()
+    except Exception:
+        return found
+
+    rel = fp.relative_to(base).as_posix()
+    for idx, line in enumerate(lines, 1):
+        if symbol not in line:
+            continue
+        stripped = line.strip()
+        if stripped.startswith(("//", "*", "#", "/*", "import ", "package ")):
+            if not stripped.startswith("#define") and not stripped.startswith("# define"):
+                continue
+        for kind, pat in pats:
+            m = pat.search(line)
+            if m:
+                col = line.find(symbol) + 1
+                found.append({
+                    "path": rel,
+                    "name": fp.name,
+                    "line": idx,
+                    "col": max(1, col),
+                    "kind": kind,
+                    "signature": stripped[:140],
+                    "is_current": is_current,
+                })
+                break
+        if len(found) >= 8:
+            break
+    return found
+
+
+def _iter_candidate_files(base: Path, current_fp: Optional[Path], allowed_exts: set, max_files: int = 250):
+    """Yield source files prioritizing current dir -> parent dir -> rest of workspace."""
+    seen = set()
+    yielded = 0
+
+    def _walk_dir(start_dir: Path, max_depth: int):
+        nonlocal yielded
+        if not start_dir.is_dir():
+            return
+        start_parts = len(start_dir.parts)
+        for cur_root, dirs, files in os.walk(start_dir):
+            cur_p = Path(cur_root)
+            depth = len(cur_p.parts) - start_parts
+            dirs[:] = sorted(d for d in dirs if d not in SKIP_DIRS and not d.startswith("."))
+            if depth >= max_depth:
+                dirs[:] = []
+            for fname in sorted(files):
+                if Path(fname).suffix.lower() not in allowed_exts:
+                    continue
+                fp = (cur_p / fname).resolve()
+                if fp in seen:
+                    continue
+                seen.add(fp)
+                yield fp
+                yielded += 1
+                if yielded >= max_files:
+                    return
+
+    if current_fp and current_fp.is_file():
+        rp = current_fp.resolve()
+        seen.add(rp)
+        yield rp
+        yielded += 1
+        # Same folder first, then parent folder
+        for fp in _walk_dir(rp.parent, max_depth=2):
+            yield fp
+            if yielded >= max_files:
+                return
+        if rp.parent != base and rp.parent.parent != base.parent:
+            try:
+                rp.parent.parent.relative_to(base)
+                for fp in _walk_dir(rp.parent.parent, max_depth=3):
+                    yield fp
+                    if yielded >= max_files:
+                        return
+            except Exception:
+                pass
+
+    for fp in _walk_dir(base, max_depth=5):
+        yield fp
+        if yielded >= max_files:
+            return
+
+
+def _extract_symbols_from_text(text: str, lang: str, source_name: str) -> List[dict]:
+    """Extract classes, methods, functions, and macros from source text for autocomplete."""
+    out: List[dict] = []
+    seen = set()
+
+    def _add(label: str, kind: str, detail: str, insert_text: str):
+        key = (label, kind)
+        if not label or len(label) < 2 or key in seen:
+            return
+        seen.add(key)
+        out.append({
+            "label": label,
+            "kind": kind,
+            "detail": detail[:90],
+            "insertText": insert_text,
+            "source": source_name,
+        })
+
+    if lang in ("java", "kotlin"):
+        for m in re.finditer(r"\b(class|interface|enum|record|object)\s+([A-Za-z_]\w*)", text):
+            _add(m.group(2), "class", f"{m.group(1)} {m.group(2)}", m.group(2))
+        for m in re.finditer(
+            r"^[ \t]*(?:(?:public|private|protected|static|final|synchronized|abstract|override|suspend|open|internal)\s+)+(?:[\w<>\[\],.?]+\s+)+(?:fun\s+)?([a-zA-Z_]\w*)\s*(\([^)\n]{0,70}\))",
+            text, re.M
+        ):
+            name, params = m.group(1), m.group(2)
+            if name in ("if", "for", "while", "switch", "catch", "return", "new", "throw"):
+                continue
+            _add(name, "method", f"{name}{params}", f"{name}()" if params == "()" else f"{name}(")
+    elif lang == "cpp":
+        for m in re.finditer(r"\b(class|struct|enum(?:\s+class)?|namespace)\s+([A-Za-z_]\w*)", text):
+            _add(m.group(2), "class", f"{m.group(1)} {m.group(2)}", m.group(2))
+        for m in re.finditer(r"^[ \t]*#\s*define\s+([A-Za-z_]\w*)", text, re.M):
+            _add(m.group(1), "macro", f"#define {m.group(1)}", m.group(1))
+        for m in re.finditer(
+            r"^[ \t]*(?:(?:virtual|static|inline|explicit|constexpr|extern|const)\s+)*(?:[\w:*&<>]+\s+)+(?:[\w:]+::)?([A-Za-z_]\w*)\s*(\([^)\n]{0,70}\))\s*(?:const\s*)?(?:override\s*)?(?:\{|;)",
+            text, re.M
+        ):
+            name, params = m.group(1), m.group(2)
+            if name in ("if", "for", "while", "switch", "catch", "return", "sizeof", "alignof"):
+                continue
+            _add(name, "function", f"{name}{params}", f"{name}()" if params == "()" else f"{name}(")
+    elif lang == "python":
+        for m in re.finditer(r"^[ \t]*class\s+([A-Za-z_]\w*)", text, re.M):
+            _add(m.group(1), "class", f"class {m.group(1)}", m.group(1))
+        for m in re.finditer(r"^[ \t]*(?:async\s+)?def\s+([A-Za-z_]\w*)\s*(\([^)\n]{0,70}\))", text, re.M):
+            name, params = m.group(1), m.group(2)
+            _add(name, "function", f"def {name}{params}", f"{name}(")
+    elif lang == "javascript":
+        for m in re.finditer(r"\bclass\s+([A-Za-z_]\w*)", text):
+            _add(m.group(1), "class", f"class {m.group(1)}", m.group(1))
+        for m in re.finditer(r"\b(?:async\s+)?function\s+([A-Za-z_]\w*)\s*(\([^)\n]{0,70}\))", text):
+            _add(m.group(1), "function", f"function {m.group(1)}{m.group(2)}", f"{m.group(1)}(")
+
+    return out
+
+
+@code_bp.route("/api/code/definition", methods=["GET"])
+def api_code_definition():
+    """Find definition(s) of a symbol in the current file and workspace."""
+    root_id = request.args.get("root", "")
+    symbol = (request.args.get("symbol") or "").strip()
+    current_path = (request.args.get("current_path") or "").strip()
+    lang = (request.args.get("lang") or "").strip().lower()
+
+    if not symbol or not re.match(r"^[A-Za-z_]\w*$", symbol):
+        return jsonify({"ok": False, "error": "Invalid or empty symbol.", "matches": []}), 400
+
+    base, _, err = _resolve_safe_path(root_id, "")
+    if err or not base:
+        return jsonify({"ok": False, "error": err or "Invalid root.", "matches": []}), 400
+
+    cur_fp = None
+    if current_path:
+        _, target, terr = _resolve_safe_path(root_id, current_path)
+        if not terr and target and target.is_file():
+            cur_fp = target
+            if not lang:
+                lang = detect_language(target.name)
+
+    allowed_exts = _SOURCE_EXTS_BY_LANG.get(lang, _ALL_CODE_EXTS)
+    pats = _build_def_patterns(symbol, lang)
+    matches: List[dict] = []
+
+    for fp in _iter_candidate_files(base, cur_fp, allowed_exts, max_files=260):
+        is_cur = bool(cur_fp and fp == cur_fp.resolve())
+        hits = _scan_file_for_definition(fp, base, symbol, pats, is_cur)
+        matches.extend(hits)
+        if len(matches) >= 20:
+            break
+
+    # Prioritize: current file first, then exact class/method/function/macro
+    matches.sort(key=lambda m: (0 if m["is_current"] else 1, 0 if m["kind"] in ("class", "method", "function") else 1, m["path"], m["line"]))
+    return jsonify({"ok": True, "symbol": symbol, "lang": lang, "matches": matches[:20]})
+
+
+@code_bp.route("/api/code/symbols", methods=["GET"])
+def api_code_symbols():
+    """Return workspace symbols (methods, functions, classes, macros) for autocomplete."""
+    root_id = request.args.get("root", "")
+    current_path = (request.args.get("current_path") or "").strip()
+    lang = (request.args.get("lang") or "").strip().lower()
+
+    base, _, err = _resolve_safe_path(root_id, "")
+    if err or not base:
+        return jsonify({"ok": False, "error": err or "Invalid root.", "symbols": []}), 400
+
+    cur_fp = None
+    if current_path:
+        _, target, terr = _resolve_safe_path(root_id, current_path)
+        if not terr and target and target.is_file():
+            cur_fp = target
+            if not lang:
+                lang = detect_language(target.name)
+
+    allowed_exts = _SOURCE_EXTS_BY_LANG.get(lang, _ALL_CODE_EXTS)
+    symbols: List[dict] = []
+    seen = set()
+
+    for fp in _iter_candidate_files(base, cur_fp, allowed_exts, max_files=55):
+        try:
+            if fp.stat().st_size > 512 * 1024:
+                continue
+            raw = fp.read_bytes()
+            if _is_probably_binary(raw):
+                continue
+            text = raw.decode("utf-8", errors="replace")
+            file_lang = detect_language(fp.name)
+            for sym in _extract_symbols_from_text(text, file_lang, fp.name):
+                k = (sym["label"], sym["kind"])
+                if k not in seen:
+                    seen.add(k)
+                    symbols.append(sym)
+                    if len(symbols) >= 350:
+                        break
+        except Exception:
+            continue
+        if len(symbols) >= 350:
+            break
+
+    return jsonify({"ok": True, "lang": lang, "symbols": symbols})
+
+
+# ==============================================================================
+# Visual Code <-> AI Agent Live Context Bridge
+# ==============================================================================
+
+_CODE_AI_LOCK = threading.Lock()
+_CODE_AI_CONTEXT: Dict[str, object] = {
+    "active_file": None,
+    "open_files": [],
+    "updated_at": "",
+}
+
+
+def get_code_ai_context() -> dict:
+    with _CODE_AI_LOCK:
+        af = _CODE_AI_CONTEXT.get("active_file")
+        return {
+            "active_file": dict(af) if isinstance(af, dict) else None,
+            "open_files": list(_CODE_AI_CONTEXT.get("open_files") or []),
+            "updated_at": str(_CODE_AI_CONTEXT.get("updated_at") or ""),
+        }
+
+
+@code_bp.route("/api/code/ai-context", methods=["GET", "POST"])
+def api_code_ai_context():
+    if request.method == "GET":
+        return jsonify({"ok": True, **get_code_ai_context()})
+
+    body = request.get_json(silent=True) or {}
+    af = body.get("active_file")
+    clean_af = None
+    if isinstance(af, dict) and af.get("path"):
+        root_id = str(af.get("root") or "")
+        rel_path = str(af.get("path") or "").replace("\\", "/").strip().lstrip("/")
+        abs_path = ""
+        _, target, err = _resolve_safe_path(root_id, rel_path)
+        if not err and target:
+            abs_path = str(target)
+        clean_af = {
+            "root": root_id,
+            "path": rel_path,
+            "abs_path": abs_path,
+            "name": str(af.get("name") or Path(rel_path).name),
+            "language": str(af.get("language") or detect_language(rel_path)),
+            "line": max(1, int(af.get("line") or 1)),
+            "col": max(1, int(af.get("col") or 1)),
+            "total_lines": max(0, int(af.get("total_lines") or 0)),
+            "dirty": bool(af.get("dirty")),
+            "selected_text": str(af.get("selected_text") or "")[:4000],
+            "content_snippet": str(af.get("content_snippet") or "")[:12000],
+        }
+    open_files = [
+        str(p).replace("\\", "/").strip().lstrip("/")
+        for p in (body.get("open_files") or [])[:25]
+        if p
+    ]
+    with _CODE_AI_LOCK:
+        _CODE_AI_CONTEXT["active_file"] = clean_af
+        _CODE_AI_CONTEXT["open_files"] = open_files
+        _CODE_AI_CONTEXT["updated_at"] = datetime.now().strftime("%d/%m %H:%M:%S")
+    return jsonify({"ok": True, **get_code_ai_context()})
+
+
 

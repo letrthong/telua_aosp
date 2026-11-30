@@ -580,6 +580,19 @@ def api_ai_chat():
             )
     except Exception:
         pass
+    try:
+        from telua_web_code import get_code_ai_context
+        code_ctx = get_code_ai_context()
+        af = code_ctx.get("active_file")
+        if isinstance(af, dict) and af.get("path"):
+            sel_hint = f", selected={len(af.get('selected_text') or '')} chars" if af.get("selected_text") else ""
+            ctx_parts.append(
+                f"Visual_Code_Active_File={af['path']} (lang={af.get('language')}, "
+                f"line={af.get('line', 1)}/{af.get('total_lines', 0)}, root={af.get('root')}{sel_hint}; "
+                f"call vscode_get_active_file to inspect buffer/selection)"
+            )
+    except Exception:
+        pass
     effective_msg = f"[Active Context: {' | '.join(ctx_parts)}]\n{user_msg}" if ctx_parts else user_msg
     messages.append({"role": "user", "content": effective_msg})
 

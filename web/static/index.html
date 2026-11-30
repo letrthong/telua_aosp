@@ -1131,6 +1131,8 @@
           <span id="vscode-root-path" class="meta mono" style="font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:340px;" title=""></span>
         </div>
         <div class="vscode-topbar-right">
+          <button class="btn btn-xs ghost" id="btn-vscode-back" disabled title="Quay lại vị trí trước khi nhảy Definition (Alt+Left)">◀ Back</button>
+          <button class="btn btn-xs ghost" id="btn-vscode-goto-def" disabled title="Nhảy tới nơi định nghĩa hàm/class đang chọn (F12 hoặc Chuột phải)">🎯 Go to Def</button>
           <button class="btn btn-xs ghost" id="btn-vscode-refresh" title="Tải lại cây thư mục">⟳ Refresh</button>
           <button class="btn btn-xs ghost" id="btn-vscode-font-dec" title="Giảm cỡ chữ">A-</button>
           <button class="btn btn-xs ghost" id="btn-vscode-font-inc" title="Tăng cỡ chữ">A+</button>
@@ -1189,7 +1191,25 @@
               <div class="vscode-code-surface">
                 <pre class="vscode-highlight" id="vscode-highlight" aria-hidden="true"><code id="vscode-highlight-code"></code></pre>
                 <textarea class="vscode-textarea" id="vscode-textarea" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off"></textarea>
+                <!-- IntelliSense Autocomplete Popup -->
+                <div id="vscode-ac-popup" class="vscode-ac-popup hidden"></div>
               </div>
+            </div>
+            <!-- Editor Right-Click Context Menu (Go to Definition / Suggest) -->
+            <div id="vscode-editor-ctx-menu" class="vscode-ctx-menu hidden">
+              <div id="vscode-ed-ctx-sym" class="vscode-ctx-header mono">Symbol</div>
+              <button type="button" class="vscode-ctx-item" id="btn-vscode-ed-goto-def">🎯 Go to Definition <span class="vscode-kbd">F12</span></button>
+              <button type="button" class="vscode-ctx-item" id="btn-vscode-ed-suggest">💡 Trigger Suggest (Gợi ý hàm) <span class="vscode-kbd">Ctrl+Space</span></button>
+              <div class="vscode-ctx-sep"></div>
+              <button type="button" class="vscode-ctx-item" id="btn-vscode-ed-go-back">◀ Go Back <span class="vscode-kbd">Alt+←</span></button>
+            </div>
+            <!-- Multi-match Definition Picker Popup -->
+            <div id="vscode-def-picker" class="vscode-def-picker hidden">
+              <div class="vscode-def-picker-head">
+                <span id="vscode-def-picker-title" class="mono">🎯 Definitions</span>
+                <button type="button" class="vscode-tab-close" id="btn-vscode-def-picker-close">×</button>
+              </div>
+              <div id="vscode-def-picker-list" class="vscode-def-picker-list"></div>
             </div>
           </div>
 

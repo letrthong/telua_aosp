@@ -5091,6 +5091,151 @@ code,
   margin: 2px 4px;
 }
 
+.vscode-kbd {
+  float: right;
+  margin-left: 14px;
+  font-size: 10px;
+  color: var(--text-dim);
+  opacity: 0.85;
+  font-family: var(--mono);
+}
+
+/* Autocomplete / IntelliSense Popup */
+.vscode-ac-popup {
+  position: absolute;
+  z-index: 40;
+  min-width: 280px;
+  max-width: 460px;
+  max-height: 230px;
+  overflow-y: auto;
+  background: var(--panel);
+  border: 1px solid var(--accent);
+  border-radius: 6px;
+  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.5);
+  padding: 3px;
+  font-family: var(--mono);
+  font-size: 12px;
+}
+
+.vscode-ac-item {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 5px 8px;
+  border-radius: 4px;
+  cursor: pointer;
+  color: var(--text);
+}
+
+.vscode-ac-item:hover,
+.vscode-ac-item.active {
+  background: rgba(56, 189, 248, 0.24);
+  color: #ffffff;
+}
+
+:root[data-theme="light"] .vscode-ac-item.active,
+:root[data-theme="cream"] .vscode-ac-item.active {
+  color: var(--text);
+}
+
+.vscode-ac-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 18px;
+  height: 18px;
+  border-radius: 4px;
+  font-size: 10px;
+  font-weight: 700;
+  flex-shrink: 0;
+  background: rgba(167, 139, 250, 0.22);
+  color: #c4b5fd;
+}
+
+.vscode-ac-badge.kind-class { background: rgba(78, 201, 176, 0.22); color: #4ec9b0; }
+.vscode-ac-badge.kind-method,
+.vscode-ac-badge.kind-function { background: rgba(220, 220, 170, 0.22); color: #dcdcaa; }
+.vscode-ac-badge.kind-macro { background: rgba(248, 113, 113, 0.22); color: #f87171; }
+.vscode-ac-badge.kind-snippet { background: rgba(56, 189, 248, 0.22); color: #38bdf8; }
+
+.vscode-ac-label {
+  font-weight: 600;
+  white-space: nowrap;
+}
+
+.vscode-ac-detail {
+  margin-left: auto;
+  font-size: 10.5px;
+  color: var(--text-dim);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  max-width: 200px;
+}
+
+/* Multi-match Definition Picker */
+.vscode-def-picker {
+  position: absolute;
+  top: 14px;
+  right: 18px;
+  z-index: 45;
+  width: 440px;
+  max-width: calc(100% - 36px);
+  max-height: 280px;
+  display: flex;
+  flex-direction: column;
+  background: var(--panel);
+  border: 1px solid var(--accent);
+  border-radius: 8px;
+  box-shadow: 0 12px 32px rgba(0, 0, 0, 0.55);
+  overflow: hidden;
+}
+
+.vscode-def-picker-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 6px 10px;
+  background: rgba(56, 189, 248, 0.14);
+  border-bottom: 1px solid var(--border);
+  font-size: 12px;
+  font-weight: 700;
+  color: var(--accent);
+}
+
+.vscode-def-picker-list {
+  overflow-y: auto;
+  padding: 4px;
+}
+
+.vscode-def-item {
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 6px 8px;
+  border-radius: 5px;
+  cursor: pointer;
+  border-bottom: 1px solid rgba(255, 255, 255, 0.05);
+}
+
+.vscode-def-item:hover {
+  background: rgba(56, 189, 248, 0.18);
+}
+
+.vscode-def-item-loc {
+  font-size: 11.5px;
+  font-weight: 700;
+  color: var(--accent);
+}
+
+.vscode-def-item-sig {
+  font-size: 11px;
+  color: var(--text-dim);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
 .vscode-tree-chevron {
   display: inline-block;
   width: 12px;
