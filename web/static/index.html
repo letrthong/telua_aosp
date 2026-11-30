@@ -1073,6 +1073,9 @@
           <span id="ai-header-token-badge" class="chip"
             style="font-size:11px;cursor:pointer;background:rgba(255,255,255,0.06);"
             title="Click to open config &amp; view detailed token statistics">📊 This month: 0 tokens</span>
+          <button type="button" id="ai-vscode-link-chip" class="chip hidden"
+            style="font-size:11px;cursor:pointer;border:1px solid rgba(56,189,248,0.5);background:rgba(56,189,248,0.14);color:var(--accent);font-weight:600;"
+            title="File đang mở trong Visual Code (AI Agent đã tự nhận ngữ cảnh file này). Click để quay lại Visual Code">🧩 —</button>
         </div>
         <div class="editor-actions">
           <label id="ai-auto-confirm-pill" class="chip"
@@ -1131,6 +1134,7 @@
           <span id="vscode-root-path" class="meta mono" style="font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:340px;" title=""></span>
         </div>
         <div class="vscode-topbar-right">
+          <button class="btn btn-xs btn-3d btn-3d-violet" id="btn-vscode-ask-ai" disabled title="Gửi ngữ cảnh file/đoạn code đang mở sang tab AI Agent để hỏi hoặc nhờ sửa code">🤖 Ask AI</button>
           <button class="btn btn-xs ghost" id="btn-vscode-back" disabled title="Quay lại vị trí trước khi nhảy Definition (Alt+Left)">◀ Back</button>
           <button class="btn btn-xs ghost" id="btn-vscode-goto-def" disabled title="Nhảy tới nơi định nghĩa hàm/class đang chọn (F12 hoặc Chuột phải)">🎯 Go to Def</button>
           <button class="btn btn-xs ghost" id="btn-vscode-refresh" title="Tải lại cây thư mục">⟳ Refresh</button>
@@ -1200,6 +1204,7 @@
               <div id="vscode-ed-ctx-sym" class="vscode-ctx-header mono">Symbol</div>
               <button type="button" class="vscode-ctx-item" id="btn-vscode-ed-goto-def">🎯 Go to Definition <span class="vscode-kbd">F12</span></button>
               <button type="button" class="vscode-ctx-item" id="btn-vscode-ed-suggest">💡 Trigger Suggest (Gợi ý hàm) <span class="vscode-kbd">Ctrl+Space</span></button>
+              <button type="button" class="vscode-ctx-item" id="btn-vscode-ed-ask-ai">🤖 Ask AI about this code</button>
               <div class="vscode-ctx-sep"></div>
               <button type="button" class="vscode-ctx-item" id="btn-vscode-ed-go-back">◀ Go Back <span class="vscode-kbd">Alt+←</span></button>
             </div>

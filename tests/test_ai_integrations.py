@@ -662,6 +662,27 @@ class TestVisualCodeExplorer(unittest.TestCase):
                 self.assertIn("AudioStream", c_labels)
                 self.assertIn("AUDIO_MAX_GAIN", c_labels)
 
+                # Visual Code <-> AI Agent live context bridge + tool
+                r_ctx = client.post("/api/code/ai-context", json={
+                    "active_file": {
+                        "root": "project",
+                        "path": "java/CarAudio.java",
+                        "name": "CarAudio.java",
+                        "language": "java",
+                        "line": 2,
+                        "col": 5,
+                        "total_lines": 3,
+                        "selected_text": "public void setVolume(int level) {}",
+                        "content_snippet": "public class CarAudio {\n    public void setVolume(int level) {}\n}\n",
+                    },
+                    "open_files": ["java/CarAudio.java", "java/Main.java"],
+                })
+                self.assertEqual(r_ctx.status_code, 200)
+                from ai.agent_tools import _tool_vscode_get_active_file
+                tool_out = _tool_vscode_get_active_file({})
+                self.assertIn("java/CarAudio.java", tool_out)
+                self.assertIn("setVolume", tool_out)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -297,6 +297,8 @@ function vscodeWireEvents() {
 
   $("#btn-vscode-goto-def")?.addEventListener("click", () => vscodeGoToDefinition());
   $("#btn-vscode-back")?.addEventListener("click", () => vscodeGoBack());
+  $("#btn-vscode-ask-ai")?.addEventListener("click", () => vscodeAskAI());
+  $("#ai-vscode-link-chip")?.addEventListener("click", () => switchTab("vscode"));
   $("#btn-vscode-def-picker-close")?.addEventListener("click", () => $("#vscode-def-picker")?.classList.add("hidden"));
 
   $("#btn-vscode-ed-goto-def")?.addEventListener("click", () => {
@@ -308,6 +310,10 @@ function vscodeWireEvents() {
     vscodeHideEditorContextMenu();
     vscodeTriggerAutocomplete(true);
     $("#vscode-textarea")?.focus();
+  });
+  $("#btn-vscode-ed-ask-ai")?.addEventListener("click", () => {
+    vscodeHideEditorContextMenu();
+    vscodeAskAI();
   });
   $("#btn-vscode-ed-go-back")?.addEventListener("click", () => {
     vscodeHideEditorContextMenu();
@@ -743,6 +749,7 @@ function vscodeActivateTabUI() {
   vscodeUpdateButtonsAndStatus();
   vscodeUpdateCursorPos();
   vscodePrefetchSymbols(tab);
+  vscodeSyncAIContext(false);
 }
 
 function vscodeSyncEditorRender() {
@@ -830,6 +837,7 @@ function vscodeUpdateButtonsAndStatus() {
   const btnReload = $("#btn-vscode-reload");
   const btnGoto = $("#btn-vscode-goto-def");
   const btnBack = $("#btn-vscode-back");
+  const btnAskAi = $("#btn-vscode-ask-ai");
   const sbStatus = $("#vscode-sb-status");
   const sbDirty = $("#vscode-sb-dirty");
   const sbStats = $("#vscode-sb-stats");
@@ -841,10 +849,12 @@ function vscodeUpdateButtonsAndStatus() {
     if (btnSave) btnSave.disabled = true;
     if (btnReload) btnReload.disabled = true;
     if (btnGoto) btnGoto.disabled = true;
+    if (btnAskAi) btnAskAi.disabled = true;
     if (sbStatus) sbStatus.textContent = "Ready";
     sbDirty?.classList.add("hidden");
     if (sbStats) sbStats.textContent = "0 lines · 0 B";
     if (sbLang) sbLang.textContent = "Plain Text";
+    vscodeSyncAIContext(false);
     return;
   }
 
@@ -856,6 +866,7 @@ function vscodeUpdateButtonsAndStatus() {
   if (btnSave) btnSave.disabled = tab.readonly || !isDirty;
   if (btnReload) btnReload.disabled = false;
   if (btnGoto) btnGoto.disabled = false;
+  if (btnAskAi) btnAskAi.disabled = false;
   if (sbStatus) sbStatus.textContent = tab.readonly ? "Read-only" : (isDirty ? "Editing" : "Saved ✓");
   sbDirty?.classList.toggle("hidden", !isDirty);
   if (sbStats) sbStats.textContent = `${lines} lines · ${sizeStr}`;
@@ -870,6 +881,7 @@ function vscodeUpdateCursorPos() {
   const before = ta.value.slice(0, pos);
   const lines = before.split("\n");
   el.textContent = `Ln ${lines.length}, Col ${lines[lines.length - 1].length + 1}`;
+  vscodeSyncAIContext(false);
 }
 
 async function vscodeSaveActiveFile() {
@@ -1307,5 +1319,97 @@ function vscodeAcceptAutocomplete(idx) {
 function vscodeHideAutocomplete() {
   vscodeState.acVisible = false;
   $("#vscode-ac-popup")?.classList.add("hidden");
+}
+
+/* ==============================================================================
+   Visual Code <-> AI Agent Live Sync
+   ============================================================================== */
+let _vscodeAiSyncTimer = null;
+let _vscodeLastAutoTarget = "";
+
+function vscodeSyncAIContext(immediate = false) {
+  const tab = vscodeGetActiveTab();
+  const ta = $("#vscode-textarea");
+  const chip = $("#ai-vscode-link-chip");
+
+  let line = 1;
+  let col = 1;
+  let selectedText = "";
+  if (tab && ta) {
+    const start = ta.selectionStart || 0;
+    const end = ta.selectionEnd || 0;
+    const before = (ta.value || "").slice(0, start);
+    const parts = before.split("\n");
+    line = parts.length;
+    col = parts[parts.length - 1].length + 1;
+    if (end > start) {
+      selectedText = (ta.value || "").slice(start, end).slice(0, 4000);
+    }
+  }
+
+  if (chip) {
+    if (tab) {
+      const langLbl = VSCODE_LANG_LABELS[tab.lang] || tab.lang;
+      chip.textContent = `🧩 ${tab.name} : L${line} (${langLbl})`;
+      chip.title = `File đang mở trong Visual Code: ${tab.path} (AI Agent tự nhận ngữ cảnh file này). Click để quay lại Visual Code`;
+      chip.classList.remove("hidden");
+    } else {
+      chip.classList.add("hidden");
+    }
+  }
+
+  const targetInput = $("#ai-target-file");
+  if (targetInput && tab) {
+    const curVal = (targetInput.value || "").trim();
+    if (!curVal || curVal === _vscodeLastAutoTarget) {
+      targetInput.value = tab.path;
+      _vscodeLastAutoTarget = tab.path;
+    }
+  }
+
+  const send = () => {
+    const payload = tab
+      ? {
+          active_file: {
+            root: tab.root,
+            path: tab.path,
+            name: tab.name,
+            language: tab.lang,
+            line,
+            col,
+            total_lines: (tab.content || "").split("\n").length,
+            dirty: tab.content !== tab.savedContent,
+            selected_text: selectedText,
+            content_snippet: (tab.content || "").slice(0, 12000),
+          },
+          open_files: vscodeState.openTabs.map((t) => t.path),
+        }
+      : { active_file: null, open_files: [] };
+
+    fetch("/api/code/ai-context", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }).catch(() => {});
+  };
+
+  if (_vscodeAiSyncTimer) clearTimeout(_vscodeAiSyncTimer);
+  if (immediate) send();
+  else _vscodeAiSyncTimer = setTimeout(send, 350);
+}
+
+function vscodeAskAI() {
+  const tab = vscodeGetActiveTab();
+  if (!tab) return;
+  vscodeSyncAIContext(true);
+  switchTab("ai");
+  const inp = $("#ai-input");
+  if (inp) {
+    if (!inp.value.trim()) {
+      inp.placeholder = `Hỏi AI về ${tab.name} (vd: giải thích hàm này, tìm bug, viết unit test)…`;
+    }
+    setTimeout(() => inp.focus(), 60);
+  }
+  toast("🤖 Đã liên kết Visual Code → AI Agent", `AI đã nhận ngữ cảnh file '${tab.name}'.`, "ok", 2800);
 }
 
