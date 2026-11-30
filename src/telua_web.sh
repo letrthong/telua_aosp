@@ -258,6 +258,11 @@ web_cmd_start() {
         done
     fi
 
+    # Sync apk.config with the personal overlay before the server reads it,
+    # so the Web UI always shows merged values (e.g. after 'telua update'
+    # reset --hard reverted the tracked apk.config to its template).
+    _web_sync_config_overlay "$root"
+
     # Already running? Just report and exit.
     pid="$(_web_server_pid)"
     if [ -n "$pid" ]; then
@@ -411,6 +416,36 @@ web_cmd_restart() {
     web_cmd_stop
     sleep 1
     web_cmd_start "$@"
+}
+
+# Apply the personal overlay (config/overlay/apk_overlays.config) on top of
+# config/apk.config using python/config_overlay.py. Best-effort: silently
+# skips when the overlay or the merge script is missing (e.g. fresh clone
+# without personal configs yet). Keeps the Web UI and the CLI in sync since
+# both read the same merged apk.config.
+# Usage: _web_sync_config_overlay <toolkit_root>
+_web_sync_config_overlay() {
+    local root="$1"
+    local overlay="$root/config/overlay/apk_overlays.config"
+    local target="$root/config/apk.config"
+    local merge_py=""
+
+    [ -f "$overlay" ] && [ -f "$target" ] || return 0
+    if [ -f "$root/python/config_overlay.py" ]; then
+        merge_py="$root/python/config_overlay.py"
+    elif [ -f "$root/config_overlay.py" ]; then
+        merge_py="$root/config_overlay.py"
+    fi
+    [ -n "$merge_py" ] || return 0
+
+    if command -v python3 >/dev/null 2>&1; then
+        if python3 "$merge_py" "$target" "$overlay" >/dev/null 2>&1; then
+            log_info "Config overlay synced: config/overlay/apk_overlays.config -> config/apk.config"
+        else
+            log_warn "Config overlay sync failed (check python3 config_overlay.py manually)."
+        fi
+    fi
+    return 0
 }
 
 # Action: log (tail the server log)
