@@ -1323,6 +1323,34 @@ def api_ai_vectordb_post():
     return jsonify({"ok": True, "message": msg, "vectordb": pub_cfg})
 
 
+@ai_bp.post("/api/ai/vectordb/embedding/test")
+def api_ai_vectordb_embedding_test():
+    """Test active or candidate embedding model (all-MiniLM-L6-v2 or bge-m3 ONNX/Ollama)."""
+    from .db.embeddings import test_embedding_model
+    data = request.get_json(silent=True) or {}
+    ok, info = test_embedding_model(
+        model=str(data.get("model") or "all-MiniLM-L6-v2").strip(),
+        bge_runtime=str(data.get("bge_runtime") or "local_onnx").strip(),
+        ollama_url=str(data.get("ollama_url") or "http://localhost:11434").strip(),
+    )
+    if not ok:
+        return jsonify({"ok": False, "error": info}), 400
+    return jsonify({"ok": True, "message": info})
+
+
+@ai_bp.post("/api/ai/vectordb/embedding")
+def api_ai_vectordb_embedding_post():
+    """Save embedding model config; wipes existing VectorDB shards when switching models (requires confirm_wipe)."""
+    from .db import save_embedding_model_config
+    data = request.get_json(silent=True) or {}
+    confirm_wipe = bool(data.get("confirm_wipe", False))
+    ok, pub_cfg, msg, needs_confirm = save_embedding_model_config(data, confirm_wipe=confirm_wipe)
+    if not ok:
+        status = 409 if needs_confirm else 400
+        return jsonify({"ok": False, "error": msg, "needs_confirm": needs_confirm, "vectordb": pub_cfg}), status
+    return jsonify({"ok": True, "message": msg, "vectordb": pub_cfg})
+
+
 @ai_bp.post("/api/ai/mcp/config/import")
 def api_ai_mcp_config_import():
     """Import knowledge sources from an uploaded JSON file (export format).

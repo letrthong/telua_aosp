@@ -79,6 +79,20 @@
 
 
   let _aiVdbWeaviateVerified = false;
+  let _aiActiveEmbedModel = "all-MiniLM-L6-v2";
+
+  function switchAIVectorDbSubtab(sub = "backend") {
+    const target = sub === "model" ? "model" : "backend";
+    document.querySelectorAll("#ai-cfg-pane-vectordb .ai-vdb-subtab").forEach(btn => {
+      const active = btn.dataset.aiVdbSubtab === target;
+      btn.classList.toggle("active", active);
+      btn.classList.toggle("primary", active);
+      btn.setAttribute("aria-selected", active ? "true" : "false");
+    });
+    document.querySelectorAll("#ai-cfg-pane-vectordb .ai-vdb-subpane").forEach(pane => {
+      pane.classList.toggle("hidden", pane.dataset.aiVdbPane !== target);
+    });
+  }
 
   function _getSelectedVdbBackend() {
     return $("#ai-vdb-radio-weaviate")?.checked ? "weaviate" : "chroma";
@@ -88,6 +102,25 @@
     const sel = _getSelectedVdbBackend();
     $("#ai-vdb-col-chroma")?.classList.toggle("vdb-col-active", sel === "chroma");
     $("#ai-vdb-col-weaviate")?.classList.toggle("vdb-col-active", sel === "weaviate");
+  }
+
+  function _getSelectedEmbedModel() {
+    return $("#ai-emb-radio-bgem3")?.checked ? "bge-m3" : "all-MiniLM-L6-v2";
+  }
+
+  function _syncAIEmbedModelUI() {
+    const sel = _getSelectedEmbedModel();
+    $("#ai-emb-col-minilm")?.classList.toggle("vdb-col-active", sel === "all-MiniLM-L6-v2");
+    $("#ai-emb-col-bgem3")?.classList.toggle("vdb-col-active", sel === "bge-m3");
+    const rt = $("#ai-emb-bge-runtime")?.value || "local_onnx";
+    const isDocker = rt === "ollama_docker";
+    const onnxHint = $("#ai-emb-bge-onnx-hint");
+    const dockerBox = $("#ai-emb-bge-docker-box");
+    if (onnxHint) onnxHint.style.display = isDocker ? "none" : "";
+    if (dockerBox) {
+      dockerBox.classList.toggle("hidden", !isDocker);
+      dockerBox.style.display = isDocker ? "flex" : "none";
+    }
   }
 
   function _renderAIVectorDbState(v) {
@@ -123,7 +156,38 @@
         keySt.style.color = v.weaviate.has_api_key ? "#3fb950" : "";
       }
     }
+    if (v.embedding) {
+      const e = v.embedding;
+      _aiActiveEmbedModel = e.model || "all-MiniLM-L6-v2";
+      const isBge = _aiActiveEmbedModel === "bge-m3";
+      const embBadge = $("#ai-vdb-embed-badge");
+      if (embBadge) {
+        embBadge.textContent = isBge ? "🧬 bge-m3 (1024d)" : "🧬 all-MiniLM-L6-v2 (384d)";
+        embBadge.className = "chip ok";
+      }
+      if ($("#ai-emb-radio-minilm")) $("#ai-emb-radio-minilm").checked = !isBge;
+      if ($("#ai-emb-radio-bgem3")) $("#ai-emb-radio-bgem3").checked = isBge;
+      if ($("#ai-emb-bge-runtime") && e.bge_runtime) $("#ai-emb-bge-runtime").value = e.bge_runtime;
+      if ($("#ai-emb-ollama-url") && e.ollama_url) $("#ai-emb-ollama-url").value = e.ollama_url;
+
+      const mSt = $("#ai-emb-minilm-status");
+      if (mSt) {
+        mSt.textContent = e.minilm_local_installed ? "✓ Local ONNX installed" : "✓ Built-in ChromaDB ONNX";
+        mSt.style.color = "#3fb950";
+      }
+      const bSt = $("#ai-emb-bgem3-status");
+      if (bSt) {
+        if (e.bge_onnx_installed) {
+          bSt.textContent = `✓ Local ONNX ready (${e.bge_onnx_file || "model_quantized.onnx"})`;
+          bSt.style.color = "#3fb950";
+        } else {
+          bSt.textContent = "⚠ Run install_bge_m3.sh or start_bge_m3_docker.sh";
+          bSt.style.color = "#d29922";
+        }
+      }
+    }
     _syncAIVectorDbUI();
+    _syncAIEmbedModelUI();
   }
 
   async function loadAIVectorDbConfig() {
@@ -201,6 +265,78 @@
       toast("Switch VectorDB Blocked ❌", err.message, "err", 6500);
     } finally {
       if (btn) { btn.disabled = false; btn.textContent = "💾 Save & Switch VectorDB"; }
+    }
+  }
+
+  async function testAIEmbeddingModel() {
+    const model = _getSelectedEmbedModel();
+    const bgeRuntime = $("#ai-emb-bge-runtime")?.value || "local_onnx";
+    const ollamaUrl = ($("#ai-emb-ollama-url")?.value || "http://localhost:11434").trim();
+    const btn = $("#btn-ai-emb-test");
+    const out = $("#ai-emb-result");
+    if (btn) { btn.disabled = true; btn.textContent = "⏳ Testing…"; }
+    if (out) { out.textContent = `Testing ${model}…`; out.style.color = ""; }
+    try {
+      const res = await api("/api/ai/vectordb/embedding/test", {
+        method: "POST",
+        body: JSON.stringify({ model, bge_runtime: bgeRuntime, ollama_url: ollamaUrl }),
+      });
+      if (out) { out.textContent = `✅ ${res.message || "OK"}`; out.style.color = "#3fb950"; }
+      toast("Embedding Model OK ✅", res.message || "Verified!", "ok", 4500);
+    } catch (err) {
+      if (out) { out.textContent = `❌ ${err.message}`; out.style.color = "#f85149"; }
+      toast("Embedding Test Failed ❌", err.message, "err", 6500);
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = "🔌 Test Embedding Model"; }
+    }
+  }
+
+  async function saveAIEmbeddingModel() {
+    const model = _getSelectedEmbedModel();
+    const bgeRuntime = $("#ai-emb-bge-runtime")?.value || "local_onnx";
+    const ollamaUrl = ($("#ai-emb-ollama-url")?.value || "http://localhost:11434").trim();
+    const isChangingModel = model !== _aiActiveEmbedModel;
+
+    let confirmWipe = false;
+    if (isChangingModel) {
+      const ok = await confirmDialog({
+        title: "Switch Embedding Model & Wipe VectorDB?",
+        message: `Switch embedding model from "${_aiActiveEmbedModel}" to "${model}"?`,
+        detail: `Vector dimensions change (${_aiActiveEmbedModel === "bge-m3" ? "1024d → 384d" : "384d → 1024d"}). Existing VectorDB shards are incompatible and MUST be deleted.`,
+        hint: "⚠️ ALL local VectorDB shards (ai_agent/data/shards/) and incremental hash caches will be permanently deleted. You will need to run '🔄 Sync to ChromaDB' afterward to re-index.",
+        confirmText: "Yes, Delete All Data & Switch",
+        cancelText: "Cancel",
+        icon: "⚠️",
+      });
+      if (!ok) return;
+      confirmWipe = true;
+    }
+
+    const btn = $("#btn-ai-emb-save");
+    const out = $("#ai-emb-result");
+    if (btn) { btn.disabled = true; btn.textContent = "⏳ Switching…"; }
+    if (out) { out.textContent = isChangingModel ? `Verifying ${model} & wiping old shards…` : "Saving embedding settings…"; out.style.color = ""; }
+    try {
+      const res = await api("/api/ai/vectordb/embedding", {
+        method: "POST",
+        body: JSON.stringify({
+          model,
+          bge_runtime: bgeRuntime,
+          ollama_url: ollamaUrl,
+          confirm_wipe: confirmWipe,
+        }),
+      });
+      if (res?.vectordb) _renderAIVectorDbState(res.vectordb);
+      if (out) { out.textContent = `✅ ${res.message || "Saved!"}`; out.style.color = "#3fb950"; }
+      toast("Embedding Model Updated 🧬", res.message || `Active: ${model}`, "ok", 5500);
+      if (isChangingModel && typeof loadAIMcpStatus === "function") {
+        loadAIMcpStatus();
+      }
+    } catch (err) {
+      if (out) { out.textContent = `❌ ${err.message}`; out.style.color = "#f85149"; }
+      toast("Switch Embedding Model Failed ❌", err.message, "err", 6500);
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = "💾 Save & Switch Model"; }
     }
   }
 

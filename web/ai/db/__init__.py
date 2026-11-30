@@ -13,6 +13,7 @@
 
 import json
 import os
+import shutil
 import threading
 import urllib.error
 import urllib.request
@@ -30,6 +31,15 @@ from .base import (
     shard_key,
 )
 from .chroma import ChromaVectorDB
+from .embeddings import (
+    DEFAULT_EMBEDDING_MODEL,
+    SUPPORTED_EMBEDDING_MODELS,
+    bge_m3_dir,
+    clear_embedding_cache,
+    find_bge_m3_onnx_files,
+    minilm_onnx_path,
+    test_embedding_model,
+)
 from .weaviate import WeaviateVectorDB
 
 _BACKENDS: Dict[str, Type[VectorDB]] = {
@@ -48,6 +58,11 @@ _DEFAULT_VDB_CFG = {
         "grpc_port": 50051,
         "api_key": "",
     },
+    "embedding": {
+        "model": DEFAULT_EMBEDDING_MODEL,  # "all-MiniLM-L6-v2" | "bge-m3"
+        "bge_runtime": "local_onnx",       # "local_onnx" | "ollama_docker"
+        "ollama_url": "http://localhost:11434",
+    },
 }
 
 
@@ -62,6 +77,7 @@ def get_vector_db_config() -> dict:
         cfg = {
             "backend": str(os.environ.get("TELUA_VECTOR_DB") or "chroma").strip().lower(),
             "weaviate": dict(_DEFAULT_VDB_CFG["weaviate"]),
+            "embedding": dict(_DEFAULT_VDB_CFG["embedding"]),
         }
         if p.is_file():
             try:
@@ -72,10 +88,16 @@ def get_vector_db_config() -> dict:
                         cfg["backend"] = b
                     if isinstance(loaded.get("weaviate"), dict):
                         cfg["weaviate"].update(loaded["weaviate"])
+                    if isinstance(loaded.get("embedding"), dict):
+                        cfg["embedding"].update(loaded["embedding"])
             except (OSError, ValueError):
                 pass
         if cfg["backend"] not in _BACKENDS:
             cfg["backend"] = "chroma"
+        if cfg["embedding"].get("model") not in SUPPORTED_EMBEDDING_MODELS:
+            cfg["embedding"]["model"] = DEFAULT_EMBEDDING_MODEL
+        if cfg["embedding"].get("bge_runtime") not in ("local_onnx", "ollama_docker"):
+            cfg["embedding"]["bge_runtime"] = "local_onnx"
         return cfg
 
 
@@ -83,8 +105,11 @@ def get_vector_db_public_config() -> dict:
     """Return VectorDB config safe for UI display (Weaviate API key masked)."""
     cfg = get_vector_db_config()
     w = cfg["weaviate"]
+    e = cfg["embedding"]
     w_key = str(w.get("api_key") or "")
     chroma_ok, chroma_msg = ChromaVectorDB().is_available()
+    bge_model_p, bge_tok_p = find_bge_m3_onnx_files()
+    minilm_p = minilm_onnx_path()
     return {
         "backend": cfg["backend"],
         "available_backends": sorted(_BACKENDS.keys()),
@@ -99,6 +124,16 @@ def get_vector_db_public_config() -> dict:
             "has_api_key": bool(w_key),
             "api_key_masked": _mask_secret(w_key),
             "module_path": "web/ai/db/weaviate",
+        },
+        "embedding": {
+            "model": str(e.get("model") or DEFAULT_EMBEDDING_MODEL),
+            "bge_runtime": str(e.get("bge_runtime") or "local_onnx"),
+            "ollama_url": str(e.get("ollama_url") or "http://localhost:11434"),
+            "minilm_local_installed": minilm_p.is_file(),
+            "bge_onnx_installed": bool(bge_model_p and bge_tok_p),
+            "bge_onnx_dir": str(bge_m3_dir()),
+            "bge_onnx_file": bge_model_p.name if bge_model_p else "",
+            "supported_models": SUPPORTED_EMBEDDING_MODELS,
         },
     }
 
@@ -191,7 +226,7 @@ def save_vector_db_config(updates: dict, verify_weaviate: bool = True) -> Tuple[
             return False, get_vector_db_public_config(), f"Cannot switch to Weaviate — connection verification failed: {msg}"
         verify_msg = msg
 
-    new_cfg = {"backend": target_backend, "weaviate": new_w}
+    new_cfg = {"backend": target_backend, "weaviate": new_w, "embedding": cur["embedding"]}
     with _CFG_LOCK:
         p = _vectordb_cfg_file()
         p.parent.mkdir(parents=True, exist_ok=True)
@@ -202,6 +237,112 @@ def save_vector_db_config(updates: dict, verify_weaviate: bool = True) -> Tuple[
         _INSTANCES.clear()
 
     return True, get_vector_db_public_config(), verify_msg
+
+
+def wipe_vector_db_data(base_dir: Optional[Path] = None) -> dict:
+    """Delete all local VectorDB shards, legacy sqlite DB, and incremental hash caches."""
+    root_data = Path(base_dir).resolve() if base_dir is not None else DEFAULT_DATA_DIR.resolve()
+    with _INSTANCE_LOCK:
+        _INSTANCES.clear()
+    clear_embedding_cache()
+
+    deleted_shards = 0
+    shards_dir = root_data / "shards"
+    if shards_dir.is_dir():
+        for child in list(shards_dir.iterdir()):
+            try:
+                if child.is_dir():
+                    shutil.rmtree(child, ignore_errors=True)
+                    deleted_shards += 1
+                else:
+                    child.unlink(missing_ok=True)
+            except OSError:
+                pass
+    legacy_db = root_data / "chroma.sqlite3"
+    if legacy_db.is_file():
+        try:
+            legacy_db.unlink()
+            deleted_shards += 1
+        except OSError:
+            pass
+
+    deleted_hashes = 0
+    try:
+        ov = _vectordb_cfg_file().parent
+        if ov.is_dir():
+            for hf in ov.glob("mcp_skills_hashes*.json"):
+                try:
+                    hf.unlink()
+                    deleted_hashes += 1
+                except OSError:
+                    pass
+    except Exception:
+        pass
+    return {"deleted_shards": deleted_shards, "deleted_hashes": deleted_hashes}
+
+
+def save_embedding_model_config(
+    updates: dict,
+    confirm_wipe: bool = False,
+) -> Tuple[bool, dict, str, bool]:
+    """Save embedding model config. Switching between models requires confirm_wipe=True
+    and wipes all existing VectorDB shards + hash caches to prevent DimensionMismatchError.
+
+    Returns (ok, public_cfg, message, needs_confirm).
+    """
+    if not isinstance(updates, dict):
+        return False, get_vector_db_public_config(), "Invalid payload.", False
+
+    cur = get_vector_db_config()
+    cur_emb = dict(cur["embedding"])
+    target_model = str(updates.get("model") or cur_emb["model"]).strip()
+    if target_model not in SUPPORTED_EMBEDDING_MODELS:
+        return False, get_vector_db_public_config(), f"Unsupported embedding model '{target_model}'.", False
+
+    target_rt = str(updates.get("bge_runtime") or cur_emb.get("bge_runtime") or "local_onnx").strip()
+    if target_rt not in ("local_onnx", "ollama_docker"):
+        target_rt = "local_onnx"
+    target_ollama = str(updates.get("ollama_url") or cur_emb.get("ollama_url") or "http://localhost:11434").strip().rstrip("/")
+
+    model_changed = target_model != cur_emb["model"]
+    if model_changed and not confirm_wipe:
+        return (
+            False,
+            get_vector_db_public_config(),
+            f"Switching embedding model from '{cur_emb['model']}' to '{target_model}' requires wiping all existing VectorDB data.",
+            True,
+        )
+
+    # Verify target model is usable BEFORE wiping data
+    if target_model == "bge-m3":
+        ok_t, msg_t = test_embedding_model(model="bge-m3", bge_runtime=target_rt, ollama_url=target_ollama)
+        if not ok_t:
+            return False, get_vector_db_public_config(), f"Cannot switch to bge-m3: {msg_t}", False
+
+    wipe_info = ""
+    if model_changed:
+        wres = wipe_vector_db_data()
+        wipe_info = f" Wiped {wres['deleted_shards']} shard(s) & {wres['deleted_hashes']} hash cache(s) — please run '🔄 Sync to ChromaDB'."
+
+    new_cfg = {
+        "backend": cur["backend"],
+        "weaviate": cur["weaviate"],
+        "embedding": {
+            "model": target_model,
+            "bge_runtime": target_rt,
+            "ollama_url": target_ollama,
+        },
+    }
+    with _CFG_LOCK:
+        p = _vectordb_cfg_file()
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps(new_cfg, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+    with _INSTANCE_LOCK:
+        _INSTANCES.clear()
+    clear_embedding_cache()
+
+    return True, get_vector_db_public_config(), f"Active embedding model: {target_model}.{wipe_info}", False
 
 
 def register_vector_db(name: str, cls: Type[VectorDB]) -> None:
@@ -221,7 +362,12 @@ def get_vector_db(
     if cls is None:
         raise ValueError(f"Unknown VectorDB backend '{name}'. Available: {sorted(_BACKENDS.keys())}")
     resolved_dir = Path(base_dir).resolve() if base_dir is not None else DEFAULT_DATA_DIR.resolve()
-    eff_config = config if config is not None else (saved_cfg.get("weaviate") if name == "weaviate" else None)
+    if config is not None:
+        eff_config = config
+    elif name == "weaviate":
+        eff_config = {**saved_cfg.get("weaviate", {}), "embedding": saved_cfg.get("embedding", {})}
+    else:
+        eff_config = {"embedding": saved_cfg.get("embedding", {})}
     cache_key = (name, str(resolved_dir))
     with _INSTANCE_LOCK:
         inst = _INSTANCES.get(cache_key)

@@ -144,10 +144,18 @@ async function initAI() {
       renderAIConfigModels();
     });
     $("#btn-ai-save-guardrails")?.addEventListener("click", saveAIGuardrails);
+    document.querySelectorAll("#ai-cfg-pane-vectordb .ai-vdb-subtab").forEach(btn => {
+      btn.addEventListener("click", () => switchAIVectorDbSubtab(btn.dataset.aiVdbSubtab || "backend"));
+    });
     $("#btn-ai-vdb-test")?.addEventListener("click", testAIVectorDbConnection);
     $("#btn-ai-vdb-save")?.addEventListener("click", saveAIVectorDbConfig);
     $("#ai-vdb-radio-chroma")?.addEventListener("change", _syncAIVectorDbUI);
     $("#ai-vdb-radio-weaviate")?.addEventListener("change", _syncAIVectorDbUI);
+    $("#ai-emb-radio-minilm")?.addEventListener("change", _syncAIEmbedModelUI);
+    $("#ai-emb-radio-bgem3")?.addEventListener("change", _syncAIEmbedModelUI);
+    $("#ai-emb-bge-runtime")?.addEventListener("change", _syncAIEmbedModelUI);
+    $("#btn-ai-emb-test")?.addEventListener("click", testAIEmbeddingModel);
+    $("#btn-ai-emb-save")?.addEventListener("click", saveAIEmbeddingModel);
     $("#btn-ai-notify-save")?.addEventListener("click", saveAINotifyConfig);
     $("#btn-ai-notify-test")?.addEventListener("click", testAINotifyTelegram);
     $("#btn-ai-notify-read")?.addEventListener("click", readAINotifyMessages);

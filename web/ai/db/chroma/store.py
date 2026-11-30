@@ -80,17 +80,29 @@ class ChromaVectorDB(VectorDB):
             self._clients[key] = client
             return client
 
+    def _get_embedding_fn(self):
+        cfg = self.config if isinstance(self.config, dict) else {}
+        embed_cfg = cfg.get("embedding") if isinstance(cfg.get("embedding"), dict) else None
+        if not embed_cfg:
+            return None
+        from ..embeddings import get_chroma_embedding_function
+        return get_chroma_embedding_function(embed_cfg)
+
     def _get_collection(self, project: str, aosp_version: str, collection_name: str):
         sk = shard_key(project, aosp_version)
         client = self._get_client(self.shards_dir / sk)
-        return client.get_or_create_collection(
-            name=collection_name,
-            metadata={
+        ef = self._get_embedding_fn()
+        kwargs: Dict[str, Any] = {
+            "name": collection_name,
+            "metadata": {
                 "description": f"Telua Sharded Knowledge Base ({sk})",
                 "project": clean_tag(project, "aosp_aaos"),
                 "aosp_version": clean_tag(aosp_version, ""),
             },
-        )
+        }
+        if ef is not None:
+            kwargs["embedding_function"] = ef
+        return client.get_or_create_collection(**kwargs)
 
     def _iter_existing_shards(self) -> List[Tuple[str, Path, bool]]:
         out: List[Tuple[str, Path, bool]] = []
@@ -179,7 +191,8 @@ class ChromaVectorDB(VectorDB):
         for key, path, is_legacy in dbs:
             try:
                 client = self._get_client(path)
-                col = client.get_or_create_collection(name=collection_name)
+                ef = self._get_embedding_fn()
+                col = client.get_or_create_collection(name=collection_name, embedding_function=ef) if ef is not None else client.get_or_create_collection(name=collection_name)
                 cnt = col.count()
                 if cnt <= 0:
                     continue
@@ -249,7 +262,8 @@ class ChromaVectorDB(VectorDB):
         for _key, path, _is_legacy in self._matching_shards(project=project, aosp_version=aosp_version):
             try:
                 client = self._get_client(path)
-                col = client.get_or_create_collection(name=collection_name)
+                ef = self._get_embedding_fn()
+                col = client.get_or_create_collection(name=collection_name, embedding_function=ef) if ef is not None else client.get_or_create_collection(name=collection_name)
                 before = col.count()
                 col.delete(where={"source_id": sid})
                 deleted += max(0, before - col.count())
@@ -302,7 +316,8 @@ class ChromaVectorDB(VectorDB):
         for key, path, is_legacy in self._iter_existing_shards():
             try:
                 client = self._get_client(path)
-                col = client.get_or_create_collection(name=collection_name)
+                ef = self._get_embedding_fn()
+                col = client.get_or_create_collection(name=collection_name, embedding_function=ef) if ef is not None else client.get_or_create_collection(name=collection_name)
                 cnt = int(col.count())
             except Exception:
                 cnt = 0
