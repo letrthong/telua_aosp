@@ -50,6 +50,7 @@ DEFAULT_SOURCES = [
         "name": "Telua Java/Android & AAOS",
         "repo_url": "https://github.com/letrthong/telua_skill/tree/main/Java_Android",
         "local_path": "repos/telua_skill/Java_Android",
+        "project": "code_skill",
         "enabled": True,
         "visibility": "public",
     },
@@ -58,6 +59,7 @@ DEFAULT_SOURCES = [
         "name": "Claude Code Java Agent Skills",
         "repo_url": "https://github.com/decebals/claude-code-java.git",
         "local_path": "repos/claude-code-java",
+        "project": "code_skill",
         "enabled": True,
         "visibility": "public",
     },
@@ -78,6 +80,7 @@ DEFAULT_AOSP_VERSIONS = [
 ]
 
 DEFAULT_PROJECTS = [
+    {"id": "code_skill", "name": "Code Skills (Java / Android / Best Practices)", "enabled": True, "docs_path": ""},
     {"id": "aosp_aaos", "name": "AOSP AAOS (Android Automotive)", "enabled": True, "docs_path": ""},
 ]
 

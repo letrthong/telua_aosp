@@ -56,6 +56,7 @@
     { id: "v5", name: "Version 5 (v5)" },
   ];
   const DEFAULT_PROJECTS = [
+    { id: "code_skill", name: "Code Skills (Java / Android / Best Practices)", enabled: true },
     { id: "aosp_aaos", name: "AOSP AAOS (Android Automotive)", enabled: true },
   ];
   let _aiProjects = [...DEFAULT_PROJECTS];
