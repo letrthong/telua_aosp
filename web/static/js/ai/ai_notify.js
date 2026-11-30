@@ -229,7 +229,26 @@
     $("#ai-notify-pane-telegram")?.classList.toggle("hidden", target !== "telegram");
     $("#ai-notify-pane-teams")?.classList.toggle("hidden", target !== "teams");
     $("#btn-ai-notify-subtab-telegram")?.classList.toggle("primary", target === "telegram");
+    $("#btn-ai-notify-subtab-telegram")?.classList.toggle("active", target === "telegram");
     $("#btn-ai-notify-subtab-teams")?.classList.toggle("primary", target === "teams");
+    $("#btn-ai-notify-subtab-teams")?.classList.toggle("active", target === "teams");
+  }
+
+  function _syncAITeamsModeUI() {
+    const mode = $("#ai-teams-mode")?.value || "webhook";
+    const showWebhook = mode === "webhook" || mode === "both";
+    const showGraph = mode === "graph_api" || mode === "both";
+    const whSec = $("#ai-teams-webhook-section");
+    const grSec = $("#ai-teams-graph-section");
+    if (whSec) whSec.style.display = showWebhook ? "" : "none";
+    if (grSec) {
+      grSec.classList.toggle("hidden", !showGraph);
+      grSec.style.display = showGraph ? "flex" : "none";
+    }
+    $("#btn-ai-teams-test-webhook")?.classList.toggle("hidden", !showWebhook);
+    $("#btn-ai-teams-test-graph")?.classList.toggle("hidden", !showGraph);
+    $("#btn-ai-teams-chats")?.classList.toggle("hidden", !showGraph);
+    if (!showGraph) $("#ai-teams-chats-box")?.classList.add("hidden");
   }
 
   function _renderAITeamsBadge(t) {
@@ -237,7 +256,7 @@
     const whStatus = $("#ai-teams-webhook-status");
     const tokStatus = $("#ai-teams-token-status");
     if (badge) {
-      const active = Boolean(t && t.enabled && (t.has_webhook || t.has_token || t.reuse_outlook_token));
+      const active = Boolean(t && t.enabled && (t.has_webhook || t.has_token));
       badge.textContent = active ? "● Active" : (t && t.enabled ? "⚠ Incomplete" : "○ Disabled");
       badge.className = active ? "chip ok" : "chip";
     }
@@ -247,10 +266,11 @@
     }
     if (tokStatus) {
       if (t && t.has_token) {
-        tokStatus.textContent = `✓ Saved (${t.access_token_masked || "***"})`;
+        const suffix = t.reuse_outlook_token ? " · Synced with Outlook" : "";
+        tokStatus.textContent = `✓ Saved (${t.access_token_masked || "***"})${suffix}`;
         tokStatus.style.color = "#3fb950";
       } else if (t && t.reuse_outlook_token) {
-        tokStatus.textContent = "🔗 Reuse Outlook Token";
+        tokStatus.textContent = "🔗 Synced with Outlook (Not set)";
         tokStatus.style.color = "var(--accent)";
       } else {
         tokStatus.textContent = "Not set";
@@ -266,6 +286,8 @@
       if (!t) return;
       const en = $("#ai-teams-enabled");
       if (en) en.checked = Boolean(t.enabled);
+      const modeSel = $("#ai-teams-mode");
+      if (modeSel && t.connection_mode) modeSel.value = t.connection_mode;
       const wh = $("#ai-teams-webhook-url");
       if (wh) wh.value = "";
       const tok = $("#ai-teams-token");
@@ -280,6 +302,7 @@
       if (allow) allow.checked = Boolean(t.allow_send);
       const out = $("#ai-teams-result");
       if (out) out.textContent = "";
+      _syncAITeamsModeUI();
       _renderAITeamsBadge(t);
     } catch { /* ignore */ }
   }
@@ -288,11 +311,14 @@
     const btn = $("#btn-ai-teams-save");
     if (btn) { btn.disabled = true; btn.textContent = "⏳ Saving..."; }
     try {
+      const tokVal = ($("#ai-teams-token")?.value || "").trim();
+      const reuseVal = Boolean($("#ai-teams-reuse-outlook")?.checked);
       const payload = {
         enabled: Boolean($("#ai-teams-enabled")?.checked),
+        connection_mode: ($("#ai-teams-mode")?.value || "webhook").trim(),
         webhook_url: ($("#ai-teams-webhook-url")?.value || "").trim(),
-        access_token: ($("#ai-teams-token")?.value || "").trim(),
-        reuse_outlook_token: Boolean($("#ai-teams-reuse-outlook")?.checked),
+        access_token: tokVal,
+        reuse_outlook_token: reuseVal,
         default_chat_id: ($("#ai-teams-chat-id")?.value || "").trim(),
         safe_mode: Boolean($("#ai-teams-safe-mode")?.checked),
         allow_send: Boolean($("#ai-teams-allow-send")?.checked),
@@ -304,7 +330,17 @@
       if ($("#ai-teams-webhook-url")) $("#ai-teams-webhook-url").value = "";
       if ($("#ai-teams-token")) $("#ai-teams-token").value = "";
       if (res?.teams) _renderAITeamsBadge(res.teams);
-      toast("MS Teams Settings Saved 💬", "Saved to config/overlay/ai_agent/ai_teams.json.", "ok", 3000);
+      if (tokVal && reuseVal && typeof loadAIEmailConfig === "function") {
+        loadAIEmailConfig();
+      }
+      toast(
+        "MS Teams Settings Saved 💬",
+        tokVal && reuseVal
+          ? "Saved & synced Microsoft Graph Token with Email → Outlook."
+          : "Saved to config/overlay/ai_agent/ai_teams.json.",
+        "ok",
+        3500
+      );
     } catch (err) {
       toast("Save Teams Failed", err.message, "err");
     } finally {

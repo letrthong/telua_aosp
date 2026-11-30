@@ -86,8 +86,8 @@
 
   function _syncAIVectorDbUI() {
     const sel = _getSelectedVdbBackend();
-    const box = $("#ai-vdb-weaviate-box");
-    if (box) box.style.opacity = sel === "weaviate" ? "1" : "0.65";
+    $("#ai-vdb-col-chroma")?.classList.toggle("vdb-col-active", sel === "chroma");
+    $("#ai-vdb-col-weaviate")?.classList.toggle("vdb-col-active", sel === "weaviate");
   }
 
   function _renderAIVectorDbState(v) {

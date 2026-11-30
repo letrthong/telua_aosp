@@ -16,6 +16,32 @@
 "use strict";
 
   /* ---------------- MCP Skill & ChromaDB Integration ---------------- */
+  function switchAIMcpSubtab(sub = "sources") {
+    const valid = ["sources", "git", "gerrit", "confluence"];
+    const target = valid.includes(sub) ? sub : "sources";
+    document.querySelectorAll("#ai-cfg-pane-mcp .ai-mcp-subtab").forEach(btn => {
+      const active = btn.dataset.aiMcpSubtab === target;
+      btn.classList.toggle("active", active);
+      btn.classList.toggle("primary", active);
+      btn.setAttribute("aria-selected", active ? "true" : "false");
+    });
+    document.querySelectorAll("#ai-cfg-pane-mcp .ai-mcp-pane").forEach(pane => {
+      pane.classList.toggle("hidden", pane.dataset.aiMcpPane !== target);
+    });
+  }
+
+  function _syncAIMcpNewSourceTypeUI() {
+    const isGit = ($("#ai-mcp-new-type")?.value || "folder") === "git";
+    const row1 = $("#ai-mcp-new-row1");
+    const urlInput = $("#ai-mcp-new-url");
+    const pathInput = $("#ai-mcp-new-path");
+    if (urlInput) urlInput.classList.toggle("hidden", !isGit);
+    if (pathInput) pathInput.classList.toggle("hidden", isGit);
+    if (row1) {
+      row1.style.gridTemplateColumns = "1fr 1.8fr";
+    }
+  }
+
   const DEFAULT_AOSP_VERSIONS = [
     { id: "auto", name: "⚡ Auto-detect (A12-A16+)", api_level: null, is_auto: true },
     { id: "a16", name: "Android 16 (Baklava / API 36)", api_level: 36 },
@@ -414,7 +440,7 @@
       if (out) { out.textContent = `❌ ${msg}`; out.style.color = "#f85149"; }
       if (sslFail) {
         _setAIMcpGerritSslHint(true);
-        toast("Gerrit Login Failed (SSL)", msg + " — Thử bỏ tích 'Verify SSL' rồi Test lại.", "err", 8000);
+        toast("Gerrit Login Failed (SSL)", msg + " — Try unchecking 'Verify SSL' and test again.", "err", 8000);
       } else {
         toast("Gerrit Login Failed", msg, "err", 6000);
       }

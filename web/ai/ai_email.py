@@ -130,10 +130,11 @@ def get_ai_email_public_config() -> dict:
     }
 
 
-def save_ai_email_config(updates: dict) -> dict:
+def save_ai_email_config(updates: dict, *, _sync_teams: bool = True) -> dict:
     """Persist email configuration into config/overlay/ai_agent/ai_email.json."""
     if not isinstance(updates, dict):
         return get_ai_email_config()
+    synced_outlook_token: Optional[str] = None
     with _EMAIL_LOCK:
         p = _email_cfg_file()
         raw = {}
@@ -199,10 +200,20 @@ def save_ai_email_config(updates: dict) -> dict:
                 if tok.lower().startswith("bearer "):
                     tok = tok[7:].strip()
                 o["access_token"] = tok
+                synced_outlook_token = tok
 
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(json.dumps(cfg, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-        return cfg
+
+    # 2-way Microsoft Graph token sync: Outlook -> MS Teams (outside _EMAIL_LOCK)
+    if _sync_teams and synced_outlook_token:
+        try:
+            from .ai_teams import get_ai_teams_config, save_ai_teams_config
+            if get_ai_teams_config().get("reuse_outlook_token", True):
+                save_ai_teams_config({"access_token": synced_outlook_token}, _sync_outlook=False)
+        except Exception:
+            pass
+    return cfg
 
 
 def _decode_mime_header(raw_val: Optional[str]) -> str:

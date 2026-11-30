@@ -1815,366 +1815,397 @@
       <!-- Tab 2: MCP Skills & Knowledge Sources -->
       <div class="ai-cfg-pane hidden" id="ai-cfg-pane-mcp" data-ai-cfg-pane="mcp">
         <div class="settings-section">
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;flex-wrap:wrap;gap:8px;">
             <h4 style="margin:0;">📦 MCP Skills &amp; Knowledge Sources Management</h4>
             <span id="ai-mcp-status-pill" class="chip" style="font-size:11px;">ChromaDB: —</span>
           </div>
-          <p class="meta" style="margin-bottom:8px;">
-            Add any Git repository or skill directory on your workstation (relative paths like
-            <code>repos/telua_skill/Java_Android</code> or absolute paths like <code>D:\code\my_skills</code>).
-            Architectural patterns and code guidelines are indexed into ChromaDB for AI retrieval.
-          </p>
 
-          <!-- Dynamic Sources List -->
-          <div style="margin-bottom:10px;">
-            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
-              <label class="meta" style="font-weight:600;color:var(--text);font-size:11px;">📂 Configured Knowledge
-                Sources:</label>
-              <span class="meta" style="font-size:10px;opacity:0.8;">Supports relative or absolute paths</span>
-            </div>
-            <div id="ai-mcp-sources-list"
-              style="display:flex;flex-direction:column;gap:6px;max-height:180px;overflow-y:auto;background:rgba(0,0,0,0.15);padding:6px;border-radius:6px;border:1px solid var(--border);">
-            </div>
-            <div
-              style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:6px;flex-wrap:wrap;">
-              <span class="meta" style="font-size:10px;opacity:0.85;">After toggling enable/disable, visibility, or
-                removing a source above, save changes:</span>
-              <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
-                <button class="btn btn-xs ghost" id="btn-ai-mcp-export-bundle"
-                  title="Download one .zip bundle: knowledge sources + AI provider config + sync state">⬇ Export
-                  ZIP</button>
-                <button class="btn btn-xs ghost" id="btn-ai-mcp-import-bundle"
-                  title="Upload a .zip bundle (or .json) to merge knowledge sources, providers & state">⬆ Import
-                  ZIP</button>
-                <input type="file" id="ai-mcp-import-bundle-file" accept=".zip,.json" class="hidden">
-                <button class="btn btn-3d" id="btn-ai-mcp-save-sources" style="font-size:11px;padding:5px 12px;"
-                  title="Save enable/disable or visibility changes to the source list">💾 Save Sources</button>
-              </div>
-            </div>
+          <!-- MCP & Knowledge Sub-tabs -->
+          <div class="ai-mcp-subtabs" role="tablist">
+            <button type="button" class="btn btn-3d-subtle primary active ai-mcp-subtab" id="btn-ai-mcp-subtab-sources"
+              data-ai-mcp-subtab="sources" role="tab" aria-selected="true">📂 Sources &amp; Sync</button>
+            <button type="button" class="btn btn-3d-subtle ai-mcp-subtab" id="btn-ai-mcp-subtab-git"
+              data-ai-mcp-subtab="git" role="tab" aria-selected="false">🔐 Git / GitHub</button>
+            <button type="button" class="btn btn-3d-subtle ai-mcp-subtab" id="btn-ai-mcp-subtab-gerrit"
+              data-ai-mcp-subtab="gerrit" role="tab" aria-selected="false">🔧 Gerrit</button>
+            <button type="button" class="btn btn-3d-subtle ai-mcp-subtab" id="btn-ai-mcp-subtab-confluence"
+              data-ai-mcp-subtab="confluence" role="tab" aria-selected="false">📚 Confluence</button>
           </div>
 
-          <!-- Add Source Form (adds to UI and saves immediately) -->
-          <div
-            style="background:rgba(255,255,255,0.02);border:1px dashed var(--border);border-radius:6px;padding:8px;margin-bottom:12px;">
-            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
-              <span style="font-size:11px;font-weight:600;color:var(--accent);">➕ Add new repository / folder
-                source:</span>
-              <span class="meta" style="font-size:10px;">🔒 Private sources are stored in
-                <code>config/overlay/ai_agent</code> (git-ignored). Auto-detects AOSP versions A12-A16.</span>
-            </div>
-            <div style="display:grid;grid-template-columns:1fr 1.5fr 1fr;gap:6px;align-items:center;margin-bottom:6px;">
-              <input type="text" id="ai-mcp-new-name" class="term-input" style="font-size:11px;padding:4px 6px;"
-                placeholder="Source name (e.g. AOSP A16 Car Audio)">
-              <input type="text" id="ai-mcp-new-path" class="term-input mono" style="font-size:11px;padding:4px 6px;"
-                placeholder="Path (e.g. repos/private_skill or D:\aosp_a16\frameworks\opt\car)">
-              <input type="text" id="ai-mcp-new-url" class="term-input" style="font-size:11px;padding:4px 6px;"
-                placeholder="Git URL (optional)">
-            </div>
-            <div
-              style="display:grid;grid-template-columns:1fr 1.3fr 130px;gap:6px;align-items:center;margin-bottom:8px;">
-              <div style="display:flex;gap:4px;align-items:center;min-width:0;">
-                <select id="ai-mcp-new-project" class="theme-select"
-                  style="flex:1;min-width:0;font-size:11px;padding:4px 6px;" title="Project Target"></select>
-                <button type="button" class="btn btn-xs ghost" id="btn-ai-manage-projects"
-                  title="Manage / Edit / Add Projects (disable only, no delete)"
-                  style="padding:4px 7px;font-size:11px;white-space:nowrap;">⚙️</button>
+          <!-- Sub-pane 1: Sources & Sync -->
+          <div class="ai-mcp-pane" id="ai-mcp-pane-sources" data-ai-mcp-pane="sources">
+            <p class="meta" style="margin-bottom:8px;">
+              Add any Git repository or skill directory on your workstation (relative paths like
+              <code>repos/telua_skill/Java_Android</code> or absolute paths like <code>D:\code\my_skills</code>).
+              Architectural patterns and code guidelines are indexed into ChromaDB for AI retrieval.
+            </p>
+
+            <!-- Dynamic Sources List -->
+            <div style="margin-bottom:10px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+                <label class="meta" style="font-weight:600;color:var(--text);font-size:11px;">📂 Configured Knowledge
+                  Sources:</label>
+                <span class="meta" style="font-size:10px;opacity:0.8;">Supports relative or absolute paths</span>
               </div>
-              <div style="display:flex;gap:4px;align-items:center;min-width:0;">
-                <select id="ai-mcp-new-version" class="theme-select"
-                  style="flex:1;min-width:0;font-size:11px;padding:4px 6px;"
-                  title="AOSP Version / Branch Target"></select>
-                <button type="button" class="btn btn-xs ghost" id="btn-ai-manage-versions"
-                  title="Manage / Add custom AOSP versions"
-                  style="padding:4px 7px;font-size:11px;white-space:nowrap;">⚙️</button>
-              </div>
-              <select id="ai-mcp-new-visibility" class="theme-select" style="font-size:11px;padding:4px 6px;"
-                title="Git Privacy Mode">
-                <option value="private" selected>🔒 Private (No Git)</option>
-                <option value="public">🌐 Public (Git)</option>
-              </select>
-            </div>
-            <div style="display:flex;justify-content:flex-end;">
-              <button class="btn btn-3d btn-3d-emerald" id="btn-ai-mcp-add-source"
-                style="font-size:11px;padding:5px 14px;white-space:nowrap;"
-                title="Add source to list and save immediately">➕ Add Source</button>
-            </div>
-          </div>
-
-          <!-- GitHub Private Repo Access (PAT for git clone / pull) -->
-          <div
-            style="border:1px solid var(--border);border-radius:8px;padding:8px 12px;background:rgba(255,255,255,0.02);margin-bottom:10px;">
-            <div
-              style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
-              <span style="font-size:11.5px;font-weight:600;color:var(--text);">🔐 GitHub Private Repo Access
-                (PAT)</span>
-              <div style="display:flex;align-items:center;gap:8px;">
-                <button type="button" class="btn btn-xs" id="btn-ai-mcp-gh-guide"
-                  title="Xem hướng dẫn tạo Fine-grained Personal Access Token cho repo GitHub Private">❓ Hướng dẫn tạo
-                  GitHub PAT</button>
-                <span id="ai-mcp-gh-token-status" class="meta mono" style="font-size:10px;">Not set</span>
-              </div>
-            </div>
-            <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
-              <input type="password" id="ai-mcp-gh-token" class="term-input mono"
-                style="flex:1;min-width:200px;font-size:11px;padding:4px 8px;"
-                placeholder="Paste GitHub PAT (ghp_... or github_pat_...) — leave empty to keep saved"
-                autocomplete="off">
-              <button type="button" class="btn btn-xs primary" id="btn-ai-mcp-gh-save">💾 Save Token</button>
-              <button type="button" class="btn btn-xs" id="btn-ai-mcp-gh-test">🔌 Test Token</button>
-            </div>
-            <div id="ai-mcp-gh-guide-box" class="hidden"
-              style="margin-top:8px;background:var(--bg);border:1px solid var(--accent);border-radius:6px;padding:8px 10px;font-size:11px;line-height:1.5;">
-              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
-                <b style="color:var(--accent);">📘 Cách tạo GitHub Fine-Grained PAT cho Repo Private (~30 giây)</b>
-                <button type="button" class="btn btn-xs ghost" id="btn-ai-mcp-gh-guide-close">✕</button>
-              </div>
-              <ol style="margin:0 0 6px 18px;padding:0;">
-                <li>Mở <a href="https://github.com/settings/personal-access-tokens/new" target="_blank"
-                    rel="noopener noreferrer" style="color:var(--accent);text-decoration:underline;">GitHub →
-                    Fine-grained Personal Access Tokens</a>.</li>
-                <li>Đặt tên (ví dụ <code>Telua-MCP-Read</code>), chọn <b>Repository access → Only select
-                    repositories</b> rồi tick các repo private cần sync.</li>
-                <li>Ở mục <b>Permissions → Repository permissions</b>, chọn <b>Contents: Read-only</b> → bấm <b>Generate
-                    token</b>.</li>
-                <li>Copy token (<code>github_pat_...</code>) dán vào ô trên → bấm <b>🔌 Test Token</b> → <b>💾 Save
-                    Token</b> (lưu riêng trong <code>config/overlay/github_token.json</code>, git-ignored).</li>
-                <li>Thêm nguồn với <code>Git URL</code> (HTTPS hoặc SSH <code>git@github.com:...</code>) → bấm nút <b>⬇
-                    Clone / 🔄 Pull</b> ngay trên dòng nguồn đó!</li>
-              </ol>
-              <div class="meta" style="font-size:10px;">🛡 Token được truyền qua <code>http.extraHeader</code> tạm thời
-                khi clone/pull — <b>không bao giờ lưu vào <code>.git/config</code></b> hay in ra log.</div>
-            </div>
-            <div id="ai-mcp-gh-result" class="meta" style="font-size:10.5px;margin-top:4px;"></div>
-          </div>
-
-          <!-- Gerrit HTTPS Access (AOSP Code Review + HTTPS Git Clone/Pull) -->
-          <div
-            style="border:1px solid var(--border);border-radius:8px;padding:8px 12px;background:rgba(255,255,255,0.02);margin-bottom:10px;">
-            <div
-              style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
-              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-                <span style="font-size:11.5px;font-weight:600;color:var(--text);">🔧 Gerrit HTTPS Access (AOSP Code
-                  Review &amp; Git)</span>
-                <span id="ai-mcp-gerrit-badge" class="chip" style="font-size:10px;padding:1px 6px;">○ Disabled</span>
-              </div>
-              <div style="display:flex;align-items:center;gap:8px;">
-                <button type="button" class="btn btn-xs" id="btn-ai-mcp-gerrit-guide"
-                  title="Xem hướng dẫn lấy Gerrit HTTP Credentials">❓ Hướng dẫn lấy Gerrit HTTP Password</button>
-                <span id="ai-mcp-gerrit-pw-status" class="meta mono" style="font-size:10px;">Not set</span>
-              </div>
-            </div>
-
-            <div style="display:flex;align-items:center;gap:12px;margin-bottom:6px;flex-wrap:wrap;">
-              <label
-                style="display:inline-flex;align-items:center;gap:6px;font-size:11px;font-weight:600;cursor:pointer;">
-                <input type="checkbox" id="ai-mcp-gerrit-enabled"> Enable Gerrit for AI Agent &amp; Git Sync
-              </label>
-              <label style="display:inline-flex;align-items:center;gap:6px;font-size:11px;cursor:pointer;"
-                title="Bỏ tích nếu Gerrit nội bộ dùng CA riêng / chứng chỉ tự ký hoặc đã hết hạn.
-Lỗi thường gặp: SSL: CERTIFICATE_VERIFY_FAILED — certificate has expired.
-Khi đó: tắt Verify SSL → 🔌 Test Login lại → 💾 Save Gerrit.
-(Lưu ý: chỉ tắt với Gerrit nội bộ tin cậy, ví dụ rbcm-gerrit.de.bosch.com)">
-                <input type="checkbox" id="ai-mcp-gerrit-verify-ssl" checked> Verify SSL
-              </label>
-              <span class="meta" id="ai-mcp-gerrit-ssl-hint" style="font-size:10px;color:#d29922;display:none;">
-                ⚠ Lỗi SSL? Bỏ tích <b>Verify SSL</b> rồi Test lại (Gerrit nội bộ dùng CA riêng/chứng chỉ hết hạn).
-              </span>
-            </div>
-
-            <div style="display:grid;grid-template-columns:1.5fr 1fr 1.2fr;gap:6px;margin-bottom:6px;">
-              <input type="text" id="ai-mcp-gerrit-url" class="term-input mono" style="font-size:11px;padding:4px 6px;"
-                placeholder="Gerrit URL (e.g. https://gerrit.company.com)" autocomplete="off">
-              <input type="text" id="ai-mcp-gerrit-user" class="term-input mono" style="font-size:11px;padding:4px 6px;"
-                placeholder="Gerrit Username" autocomplete="off">
-              <input type="password" id="ai-mcp-gerrit-pw" class="term-input mono"
-                style="font-size:11px;padding:4px 6px;" placeholder="HTTP Password (leave empty to keep)"
-                autocomplete="off">
-            </div>
-
-            <div id="ai-mcp-gerrit-guide-box" class="hidden"
-              style="margin-bottom:6px;background:var(--bg);border:1px solid var(--accent);border-radius:6px;padding:8px 10px;font-size:11px;line-height:1.5;">
-              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
-                <b style="color:var(--accent);">📘 Cách lấy Gerrit HTTP Password (xác thực HTTPS)</b>
-                <button type="button" class="btn btn-xs ghost" id="btn-ai-mcp-gerrit-guide-close">✕</button>
-              </div>
-              <ol style="margin:0 0 6px 18px;padding:0;">
-                <li>Đăng nhập vào trang Gerrit công ty (ví dụ <code>https://gerrit.company.com</code>).</li>
-                <li>Bấm biểu tượng bánh răng <b>Settings (⚙)</b> ở góc phải trên → chọn mục <b>HTTP Credentials</b>.
-                </li>
-                <li>Xem đúng tên <b>Username</b> và bấm <b>Generate New Password</b> → copy chuỗi mật khẩu HTTP sinh ra.
-                </li>
-                <li>Dán URL, Username, HTTP Password vào các ô trên → bấm <b>🔌 Test Login</b> → <b>💾 Save Gerrit</b>
-                  (lưu riêng trong <code>config/overlay/ai_agent/ai_gerrit.json</code>, git-ignored).</li>
-                <li>Nếu Gerrit nội bộ dùng chứng chỉ CA riêng bị lỗi SSL, bỏ tích <b>Verify SSL</b> rồi test lại.</li>
-                <li>Tooltip: rê chuột lên nhãn <b>Verify SSL</b> để xem hướng dẫn xử lý lỗi
-                  <code>SSL: CERTIFICATE_VERIFY_FAILED</code> (chứng chỉ hết hạn hoặc CA nội bộ).</li>
-              </ol>
-              <div class="meta" style="font-size:10px;">✨ Sau khi lưu: vừa dùng được tool AI
-                (<code>gerrit_list_changes</code>, <code>gerrit_get_change_detail</code>), vừa tự xác thực HTTPS khi bấm
-                <b>⬇ Clone / 🔄 Pull</b> nguồn repo trỏ tới Gerrit!
-              </div>
-            </div>
-
-            <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
-              <button type="button" class="btn btn-xs primary" id="btn-ai-mcp-gerrit-save">💾 Save Gerrit</button>
-              <button type="button" class="btn btn-xs" id="btn-ai-mcp-gerrit-test">🔌 Test Login</button>
-              <button type="button" class="btn btn-xs" id="btn-ai-mcp-gerrit-changes">📋 My Open CLs</button>
-              <span id="ai-mcp-gerrit-result" class="meta" style="font-size:10.5px;"></span>
-            </div>
-
-            <div id="ai-mcp-gerrit-changes-box" class="hidden"
-              style="margin-top:6px;background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:6px 8px;max-height:150px;overflow-y:auto;font-size:10.5px;">
-            </div>
-          </div>
-
-          <!-- Confluence / Docupedia (Internal Wiki Knowledge + Live Search) -->
-          <div
-            style="border:1px solid var(--border);border-radius:8px;padding:8px 12px;background:rgba(255,255,255,0.02);margin-bottom:10px;">
-            <div
-              style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
-              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-                <span style="font-size:11.5px;font-weight:600;color:var(--text);">📚 Confluence / Docupedia (Internal
-                  Wiki)</span>
-                <span id="ai-mcp-confluence-badge" class="chip" style="font-size:10px;padding:1px 6px;">○ Disabled</span>
-              </div>
-              <div style="display:flex;align-items:center;gap:8px;">
-                <button type="button" class="btn btn-xs" id="btn-ai-mcp-confluence-guide"
-                  title="Xem hướng dẫn lấy Personal Access Token">❓ Hướng dẫn lấy PAT</button>
-                <span id="ai-mcp-confluence-token-status" class="meta mono" style="font-size:10px;">Not set</span>
-              </div>
-            </div>
-
-            <div style="display:flex;align-items:center;gap:12px;margin-bottom:6px;flex-wrap:wrap;">
-              <label
-                style="display:inline-flex;align-items:center;gap:6px;font-size:11px;font-weight:600;cursor:pointer;">
-                <input type="checkbox" id="ai-mcp-confluence-enabled"> Enable Confluence for AI Agent &amp; Knowledge
-                Sync
-              </label>
-              <label style="display:inline-flex;align-items:center;gap:6px;font-size:11px;cursor:pointer;"
-                title="Uncheck if your internal wiki uses an internal/self-signed SSL certificate">
-                <input type="checkbox" id="ai-mcp-confluence-verify-ssl" checked> Verify SSL
-              </label>
-            </div>
-
-            <div style="display:grid;grid-template-columns:1.5fr 1.2fr 1fr 1fr;gap:6px;margin-bottom:6px;">
-              <input type="text" id="ai-mcp-confluence-url" class="term-input mono"
-                style="font-size:11px;padding:4px 6px;"
-                placeholder="Docupedia URL (e.g. https://docupedia.company.com)" autocomplete="off">
-              <input type="password" id="ai-mcp-confluence-token" class="term-input mono"
-                style="font-size:11px;padding:4px 6px;" placeholder="Personal Access Token (leave empty to keep)"
-                autocomplete="off">
-              <input type="text" id="ai-mcp-confluence-cql" class="term-input mono"
-                style="font-size:11px;padding:4px 6px;" placeholder="CQL filter (optional, e.g. space=DOC)"
-                autocomplete="off">
-              <input type="number" id="ai-mcp-confluence-max-pages" class="term-input mono"
-                style="font-size:11px;padding:4px 6px;" min="1" max="5000" placeholder="Max pages (2000)"
-                title="Safety limit for full-site cache sync">
-            </div>
-
-            <div id="ai-mcp-confluence-guide-box" class="hidden"
-              style="margin-bottom:6px;background:var(--bg);border:1px solid var(--accent);border-radius:6px;padding:8px 10px;font-size:11px;line-height:1.5;">
-              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
-                <b style="color:var(--accent);">📘 Cách lấy Confluence Personal Access Token (PAT)</b>
-                <button type="button" class="btn btn-xs ghost" id="btn-ai-mcp-confluence-guide-close">✕</button>
-              </div>
-              <ol style="margin:0 0 6px 18px;padding:0;">
-                <li>Đăng nhập vào Docupedia nội bộ (Confluence Data Center).</li>
-                <li>Bấm ảnh đại diện ở góc phải trên → chọn <b>Settings (⚙)</b> → mục <b>Personal Access Tokens</b>.
-                </li>
-                <li>Bấm <b>Create token</b> → đặt tên (vd <code>telua-ai-agent</code>) → copy chuỗi token sinh ra
-                  (chỉ hiện 1 lần).</li>
-                <li>Dán URL + Token vào các ô trên → bấm <b>🔌 Test Login</b> → <b>💾 Save Confluence</b> (lưu riêng
-                  trong <code>config/overlay/ai_agent/ai_confluence.json</code>, git-ignored).</li>
-                <li>Bấm <b>⬇ Sync Cache</b> để mirror các page thành markdown local → tự động được index vào ChromaDB
-                  ở lần sync kế tiếp.</li>
-                <li>Nếu wiki nội bộ dùng chứng chỉ CA riêng bị lỗi SSL, bỏ tích <b>Verify SSL</b> rồi test lại.</li>
-              </ol>
-              <div class="meta" style="font-size:10px;">✨ Sau khi lưu: agent dùng được tool
-                (<code>search_confluence</code>, <code>get_confluence_page</code>) tra cứu wiki trực tiếp, và kiến thức
-                wiki được index vào ChromaDB để <code>search_knowledge</code> tìm được!
-              </div>
-            </div>
-
-            <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
-              <button type="button" class="btn btn-xs primary" id="btn-ai-mcp-confluence-save">💾 Save Confluence</button>
-              <button type="button" class="btn btn-xs" id="btn-ai-mcp-confluence-test">🔌 Test Login</button>
-              <button type="button" class="btn btn-xs" id="btn-ai-mcp-confluence-sync"
-                title="Mirror các page wiki thành markdown local (tự index vào ChromaDB)">⬇ Sync Cache</button>
-              <input type="text" id="ai-mcp-confluence-search-q" class="term-input mono"
-                style="font-size:11px;padding:4px 6px;flex:1;min-width:140px;" placeholder="Live search preview…">
-              <button type="button" class="btn btn-xs" id="btn-ai-mcp-confluence-search">🔍 Search</button>
-              <span id="ai-mcp-confluence-result" class="meta" style="font-size:10.5px;"></span>
-            </div>
-
-            <div id="ai-mcp-confluence-results-box" class="hidden"
-              style="margin-top:6px;background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:6px 8px;max-height:150px;overflow-y:auto;font-size:10.5px;">
-            </div>
-          </div>
-
-          <!-- Dedicated ChromaDB Sync Card (action + live progress / sync complete) -->
-          <div
-            style="border:1px solid var(--border);border-radius:8px;padding:10px 12px;background:rgba(255,255,255,0.03);margin-bottom:10px;">
-            <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
-              <div>
-                <div style="font-size:12px;font-weight:600;color:var(--text);">🧠 ChromaDB Vector Sync</div>
-                <div class="meta" style="font-size:10px;">Index all enabled sources into local ChromaDB in the
-                  background (incremental).</div>
-              </div>
-              <div style="display:flex;gap:8px;align-items:center;">
-                <button class="btn btn-3d btn-3d-violet" id="btn-ai-mcp-sync"
-                  title="Sync all enabled sources to ChromaDB">🔄 Sync to ChromaDB</button>
-                <button class="btn btn-3d btn-3d-red hidden" id="btn-ai-mcp-sync-cancel"
-                  title="Stop the running sync (already indexed batches are kept)">⏹ Cancel Sync</button>
-              </div>
-            </div>
-
-            <!-- Live sync progress (polled from /api/ai/mcp/sync/status) -->
-            <div id="ai-mcp-sync-progress" class="hidden"
-              style="margin-top:10px;padding:8px 10px;border:1px solid var(--border);border-radius:6px;background:var(--bg);">
-              <div style="display:flex;justify-content:space-between;gap:8px;font-size:12px;margin-bottom:6px;">
-                <span id="ai-mcp-sync-progress-title" style="font-weight:600;">⏳ Syncing...</span>
-                <span id="ai-mcp-sync-progress-pct" class="mono"></span>
+              <div id="ai-mcp-sources-list"
+                style="display:flex;flex-direction:column;gap:6px;max-height:240px;overflow-y:auto;background:rgba(0,0,0,0.15);padding:6px;border-radius:6px;border:1px solid var(--border);">
               </div>
               <div
-                style="height:8px;background:rgba(255,255,255,0.05);border:1px solid var(--border);border-radius:4px;overflow:hidden;">
-                <div id="ai-mcp-sync-progress-bar"
-                  style="height:100%;width:0%;background:var(--accent);transition:width .4s;"></div>
+                style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:6px;flex-wrap:wrap;">
+                <span class="meta" style="font-size:10px;opacity:0.85;">After toggling enable/disable, visibility, or
+                  removing a source above, save changes:</span>
+                <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+                  <button class="btn btn-xs ghost" id="btn-ai-mcp-export-bundle"
+                    title="Download one .zip bundle: knowledge sources + AI provider config + sync state">⬇ Export
+                    ZIP</button>
+                  <button class="btn btn-xs ghost" id="btn-ai-mcp-import-bundle"
+                    title="Upload a .zip bundle (or .json) to merge knowledge sources, providers & state">⬆ Import
+                    ZIP</button>
+                  <input type="file" id="ai-mcp-import-bundle-file" accept=".zip,.json" class="hidden">
+                  <button class="btn btn-3d" id="btn-ai-mcp-save-sources" style="font-size:11px;padding:5px 12px;"
+                    title="Save enable/disable or visibility changes to the source list">💾 Save Sources</button>
+                </div>
               </div>
-              <div id="ai-mcp-sync-progress-stats" class="meta" style="margin-top:6px;font-size:11px;"></div>
-              <div id="ai-mcp-sync-progress-file" class="meta mono"
-                style="margin-top:2px;font-size:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"></div>
+            </div>
+
+            <!-- Add Source Form (adds to UI and saves immediately) -->
+            <div
+              style="background:rgba(255,255,255,0.02);border:1px dashed var(--border);border-radius:6px;padding:8px;margin-bottom:12px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;flex-wrap:wrap;gap:6px;">
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                  <span style="font-size:11px;font-weight:600;color:var(--accent);">➕ Add new source:</span>
+                  <select id="ai-mcp-new-type" class="theme-select" style="font-size:11px;padding:3px 8px;"
+                    title="Choose whether to add a local folder or a Git repository (GitHub / Gerrit)">
+                    <option value="folder" selected>📁 Local Folder</option>
+                    <option value="git">🔗 Git Repository (GitHub / Gerrit)</option>
+                  </select>
+                </div>
+                <span class="meta" style="font-size:10px;">🔒 Private sources are stored in
+                  <code>config/overlay/ai_agent</code> (git-ignored). Auto-detects AOSP versions A12-A16.</span>
+              </div>
+              <div id="ai-mcp-new-row1" style="display:grid;grid-template-columns:1fr 1.8fr;gap:6px;align-items:center;margin-bottom:6px;">
+                <input type="text" id="ai-mcp-new-name" class="term-input" style="font-size:11px;padding:4px 6px;"
+                  placeholder="Source name (e.g. AOSP A16 Car Audio)">
+                <input type="text" id="ai-mcp-new-path" class="term-input mono" style="font-size:11px;padding:4px 6px;"
+                  placeholder="Local folder path (e.g. repos/private_skill or D:\aosp_a16\frameworks\opt\car)">
+                <input type="text" id="ai-mcp-new-url" class="term-input mono hidden" style="font-size:11px;padding:4px 6px;"
+                  placeholder="Git URL (e.g. https://github.com/org/repo.git or Gerrit HTTPS URL)">
+              </div>
+              <div
+                style="display:grid;grid-template-columns:1fr 1.3fr 130px;gap:6px;align-items:center;margin-bottom:8px;">
+                <div style="display:flex;gap:4px;align-items:center;min-width:0;">
+                  <select id="ai-mcp-new-project" class="theme-select"
+                    style="flex:1;min-width:0;font-size:11px;padding:4px 6px;" title="Project Target"></select>
+                  <button type="button" class="btn btn-xs ghost" id="btn-ai-manage-projects"
+                    title="Manage / Edit / Add Projects (disable only, no delete)"
+                    style="padding:4px 7px;font-size:11px;white-space:nowrap;">⚙️</button>
+                </div>
+                <div style="display:flex;gap:4px;align-items:center;min-width:0;">
+                  <select id="ai-mcp-new-version" class="theme-select"
+                    style="flex:1;min-width:0;font-size:11px;padding:4px 6px;"
+                    title="AOSP Version / Branch Target"></select>
+                  <button type="button" class="btn btn-xs ghost" id="btn-ai-manage-versions"
+                    title="Manage / Add custom AOSP versions"
+                    style="padding:4px 7px;font-size:11px;white-space:nowrap;">⚙️</button>
+                </div>
+                <select id="ai-mcp-new-visibility" class="theme-select" style="font-size:11px;padding:4px 6px;"
+                  title="Git Privacy Mode">
+                  <option value="private" selected>🔒 Private (No Git)</option>
+                  <option value="public">🌐 Public (Git)</option>
+                </select>
+              </div>
+              <div style="display:flex;justify-content:flex-end;">
+                <button class="btn btn-3d btn-3d-emerald" id="btn-ai-mcp-add-source"
+                  style="font-size:11px;padding:5px 14px;white-space:nowrap;"
+                  title="Add source to list and save immediately">➕ Add Source</button>
+              </div>
+            </div>
+
+            <!-- Dedicated ChromaDB Sync Card (action + live progress / sync complete) -->
+            <div
+              style="border:1px solid var(--border);border-radius:8px;padding:10px 12px;background:rgba(255,255,255,0.03);margin-bottom:10px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+                <div>
+                  <div style="font-size:12px;font-weight:600;color:var(--text);">🧠 ChromaDB Vector Sync</div>
+                  <div class="meta" style="font-size:10px;">Index all enabled sources into local ChromaDB in the
+                    background (incremental).</div>
+                </div>
+                <div style="display:flex;gap:8px;align-items:center;">
+                  <button class="btn btn-3d btn-3d-violet" id="btn-ai-mcp-sync"
+                    title="Sync all enabled sources to ChromaDB">🔄 Sync to ChromaDB</button>
+                  <button class="btn btn-3d btn-3d-red hidden" id="btn-ai-mcp-sync-cancel"
+                    title="Stop the running sync (already indexed batches are kept)">⏹ Cancel Sync</button>
+                </div>
+              </div>
+
+              <!-- Live sync progress (polled from /api/ai/mcp/sync/status) -->
+              <div id="ai-mcp-sync-progress" class="hidden"
+                style="margin-top:10px;padding:8px 10px;border:1px solid var(--border);border-radius:6px;background:var(--bg);">
+                <div style="display:flex;justify-content:space-between;gap:8px;font-size:12px;margin-bottom:6px;">
+                  <span id="ai-mcp-sync-progress-title" style="font-weight:600;">⏳ Syncing...</span>
+                  <span id="ai-mcp-sync-progress-pct" class="mono"></span>
+                </div>
+                <div
+                  style="height:8px;background:rgba(255,255,255,0.05);border:1px solid var(--border);border-radius:4px;overflow:hidden;">
+                  <div id="ai-mcp-sync-progress-bar"
+                    style="height:100%;width:0%;background:var(--accent);transition:width .4s;"></div>
+                </div>
+                <div id="ai-mcp-sync-progress-stats" class="meta" style="margin-top:6px;font-size:11px;"></div>
+                <div id="ai-mcp-sync-progress-file" class="meta mono"
+                  style="margin-top:2px;font-size:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"></div>
+              </div>
+            </div>
+
+            <div
+              style="display:flex;gap:12px;align-items:center;margin-bottom:8px;flex-wrap:wrap;background:rgba(255,255,255,0.03);padding:8px 10px;border-radius:8px;border:1px solid var(--border);">
+              <div style="flex:1;min-width:240px;">
+                <label class="meta" style="display:block;margin-bottom:4px;font-size:11px;color:var(--text);">⏱ Auto-Sync
+                  &amp; Indexing Schedule:</label>
+                <select id="ai-mcp-schedule-select" class="theme-select" style="width:100%;font-size:12px;">
+                  <option value="3">⚡ Web startup + Trigger every 3 hours (Recommended)</option>
+                  <option value="6">⚡ Web startup + Trigger every 6 hours</option>
+                  <option value="12">⚡ Web startup + Trigger every 12 hours</option>
+                  <option value="startup_only">⚡ Run on web startup only</option>
+                  <option value="manual">🛑 Manual sync only</option>
+                </select>
+              </div>
+              <div style="align-self:flex-end;">
+                <button class="btn btn-3d btn-3d-amber" id="btn-ai-mcp-save-schedule" title="Save sync schedule">💾 Save
+                  Schedule</button>
+              </div>
+            </div>
+
+            <div class="meta" id="ai-mcp-sync-info">Connecting to ChromaDB...</div>
+
+            <!-- Skills preview collapsible -->
+            <details style="margin-top:8px;">
+              <summary class="meta" style="cursor:pointer;color:var(--accent);font-weight:600;">📑 Indexed Skills (<span
+                  id="ai-mcp-count">0</span> files)</summary>
+              <div id="ai-mcp-skills-list"
+                style="max-height:200px;overflow-y:auto;margin-top:6px;font-size:11px;font-family:var(--mono);padding:6px;background:var(--bg);border:1px solid var(--border);border-radius:6px;">
+              </div>
+            </details>
+          </div>
+
+          <!-- Sub-pane 2: Git / GitHub Private Repo Access (PAT) -->
+          <div class="ai-mcp-pane hidden" id="ai-mcp-pane-git" data-ai-mcp-pane="git">
+            <div
+              style="border:1px solid var(--border);border-radius:8px;padding:12px 14px;background:rgba(255,255,255,0.02);margin-bottom:10px;">
+              <div
+                style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+                <span style="font-size:12px;font-weight:600;color:var(--text);">🔐 GitHub Private Repo Access
+                  (PAT)</span>
+                <div style="display:flex;align-items:center;gap:8px;">
+                  <button type="button" class="btn btn-xs" id="btn-ai-mcp-gh-guide"
+                    title="Xem hướng dẫn tạo Fine-grained Personal Access Token cho repo GitHub Private">❓ Hướng dẫn tạo
+                    GitHub PAT</button>
+                  <span id="ai-mcp-gh-token-status" class="meta mono" style="font-size:10px;">Not set</span>
+                </div>
+              </div>
+              <p class="meta" style="margin-bottom:10px;">
+                Personal Access Token used for <code>git clone</code> / <code>git pull</code> on private GitHub repositories configured in <b>📂 Sources &amp; Sync</b>.
+              </p>
+              <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+                <input type="password" id="ai-mcp-gh-token" class="term-input mono"
+                  style="flex:1;min-width:200px;font-size:11px;padding:6px 8px;"
+                  placeholder="Paste GitHub PAT (ghp_... or github_pat_...) — leave empty to keep saved"
+                  autocomplete="off">
+                <button type="button" class="btn btn-xs primary" id="btn-ai-mcp-gh-save">💾 Save Token</button>
+                <button type="button" class="btn btn-xs" id="btn-ai-mcp-gh-test">🔌 Test Token</button>
+              </div>
+              <div id="ai-mcp-gh-guide-box" class="hidden"
+                style="margin-top:10px;background:var(--bg);border:1px solid var(--accent);border-radius:6px;padding:10px 12px;font-size:11px;line-height:1.5;">
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+                  <b style="color:var(--accent);">📘 Cách tạo GitHub Fine-Grained PAT cho Repo Private (~30 giây)</b>
+                  <button type="button" class="btn btn-xs ghost" id="btn-ai-mcp-gh-guide-close">✕</button>
+                </div>
+                <ol style="margin:0 0 6px 18px;padding:0;">
+                  <li>Mở <a href="https://github.com/settings/personal-access-tokens/new" target="_blank"
+                      rel="noopener noreferrer" style="color:var(--accent);text-decoration:underline;">GitHub →
+                      Fine-grained Personal Access Tokens</a>.</li>
+                  <li>Đặt tên (ví dụ <code>Telua-MCP-Read</code>), chọn <b>Repository access → Only select
+                      repositories</b> rồi tick các repo private cần sync.</li>
+                  <li>Ở mục <b>Permissions → Repository permissions</b>, chọn <b>Contents: Read-only</b> → bấm <b>Generate
+                      token</b>.</li>
+                  <li>Copy token (<code>github_pat_...</code>) dán vào ô trên → bấm <b>🔌 Test Token</b> → <b>💾 Save
+                      Token</b> (lưu riêng trong <code>config/overlay/github_token.json</code>, git-ignored).</li>
+                  <li>Thêm nguồn với <code>Git URL</code> (HTTPS hoặc SSH <code>git@github.com:...</code>) trong tab <b>📂 Sources &amp; Sync</b> → bấm nút <b>⬇
+                      Clone / 🔄 Pull</b> ngay trên dòng nguồn đó!</li>
+                </ol>
+                <div class="meta" style="font-size:10px;">🛡 Token được truyền qua <code>http.extraHeader</code> tạm thời
+                  khi clone/pull — <b>không bao giờ lưu vào <code>.git/config</code></b> hay in ra log.</div>
+              </div>
+              <div id="ai-mcp-gh-result" class="meta" style="font-size:10.5px;margin-top:6px;"></div>
             </div>
           </div>
 
-          <div
-            style="display:flex;gap:12px;align-items:center;margin-bottom:8px;flex-wrap:wrap;background:rgba(255,255,255,0.03);padding:8px 10px;border-radius:8px;border:1px solid var(--border);">
-            <div style="flex:1;min-width:240px;">
-              <label class="meta" style="display:block;margin-bottom:4px;font-size:11px;color:var(--text);">⏱ Auto-Sync
-                &amp; Indexing Schedule:</label>
-              <select id="ai-mcp-schedule-select" class="theme-select" style="width:100%;font-size:12px;">
-                <option value="3">⚡ Web startup + Trigger every 3 hours (Recommended)</option>
-                <option value="6">⚡ Web startup + Trigger every 6 hours</option>
-                <option value="12">⚡ Web startup + Trigger every 12 hours</option>
-                <option value="startup_only">⚡ Run on web startup only</option>
-                <option value="manual">🛑 Manual sync only</option>
-              </select>
-            </div>
-            <div style="align-self:flex-end;">
-              <button class="btn btn-3d btn-3d-amber" id="btn-ai-mcp-save-schedule" title="Save sync schedule">💾 Save
-                Schedule</button>
+          <!-- Sub-pane 3: Gerrit HTTPS Access (AOSP Code Review + HTTPS Git Clone/Pull) -->
+          <div class="ai-mcp-pane hidden" id="ai-mcp-pane-gerrit" data-ai-mcp-pane="gerrit">
+            <div
+              style="border:1px solid var(--border);border-radius:8px;padding:12px 14px;background:rgba(255,255,255,0.02);margin-bottom:10px;">
+              <div
+                style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                  <span style="font-size:12px;font-weight:600;color:var(--text);">🔧 Gerrit HTTPS Access (AOSP Code
+                    Review &amp; Git)</span>
+                  <span id="ai-mcp-gerrit-badge" class="chip" style="font-size:10px;padding:1px 6px;">○ Disabled</span>
+                </div>
+                <div style="display:flex;align-items:center;gap:8px;">
+                  <button type="button" class="btn btn-xs" id="btn-ai-mcp-gerrit-guide"
+                    title="Xem hướng dẫn lấy Gerrit HTTP Credentials">❓ Hướng dẫn lấy Gerrit HTTP Password</button>
+                  <span id="ai-mcp-gerrit-pw-status" class="meta mono" style="font-size:10px;">Not set</span>
+                </div>
+              </div>
+
+              <div style="display:flex;align-items:center;gap:12px;margin-bottom:8px;flex-wrap:wrap;">
+                <label
+                  style="display:inline-flex;align-items:center;gap:6px;font-size:11px;font-weight:600;cursor:pointer;">
+                  <input type="checkbox" id="ai-mcp-gerrit-enabled"> Enable Gerrit for AI Agent &amp; Git Sync
+                </label>
+                <label style="display:inline-flex;align-items:center;gap:6px;font-size:11px;cursor:pointer;"
+                  title="Uncheck if your internal Gerrit uses a private CA, self-signed, or expired SSL certificate.
+Common error: SSL: CERTIFICATE_VERIFY_FAILED — certificate has expired.
+Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
+(Note: Only disable for trusted internal Gerrit servers.)">
+                  <input type="checkbox" id="ai-mcp-gerrit-verify-ssl" checked> Verify SSL
+                </label>
+                <span class="meta" id="ai-mcp-gerrit-ssl-hint" style="font-size:10px;color:#d29922;display:none;">
+                  ⚠ SSL error? Uncheck <b>Verify SSL</b> and test again (for internal Gerrit using a private CA or expired certificate).
+                </span>
+              </div>
+
+              <div style="display:grid;grid-template-columns:1.5fr 1fr 1.2fr;gap:8px;margin-bottom:8px;">
+                <input type="text" id="ai-mcp-gerrit-url" class="term-input mono" style="font-size:11px;padding:6px 8px;"
+                  placeholder="Gerrit URL (e.g. https://gerrit.company.com)" autocomplete="off">
+                <input type="text" id="ai-mcp-gerrit-user" class="term-input mono" style="font-size:11px;padding:6px 8px;"
+                  placeholder="Gerrit Username" autocomplete="off">
+                <input type="password" id="ai-mcp-gerrit-pw" class="term-input mono"
+                  style="font-size:11px;padding:6px 8px;" placeholder="HTTP Password (leave empty to keep)"
+                  autocomplete="off">
+              </div>
+
+              <div id="ai-mcp-gerrit-guide-box" class="hidden"
+                style="margin-bottom:8px;background:var(--bg);border:1px solid var(--accent);border-radius:6px;padding:10px 12px;font-size:11px;line-height:1.5;">
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+                  <b style="color:var(--accent);">📘 Cách lấy Gerrit HTTP Password (xác thực HTTPS)</b>
+                  <button type="button" class="btn btn-xs ghost" id="btn-ai-mcp-gerrit-guide-close">✕</button>
+                </div>
+                <ol style="margin:0 0 6px 18px;padding:0;">
+                  <li>Đăng nhập vào trang Gerrit công ty (ví dụ <code>https://gerrit.company.com</code>).</li>
+                  <li>Bấm biểu tượng bánh răng <b>Settings (⚙)</b> ở góc phải trên → chọn mục <b>HTTP Credentials</b>.
+                  </li>
+                  <li>Xem đúng tên <b>Username</b> và bấm <b>Generate New Password</b> → copy chuỗi mật khẩu HTTP sinh ra.
+                  </li>
+                  <li>Dán URL, Username, HTTP Password vào các ô trên → bấm <b>🔌 Test Login</b> → <b>💾 Save Gerrit</b>
+                    (lưu riêng trong <code>config/overlay/ai_agent/ai_gerrit.json</code>, git-ignored).</li>
+                  <li>Nếu Gerrit nội bộ dùng chứng chỉ CA riêng bị lỗi SSL, bỏ tích <b>Verify SSL</b> rồi test lại.</li>
+                  <li>Tooltip: rê chuột lên nhãn <b>Verify SSL</b> để xem hướng dẫn xử lý lỗi
+                    <code>SSL: CERTIFICATE_VERIFY_FAILED</code> (chứng chỉ hết hạn hoặc CA nội bộ).</li>
+                </ol>
+                <div class="meta" style="font-size:10px;">✨ Sau khi lưu: vừa dùng được tool AI
+                  (<code>gerrit_list_changes</code>, <code>gerrit_get_change_detail</code>), vừa tự xác thực HTTPS khi bấm
+                  <b>⬇ Clone / 🔄 Pull</b> nguồn repo trỏ tới Gerrit!
+                </div>
+              </div>
+
+              <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+                <button type="button" class="btn btn-xs primary" id="btn-ai-mcp-gerrit-save">💾 Save Gerrit</button>
+                <button type="button" class="btn btn-xs" id="btn-ai-mcp-gerrit-test">🔌 Test Login</button>
+                <button type="button" class="btn btn-xs" id="btn-ai-mcp-gerrit-changes">📋 My Open CLs</button>
+                <span id="ai-mcp-gerrit-result" class="meta" style="font-size:10.5px;"></span>
+              </div>
+
+              <div id="ai-mcp-gerrit-changes-box" class="hidden"
+                style="margin-top:8px;background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:8px 10px;max-height:260px;overflow-y:auto;font-size:10.5px;">
+              </div>
             </div>
           </div>
 
-          <div class="meta" id="ai-mcp-sync-info">Connecting to ChromaDB...</div>
+          <!-- Sub-pane 4: Confluence / Docupedia (Internal Wiki Knowledge + Live Search) -->
+          <div class="ai-mcp-pane hidden" id="ai-mcp-pane-confluence" data-ai-mcp-pane="confluence">
+            <div
+              style="border:1px solid var(--border);border-radius:8px;padding:12px 14px;background:rgba(255,255,255,0.02);margin-bottom:10px;">
+              <div
+                style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                  <span style="font-size:12px;font-weight:600;color:var(--text);">📚 Confluence / Docupedia (Internal
+                    Wiki)</span>
+                  <span id="ai-mcp-confluence-badge" class="chip" style="font-size:10px;padding:1px 6px;">○ Disabled</span>
+                </div>
+                <div style="display:flex;align-items:center;gap:8px;">
+                  <button type="button" class="btn btn-xs" id="btn-ai-mcp-confluence-guide"
+                    title="Xem hướng dẫn lấy Personal Access Token">❓ Hướng dẫn lấy PAT</button>
+                  <span id="ai-mcp-confluence-token-status" class="meta mono" style="font-size:10px;">Not set</span>
+                </div>
+              </div>
 
-          <!-- Skills preview collapsible -->
-          <details style="margin-top:8px;">
-            <summary class="meta" style="cursor:pointer;color:var(--accent);font-weight:600;">📑 Indexed Skills (<span
-                id="ai-mcp-count">0</span> files)</summary>
-            <div id="ai-mcp-skills-list"
-              style="max-height:160px;overflow-y:auto;margin-top:6px;font-size:11px;font-family:var(--mono);padding:6px;background:var(--bg);border:1px solid var(--border);border-radius:6px;">
+              <div style="display:flex;align-items:center;gap:12px;margin-bottom:8px;flex-wrap:wrap;">
+                <label
+                  style="display:inline-flex;align-items:center;gap:6px;font-size:11px;font-weight:600;cursor:pointer;">
+                  <input type="checkbox" id="ai-mcp-confluence-enabled"> Enable Confluence for AI Agent &amp; Knowledge
+                  Sync
+                </label>
+                <label style="display:inline-flex;align-items:center;gap:6px;font-size:11px;cursor:pointer;"
+                  title="Uncheck if your internal wiki uses an internal/self-signed SSL certificate">
+                  <input type="checkbox" id="ai-mcp-confluence-verify-ssl" checked> Verify SSL
+                </label>
+              </div>
+
+              <div style="display:grid;grid-template-columns:1.5fr 1.2fr 1fr 1fr;gap:8px;margin-bottom:8px;">
+                <input type="text" id="ai-mcp-confluence-url" class="term-input mono"
+                  style="font-size:11px;padding:6px 8px;"
+                  placeholder="Docupedia URL (e.g. https://docupedia.company.com)" autocomplete="off">
+                <input type="password" id="ai-mcp-confluence-token" class="term-input mono"
+                  style="font-size:11px;padding:6px 8px;" placeholder="Personal Access Token (leave empty to keep)"
+                  autocomplete="off">
+                <input type="text" id="ai-mcp-confluence-cql" class="term-input mono"
+                  style="font-size:11px;padding:6px 8px;" placeholder="CQL filter (optional, e.g. space=DOC)"
+                  autocomplete="off">
+                <input type="number" id="ai-mcp-confluence-max-pages" class="term-input mono"
+                  style="font-size:11px;padding:6px 8px;" min="1" max="5000" placeholder="Max pages (2000)"
+                  title="Safety limit for full-site cache sync">
+              </div>
+
+              <div id="ai-mcp-confluence-guide-box" class="hidden"
+                style="margin-bottom:8px;background:var(--bg);border:1px solid var(--accent);border-radius:6px;padding:10px 12px;font-size:11px;line-height:1.5;">
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+                  <b style="color:var(--accent);">📘 Cách lấy Confluence Personal Access Token (PAT)</b>
+                  <button type="button" class="btn btn-xs ghost" id="btn-ai-mcp-confluence-guide-close">✕</button>
+                </div>
+                <ol style="margin:0 0 6px 18px;padding:0;">
+                  <li>Đăng nhập vào Docupedia nội bộ (Confluence Data Center).</li>
+                  <li>Bấm ảnh đại diện ở góc phải trên → chọn <b>Settings (⚙)</b> → mục <b>Personal Access Tokens</b>.
+                  </li>
+                  <li>Bấm <b>Create token</b> → đặt tên (vd <code>telua-ai-agent</code>) → copy chuỗi token sinh ra
+                    (chỉ hiện 1 lần).</li>
+                  <li>Dán URL + Token vào các ô trên → bấm <b>🔌 Test Login</b> → <b>💾 Save Confluence</b> (lưu riêng
+                    trong <code>config/overlay/ai_agent/ai_confluence.json</code>, git-ignored).</li>
+                  <li>Bấm <b>⬇ Sync Cache</b> để mirror các page thành markdown local → tự động được index vào ChromaDB
+                    ở lần sync kế tiếp.</li>
+                  <li>Nếu wiki nội bộ dùng chứng chỉ CA riêng bị lỗi SSL, bỏ tích <b>Verify SSL</b> rồi test lại.</li>
+                </ol>
+                <div class="meta" style="font-size:10px;">✨ Sau khi lưu: agent dùng được tool
+                  (<code>search_confluence</code>, <code>get_confluence_page</code>) tra cứu wiki trực tiếp, và kiến thức
+                  wiki được index vào ChromaDB để <code>search_knowledge</code> tìm được!
+                </div>
+              </div>
+
+              <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+                <button type="button" class="btn btn-xs primary" id="btn-ai-mcp-confluence-save">💾 Save Confluence</button>
+                <button type="button" class="btn btn-xs" id="btn-ai-mcp-confluence-test">🔌 Test Login</button>
+                <button type="button" class="btn btn-xs" id="btn-ai-mcp-confluence-sync"
+                  title="Mirror các page wiki thành markdown local (tự index vào ChromaDB)">⬇ Sync Cache</button>
+                <input type="text" id="ai-mcp-confluence-search-q" class="term-input mono"
+                  style="font-size:11px;padding:4px 6px;flex:1;min-width:140px;" placeholder="Live search preview…">
+                <button type="button" class="btn btn-xs" id="btn-ai-mcp-confluence-search">🔍 Search</button>
+                <span id="ai-mcp-confluence-result" class="meta" style="font-size:10.5px;"></span>
+              </div>
+
+              <div id="ai-mcp-confluence-results-box" class="hidden"
+                style="margin-top:8px;background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:8px 10px;max-height:260px;overflow-y:auto;font-size:10.5px;">
+              </div>
             </div>
-          </details>
+          </div>
         </div>
       </div>
 
@@ -2192,50 +2223,91 @@ Khi đó: tắt Verify SSL → 🔌 Test Login lại → 💾 Save Gerrit.
             <b>ChromaDB</b> is the default local engine; switching to <b>Weaviate</b> requires a passing live connection check.
           </p>
 
-          <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;margin-bottom:12px;">
-            <label style="display:flex;flex-direction:column;gap:4px;padding:10px 12px;border-radius:8px;border:1px solid var(--border);background:var(--bg);cursor:pointer;">
-              <div style="display:flex;align-items:center;gap:8px;font-weight:600;font-size:12px;">
-                <input type="radio" name="ai-vdb-backend" id="ai-vdb-radio-chroma" value="chroma" checked>
-                <span>🟣 ChromaDB (Default — Local)</span>
-              </div>
-              <div class="meta mono" style="font-size:10px;">web/ai/db/chroma</div>
-              <div class="meta" style="font-size:10.5px;">Sharded local SQLite DBs under <code>ai_agent/data/shards/</code>. Zero external server required.</div>
-              <span id="ai-vdb-chroma-status" class="meta" style="font-size:10px;color:#3fb950;">Checking…</span>
-            </label>
+          <div class="ai-vdb-split">
+            <!-- Left Column: ChromaDB -->
+            <div class="ai-vdb-col vdb-col-active" id="ai-vdb-col-chroma">
+              <label class="ai-vdb-col-header" for="ai-vdb-radio-chroma">
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+                  <div style="display:flex;align-items:center;gap:8px;font-weight:600;font-size:13px;">
+                    <input type="radio" name="ai-vdb-backend" id="ai-vdb-radio-chroma" value="chroma" checked>
+                    <span>🟣 ChromaDB (Default — Local)</span>
+                  </div>
+                  <span class="meta mono" style="font-size:10px;">web/ai/db/chroma</span>
+                </div>
+                <div class="meta" style="font-size:11px;">Sharded local SQLite DBs under <code>ai_agent/data/shards/</code>. Zero external server required.</div>
+              </label>
 
-            <label style="display:flex;flex-direction:column;gap:4px;padding:10px 12px;border-radius:8px;border:1px solid var(--border);background:var(--bg);cursor:pointer;">
-              <div style="display:flex;align-items:center;gap:8px;font-weight:600;font-size:12px;">
-                <input type="radio" name="ai-vdb-backend" id="ai-vdb-radio-weaviate" value="weaviate">
-                <span>🟢 Weaviate (Hybrid &amp; Multi-Tenant)</span>
+              <div class="ai-vdb-col-body" id="ai-vdb-chroma-box">
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
+                  <b style="font-size:11.5px;color:var(--accent);">🟣 Local ChromaDB Configuration</b>
+                  <span id="ai-vdb-chroma-status" class="meta" style="font-size:10.5px;color:#3fb950;">Checking…</span>
+                </div>
+                <div style="border:1px solid var(--border);border-radius:8px;padding:10px 12px;background:rgba(255,255,255,0.02);display:flex;flex-direction:column;gap:8px;flex:1;">
+                  <div>
+                    <label class="meta" style="font-size:10.5px;display:block;margin-bottom:3px;">Storage Directory</label>
+                    <input type="text" class="term-input mono" style="width:100%;box-sizing:border-box;opacity:0.72;cursor:not-allowed;"
+                      value="ai_agent/data/shards/" disabled title="Managed automatically per project / AOSP version shard (read-only)">
+                  </div>
+                  <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+                    <div>
+                      <label class="meta" style="font-size:10.5px;display:block;margin-bottom:3px;">Mode</label>
+                      <input type="text" class="term-input mono" style="width:100%;box-sizing:border-box;opacity:0.72;cursor:not-allowed;"
+                        value="Embedded (SQLite)" disabled>
+                    </div>
+                    <div>
+                      <label class="meta" style="font-size:10.5px;display:block;margin-bottom:3px;">External Server</label>
+                      <input type="text" class="term-input mono" style="width:100%;box-sizing:border-box;opacity:0.72;cursor:not-allowed;"
+                        value="Not required" disabled>
+                    </div>
+                  </div>
+                  <div class="meta" style="font-size:10.5px;line-height:1.45;margin-top:auto;">
+                    ✨ Recommended for single-workstation offline RAG. Knowledge sources are automatically sharded by project and AOSP version.
+                  </div>
+                </div>
               </div>
-              <div class="meta mono" style="font-size:10px;">web/ai/db/weaviate</div>
-              <div class="meta" style="font-size:10.5px;">External Weaviate server (Docker / Cloud). Must pass connection verification before switching.</div>
-              <span id="ai-vdb-weaviate-verify-pill" class="meta" style="font-size:10px;">Not verified yet</span>
-            </label>
-          </div>
+            </div>
 
-          <div id="ai-vdb-weaviate-box"
-            style="border:1px solid var(--border);border-radius:8px;padding:10px 12px;background:rgba(255,255,255,0.02);margin-bottom:10px;">
-            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;flex-wrap:wrap;gap:6px;">
-              <b style="font-size:11.5px;color:var(--accent);">🟢 Weaviate Server Connection</b>
-              <span id="ai-vdb-weaviate-key-status" class="meta mono" style="font-size:10px;">API Key: Not set</span>
-            </div>
-            <div style="display:grid;grid-template-columns:1.6fr 95px;gap:8px;margin-bottom:8px;">
-              <div>
-                <label class="meta" style="font-size:10.5px;display:block;margin-bottom:3px;">Weaviate URL</label>
-                <input type="text" id="ai-vdb-weaviate-url" class="term-input mono" style="width:100%;box-sizing:border-box;"
-                  value="http://localhost:8080" placeholder="http://localhost:8080 or https://xxx.weaviate.network" autocomplete="off">
+            <!-- Right Column: Weaviate -->
+            <div class="ai-vdb-col" id="ai-vdb-col-weaviate">
+              <label class="ai-vdb-col-header" for="ai-vdb-radio-weaviate">
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+                  <div style="display:flex;align-items:center;gap:8px;font-weight:600;font-size:13px;">
+                    <input type="radio" name="ai-vdb-backend" id="ai-vdb-radio-weaviate" value="weaviate">
+                    <span>🟢 Weaviate (Hybrid &amp; Multi-Tenant)</span>
+                  </div>
+                  <span class="meta mono" style="font-size:10px;">web/ai/db/weaviate</span>
+                </div>
+                <div class="meta" style="font-size:11px;">External Weaviate server (Docker / Cloud). Must pass connection verification before switching.</div>
+              </label>
+
+              <div class="ai-vdb-col-body" id="ai-vdb-weaviate-box">
+                <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
+                  <b style="font-size:11.5px;color:var(--accent);">🟢 Weaviate Server Connection</b>
+                  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                    <span id="ai-vdb-weaviate-verify-pill" class="meta" style="font-size:10px;">Not verified yet</span>
+                    <span id="ai-vdb-weaviate-key-status" class="meta mono" style="font-size:10px;">API Key: Not set</span>
+                  </div>
+                </div>
+                <div style="border:1px solid var(--border);border-radius:8px;padding:10px 12px;background:rgba(255,255,255,0.02);display:flex;flex-direction:column;gap:8px;flex:1;">
+                  <div style="display:grid;grid-template-columns:1.6fr 95px;gap:8px;">
+                    <div>
+                      <label class="meta" style="font-size:10.5px;display:block;margin-bottom:3px;">Weaviate URL</label>
+                      <input type="text" id="ai-vdb-weaviate-url" class="term-input mono" style="width:100%;box-sizing:border-box;"
+                        value="http://localhost:8080" placeholder="http://localhost:8080 or https://xxx.weaviate.network" autocomplete="off">
+                    </div>
+                    <div>
+                      <label class="meta" style="font-size:10.5px;display:block;margin-bottom:3px;">gRPC Port</label>
+                      <input type="number" id="ai-vdb-weaviate-grpc" class="term-input mono" style="width:100%;box-sizing:border-box;"
+                        value="50051">
+                    </div>
+                  </div>
+                  <div>
+                    <label class="meta" style="font-size:10.5px;display:block;margin-bottom:3px;">Weaviate API Key (Optional — leave empty for local Docker without auth)</label>
+                    <input type="password" id="ai-vdb-weaviate-key" class="term-input mono" style="width:100%;box-sizing:border-box;"
+                      placeholder="Paste Weaviate API Key (leave empty to keep saved)" autocomplete="off">
+                  </div>
+                </div>
               </div>
-              <div>
-                <label class="meta" style="font-size:10.5px;display:block;margin-bottom:3px;">gRPC Port</label>
-                <input type="number" id="ai-vdb-weaviate-grpc" class="term-input mono" style="width:100%;box-sizing:border-box;"
-                  value="50051">
-              </div>
-            </div>
-            <div>
-              <label class="meta" style="font-size:10.5px;display:block;margin-bottom:3px;">Weaviate API Key (Optional — leave empty for local Docker without auth)</label>
-              <input type="password" id="ai-vdb-weaviate-key" class="term-input mono" style="width:100%;box-sizing:border-box;"
-                placeholder="Paste Weaviate API Key (leave empty to keep saved)" autocomplete="off">
             </div>
           </div>
 
@@ -2386,7 +2458,7 @@ Khi đó: tắt Verify SSL → 🔌 Test Login lại → 💾 Save Gerrit.
       <!-- Tab 5: Telegram Error Notifications -->
       <div class="ai-cfg-pane hidden" id="ai-cfg-pane-notify" data-ai-cfg-pane="notify">
         <div style="display:flex;gap:6px;align-items:center;margin-bottom:10px;flex-wrap:wrap;">
-          <button type="button" class="btn btn-3d-subtle primary" id="btn-ai-notify-subtab-telegram"
+          <button type="button" class="btn btn-3d-subtle primary active" id="btn-ai-notify-subtab-telegram"
             style="font-size:12px;">✈️ Telegram</button>
           <button type="button" class="btn btn-3d-subtle" id="btn-ai-notify-subtab-teams" style="font-size:12px;">💬 MS
             Teams</button>
@@ -2502,27 +2574,23 @@ Khi đó: tắt Verify SSL → 🔌 Test Login lại → 💾 Save Gerrit.
             Stored privately in <code>config/overlay/ai_agent/ai_teams.json</code> (git-ignored).
           </p>
 
-          <label
-            style="display:inline-flex;align-items:center;gap:8px;font-size:12px;font-weight:600;cursor:pointer;margin-bottom:10px;">
-            <input type="checkbox" id="ai-teams-enabled"> Enable Microsoft Teams for AI Agent
-          </label>
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
+            <label
+              style="display:inline-flex;align-items:center;gap:8px;font-size:12px;font-weight:600;cursor:pointer;">
+              <input type="checkbox" id="ai-teams-enabled"> Enable Microsoft Teams for AI Agent
+            </label>
+            <button type="button" class="btn btn-xs" id="btn-ai-teams-guide"
+              title="Xem hướng dẫn chi tiết cách kết nối Microsoft Teams">❓ Hướng dẫn kết nối MS Teams</button>
+          </div>
 
           <div style="display:flex;flex-direction:column;gap:10px;">
             <div>
-              <div
-                style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px;flex-wrap:wrap;">
-                <label class="meta" style="font-size:11px;font-weight:600;color:var(--text);">Teams Webhook / Workflow
-                  URL (Channel Push)</label>
-                <div style="display:flex;align-items:center;gap:8px;">
-                  <button type="button" class="btn btn-xs" id="btn-ai-teams-guide"
-                    title="Xem hướng dẫn chi tiết cách kết nối Microsoft Teams">❓ Hướng dẫn kết nối MS Teams</button>
-                  <span id="ai-teams-webhook-status" class="meta mono" style="font-size:10px;">Not set</span>
-                </div>
-              </div>
-              <input type="password" id="ai-teams-webhook-url" class="term-input mono"
-                style="width:100%;box-sizing:border-box;"
-                placeholder="https://...webhook.office.com/... or Power Automate Workflow URL (leave empty to keep saved)"
-                autocomplete="off">
+              <label class="meta" style="font-size:11px;font-weight:600;color:var(--text);display:block;margin-bottom:4px;">Connection Mode</label>
+              <select id="ai-teams-mode" class="theme-select" style="width:100%;font-size:12px;">
+                <option value="webhook">🔗 Incoming Webhook / Workflow URL (Channel Push — Recommended)</option>
+                <option value="graph_api">🔌 Microsoft Graph API (Read &amp; Reply Chats)</option>
+                <option value="both">⚡ Both (Webhook + Graph API)</option>
+              </select>
             </div>
 
             <div id="ai-teams-guide-box" class="hidden"
@@ -2552,36 +2620,50 @@ Khi đó: tắt Verify SSL → 🔌 Test Login lại → 💾 Save Gerrit.
                       Explorer</a> → đăng nhập tài khoản công ty → bật quyền <code>Chat.Read</code> (và
                     <code>ChatMessage.Send</code> nếu muốn gửi).
                   </li>
-                  <li>Copy <b>Access token</b> dán vào ô bên dưới <i>(hoặc tích <b>Reuse Outlook Graph Token</b> nếu bạn
-                      đã lưu token bên tab Email → Outlook)</i>.</li>
+                  <li>Copy <b>Access token</b> dán vào ô bên dưới — token sẽ tự đồng bộ 2 chiều với <b>Email → Outlook</b> khi bật <b>Auto-sync Graph Token</b>.</li>
                   <li>Bấm <b>📥 Preview Chats</b> → bấm vào 1 đoạn chat để tự điền <b>Default Chat ID</b> → bấm <b>💾
                       Save Teams Settings</b>.</li>
                 </ol>
               </div>
             </div>
 
-            <div>
-              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
-                <label class="meta" style="font-size:11px;font-weight:600;color:var(--text);">Microsoft Graph Access
-                  Token (Optional — for reading/replying Chats)</label>
-                <span id="ai-teams-token-status" class="meta mono" style="font-size:10px;">Not set</span>
+            <div id="ai-teams-webhook-section">
+              <div
+                style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px;flex-wrap:wrap;">
+                <label class="meta" style="font-size:11px;font-weight:600;color:var(--text);">Teams Webhook / Workflow
+                  URL (Channel Push)</label>
+                <span id="ai-teams-webhook-status" class="meta mono" style="font-size:10px;">Not set</span>
               </div>
-              <input type="password" id="ai-teams-token" class="term-input mono"
+              <input type="password" id="ai-teams-webhook-url" class="term-input mono"
                 style="width:100%;box-sizing:border-box;"
-                placeholder="Leave empty to reuse Outlook Graph Token or keep saved token" autocomplete="off">
-              <label
-                style="display:inline-flex;align-items:center;gap:6px;font-size:11px;margin-top:5px;cursor:pointer;">
-                <input type="checkbox" id="ai-teams-reuse-outlook" checked>
-                <span>🔗 Reuse Microsoft Graph Token saved in <b>Email → Outlook</b> when empty</span>
-              </label>
+                placeholder="https://...webhook.office.com/... or Power Automate Workflow URL (leave empty to keep saved)"
+                autocomplete="off">
             </div>
 
-            <div>
-              <label class="meta"
-                style="font-size:11px;font-weight:600;color:var(--text);display:block;margin-bottom:4px;">Default Teams
-                Chat ID (Optional — for Graph API)</label>
-              <input type="text" id="ai-teams-chat-id" class="term-input mono" style="width:100%;box-sizing:border-box;"
-                placeholder="Click '📥 Preview Chats' below to pick a Chat ID" autocomplete="off">
+            <div id="ai-teams-graph-section" class="hidden" style="display:flex;flex-direction:column;gap:10px;">
+              <div>
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+                  <label class="meta" style="font-size:11px;font-weight:600;color:var(--text);">Microsoft Graph Access
+                    Token (Shared with Outlook)</label>
+                  <span id="ai-teams-token-status" class="meta mono" style="font-size:10px;">Not set</span>
+                </div>
+                <input type="password" id="ai-teams-token" class="term-input mono"
+                  style="width:100%;box-sizing:border-box;"
+                  placeholder="Paste Microsoft Graph Bearer token (auto-synced with Email → Outlook)" autocomplete="off">
+                <label
+                  style="display:inline-flex;align-items:center;gap:6px;font-size:11px;margin-top:5px;cursor:pointer;">
+                  <input type="checkbox" id="ai-teams-reuse-outlook" checked>
+                  <span>🔗 Auto-sync Microsoft Graph Token with <b>Email → Outlook</b> (2-way)</span>
+                </label>
+              </div>
+
+              <div>
+                <label class="meta"
+                  style="font-size:11px;font-weight:600;color:var(--text);display:block;margin-bottom:4px;">Default Teams
+                  Chat ID (Optional — for Graph API)</label>
+                <input type="text" id="ai-teams-chat-id" class="term-input mono" style="width:100%;box-sizing:border-box;"
+                  placeholder="Click '📥 Preview Chats' below to pick a Chat ID" autocomplete="off">
+              </div>
             </div>
 
             <div

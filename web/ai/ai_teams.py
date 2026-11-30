@@ -35,6 +35,7 @@ _TEAMS_LOCK = threading.Lock()
 
 _DEFAULT_TEAMS_CFG = {
     "enabled": False,
+    "connection_mode": "webhook",  # "webhook" | "graph_api" | "both"
     "webhook_url": "",
     "access_token": "",
     "reuse_outlook_token": True,
@@ -42,6 +43,19 @@ _DEFAULT_TEAMS_CFG = {
     "safe_mode": True,
     "allow_send": False,
 }
+
+
+def _infer_teams_connection_mode(cfg: dict) -> str:
+    mode = str(cfg.get("connection_mode") or "").strip().lower()
+    if mode in ("webhook", "graph_api", "both"):
+        return mode
+    has_wh = bool(str(cfg.get("webhook_url") or "").strip())
+    has_graph = bool(str(cfg.get("access_token") or "").strip() or str(cfg.get("default_chat_id") or "").strip())
+    if has_wh and has_graph:
+        return "both"
+    if has_graph and not has_wh:
+        return "graph_api"
+    return "webhook"
 
 
 def _teams_cfg_file() -> Path:
@@ -53,13 +67,19 @@ def get_ai_teams_config() -> dict:
     with _TEAMS_LOCK:
         p = _teams_cfg_file()
         cfg = dict(_DEFAULT_TEAMS_CFG)
+        raw_loaded = None
         if p.is_file():
             try:
                 loaded = json.loads(p.read_text(encoding="utf-8", errors="ignore"))
                 if isinstance(loaded, dict):
+                    raw_loaded = loaded
                     cfg.update(loaded)
             except (OSError, ValueError):
                 pass
+        if not (isinstance(raw_loaded, dict) and raw_loaded.get("connection_mode")):
+            cfg["connection_mode"] = _infer_teams_connection_mode(raw_loaded or {})
+        else:
+            cfg["connection_mode"] = _infer_teams_connection_mode(cfg)
         return cfg
 
 
@@ -68,23 +88,36 @@ def get_ai_teams_public_config() -> dict:
     cfg = get_ai_teams_config()
     wh = str(cfg.get("webhook_url") or "")
     tok = str(cfg.get("access_token") or "")
+    reuse = bool(cfg.get("reuse_outlook_token", True))
+    outlook_tok = ""
+    if reuse and not tok:
+        try:
+            from .ai_email import get_ai_email_config
+            outlook_tok = str((get_ai_email_config().get("outlook") or {}).get("access_token") or "").strip()
+        except Exception:
+            outlook_tok = ""
+    eff_tok = tok or outlook_tok
     return {
         "enabled": bool(cfg.get("enabled", False)),
+        "connection_mode": _infer_teams_connection_mode(cfg),
         "has_webhook": bool(wh),
         "webhook_masked": _mask_secret(wh, keep=6) if wh else "",
-        "has_token": bool(tok),
-        "access_token_masked": _mask_secret(tok) if tok else "",
-        "reuse_outlook_token": bool(cfg.get("reuse_outlook_token", True)),
+        "has_token": bool(eff_tok),
+        "token_synced_from_outlook": bool(not tok and outlook_tok),
+        "access_token_masked": _mask_secret(eff_tok) if eff_tok else "",
+        "reuse_outlook_token": reuse,
         "default_chat_id": str(cfg.get("default_chat_id") or ""),
         "safe_mode": bool(cfg.get("safe_mode", True)),
         "allow_send": bool(cfg.get("allow_send", False)),
     }
 
 
-def save_ai_teams_config(updates: dict) -> dict:
+def save_ai_teams_config(updates: dict, *, _sync_outlook: bool = True) -> dict:
     """Persist MS Teams configuration into config/overlay/ai_agent/ai_teams.json."""
     if not isinstance(updates, dict):
         return get_ai_teams_config()
+    synced_token: Optional[str] = None
+    should_sync_outlook = False
     with _TEAMS_LOCK:
         p = _teams_cfg_file()
         cfg = dict(_DEFAULT_TEAMS_CFG)
@@ -99,6 +132,10 @@ def save_ai_teams_config(updates: dict) -> dict:
         for key in ("enabled", "reuse_outlook_token", "safe_mode", "allow_send"):
             if key in updates:
                 cfg[key] = bool(updates[key])
+        if "connection_mode" in updates:
+            cm = str(updates["connection_mode"] or "").strip().lower()
+            if cm in ("webhook", "graph_api", "both"):
+                cfg["connection_mode"] = cm
         if "default_chat_id" in updates:
             cfg["default_chat_id"] = str(updates["default_chat_id"] or "").strip()
 
@@ -114,10 +151,20 @@ def save_ai_teams_config(updates: dict) -> dict:
             if tok.lower().startswith("bearer "):
                 tok = tok[7:].strip()
             cfg["access_token"] = tok
+            synced_token = tok
+            should_sync_outlook = bool(_sync_outlook and cfg.get("reuse_outlook_token", True))
 
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(json.dumps(cfg, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-        return cfg
+
+    # 2-way Microsoft Graph token sync: Teams -> Outlook (outside _TEAMS_LOCK to avoid lock ordering issues)
+    if should_sync_outlook and synced_token:
+        try:
+            from .ai_email import save_ai_email_config
+            save_ai_email_config({"outlook": {"access_token": synced_token}}, _sync_teams=False)
+        except Exception:
+            pass
+    return cfg
 
 
 def _resolve_teams_token(access_token: Optional[str] = None) -> str:

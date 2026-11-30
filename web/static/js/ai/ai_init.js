@@ -137,6 +137,9 @@ async function initAI() {
     document.querySelectorAll("#modal-ai-config .ai-cfg-tab").forEach(btn => {
       btn.addEventListener("click", () => switchAIConfigTab(btn.dataset.aiCfgTab || "provider"));
     });
+    document.querySelectorAll("#ai-cfg-pane-mcp .ai-mcp-subtab").forEach(btn => {
+      btn.addEventListener("click", () => switchAIMcpSubtab(btn.dataset.aiMcpSubtab || "sources"));
+    });
     $("#ai-cfg-provider-select")?.addEventListener("change", () => {
       renderAIConfigModels();
     });
@@ -152,6 +155,7 @@ async function initAI() {
     $("#ai-notify-bot-token")?.addEventListener("input", () => _updateAIGetChatIdBtn());
     $("#btn-ai-notify-subtab-telegram")?.addEventListener("click", () => switchAINotifySubtab("telegram"));
     $("#btn-ai-notify-subtab-teams")?.addEventListener("click", () => switchAINotifySubtab("teams"));
+    $("#ai-teams-mode")?.addEventListener("change", _syncAITeamsModeUI);
     $("#btn-ai-teams-save")?.addEventListener("click", saveAITeamsConfig);
     $("#btn-ai-teams-test-webhook")?.addEventListener("click", () => testAITeams("webhook"));
     $("#btn-ai-teams-test-graph")?.addEventListener("click", () => testAITeams("graph"));
@@ -360,21 +364,37 @@ async function initAI() {
       $("#ai-mcp-confluence-guide-box")?.classList.add("hidden");
     });
 
+    $("#ai-mcp-new-type")?.addEventListener("change", _syncAIMcpNewSourceTypeUI);
+    _syncAIMcpNewSourceTypeUI();
+
     $("#btn-ai-mcp-add-source")?.addEventListener("click", async () => {
       const addBtn = $("#btn-ai-mcp-add-source");
+      const typeSel = $("#ai-mcp-new-type");
       const nameInput = $("#ai-mcp-new-name");
       const pathInput = $("#ai-mcp-new-path");
       const urlInput = $("#ai-mcp-new-url");
       const visInput = $("#ai-mcp-new-visibility");
       const projInput = $("#ai-mcp-new-project");
       const verInput = $("#ai-mcp-new-version");
-      if (!pathInput || !pathInput.value.trim()) {
-        toast("Missing Path", "Please enter a directory or repository path.", "err");
+      const sourceType = typeSel?.value || "folder";
+      const url = sourceType === "git" ? (urlInput?.value.trim() || "") : "";
+      let path = pathInput?.value.trim() || "";
+
+      if (sourceType === "git") {
+        if (!url) {
+          toast("Missing Git URL", "Please enter a Git repository URL (GitHub / Gerrit).", "err");
+          urlInput?.focus();
+          return;
+        }
+        const repoSlug = url.replace(/\/+$/, "").split("/").pop().replace(/\.git$/i, "").replace(/[^a-zA-Z0-9._-]/g, "_") || "git_repo";
+        path = `repos/${repoSlug}`;
+      } else if (!path) {
+        toast("Missing Path", "Please enter a local directory path.", "err");
+        pathInput?.focus();
         return;
       }
-      const path = pathInput.value.trim();
+
       const name = (nameInput?.value.trim()) || path.split("/").pop().split("\\").pop() || "Custom Source";
-      const url = urlInput?.value.trim() || "";
       const cleanId = path.replace(/[\\/]/g, "_").toLowerCase().replace(/[^a-z0-9_]/g, "");
       const visibility = visInput?.value || "private";
       const isPrivate = (visibility === "private");
