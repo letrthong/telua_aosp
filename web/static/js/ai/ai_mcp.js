@@ -441,6 +441,142 @@
     }
   }
 
+  // ---------------- Confluence / Docupedia (Internal Wiki) ----------------
+
+  function _renderAIMcpConfluenceBadge(c) {
+    const badge = $("#ai-mcp-confluence-badge");
+    const tokSt = $("#ai-mcp-confluence-token-status");
+    if (badge) {
+      const active = Boolean(c && c.enabled && c.base_url && c.has_token);
+      badge.textContent = active ? "● Active" : (c && c.enabled ? "⚠ Incomplete" : "○ Disabled");
+      badge.className = active ? "chip ok" : "chip";
+    }
+    if (tokSt) {
+      tokSt.textContent = (c && c.has_token) ? `✓ Saved (${c.pat_token_masked || "***"})` : "Not set";
+      tokSt.style.color = (c && c.has_token) ? "#3fb950" : "";
+    }
+  }
+
+  async function loadAIMcpConfluenceConfig() {
+    try {
+      const res = await api("/api/ai/confluence");
+      const c = res?.confluence;
+      if (!c) return;
+      const en = $("#ai-mcp-confluence-enabled");
+      if (en) en.checked = Boolean(c.enabled);
+      const vssl = $("#ai-mcp-confluence-verify-ssl");
+      if (vssl) vssl.checked = c.verify_ssl !== false;
+      const url = $("#ai-mcp-confluence-url");
+      if (url) url.value = c.base_url || "";
+      const cql = $("#ai-mcp-confluence-cql");
+      if (cql) cql.value = c.cql || "";
+      const mp = $("#ai-mcp-confluence-max-pages");
+      if (mp && c.max_pages) mp.value = c.max_pages;
+      const tok = $("#ai-mcp-confluence-token");
+      if (tok) tok.value = "";
+      const out = $("#ai-mcp-confluence-result");
+      if (out) out.textContent = "";
+      _renderAIMcpConfluenceBadge(c);
+    } catch { /* ignore */ }
+  }
+
+  async function saveAIMcpConfluenceConfig() {
+    const btn = $("#btn-ai-mcp-confluence-save");
+    if (btn) { btn.disabled = true; btn.textContent = "⏳ Saving..."; }
+    try {
+      const res = await api("/api/ai/confluence", {
+        method: "POST",
+        body: JSON.stringify({
+          enabled: Boolean($("#ai-mcp-confluence-enabled")?.checked),
+          verify_ssl: Boolean($("#ai-mcp-confluence-verify-ssl")?.checked),
+          base_url: ($("#ai-mcp-confluence-url")?.value || "").trim(),
+          pat_token: ($("#ai-mcp-confluence-token")?.value || "").trim(),
+          cql: ($("#ai-mcp-confluence-cql")?.value || "").trim(),
+          max_pages: parseInt($("#ai-mcp-confluence-max-pages")?.value || "0", 10) || undefined,
+        }),
+      });
+      if ($("#ai-mcp-confluence-token")) $("#ai-mcp-confluence-token").value = "";
+      if (res?.confluence) _renderAIMcpConfluenceBadge(res.confluence);
+      toast("Confluence Settings Saved 📚", "Saved privately in config/overlay/ai_agent/ai_confluence.json.", "ok", 3500);
+    } catch (err) {
+      toast("Save Confluence Failed", err.message, "err");
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = "💾 Save Confluence"; }
+    }
+  }
+
+  async function testAIMcpConfluence() {
+    const btn = $("#btn-ai-mcp-confluence-test");
+    const out = $("#ai-mcp-confluence-result");
+    if (btn) { btn.disabled = true; btn.textContent = "⏳ Testing..."; }
+    if (out) { out.textContent = "Checking Confluence /rest/api/currentuser…"; out.style.color = ""; }
+    try {
+      const res = await api("/api/ai/confluence/test", {
+        method: "POST",
+        body: JSON.stringify({
+          base_url: ($("#ai-mcp-confluence-url")?.value || "").trim(),
+          pat_token: ($("#ai-mcp-confluence-token")?.value || "").trim(),
+          verify_ssl: Boolean($("#ai-mcp-confluence-verify-ssl")?.checked),
+        }),
+      });
+      if (out) { out.textContent = `✅ ${res.message || "OK"}`; out.style.color = "#3fb950"; }
+      toast("Confluence Login OK ✅", res.message || "Authenticated!", "ok", 4000);
+    } catch (err) {
+      if (out) { out.textContent = `❌ ${err.message}`; out.style.color = "#f85149"; }
+      toast("Confluence Login Failed", err.message, "err", 6000);
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = "🔌 Test Login"; }
+    }
+  }
+
+  async function syncAIMcpConfluenceCache() {
+    const btn = $("#btn-ai-mcp-confluence-sync");
+    const out = $("#ai-mcp-confluence-result");
+    if (btn) { btn.disabled = true; btn.textContent = "⏳ Syncing…"; }
+    if (out) { out.textContent = "Mirroring Confluence pages to local markdown cache…"; out.style.color = ""; }
+    try {
+      const res = await api("/api/ai/confluence/sync", { method: "POST" });
+      const msg = `Fetched ${res.fetched ?? 0} page(s), skipped ${res.skipped ?? 0} (cached/too large), failed ${res.failed ?? 0}.`;
+      if (out) { out.textContent = `⬇ ${msg}`; out.style.color = "#3fb950"; }
+      toast("Confluence Cache Synced 📚", `${msg} Run "🔄 Sync to ChromaDB" to index them.`, "ok", 6000);
+    } catch (err) {
+      if (out) { out.textContent = `❌ ${err.message}`; out.style.color = "#f85149"; }
+      toast("Confluence Sync Failed", err.message, "err", 6000);
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = "⬇ Sync Cache"; }
+    }
+  }
+
+  async function searchAIMcpConfluence() {
+    const btn = $("#btn-ai-mcp-confluence-search");
+    const box = $("#ai-mcp-confluence-results-box");
+    const out = $("#ai-mcp-confluence-result");
+    const q = ($("#ai-mcp-confluence-search-q")?.value || "").trim();
+    if (!q) { toast("Missing Query", "Enter a search keyword first.", "err"); return; }
+    if (btn) { btn.disabled = true; btn.textContent = "⏳ …"; }
+    try {
+      const res = await api(`/api/ai/confluence/search?q=${encodeURIComponent(q)}&limit=12`, { cache: "no-store" });
+      const items = res.pages || [];
+      if (box) {
+        box.classList.remove("hidden");
+        box.innerHTML = items.length
+          ? items.map(pg =>
+              `<div style="padding:4px 0;border-bottom:1px solid rgba(255,255,255,0.06);">` +
+              `<a href="${esc(pg.url)}" target="_blank" rel="noopener noreferrer" style="color:var(--accent);font-weight:600;text-decoration:none;">[${esc(pg.space)}]</a> ` +
+              `<b>${esc(pg.title)}</b>` +
+              `<div class="meta mono" style="font-size:9.5px;">id=${esc(pg.id)} · updated ${esc(pg.updated)}</div>` +
+              `</div>`).join("")
+          : `<div class="meta">(No pages found for "${esc(q)}".)</div>`;
+      }
+      if (out) { out.textContent = `🔍 Found ${items.length} page(s)`; out.style.color = "#3fb950"; }
+    } catch (err) {
+      if (out) { out.textContent = `❌ ${err.message}`; out.style.color = "#f85149"; }
+      toast("Confluence Search Failed", err.message, "err", 5500);
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = "🔍 Search"; }
+    }
+  }
+
   function renderAIMcpSourcesList() {
     const container = $("#ai-mcp-sources-list");
     if (!container) return;
@@ -616,6 +752,7 @@
       renderAIProjectsSelect();
       renderAIAospVersionsSelect();
       renderAIMcpSourcesList();
+      loadAIMcpConfluenceConfig();
 
       const schedSel = $("#ai-mcp-schedule-select");
       if (schedSel && cfgRes.config) {

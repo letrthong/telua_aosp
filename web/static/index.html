@@ -2019,6 +2019,90 @@
             </div>
           </div>
 
+          <!-- Confluence / Docupedia (Internal Wiki Knowledge + Live Search) -->
+          <div
+            style="border:1px solid var(--border);border-radius:8px;padding:8px 12px;background:rgba(255,255,255,0.02);margin-bottom:10px;">
+            <div
+              style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
+              <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                <span style="font-size:11.5px;font-weight:600;color:var(--text);">📚 Confluence / Docupedia (Internal
+                  Wiki)</span>
+                <span id="ai-mcp-confluence-badge" class="chip" style="font-size:10px;padding:1px 6px;">○ Disabled</span>
+              </div>
+              <div style="display:flex;align-items:center;gap:8px;">
+                <button type="button" class="btn btn-xs" id="btn-ai-mcp-confluence-guide"
+                  title="Xem hướng dẫn lấy Personal Access Token">❓ Hướng dẫn lấy PAT</button>
+                <span id="ai-mcp-confluence-token-status" class="meta mono" style="font-size:10px;">Not set</span>
+              </div>
+            </div>
+
+            <div style="display:flex;align-items:center;gap:12px;margin-bottom:6px;flex-wrap:wrap;">
+              <label
+                style="display:inline-flex;align-items:center;gap:6px;font-size:11px;font-weight:600;cursor:pointer;">
+                <input type="checkbox" id="ai-mcp-confluence-enabled"> Enable Confluence for AI Agent &amp; Knowledge
+                Sync
+              </label>
+              <label style="display:inline-flex;align-items:center;gap:6px;font-size:11px;cursor:pointer;"
+                title="Uncheck if your internal wiki uses an internal/self-signed SSL certificate">
+                <input type="checkbox" id="ai-mcp-confluence-verify-ssl" checked> Verify SSL
+              </label>
+            </div>
+
+            <div style="display:grid;grid-template-columns:1.5fr 1.2fr 1fr 1fr;gap:6px;margin-bottom:6px;">
+              <input type="text" id="ai-mcp-confluence-url" class="term-input mono"
+                style="font-size:11px;padding:4px 6px;"
+                placeholder="Docupedia URL (e.g. https://docupedia.company.com)" autocomplete="off">
+              <input type="password" id="ai-mcp-confluence-token" class="term-input mono"
+                style="font-size:11px;padding:4px 6px;" placeholder="Personal Access Token (leave empty to keep)"
+                autocomplete="off">
+              <input type="text" id="ai-mcp-confluence-cql" class="term-input mono"
+                style="font-size:11px;padding:4px 6px;" placeholder="CQL filter (optional, e.g. space=DOC)"
+                autocomplete="off">
+              <input type="number" id="ai-mcp-confluence-max-pages" class="term-input mono"
+                style="font-size:11px;padding:4px 6px;" min="1" max="5000" placeholder="Max pages (2000)"
+                title="Safety limit for full-site cache sync">
+            </div>
+
+            <div id="ai-mcp-confluence-guide-box" class="hidden"
+              style="margin-bottom:6px;background:var(--bg);border:1px solid var(--accent);border-radius:6px;padding:8px 10px;font-size:11px;line-height:1.5;">
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+                <b style="color:var(--accent);">📘 Cách lấy Confluence Personal Access Token (PAT)</b>
+                <button type="button" class="btn btn-xs ghost" id="btn-ai-mcp-confluence-guide-close">✕</button>
+              </div>
+              <ol style="margin:0 0 6px 18px;padding:0;">
+                <li>Đăng nhập vào Docupedia nội bộ (Confluence Data Center).</li>
+                <li>Bấm ảnh đại diện ở góc phải trên → chọn <b>Settings (⚙)</b> → mục <b>Personal Access Tokens</b>.
+                </li>
+                <li>Bấm <b>Create token</b> → đặt tên (vd <code>telua-ai-agent</code>) → copy chuỗi token sinh ra
+                  (chỉ hiện 1 lần).</li>
+                <li>Dán URL + Token vào các ô trên → bấm <b>🔌 Test Login</b> → <b>💾 Save Confluence</b> (lưu riêng
+                  trong <code>config/overlay/ai_agent/ai_confluence.json</code>, git-ignored).</li>
+                <li>Bấm <b>⬇ Sync Cache</b> để mirror các page thành markdown local → tự động được index vào ChromaDB
+                  ở lần sync kế tiếp.</li>
+                <li>Nếu wiki nội bộ dùng chứng chỉ CA riêng bị lỗi SSL, bỏ tích <b>Verify SSL</b> rồi test lại.</li>
+              </ol>
+              <div class="meta" style="font-size:10px;">✨ Sau khi lưu: agent dùng được tool
+                (<code>search_confluence</code>, <code>get_confluence_page</code>) tra cứu wiki trực tiếp, và kiến thức
+                wiki được index vào ChromaDB để <code>search_knowledge</code> tìm được!
+              </div>
+            </div>
+
+            <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+              <button type="button" class="btn btn-xs primary" id="btn-ai-mcp-confluence-save">💾 Save Confluence</button>
+              <button type="button" class="btn btn-xs" id="btn-ai-mcp-confluence-test">🔌 Test Login</button>
+              <button type="button" class="btn btn-xs" id="btn-ai-mcp-confluence-sync"
+                title="Mirror các page wiki thành markdown local (tự index vào ChromaDB)">⬇ Sync Cache</button>
+              <input type="text" id="ai-mcp-confluence-search-q" class="term-input mono"
+                style="font-size:11px;padding:4px 6px;flex:1;min-width:140px;" placeholder="Live search preview…">
+              <button type="button" class="btn btn-xs" id="btn-ai-mcp-confluence-search">🔍 Search</button>
+              <span id="ai-mcp-confluence-result" class="meta" style="font-size:10.5px;"></span>
+            </div>
+
+            <div id="ai-mcp-confluence-results-box" class="hidden"
+              style="margin-top:6px;background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:6px 8px;max-height:150px;overflow-y:auto;font-size:10.5px;">
+            </div>
+          </div>
+
           <!-- Dedicated ChromaDB Sync Card (action + live progress / sync complete) -->
           <div
             style="border:1px solid var(--border);border-radius:8px;padding:10px 12px;background:rgba(255,255,255,0.03);margin-bottom:10px;">

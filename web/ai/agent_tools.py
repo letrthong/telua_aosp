@@ -27,6 +27,7 @@ from .ai_notify import _tool_read_telegram_messages, _tool_send_telegram_notify
 from .ai_email import _tool_read_emails, _tool_send_email
 from .ai_teams import _tool_read_calendar_events, _tool_read_teams_messages, _tool_send_teams_message
 from .ai_gerrit import _tool_gerrit_get_change_detail, _tool_gerrit_list_changes
+from .ai_confluence import _tool_get_confluence_page, _tool_search_confluence
 from .llm_providers import DEFAULT_MAX_TOOL_OUTPUT, _repo_root, get_ai_guardrails
 
 _CHAT_CTX = threading.local()
@@ -1256,6 +1257,8 @@ TOOL_EXECUTORS = {
     "read_calendar_events": lambda args: _tool_read_calendar_events(args),
     "gerrit_list_changes": lambda args: _tool_gerrit_list_changes(args),
     "gerrit_get_change_detail": lambda args: _tool_gerrit_get_change_detail(args),
+    "search_confluence": lambda args: _tool_search_confluence(args),
+    "get_confluence_page": lambda args: _tool_get_confluence_page(args),
     "bi_get_active_data": lambda args: _tool_bi_get_active_data(args),
     "bi_add_chart": lambda args: _tool_bi_add_chart(args),
     "vscode_get_active_file": lambda args: _tool_vscode_get_active_file(args),
@@ -1820,6 +1823,36 @@ TOOL_SCHEMAS = [
                     "change_id": {"type": "string", "description": "Gerrit CL number (e.g. '123456') or Change-Id"},
                 },
                 "required": ["change_id"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "search_confluence",
+            "description": "Search the internal Confluence / Docupedia corporate wiki via live CQL REST API (configured in AI Config -> MCP & Knowledge -> Confluence). Use for internal design docs, requirement specs, team guides, and troubleshooting notes that are not in the local knowledge base. Returns page titles, space keys and page ids.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "description": "Search keywords or question (e.g. 'CarAudio focus request', 'A16 bring up')"},
+                    "limit": {"type": "integer", "description": "Max pages to return (default 10, max 25)"},
+                    "cql": {"type": "string", "description": "Optional extra CQL filter (e.g. 'space=DOC', 'label=car-audio')"}
+                },
+                "required": ["query"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "get_confluence_page",
+            "description": "Read the full content of one internal Confluence / Docupedia page as markdown (converted from storage XHTML). Use search_confluence first to find the page id.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "page_id": {"type": "string", "description": "Confluence page id (numeric, from search_confluence results)"}
+                },
+                "required": ["page_id"],
             },
         },
     },

@@ -1226,6 +1226,64 @@ def api_ai_gerrit_changes():
     return jsonify({"ok": True, "changes": changes, "count": len(changes)})
 
 
+@ai_bp.get("/api/ai/confluence")
+def api_ai_confluence_get():
+    """Get Confluence/Docupedia integration config (PAT masked)."""
+    from .ai_confluence import get_ai_confluence_public_config
+    return jsonify({"ok": True, "confluence": get_ai_confluence_public_config()})
+
+
+@ai_bp.post("/api/ai/confluence")
+def api_ai_confluence_post():
+    """Save Confluence/Docupedia integration config into config/overlay/ai_agent/ai_confluence.json."""
+    from .ai_confluence import save_ai_confluence_config, get_ai_confluence_public_config
+    data = request.get_json(silent=True) or {}
+    try:
+        save_ai_confluence_config(data)
+    except Exception as exc:
+        return jsonify({"ok": False, "error": f"Failed to save Confluence config: {exc}"}), 500
+    return jsonify({"ok": True, "confluence": get_ai_confluence_public_config()})
+
+
+@ai_bp.post("/api/ai/confluence/test")
+def api_ai_confluence_test():
+    """Verify Confluence PAT via GET /rest/api/currentuser."""
+    from .ai_confluence import test_confluence_connection
+    data = request.get_json(silent=True) or {}
+    ok, info = test_confluence_connection(
+        base_url=str(data.get("base_url") or "").strip() or None,
+        pat_token=str(data.get("pat_token") or "").strip() or None,
+        verify_ssl=data.get("verify_ssl") if "verify_ssl" in data else None,
+    )
+    if not ok:
+        return jsonify({"ok": False, "error": info}), 400
+    return jsonify({"ok": True, "message": info})
+
+
+@ai_bp.get("/api/ai/confluence/search")
+def api_ai_confluence_search():
+    """Live CQL search preview in AI Config -> MCP & Knowledge -> Confluence."""
+    from .ai_confluence import search_confluence_pages
+    query = str(request.args.get("q") or "").strip()
+    limit = max(1, min(int(request.args.get("limit", 10) or 10), 25))
+    if not query:
+        return jsonify({"ok": False, "error": "Missing search query."}), 400
+    ok, pages, err = search_confluence_pages(query=query, limit=limit)
+    if not ok:
+        return jsonify({"ok": False, "error": err}), 400
+    return jsonify({"ok": True, "pages": pages, "count": len(pages)})
+
+
+@ai_bp.post("/api/ai/confluence/sync")
+def api_ai_confluence_sync():
+    """Mirror Confluence pages into local markdown cache (then re-index via MCP sync)."""
+    from .ai_confluence import sync_confluence_cache
+    res = sync_confluence_cache()
+    if not res.get("ok") and not res.get("fetched"):
+        return jsonify({"ok": False, "error": res.get("error") or "Confluence sync failed."}), 400
+    return jsonify(res)
+
+
 @ai_bp.get("/api/ai/vectordb")
 def api_ai_vectordb_get():
     """Get active VectorDB backend config (chroma default, weaviate optional)."""
