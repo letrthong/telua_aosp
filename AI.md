@@ -209,8 +209,17 @@ The toolkit provides an integrated tool-calling AI agent available in the Web UI
 | `run_tel` | `cmd` (str) | Runs shell/tel commands (e.g. `tel build`, `tel dump car-service`). Destructive commands (`rm -rf /`, `mkfs`, force pushes) are blocked. |
 | `search_knowledge` | `query` (str), `n_results` (int, def 4) | Queries local persistent ChromaDB vector store (`ai_agent/data`) for verified AOSP notes and training data. |
 | `save_training_knowledge` | `content` (str), `topic` (str), `source` (str) | Persists verified debugging solutions or architectural patterns permanently to disk. |
-| `list_telua_skills` | `source` (str, optional), `category` (str, optional) | Lists 134 pre-indexed MCP skills across `telua_skill` (Java_Android) and `claude-code-java`. |
+| `list_telua_skills` | `source` (str, optional), `category` (str, optional) | Lists pre-indexed MCP skills across `telua_skill` (Java_Android), `claude-code-java`, and custom sources. |
 | `get_telua_skill` | `name` or `rel_path` (str) | Fetches the full markdown documentation and code examples of a specific skill. |
+| `gerrit_list_changes` | `query` (str, def `status:open owner:self`), `limit` (int) | Queries Gerrit CLs via HTTPS REST API (use `status:open reviewer:self -owner:self` for team CLs awaiting review). |
+| `gerrit_get_change_detail` | `change_id` (str) | Inspects CL metadata, changed files list, Code-Review/Verified labels, and inline/unresolved comments. |
+| `gerrit_get_change_diff` | `change_id` (str), `file_path` (str, opt), `context_lines` (int, def 8) | Fetches unified Before/After code diff directly from Gerrit over HTTPS (works without local checkout). |
+| `gerrit_get_file_content` | `file_path` (str), `change_id` or `project`+`branch`, `parent` (bool), `start_line`/`end_line` | Fetches full file content (up to 250 lines/call) directly from Gerrit at CL patchset, parent, or repo branch — no local checkout needed. |
+| `search_confluence` | `query` (str), `limit` (int, def 10), `cql` (str, opt) | Live CQL search on internal Confluence / Docupedia wiki. |
+| `get_confluence_page` | `page_id` (str) | Reads a Confluence / Docupedia page converted to clean markdown. |
+| `read_emails` / `send_email` | `provider` (`gmail`\|`outlook`), `query`, `limit` | Reads/searches emails or creates drafts/sends via Gmail IMAP/SMTP or Outlook Graph API / Desktop COM. |
+| `read_teams_messages` / `send_teams_message` | `chat_id`, `message` | Reads or replies to MS Teams chats via Graph API or pushes alerts via Incoming Webhook. |
+| `read_calendar_events` | `days` (int) | Fetches upcoming Outlook / MS Teams meetings via Microsoft Graph Calendar API. |
 
 #### 4.7.2 Target Path (File / Folder) Auto-Coding Bar
 In the Web UI header:
@@ -240,6 +249,20 @@ To prevent runaway token costs and infinite agent loops:
   - Uses the default local ONNX embedding model (384 dimensions, ~80 MB) on CPU (~5 ms inference).
   - Cost is $0 and runs 100% offline without API tokens.
   - Write (`sync_skills_to_chroma`) and Read (`_tool_search_knowledge`) share the exact same embedding model, guaranteeing mathematical vector space consistency.
+
+#### 4.7.5 Gerrit Review Workflow, GitHub PAT, Confluence Cache & MS Teams / Outlook Sync
+* **Gerrit Code Review (`web/ai/ai_gerrit.py`, config: `config/overlay/ai_agent/ai_gerrit.json`):**
+  - When reviewing a CL, call `gerrit_get_change_detail` → `gerrit_get_change_diff` → `gerrit_get_file_content` (to inspect full class/file context even without local checkout) AND consult Java/Android/C++ skills via `search_knowledge` / `get_telua_skill`.
+  - **`allow_review_docs` flag (default `True`):** When enabled, the agent is permitted to create Sphinx `.rst` review reports with PlantUML sequence diagrams (`.. uml::`) inside the `review/` chapter of `Active_Docs_Dir` (e.g., `review/cl_<number>.rst`), while all other doc chapters remain strictly read-only.
+* **Git / GitHub Private PAT (`config/overlay/github_token.json`):**
+  - Configured in **AI Config → MCP & Knowledge → 🔐 Git / GitHub**; used ephemerally via `http.extraHeader` during `POST /api/ai/mcp/source/git-sync`.
+  - Sources support **📁 Local Folder** and **🔗 Git Repository** modes, `🔒 Private` / `🌐 Public` visibility, and version targets `a12–a16` + `v1–v5`.
+* **Confluence / Docupedia Cache (`web/ai/ai_confluence.py`, config: `config/overlay/ai_agent/ai_confluence.json`):**
+  - Local markdown cache at `ai_agent/data/confluence_cache/` with configurable `cache_ttl_hours` (default `168` = 7 days, max `720` = 30 days).
+  - `POST /api/ai/confluence/sync` automatically prunes expired cache files (> TTL) before refreshing; `POST /api/ai/confluence/cache/clear` clears all cached pages.
+* **MS Teams & Outlook 2-Way Graph Token Sync (`web/ai/ai_teams.py`, `web/ai/ai_email.py`):**
+  - MS Teams supports `connection_mode`: `webhook` | `graph_api` | `both`.
+  - Saving a Microsoft Graph `access_token` in either Outlook (`ai_email.json`) or MS Teams (`ai_teams.json`) automatically syncs 2-way when `reuse_outlook_token` is enabled.
 
 ---
 

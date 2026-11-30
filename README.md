@@ -1118,7 +1118,8 @@ The AI Agent operates inside an iterative thinking loop, selecting and executing
 Local engineering skills and design patterns are indexed in a persistent vector database ([ai_agent/data/](ai_agent/data/)):
 * **`telua_skill` (Java_Android):** Vehicle HAL, Power HAL, CarAudioService, CarPropertyService, Audio policy, AIDL / Binder rules.
 * **`claude-code-java`:** Concurrency reviews, Spring Boot patterns, JPA performance, Clean Code, Security audits, and SOLID design.
-* **Organized 4-Tab Config Modal (`⚙ Config`):** Cleanly separated into **🔑 API Key & Provider**, **📦 MCP & Knowledge**, **🛡 Token Shield**, and **📊 Token Usage**.
+* **Full-Width 8-Tab Config Modal (`⚙ Config`):** Cleanly organized across **🔑 API Key & Provider**, **📦 MCP & Knowledge** (split into 4 sub-tabs: **📂 Sources & Sync**, **🔐 Git / GitHub**, **🔧 Gerrit**, **📚 Confluence**), **🗄️ VectorDB** (side-by-side **ChromaDB** & **Weaviate** panels), **🛡 Token Shield**, **📊 Token Usage**, **🔔 Notify** (Telegram & MS Teams), **📧 Email** (Gmail & Outlook), and **⏰ Schedule**.
+* **Multi-Project Sources & Versioning:** Supports both **📁 Local Folder** and **🔗 Git Repository (GitHub / Gerrit)** sources with `🔒 Private` / `🌐 Public` visibility and built-in version tags for both AOSP (`a12–a16`) and general multi-project repos (`v1–v5`, plus custom targets).
 * **Multi-Threaded Background Sync & Live Progress:** Syncing large 100–200 GB AOSP repositories runs asynchronously (`POST /api/ai/mcp/sync` → `202`) with a bounded pipeline (`1 walker → N parallel readers → 1 writer per shard`), live progress bar (`%`, ETA, files/s, MB/s), **⏹ Cancel Sync**, and atomic 30s checkpoints so restarts resume automatically without re-indexing completed files.
 * **Automated Sync Scheduler:** Triggers re-indexing automatically on web startup and at configurable intervals (every 3h, 6h, 12h, or manual).
 
@@ -1182,6 +1183,27 @@ Receive instant error alerts, scheduled task summaries, and send remote instruct
 | `SSL: CERTIFICATE_VERIFY_FAILED` (corporate proxy) | Corporate HTTPS proxy uses an internal root CA. Export `SSL_CERT_FILE=/path/to/company_ca.pem` before running `tel web start` (or run `telua web` on your Linux build host with system CA certificates installed). |
 | `400 Bad Request: chat not found` | `Chat ID` is wrong or uses `@username` instead of the numeric ID from `@userinfobot`. |
 | Bot doesn't reply to phone messages | Ensure **🤖 2-Way Telegram Listener** is checked, **💾 Save Notify Settings** was clicked, and `telua web` is running. |
+
+### 9.12 Gerrit Code Review, GitHub Private PAT, Confluence Wiki & MS Teams / Outlook Sync
+Built-in enterprise integrations stored privately under `config/overlay/ai_agent/` (git-ignored):
+
+* **🔧 Gerrit HTTPS Code Review (`web/ai/ai_gerrit.py`):**
+  - Configure in **⚙ Config → 📦 MCP & Knowledge → 🔧 Gerrit** (supports internal corporate CAs via the **Verify SSL** checkbox).
+  - **Review without local checkout:** AI Agent combines `gerrit_list_changes` (e.g., `status:open reviewer:self -owner:self`), `gerrit_get_change_detail`, **`gerrit_get_change_diff`** (unified Before/After hunks), and **`gerrit_get_file_content`** (fetches full file at the CL patchset, `parent=true`, or any unmodified related file via `project` + `branch` over HTTPS).
+  - **Skill-Guided Review:** Automatically cross-references Java / Android / C++ skills in VectorDB (`search_knowledge` / `get_telua_skill`) to flag concurrency, null-safety, lifecycle, and architecture issues.
+  - **📝 Allow Review Docs (`.rst` + Sequence):** Enabled by default (`allow_review_docs: true`) — permits AI Agent to write Sphinx `.rst` review reports with PlantUML sequence diagrams (`.. uml::`) inside the `review/` chapter while keeping all other docs strictly read-only.
+* **🔐 GitHub Private Repo Access (PAT):**
+  - Configure Fine-Grained PAT (`Contents: Read-only`) in **📦 MCP & Knowledge → 🔐 Git / GitHub** (`config/overlay/github_token.json`).
+  - Passes credentials ephemerally via `http.extraHeader` during `⬇ Clone` / `🔄 Pull` — never written to `.git/config` or logs.
+* **📚 Confluence / Docupedia Wiki Cache (`web/ai/ai_confluence.py`):**
+  - Configure in **📦 MCP & Knowledge → 📚 Confluence** with optional CQL filter and **Cache TTL** (default **7 days / 168h**, selectable `6h / 1d / 3d / 7d / 30d`).
+  - **⬇ Sync Cache** automatically prunes expired markdown files older than the configured TTL, mirrors fresh pages to `ai_agent/data/confluence_cache/`, and indexes them into ChromaDB / Weaviate (with **🗑 Clear Cache** for manual reset and live `search_confluence` / `get_confluence_page` tools for real-time lookup).
+* **💬 MS Teams & 🏢 Corporate Outlook (2-Way Graph Token Sync):**
+  - **Notify → MS Teams** provides a **Connection Mode** selector (**Incoming Webhook / Workflow**, **Microsoft Graph API**, or **Both**).
+  - Saving a Microsoft Graph Access Token in either **Email → Outlook** or **Notify → MS Teams** automatically syncs it 2-way to the other when **Auto-sync Graph Token** is enabled.
+* **💻 Visual Code Editor Intelligence (`web/static/js/tab_vscode.js`):**
+  - Language-aware member autocomplete with method parameter signatures (`var.` / `this.` / `super.` in Java/Kotlin; `this->` / `ptr->` / `obj.` / `Class::` in C/C++, including smart pointers `std::shared_ptr<T>` / `std::unique_ptr<T>` / `sp<T>`).
+  - Disabled font ligatures & full single-pass HTML escaping so operators (`!=`, `->`, `<=`, `&&`) and generics (`List<String>`) render accurately.
 
 ---
 
