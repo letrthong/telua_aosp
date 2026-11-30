@@ -21,6 +21,8 @@ const vscodeState = {
   initialized: false,
   roots: [],
   activeRoot: "",
+  selectedDir: "",             // currently selected folder rel path ("" = root)
+  ctxDir: "",                  // folder target for right-click context menu
   expandedDirs: new Set(),     // rel paths of expanded folders
   dirCache: new Map(),         // rel path -> items[]
   openTabs: [],                // [{ key, root, path, name, lang, content, savedContent, readonly, size }]
@@ -236,7 +238,47 @@ function vscodeWireEvents() {
 
   $("#btn-vscode-collapse-all")?.addEventListener("click", () => {
     vscodeState.expandedDirs.clear();
+    vscodeState.selectedDir = "";
     vscodeRenderTree();
+  });
+
+  $("#btn-vscode-new-file")?.addEventListener("click", () => {
+    vscodePromptCreate(vscodeState.selectedDir, false);
+  });
+
+  $("#btn-vscode-new-folder")?.addEventListener("click", () => {
+    vscodePromptCreate(vscodeState.selectedDir, true);
+  });
+
+  // Right-click context menu on Explorer empty space
+  $("#vscode-tree")?.addEventListener("contextmenu", (e) => {
+    if (e.target.closest(".vscode-tree-row")) return;
+    e.preventDefault();
+    vscodeShowContextMenu(e.clientX, e.clientY, "");
+  });
+
+  $("#btn-vscode-ctx-new-file")?.addEventListener("click", () => {
+    vscodeHideContextMenu();
+    vscodePromptCreate(vscodeState.ctxDir, false);
+  });
+
+  $("#btn-vscode-ctx-new-folder")?.addEventListener("click", () => {
+    vscodeHideContextMenu();
+    vscodePromptCreate(vscodeState.ctxDir, true);
+  });
+
+  $("#btn-vscode-ctx-refresh")?.addEventListener("click", async () => {
+    const dir = vscodeState.ctxDir || "";
+    vscodeHideContextMenu();
+    vscodeState.dirCache.delete(dir);
+    await vscodeLoadDir(dir);
+  });
+
+  document.addEventListener("click", (e) => {
+    if (!e.target.closest("#vscode-ctx-menu")) vscodeHideContextMenu();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") vscodeHideContextMenu();
   });
 
   $("#vscode-search")?.addEventListener("input", (e) => {
@@ -408,8 +450,9 @@ function vscodeRenderTree() {
       const padLeft = 8 + depth * 14;
       if (it.is_dir) {
         const isOpen = vscodeState.expandedDirs.has(it.path);
+        const isDirSel = vscodeState.selectedDir === it.path;
         rows.push(`
-          <div class="vscode-tree-row" style="padding-left:${padLeft}px" data-path="${vscodeEscapeHtml(it.path)}" data-isdir="1" title="${vscodeEscapeHtml(it.path)}">
+          <div class="vscode-tree-row${isDirSel ? " dir-selected" : ""}" style="padding-left:${padLeft}px" data-path="${vscodeEscapeHtml(it.path)}" data-isdir="1" title="${vscodeEscapeHtml(it.path)}">
             <span class="vscode-tree-chevron">${isOpen ? "▾" : "▸"}</span>
             <span class="vscode-tree-icon">${vscodeFileIcon("", true, isOpen)}</span>
             <span class="vscode-tree-name">${vscodeEscapeHtml(it.name)}</span>
@@ -445,6 +488,7 @@ function vscodeWireTreeRows(treeEl) {
       const path = row.dataset.path;
       const isDir = row.dataset.isdir === "1";
       if (isDir) {
+        vscodeState.selectedDir = path;
         if (vscodeState.expandedDirs.has(path)) {
           vscodeState.expandedDirs.delete(path);
           vscodeRenderTree();
@@ -457,10 +501,77 @@ function vscodeWireTreeRows(treeEl) {
           }
         }
       } else {
+        vscodeState.selectedDir = path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "";
         await vscodeOpenFile(vscodeState.activeRoot, path);
       }
     });
+
+    row.addEventListener("contextmenu", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const path = row.dataset.path || "";
+      const isDir = row.dataset.isdir === "1";
+      const targetDir = isDir ? path : (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");
+      vscodeState.selectedDir = targetDir;
+      vscodeShowContextMenu(e.clientX, e.clientY, targetDir);
+    });
   });
+}
+
+function vscodeShowContextMenu(x, y, targetDir) {
+  const menu = $("#vscode-ctx-menu");
+  if (!menu) return;
+  vscodeState.ctxDir = targetDir || "";
+  const hdr = $("#vscode-ctx-target");
+  if (hdr) hdr.textContent = targetDir ? `📁 ${targetDir}` : "📁 / (Root)";
+  menu.classList.remove("hidden");
+  const mw = menu.offsetWidth || 190;
+  const mh = menu.offsetHeight || 130;
+  const left = Math.min(x, window.innerWidth - mw - 10);
+  const top = Math.min(y, window.innerHeight - mh - 10);
+  menu.style.left = `${Math.max(8, left)}px`;
+  menu.style.top = `${Math.max(8, top)}px`;
+}
+
+function vscodeHideContextMenu() {
+  $("#vscode-ctx-menu")?.classList.add("hidden");
+}
+
+async function vscodePromptCreate(parentDir, isDir) {
+  const loc = parentDir ? `/${parentDir}` : "/ (Root)";
+  const label = isDir ? "thư mục mới (New Folder)" : "file mới (New File, vd: Helper.java, utils.py)";
+  const raw = window.prompt(`Tạo ${label} trong ${loc}:`, "");
+  if (raw === null) return;
+  const name = raw.trim();
+  if (!name) return;
+
+  try {
+    const res = await api("/api/code/create", {
+      method: "POST",
+      body: JSON.stringify({
+        root: vscodeState.activeRoot,
+        parent: parentDir || "",
+        name,
+        is_dir: isDir,
+      }),
+    });
+    if (parentDir) vscodeState.expandedDirs.add(parentDir);
+    vscodeState.dirCache.delete(parentDir || "");
+    await vscodeLoadDir(parentDir || "");
+
+    if (isDir) {
+      vscodeState.selectedDir = res.path;
+      vscodeState.expandedDirs.add(res.path);
+      await vscodeLoadDir(res.path);
+      toast("Đã tạo thư mục 📁", res.path, "ok", 2500);
+    } else {
+      await vscodeOpenFile(vscodeState.activeRoot, res.path);
+      toast("Đã tạo file mới 📄", res.path, "ok", 2500);
+      setTimeout(() => $("#vscode-textarea")?.focus(), 40);
+    }
+  } catch (err) {
+    toast("Tạo thất bại", err.message, "err", 4500);
+  }
 }
 
 /* ---------------- Multi-Tab Editor, Highlight & Save ---------------- */

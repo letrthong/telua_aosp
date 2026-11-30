@@ -602,6 +602,22 @@ class TestVisualCodeExplorer(unittest.TestCase):
                 r_bad = client.get("/api/code/file?root=project&path=../../etc/passwd")
                 self.assertEqual(r_bad.status_code, 400)
 
+                # Create new folder & new file
+                r_mk = client.post("/api/code/create", json={"root": "project", "parent": "java", "name": "utils", "is_dir": True})
+                self.assertEqual(r_mk.status_code, 200)
+                self.assertTrue((aosp_dir / "java" / "utils").is_dir())
+
+                r_nf = client.post("/api/code/create", json={"root": "project", "parent": "java/utils", "name": "Helper.java", "is_dir": False})
+                self.assertEqual(r_nf.status_code, 200)
+                self.assertEqual(r_nf.get_json()["lang"], "java")
+                self.assertTrue((aosp_dir / "java" / "utils" / "Helper.java").is_file())
+
+                # Duplicate create rejected (409) & traversal rejected (400)
+                r_dup = client.post("/api/code/create", json={"root": "project", "parent": "java/utils", "name": "Helper.java", "is_dir": False})
+                self.assertEqual(r_dup.status_code, 409)
+                r_trav = client.post("/api/code/create", json={"root": "project", "parent": "", "name": "../evil.py", "is_dir": False})
+                self.assertEqual(r_trav.status_code, 400)
+
 
 if __name__ == "__main__":
     unittest.main()

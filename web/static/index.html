@@ -1144,13 +1144,25 @@
         <aside class="vscode-sidebar">
           <div class="vscode-sidebar-head">
             <span class="vscode-sidebar-title">EXPLORER</span>
-            <button class="btn btn-xs ghost" id="btn-vscode-collapse-all" title="Thu gọn tất cả thư mục">⊟</button>
+            <div style="display:flex;align-items:center;gap:3px;">
+              <button class="btn btn-xs ghost" id="btn-vscode-new-file" title="Tạo file mới trong thư mục đang chọn (New File)">📄+</button>
+              <button class="btn btn-xs ghost" id="btn-vscode-new-folder" title="Tạo thư mục mới trong thư mục đang chọn (New Folder)">📁+</button>
+              <button class="btn btn-xs ghost" id="btn-vscode-collapse-all" title="Thu gọn tất cả thư mục">⊟</button>
+            </div>
           </div>
           <div class="vscode-search-wrap">
             <input id="vscode-search" type="search" class="term-input" placeholder="🔍 Tìm tên file (vd: Audio, .java, .py)…" autocomplete="off">
           </div>
           <div id="vscode-tree" class="vscode-tree">
             <div class="meta" style="padding:12px;font-size:12px;">Đang tải cấu trúc thư mục…</div>
+          </div>
+          <!-- Right-click Context Menu for Explorer -->
+          <div id="vscode-ctx-menu" class="vscode-ctx-menu hidden">
+            <div id="vscode-ctx-target" class="vscode-ctx-header mono">/</div>
+            <button type="button" class="vscode-ctx-item" id="btn-vscode-ctx-new-file">📄 New File…</button>
+            <button type="button" class="vscode-ctx-item" id="btn-vscode-ctx-new-folder">📁 New Folder…</button>
+            <div class="vscode-ctx-sep"></div>
+            <button type="button" class="vscode-ctx-item" id="btn-vscode-ctx-refresh">⟳ Refresh Folder</button>
           </div>
         </aside>
 
