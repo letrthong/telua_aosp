@@ -26,7 +26,12 @@ from typing import List, Optional, Tuple
 from .ai_notify import _tool_read_telegram_messages, _tool_send_telegram_notify
 from .ai_email import _tool_read_emails, _tool_send_email
 from .ai_teams import _tool_read_calendar_events, _tool_read_teams_messages, _tool_send_teams_message
-from .ai_gerrit import _tool_gerrit_get_change_detail, _tool_gerrit_list_changes
+from .ai_gerrit import (
+    _tool_gerrit_get_change_detail,
+    _tool_gerrit_get_change_diff,
+    _tool_gerrit_get_file_content,
+    _tool_gerrit_list_changes,
+)
 from .ai_confluence import _tool_get_confluence_page, _tool_search_confluence
 from .llm_providers import DEFAULT_MAX_TOOL_OUTPUT, _repo_root, get_ai_guardrails
 
@@ -1257,6 +1262,8 @@ TOOL_EXECUTORS = {
     "read_calendar_events": lambda args: _tool_read_calendar_events(args),
     "gerrit_list_changes": lambda args: _tool_gerrit_list_changes(args),
     "gerrit_get_change_detail": lambda args: _tool_gerrit_get_change_detail(args),
+    "gerrit_get_change_diff": lambda args: _tool_gerrit_get_change_diff(args),
+    "gerrit_get_file_content": lambda args: _tool_gerrit_get_file_content(args),
     "search_confluence": lambda args: _tool_search_confluence(args),
     "get_confluence_page": lambda args: _tool_get_confluence_page(args),
     "bi_get_active_data": lambda args: _tool_bi_get_active_data(args),
@@ -1823,6 +1830,42 @@ TOOL_SCHEMAS = [
                     "change_id": {"type": "string", "description": "Gerrit CL number (e.g. '123456') or Change-Id"},
                 },
                 "required": ["change_id"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "gerrit_get_change_diff",
+            "description": "Fetch unified code diff (Before/After lines with line numbers) for a Gerrit CL directly over HTTPS — works even without local source checkout. Omit file_path to get diffs of the top changed files.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "change_id": {"type": "string", "description": "Gerrit CL number (e.g. '123456') or Change-Id"},
+                    "file_path": {"type": "string", "description": "Optional specific file path from gerrit_get_change_detail (omit to fetch top changed files)"},
+                    "context_lines": {"type": "integer", "description": "Unchanged context lines around each hunk (default 8, max 30)"},
+                },
+                "required": ["change_id"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "gerrit_get_file_content",
+            "description": "Read full file content (with line numbers) directly from Gerrit over HTTPS — NO local checkout needed! Use with change_id (to see the full class/file around a CL diff, or parent=true for before-change) OR with project + branch (to inspect related unmodified files/headers in the same Gerrit repo).",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "file_path": {"type": "string", "description": "Repository-relative file path (e.g. 'src/com/android/car/audio/CarAudioService.java')"},
+                    "change_id": {"type": "string", "description": "Gerrit CL number or Change-Id (reads file at CL current patchset)"},
+                    "project": {"type": "string", "description": "Gerrit project name (used with branch when reading an unmodified related file)"},
+                    "branch": {"type": "string", "description": "Branch name (used with project when reading an unmodified related file)"},
+                    "parent": {"type": "boolean", "description": "If true (with change_id), read the file version BEFORE the CL change"},
+                    "start_line": {"type": "integer", "description": "1-based start line (default 1)"},
+                    "end_line": {"type": "integer", "description": "1-based end line (default 200, max 250 lines per call)"},
+                },
+                "required": ["file_path"],
             },
         },
     },

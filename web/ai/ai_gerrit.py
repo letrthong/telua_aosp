@@ -210,6 +210,41 @@ def _gerrit_request(
         return False, {}, f"{exc}{hint}"
 
 
+def _gerrit_request_raw(path: str, creds: dict) -> Tuple[bool, str, str]:
+    """Call Gerrit REST API (/a/...) and return raw text (used for base64 /content endpoints)."""
+    base = creds["base_url"].rstrip("/")
+    rel = path if path.startswith("/") else f"/{path}"
+    if not rel.startswith("/a/"):
+        rel = f"/a{rel}"
+    url = f"{base}{rel}"
+
+    b64 = base64.b64encode(f"{creds['username']}:{creds['http_password']}".encode("utf-8")).decode("ascii")
+    headers = {
+        "Authorization": f"Basic {b64}",
+        "Accept": "text/plain",
+        "User-Agent": "Telua-AI-Agent",
+    }
+    ctx = ssl.create_default_context()
+    if not creds.get("verify_ssl", True):
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+
+    req = urllib.request.Request(url, headers=headers, method="GET")
+    try:
+        with urllib.request.urlopen(req, context=ctx, timeout=15) as resp:
+            raw = resp.read().decode("utf-8", errors="replace")
+            return True, raw, ""
+    except urllib.error.HTTPError as exc:
+        if exc.code == 401:
+            return False, "", "HTTP 401 Unauthorized: check Gerrit Username & HTTP Password."
+        if exc.code == 404:
+            return False, "", "HTTP 404 Not Found: file or revision does not exist on Gerrit."
+        return False, "", f"Gerrit HTTP {exc.code}: {exc.reason}"
+    except Exception as exc:
+        hint = " (Hint: if using an internal corporate CA, uncheck 'Verify SSL'.)" if "CERTIFICATE_VERIFY_FAILED" in str(exc) else ""
+        return False, "", f"{exc}{hint}"
+
+
 def test_gerrit_connection(
     base_url: Optional[str] = None,
     username: Optional[str] = None,
@@ -408,3 +443,180 @@ def _tool_gerrit_get_change_detail(args: dict) -> str:
     else:
         lines.append("Review comments: (none)")
     return "\n".join(lines)
+
+
+def _format_gerrit_diff_hunks(diff_obj: dict, max_lines: int = 240) -> str:
+    """Convert Gerrit structured diff JSON (`content`: [{ab|a|b|skip}]) into readable unified diff."""
+    chunks = diff_obj.get("content") if isinstance(diff_obj, dict) else None
+    if not isinstance(chunks, list):
+        return "(no diff hunks returned)"
+    out: List[str] = []
+    old_ln = 1
+    new_ln = 1
+    for ch in chunks:
+        if not isinstance(ch, dict):
+            continue
+        if "skip" in ch:
+            sk = int(ch.get("skip") or 0)
+            old_ln += sk
+            new_ln += sk
+            out.append(f"@@ ... skipped {sk} unchanged line(s) (now L{new_ln}) @@")
+        elif "ab" in ch:
+            for line in (ch.get("ab") or []):
+                out.append(f" {new_ln:>4} |  {line}")
+                old_ln += 1
+                new_ln += 1
+                if len(out) >= max_lines:
+                    out.append(f"... (diff truncated at {max_lines} lines; use gerrit_get_file_content to inspect specific line ranges)")
+                    return "\n".join(out)
+        else:
+            for line in (ch.get("a") or []):
+                out.append(f"-{old_ln:>4} | -{line}")
+                old_ln += 1
+                if len(out) >= max_lines:
+                    out.append(f"... (diff truncated at {max_lines} lines)")
+                    return "\n".join(out)
+            for line in (ch.get("b") or []):
+                out.append(f"+{new_ln:>4} | +{line}")
+                new_ln += 1
+                if len(out) >= max_lines:
+                    out.append(f"... (diff truncated at {max_lines} lines)")
+                    return "\n".join(out)
+    return "\n".join(out) if out else "(empty diff)"
+
+
+def fetch_gerrit_change_diff(
+    change_id: str,
+    file_path: str = "",
+    context_lines: int = 8,
+) -> Tuple[bool, str, str]:
+    """Fetch unified diff for one file (or top changed files) of a Gerrit CL directly over HTTPS."""
+    creds, err = _resolve_gerrit_creds()
+    if err:
+        return False, "", err
+    cid = str(change_id or "").strip()
+    if not cid:
+        return False, "", "Missing Gerrit change_id or number."
+    enc_cid = urllib.parse.quote(cid, safe="")
+    ctx_n = max(0, min(int(context_lines or 8), 30))
+
+    fp = str(file_path or "").strip()
+    target_files: List[str] = [fp] if fp else []
+    if not target_files:
+        ok_d, detail, err_d = fetch_gerrit_change_detail(cid)
+        if not ok_d:
+            return False, "", err_d
+        target_files = [f for f in (detail.get("files") or []) if f != "/COMMIT_MSG"][:5]
+        if not target_files:
+            return True, f"CL #{cid}: no modified files found.", ""
+
+    sections: List[str] = []
+    per_file_cap = 220 if len(target_files) == 1 else 90
+    for fpath in target_files:
+        enc_fp = urllib.parse.quote(fpath, safe="")
+        ok, data, rerr = _gerrit_request(
+            f"/changes/{enc_cid}/revisions/current/files/{enc_fp}/diff?context={ctx_n}",
+            creds,
+        )
+        if not ok or not isinstance(data, dict):
+            sections.append(f"=== {fpath} ===\n[ERROR] {rerr or 'Failed to fetch diff'}")
+            continue
+        ch_type = data.get("change_type") or "MODIFIED"
+        body = _format_gerrit_diff_hunks(data, max_lines=per_file_cap)
+        sections.append(f"=== {fpath} ({ch_type}) ===\n{body}")
+    return True, "\n\n".join(sections), ""
+
+
+def fetch_gerrit_file_content(
+    file_path: str,
+    change_id: str = "",
+    project: str = "",
+    branch: str = "",
+    parent: bool = False,
+    start_line: int = 1,
+    end_line: int = 200,
+) -> Tuple[bool, dict, str]:
+    """Fetch full file content directly from Gerrit (CL patchset or project/branch) — no local checkout needed."""
+    creds, err = _resolve_gerrit_creds()
+    if err:
+        return False, {}, err
+    fp = str(file_path or "").strip()
+    if not fp:
+        return False, {}, "Missing file_path."
+    enc_fp = urllib.parse.quote(fp, safe="")
+
+    cid = str(change_id or "").strip()
+    proj = str(project or "").strip()
+    br = str(branch or "").strip()
+    if cid:
+        enc_cid = urllib.parse.quote(cid, safe="")
+        suffix = "?parent=1" if parent else ""
+        endpoint = f"/changes/{enc_cid}/revisions/current/files/{enc_fp}/content{suffix}"
+        source_label = f"CL #{cid} ({'parent/before' if parent else 'current patchset'})"
+    elif proj and br:
+        enc_proj = urllib.parse.quote(proj, safe="")
+        enc_br = urllib.parse.quote(br, safe="")
+        endpoint = f"/projects/{enc_proj}/branches/{enc_br}/files/{enc_fp}/content"
+        source_label = f"{proj} @ {br}"
+    else:
+        return False, {}, "Provide either change_id OR (project + branch)."
+
+    ok, raw_b64, rerr = _gerrit_request_raw(endpoint, creds)
+    if not ok:
+        return False, {}, rerr
+    try:
+        decoded = base64.b64decode(raw_b64.strip()).decode("utf-8", errors="replace")
+    except Exception as exc:
+        return False, {}, f"Failed to decode Gerrit base64 content: {exc}"
+
+    all_lines = decoded.splitlines()
+    total = len(all_lines)
+    s_ln = max(1, int(start_line or 1))
+    e_ln = max(s_ln, min(int(end_line or (s_ln + 199)), s_ln + 249, total or 1))
+    sliced = all_lines[s_ln - 1 : e_ln]
+    numbered = "\n".join(f"{s_ln + i:>4} | {line}" for i, line in enumerate(sliced))
+    return True, {
+        "file_path": fp,
+        "source": source_label,
+        "start_line": s_ln,
+        "end_line": min(e_ln, total),
+        "total_lines": total,
+        "content": numbered,
+    }, ""
+
+
+def _tool_gerrit_get_change_diff(args: dict) -> str:
+    """Fetch unified diff for a Gerrit CL (one file or top changed files) for code review."""
+    cfg = get_ai_gerrit_config()
+    if not cfg.get("enabled"):
+        return "[ERROR] Gerrit integration is disabled. Enable and configure it in AI Config -> MCP & Knowledge -> Gerrit."
+    cid = str(args.get("change_id") or args.get("number") or "").strip()
+    fp = str(args.get("file_path") or "").strip()
+    ctx = int(args.get("context_lines") or 8)
+    ok, diff_txt, err = fetch_gerrit_change_diff(cid, file_path=fp, context_lines=ctx)
+    if not ok:
+        return f"[ERROR] Failed to fetch Gerrit diff: {err}"
+    return diff_txt
+
+
+def _tool_gerrit_get_file_content(args: dict) -> str:
+    """Read full file content directly from Gerrit (CL patchset or project/branch) without local checkout."""
+    cfg = get_ai_gerrit_config()
+    if not cfg.get("enabled"):
+        return "[ERROR] Gerrit integration is disabled. Enable and configure it in AI Config -> MCP & Knowledge -> Gerrit."
+    ok, res, err = fetch_gerrit_file_content(
+        file_path=str(args.get("file_path") or "").strip(),
+        change_id=str(args.get("change_id") or args.get("number") or "").strip(),
+        project=str(args.get("project") or "").strip(),
+        branch=str(args.get("branch") or "").strip(),
+        parent=bool(args.get("parent", False)),
+        start_line=int(args.get("start_line") or 1),
+        end_line=int(args.get("end_line") or 200),
+    )
+    if not ok:
+        return f"[ERROR] Failed to fetch Gerrit file content: {err}"
+    return (
+        f"File: {res['file_path']} [{res['source']}] "
+        f"(lines {res['start_line']}-{res['end_line']} of {res['total_lines']})\n"
+        f"{res['content']}"
+    )

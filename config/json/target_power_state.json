@@ -4,56 +4,8 @@
   "current_a": 1.33,
   "mode": "config_simulation",
   "target_name": "AOSP Target Board",
-  "last_changed": "2026-11-27T23:30:47.278018",
+  "last_changed": "2026-11-30T21:54:56.494825",
   "history": [
-    {
-      "output": "out1",
-      "from": "OFF",
-      "to": "OFF",
-      "timestamp": "2026-11-27T23:26:28.547061",
-      "client_ip": "127.0.0.1",
-      "reason": "output_switch_click"
-    },
-    {
-      "output": "out2",
-      "from": "ON",
-      "to": "ON",
-      "timestamp": "2026-11-27T23:26:28.572418",
-      "client_ip": "127.0.0.1",
-      "reason": "output_switch_click"
-    },
-    {
-      "output": "all",
-      "to": "ON",
-      "timestamp": "2026-11-27T23:26:28.590481",
-      "client_ip": "127.0.0.1",
-      "reason": "switch_toggle",
-      "from": "ON"
-    },
-    {
-      "output": "all",
-      "to": "OFF",
-      "timestamp": "2026-11-27T23:26:57.252350",
-      "client_ip": "127.0.0.1",
-      "reason": "switch_toggle",
-      "from": "ON"
-    },
-    {
-      "output": "all",
-      "to": "ON",
-      "timestamp": "2026-11-27T23:26:57.277713",
-      "client_ip": "127.0.0.1",
-      "reason": "switch_toggle",
-      "from": "OFF"
-    },
-    {
-      "output": "out1",
-      "from": "ON",
-      "to": "OFF",
-      "timestamp": "2026-11-27T23:26:57.301514",
-      "client_ip": "127.0.0.1",
-      "reason": "output_switch_click"
-    },
     {
       "output": "out1",
       "from": "OFF",
@@ -122,6 +74,54 @@
       "output": "all",
       "to": "ON",
       "timestamp": "2026-11-27T23:30:47.278018",
+      "client_ip": "127.0.0.1",
+      "reason": "switch_toggle",
+      "from": "ON"
+    },
+    {
+      "output": "all",
+      "to": "OFF",
+      "timestamp": "2026-11-30T21:54:56.245806",
+      "client_ip": "127.0.0.1",
+      "reason": "switch_toggle",
+      "from": "ON"
+    },
+    {
+      "output": "all",
+      "to": "ON",
+      "timestamp": "2026-11-30T21:54:56.346380",
+      "client_ip": "127.0.0.1",
+      "reason": "switch_toggle",
+      "from": "OFF"
+    },
+    {
+      "output": "out1",
+      "from": "ON",
+      "to": "OFF",
+      "timestamp": "2026-11-30T21:54:56.410161",
+      "client_ip": "127.0.0.1",
+      "reason": "output_switch_click"
+    },
+    {
+      "output": "out1",
+      "from": "OFF",
+      "to": "OFF",
+      "timestamp": "2026-11-30T21:54:56.440674",
+      "client_ip": "127.0.0.1",
+      "reason": "output_switch_click"
+    },
+    {
+      "output": "out2",
+      "from": "ON",
+      "to": "ON",
+      "timestamp": "2026-11-30T21:54:56.468655",
+      "client_ip": "127.0.0.1",
+      "reason": "output_switch_click"
+    },
+    {
+      "output": "all",
+      "to": "ON",
+      "timestamp": "2026-11-30T21:54:56.494825",
       "client_ip": "127.0.0.1",
       "reason": "switch_toggle",
       "from": "ON"

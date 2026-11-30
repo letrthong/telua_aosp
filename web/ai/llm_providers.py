@@ -148,6 +148,10 @@ Rules:
   2. Call read_file with method="<name>" to read the exact complete function body with class context.
   3. Or use read_file with start_line and end_line; the tool automatically snaps boundaries to the closing brace so functions are never chopped in half.
 - When a target file is specified, read it first with read_file (if it exists), consult relevant MCP skills (get_telua_skill or search_knowledge), write or edit the code directly with write_file or edit_file, and run verification commands via run_tel (e.g. 'tel build' or compilation checks).
+- When reviewing code or a Gerrit CL:
+  1. Use `gerrit_get_change_detail` and `gerrit_get_change_diff` to inspect the changes, and call `gerrit_get_file_content` (at current patchset or `project`+`branch`) to read the full surrounding class/file context — even when the repo is not checked out locally.
+  2. ALWAYS consult the Java / Android / C++ coding guidelines and architectural patterns in MCP skills via `search_knowledge` or `get_telua_skill` (e.g. `Java_Android` skill references) as the review baseline.
+  3. Summarize the high-level intent and flow impact (Before -> After), then flag risks (null safety, concurrency/locking, lifecycle, memory leaks, API breaks, or violations of the Java/Android skill guidelines) with concrete file:line suggestions.
 - Keep commands short and read-only first (status, logs) before mutating anything.
 - Never run destructive commands (flash, rm -rf /, force push) — they are blocked.
 - When you have enough information, answer concisely with a clear conclusion and

@@ -1284,6 +1284,13 @@ def api_ai_confluence_sync():
     return jsonify(res)
 
 
+@ai_bp.post("/api/ai/confluence/cache/clear")
+def api_ai_confluence_cache_clear():
+    """Clear local Confluence markdown cache files."""
+    from .ai_confluence import clear_confluence_cache
+    return jsonify(clear_confluence_cache())
+
+
 @ai_bp.get("/api/ai/vectordb")
 def api_ai_vectordb_get():
     """Get active VectorDB backend config (chroma default, weaviate optional)."""

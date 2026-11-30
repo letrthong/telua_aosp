@@ -46,7 +46,7 @@ _DEFAULT_CONFLUENCE_CFG = {
     "cql": "",               # Optional CQL filter, e.g. 'space=DOC AND label=car-audio'
     "max_pages": 2000,       # Safety limit for full-site cache sync
     "max_page_kb": 512,      # Skip pages larger than this (KB) when caching
-    "cache_ttl_hours": 6,    # Re-fetch pages older than this during sync
+    "cache_ttl_hours": 168,  # 7 days (1 week): re-fetch & prune expired pages older than this
 }
 
 # Safety limits (lesson learned from the 3.1M-file AOSP tree freeze)
@@ -88,6 +88,7 @@ def get_ai_confluence_public_config() -> dict:
         "cql": str(cfg.get("cql") or ""),
         "max_pages": int(cfg.get("max_pages") or _DEFAULT_CONFLUENCE_CFG["max_pages"]),
         "cache_ttl_hours": float(cfg.get("cache_ttl_hours") or _DEFAULT_CONFLUENCE_CFG["cache_ttl_hours"]),
+        "cache_stats": get_confluence_cache_stats(float(cfg.get("cache_ttl_hours") or _DEFAULT_CONFLUENCE_CFG["cache_ttl_hours"])),
     }
 
 
@@ -121,7 +122,7 @@ def save_ai_confluence_config(updates: dict) -> dict:
                 pass
         if "cache_ttl_hours" in updates:
             try:
-                cfg["cache_ttl_hours"] = max(0.5, min(float(updates["cache_ttl_hours"]), 168.0))
+                cfg["cache_ttl_hours"] = max(0.5, min(float(updates["cache_ttl_hours"]), 720.0))
             except (TypeError, ValueError):
                 pass
         if updates.get("clear_token"):
@@ -426,6 +427,78 @@ def _page_cache_fresh(p: Path, ttl_hours: float) -> bool:
         return False
 
 
+def get_confluence_cache_stats(ttl_hours: Optional[float] = None) -> dict:
+    """Return local Confluence markdown cache counts and total size."""
+    d = confluence_cache_dir()
+    ttl = float(ttl_hours if ttl_hours is not None else _DEFAULT_CONFLUENCE_CFG["cache_ttl_hours"])
+    now = time.time()
+    total_pages = 0
+    expired_pages = 0
+    total_bytes = 0
+    try:
+        for p in d.glob("page_*.md"):
+            if not p.is_file():
+                continue
+            total_pages += 1
+            try:
+                st = p.stat()
+                total_bytes += st.st_size
+                if (now - st.st_mtime) / 3600.0 >= ttl:
+                    expired_pages += 1
+            except OSError:
+                pass
+    except OSError:
+        pass
+    return {
+        "cached_pages": total_pages,
+        "expired_pages": expired_pages,
+        "size_kb": round(total_bytes / 1024.0, 1),
+    }
+
+
+def prune_expired_confluence_cache(ttl_hours: Optional[float] = None) -> int:
+    """Delete cached Confluence markdown files older than ttl_hours."""
+    d = confluence_cache_dir()
+    ttl = float(ttl_hours if ttl_hours is not None else get_ai_confluence_config().get("cache_ttl_hours") or 168)
+    now = time.time()
+    pruned = 0
+    try:
+        for p in d.glob("page_*.md"):
+            if not p.is_file():
+                continue
+            try:
+                if (now - p.stat().st_mtime) / 3600.0 >= ttl:
+                    p.unlink()
+                    pruned += 1
+            except OSError:
+                pass
+    except OSError:
+        pass
+    return pruned
+
+
+def clear_confluence_cache() -> dict:
+    """Delete all local Confluence markdown cache files."""
+    d = confluence_cache_dir()
+    deleted = 0
+    try:
+        for p in d.glob("page_*.md"):
+            if p.is_file():
+                try:
+                    p.unlink()
+                    deleted += 1
+                except OSError:
+                    pass
+    except OSError:
+        pass
+    return {
+        "ok": True,
+        "deleted": deleted,
+        "cache_dir": str(d),
+        "cache_stats": get_confluence_cache_stats(),
+    }
+
+
 def sync_confluence_cache(progress_cb=None, should_stop=None) -> dict:
     """Mirror Confluence pages (matching configured CQL, or all accessible pages)
     into ai_agent/data/confluence_cache/ as markdown files.
@@ -445,7 +518,10 @@ def sync_confluence_cache(progress_cb=None, should_stop=None) -> dict:
 
     max_pages = max(1, min(int(cfg.get("max_pages") or 2000), MAX_PAGES_HARD_LIMIT))
     max_page_bytes = int(cfg.get("max_page_kb") or 512) * 1024
-    ttl_hours = float(cfg.get("cache_ttl_hours") or 6)
+    ttl_hours = float(cfg.get("cache_ttl_hours") or 168)
+
+    # Remove expired cache files (> TTL, e.g. > 7 days) before refreshing
+    pruned = prune_expired_confluence_cache(ttl_hours)
 
     # CQL: site-wide filter from config, else all pages (type=page)
     base_cql = str(cfg.get("cql") or "").strip() or "type=page"
@@ -524,9 +600,11 @@ def sync_confluence_cache(progress_cb=None, should_stop=None) -> dict:
         "ok": not errors or fetched > 0,
         "fetched": fetched,
         "skipped": skipped,
+        "pruned": pruned,
         "failed": failed,
         "errors": errors[:10],
         "cache_dir": str(confluence_cache_dir()),
+        "cache_stats": get_confluence_cache_stats(ttl_hours),
     }
 
 

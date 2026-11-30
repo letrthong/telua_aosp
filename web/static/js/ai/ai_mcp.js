@@ -483,6 +483,13 @@
 
   // ---------------- Confluence / Docupedia (Internal Wiki) ----------------
 
+  function _renderAIMcpConfluenceCacheStats(stats) {
+    const el = $("#ai-mcp-confluence-cache-info");
+    if (!el || !stats) return;
+    const exp = stats.expired_pages ? ` · ${stats.expired_pages} expired` : "";
+    el.textContent = `📦 Cache: ${stats.cached_pages ?? 0} pages (${stats.size_kb ?? 0} KB${exp})`;
+  }
+
   function _renderAIMcpConfluenceBadge(c) {
     const badge = $("#ai-mcp-confluence-badge");
     const tokSt = $("#ai-mcp-confluence-token-status");
@@ -495,6 +502,7 @@
       tokSt.textContent = (c && c.has_token) ? `✓ Saved (${c.pat_token_masked || "***"})` : "Not set";
       tokSt.style.color = (c && c.has_token) ? "#3fb950" : "";
     }
+    if (c && c.cache_stats) _renderAIMcpConfluenceCacheStats(c.cache_stats);
   }
 
   async function loadAIMcpConfluenceConfig() {
@@ -512,6 +520,8 @@
       if (cql) cql.value = c.cql || "";
       const mp = $("#ai-mcp-confluence-max-pages");
       if (mp && c.max_pages) mp.value = c.max_pages;
+      const ttl = $("#ai-mcp-confluence-ttl");
+      if (ttl && c.cache_ttl_hours) ttl.value = String(Math.round(c.cache_ttl_hours));
       const tok = $("#ai-mcp-confluence-token");
       if (tok) tok.value = "";
       const out = $("#ai-mcp-confluence-result");
@@ -533,6 +543,7 @@
           pat_token: ($("#ai-mcp-confluence-token")?.value || "").trim(),
           cql: ($("#ai-mcp-confluence-cql")?.value || "").trim(),
           max_pages: parseInt($("#ai-mcp-confluence-max-pages")?.value || "0", 10) || undefined,
+          cache_ttl_hours: parseFloat($("#ai-mcp-confluence-ttl")?.value || "168") || 168,
         }),
       });
       if ($("#ai-mcp-confluence-token")) $("#ai-mcp-confluence-token").value = "";
@@ -573,10 +584,12 @@
     const btn = $("#btn-ai-mcp-confluence-sync");
     const out = $("#ai-mcp-confluence-result");
     if (btn) { btn.disabled = true; btn.textContent = "⏳ Syncing…"; }
-    if (out) { out.textContent = "Mirroring Confluence pages to local markdown cache…"; out.style.color = ""; }
+    if (out) { out.textContent = "Pruning expired cache & mirroring Confluence pages…"; out.style.color = ""; }
     try {
       const res = await api("/api/ai/confluence/sync", { method: "POST" });
-      const msg = `Fetched ${res.fetched ?? 0} page(s), skipped ${res.skipped ?? 0} (cached/too large), failed ${res.failed ?? 0}.`;
+      if (res?.cache_stats) _renderAIMcpConfluenceCacheStats(res.cache_stats);
+      const prunedTxt = res.pruned ? `, pruned ${res.pruned} expired` : "";
+      const msg = `Fetched ${res.fetched ?? 0}, skipped ${res.skipped ?? 0}${prunedTxt}, failed ${res.failed ?? 0}.`;
       if (out) { out.textContent = `⬇ ${msg}`; out.style.color = "#3fb950"; }
       toast("Confluence Cache Synced 📚", `${msg} Run "🔄 Sync to ChromaDB" to index them.`, "ok", 6000);
     } catch (err) {
@@ -584,6 +597,25 @@
       toast("Confluence Sync Failed", err.message, "err", 6000);
     } finally {
       if (btn) { btn.disabled = false; btn.textContent = "⬇ Sync Cache"; }
+    }
+  }
+
+  async function clearAIMcpConfluenceCache() {
+    if (!confirm("Delete all locally cached Confluence markdown files? (You can re-sync anytime.)")) return;
+    const btn = $("#btn-ai-mcp-confluence-clear");
+    const out = $("#ai-mcp-confluence-result");
+    if (btn) { btn.disabled = true; btn.textContent = "⏳ Clearing…"; }
+    try {
+      const res = await api("/api/ai/confluence/cache/clear", { method: "POST" });
+      if (res?.cache_stats) _renderAIMcpConfluenceCacheStats(res.cache_stats);
+      const msg = `Deleted ${res.deleted ?? 0} cached page(s).`;
+      if (out) { out.textContent = `🗑 ${msg}`; out.style.color = "#3fb950"; }
+      toast("Confluence Cache Cleared 🗑", msg, "ok", 4000);
+    } catch (err) {
+      if (out) { out.textContent = `❌ ${err.message}`; out.style.color = "#f85149"; }
+      toast("Clear Cache Failed", err.message, "err");
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = "🗑 Clear Cache"; }
     }
   }
 

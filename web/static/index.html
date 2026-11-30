@@ -2149,9 +2149,10 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
                   title="Uncheck if your internal wiki uses an internal/self-signed SSL certificate">
                   <input type="checkbox" id="ai-mcp-confluence-verify-ssl" checked> Verify SSL
                 </label>
+                <span id="ai-mcp-confluence-cache-info" class="meta mono" style="font-size:10px;margin-left:auto;">📦 Cache: —</span>
               </div>
 
-              <div style="display:grid;grid-template-columns:1.5fr 1.2fr 1fr 1fr;gap:8px;margin-bottom:8px;">
+              <div style="display:grid;grid-template-columns:1.4fr 1.1fr 1fr 110px 165px;gap:8px;margin-bottom:8px;">
                 <input type="text" id="ai-mcp-confluence-url" class="term-input mono"
                   style="font-size:11px;padding:6px 8px;"
                   placeholder="Docupedia URL (e.g. https://docupedia.company.com)" autocomplete="off">
@@ -2164,6 +2165,14 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
                 <input type="number" id="ai-mcp-confluence-max-pages" class="term-input mono"
                   style="font-size:11px;padding:6px 8px;" min="1" max="5000" placeholder="Max pages (2000)"
                   title="Safety limit for full-site cache sync">
+                <select id="ai-mcp-confluence-ttl" class="theme-select" style="font-size:11px;padding:6px 8px;"
+                  title="Cache retention TTL: pages older than this are auto-pruned and refreshed on next sync">
+                  <option value="6">⏱ Cache: 6 hours</option>
+                  <option value="24">⏱ Cache: 1 day (24h)</option>
+                  <option value="72">⏱ Cache: 3 days</option>
+                  <option value="168" selected>⏱ Cache: 1 week (7d)</option>
+                  <option value="720">⏱ Cache: 30 days</option>
+                </select>
               </div>
 
               <div id="ai-mcp-confluence-guide-box" class="hidden"
@@ -2194,7 +2203,9 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
                 <button type="button" class="btn btn-xs primary" id="btn-ai-mcp-confluence-save">💾 Save Confluence</button>
                 <button type="button" class="btn btn-xs" id="btn-ai-mcp-confluence-test">🔌 Test Login</button>
                 <button type="button" class="btn btn-xs" id="btn-ai-mcp-confluence-sync"
-                  title="Mirror các page wiki thành markdown local (tự index vào ChromaDB)">⬇ Sync Cache</button>
+                  title="Mirror wiki pages to local markdown cache (auto-prunes expired pages & indexes into VectorDB)">⬇ Sync Cache</button>
+                <button type="button" class="btn btn-xs danger" id="btn-ai-mcp-confluence-clear"
+                  title="Delete all locally cached Confluence markdown files">🗑 Clear Cache</button>
                 <input type="text" id="ai-mcp-confluence-search-q" class="term-input mono"
                   style="font-size:11px;padding:4px 6px;flex:1;min-width:140px;" placeholder="Live search preview…">
                 <button type="button" class="btn btn-xs" id="btn-ai-mcp-confluence-search">🔍 Search</button>
