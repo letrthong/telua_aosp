@@ -362,9 +362,9 @@
   }
 
   async function saveAIGuardrails() {
-    const iter = parseInt($("#ai-guard-max-iter")?.value || "5", 10);
-    const lines = parseInt($("#ai-guard-max-lines")?.value || "150", 10);
-    const chars = parseInt($("#ai-guard-max-chars")?.value || "6000", 10);
+    const iter = parseInt($("#ai-guard-max-iter")?.value || "16", 10);
+    const lines = parseInt($("#ai-guard-max-lines")?.value || "250", 10);
+    const chars = parseInt($("#ai-guard-max-chars")?.value || "100000", 10);
     const loopBreaker = Boolean($("#ai-guard-loop-breaker")?.checked);
     const allowPrivateRag = Boolean($("#ai-guard-allow-private-rag")?.checked);
 

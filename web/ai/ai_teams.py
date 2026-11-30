@@ -308,7 +308,7 @@ def fetch_teams_chats(limit: int = 12, access_token: Optional[str] = None) -> Tu
         topic = str(c.get("topic") or "").strip()
         ctype = str(c.get("chatType") or "")
         prev = c.get("lastMessagePreview") or {}
-        body_prev = _strip_html(((prev.get("body") or {}).get("content") or ""))[:200]
+        body_prev = _strip_html(((prev.get("body") or {}).get("content") or ""))[:1000]
         sender = (((prev.get("from") or {}).get("user") or {}).get("displayName") or "")
         raw_dt = str(prev.get("createdDateTime") or c.get("lastUpdatedDateTime") or "")
         date_str = raw_dt
@@ -379,7 +379,7 @@ def fetch_teams_messages(
             "chat_id": cid,
             "from": sender,
             "date": date_str,
-            "text": text[:450],
+            "text": text[:4000],
         })
     return True, msgs, ""
 
@@ -429,7 +429,7 @@ def _tool_read_teams_messages(args: dict) -> str:
     if not cfg.get("enabled"):
         return "[ERROR] MS Teams integration is disabled. Enable and configure it in AI Config -> Notify -> MS Teams."
     chat_id = str(args.get("chat_id") or "").strip() or None
-    limit = max(1, min(int(args.get("limit") or 10), 25))
+    limit = max(1, min(int(args.get("limit") or 10), 50))
     ok, msgs, err = fetch_teams_messages(chat_id=chat_id, limit=limit)
     if not ok:
         return f"[ERROR] Failed to read MS Teams: {err}"

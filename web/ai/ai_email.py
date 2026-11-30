@@ -689,8 +689,8 @@ if ($out.Count -eq 0) {{ Write-Output '[]' }} else {{ $out | ConvertTo-Json -Com
         except Exception:
             pass
         snippet = re.sub(r"\s+", " ", str(m.get("bodyPreview") or "")).strip()
-        if len(snippet) > 450:
-            snippet = snippet[:449].rstrip() + "…"
+        if len(snippet) > 4000:
+            snippet = snippet[:3999].rstrip() + "…"
         results.append({
             "id": str(m.get("id") or ""),
             "from": from_str,
@@ -776,7 +776,7 @@ def _tool_read_emails(args: dict) -> str:
         o = cfg.get("outlook") or {}
         if not o.get("enabled"):
             return "[ERROR] Corporate Outlook integration is disabled. Enable and configure it in AI Config -> Email -> Outlook."
-        limit = max(1, min(int(args.get("limit") or 10), 25))
+        limit = max(1, min(int(args.get("limit") or 10), 50))
         unread_only = bool(args.get("unread_only", False))
         query = str(args.get("query") or "").strip()
         ok, msgs, err = fetch_outlook_messages(limit=limit, query=query, unread_only=unread_only)
@@ -797,7 +797,7 @@ def _tool_read_emails(args: dict) -> str:
     if not g.get("enabled"):
         return "[ERROR] Gmail integration is disabled. Enable and configure it in AI Config -> Email."
 
-    limit = max(1, min(int(args.get("limit") or 10), 25))
+    limit = max(1, min(int(args.get("limit") or 10), 50))
     unread_only = bool(args.get("unread_only", False))
     query = str(args.get("query") or "").strip()
     folder = str(args.get("folder") or "").strip()

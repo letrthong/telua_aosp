@@ -373,13 +373,13 @@ def fetch_gerrit_change_detail(change_id: str) -> Tuple[bool, dict, str]:
                     "line": c.get("line") or 0,
                     "author": author,
                     "updated": _fmt_gerrit_ts(c.get("updated") or ""),
-                    "message": str(c.get("message") or "").strip()[:300],
+                    "message": str(c.get("message") or "").strip()[:2000],
                     "unresolved": bool(c.get("unresolved", False)),
                 })
 
     revs = detail.get("revisions") or {}
     cur_rev = detail.get("current_revision") or ""
-    files = list(((revs.get(cur_rev) or {}).get("files") or {}).keys())[:30]
+    files = list(((revs.get(cur_rev) or {}).get("files") or {}).keys())[:100]
     labels = detail.get("labels") or {}
     return True, {
         "number": detail.get("_number"),
@@ -406,7 +406,7 @@ def _tool_gerrit_list_changes(args: dict) -> str:
     if not cfg.get("enabled"):
         return "[ERROR] Gerrit integration is disabled. Enable and configure it in AI Config -> MCP & Knowledge -> Gerrit HTTPS."
     query = str(args.get("query") or "status:open owner:self").strip()
-    limit = max(1, min(int(args.get("limit") or 15), 30))
+    limit = max(1, min(int(args.get("limit") or 15), 50))
     ok, items, err = fetch_gerrit_changes(query=query, limit=limit)
     if not ok:
         return f"[ERROR] Gerrit query failed: {err}"
@@ -438,7 +438,7 @@ def _tool_gerrit_get_change_detail(args: dict) -> str:
         f"Labels: Code-Review={d['cr'] or '0'}, Verified={d['verified'] or '0'}",
     ]
     if d["files"]:
-        lines.append("Changed files: " + ", ".join(d["files"][:20]))
+        lines.append("Changed files: " + ", ".join(d["files"]))
     if d["comments"]:
         lines.append(f"Review comments ({len(d['comments'])}):")
         for c in d["comments"]:
@@ -510,12 +510,12 @@ def fetch_gerrit_change_diff(
         ok_d, detail, err_d = fetch_gerrit_change_detail(cid)
         if not ok_d:
             return False, "", err_d
-        target_files = [f for f in (detail.get("files") or []) if f != "/COMMIT_MSG"][:5]
+        target_files = [f for f in (detail.get("files") or []) if f != "/COMMIT_MSG"][:15]
         if not target_files:
             return True, f"CL #{cid}: no modified files found.", ""
 
     sections: List[str] = []
-    per_file_cap = 220 if len(target_files) == 1 else 90
+    per_file_cap = 600 if len(target_files) == 1 else 250
     for fpath in target_files:
         enc_fp = urllib.parse.quote(fpath, safe="")
         ok, data, rerr = _gerrit_request(

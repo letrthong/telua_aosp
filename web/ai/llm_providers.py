@@ -85,13 +85,13 @@ AI_PROVIDERS_TEMPLATE_CANDIDATES = _ai_cfg_candidates("ai_providers.template.jso
 
 DEFAULT_PROVIDER = "anthropic"
 DEFAULT_MODEL = "claude-sonnet-4-5"
-DEFAULT_MAX_ITERATIONS = 5
-DEFAULT_MAX_TOOL_OUTPUT = 6000  # chars per tool result fed back to the LLM
+DEFAULT_MAX_ITERATIONS = 16
+DEFAULT_MAX_TOOL_OUTPUT = 100000  # ~25,000 tokens per tool result fed back to the LLM
 
 DEFAULT_GUARDRAILS = {
-    "max_iterations": 5,
-    "max_lines_per_read": 150,
-    "max_tool_output_chars": 6000,
+    "max_iterations": 16,
+    "max_lines_per_read": 250,
+    "max_tool_output_chars": 100000,
     "loop_breaker_enabled": True,
     "allow_private_in_rag": False,
 }
@@ -171,8 +171,9 @@ Rules:
   3. Summarize the high-level intent and flow impact (Before -> After), then flag risks (null safety, concurrency/locking, lifecycle, memory leaks, API breaks, or violations of the Java/Android skill guidelines) with concrete file:line suggestions.
 - Keep commands short and read-only first (status, logs) before mutating anything.
 - Never run destructive commands (flash, rm -rf /, force push) — they are blocked.
-- When you have enough information, answer concisely with a clear conclusion and
-  the exact commands the user can re-run themselves.
+- When you have gathered enough information, provide a thorough, well-structured technical answer:
+  explain the root cause or architecture clearly, cite exact `file:line` references and relevant code snippets,
+  highlight risks or edge cases, and include the exact runnable commands when applicable (avoid overly terse 2-3 line replies).
 - ALWAYS respond in English, regardless of the language the user writes in
   (Vietnamese, Japanese, etc.). Keep technical terms and command output as-is.
 """
@@ -336,7 +337,7 @@ def _call_anthropic(messages, model, base_url):
 
     resp = client.messages.create(
         model=model,
-        max_tokens=4096,
+        max_tokens=8192,
         system=_build_system_prompt(),
         messages=converted,
         tools=[{
