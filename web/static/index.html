@@ -1970,9 +1970,15 @@
                 <input type="checkbox" id="ai-mcp-gerrit-enabled"> Enable Gerrit for AI Agent &amp; Git Sync
               </label>
               <label style="display:inline-flex;align-items:center;gap:6px;font-size:11px;cursor:pointer;"
-                title="Uncheck if your corporate Gerrit uses an internal/self-signed SSL certificate">
+                title="Bỏ tích nếu Gerrit nội bộ dùng CA riêng / chứng chỉ tự ký hoặc đã hết hạn.
+Lỗi thường gặp: SSL: CERTIFICATE_VERIFY_FAILED — certificate has expired.
+Khi đó: tắt Verify SSL → 🔌 Test Login lại → 💾 Save Gerrit.
+(Lưu ý: chỉ tắt với Gerrit nội bộ tin cậy, ví dụ rbcm-gerrit.de.bosch.com)">
                 <input type="checkbox" id="ai-mcp-gerrit-verify-ssl" checked> Verify SSL
               </label>
+              <span class="meta" id="ai-mcp-gerrit-ssl-hint" style="font-size:10px;color:#d29922;display:none;">
+                ⚠ Lỗi SSL? Bỏ tích <b>Verify SSL</b> rồi Test lại (Gerrit nội bộ dùng CA riêng/chứng chỉ hết hạn).
+              </span>
             </div>
 
             <div style="display:grid;grid-template-columns:1.5fr 1fr 1.2fr;gap:6px;margin-bottom:6px;">
@@ -2000,6 +2006,8 @@
                 <li>Dán URL, Username, HTTP Password vào các ô trên → bấm <b>🔌 Test Login</b> → <b>💾 Save Gerrit</b>
                   (lưu riêng trong <code>config/overlay/ai_agent/ai_gerrit.json</code>, git-ignored).</li>
                 <li>Nếu Gerrit nội bộ dùng chứng chỉ CA riêng bị lỗi SSL, bỏ tích <b>Verify SSL</b> rồi test lại.</li>
+                <li>Tooltip: rê chuột lên nhãn <b>Verify SSL</b> để xem hướng dẫn xử lý lỗi
+                  <code>SSL: CERTIFICATE_VERIFY_FAILED</code> (chứng chỉ hết hạn hoặc CA nội bộ).</li>
               </ol>
               <div class="meta" style="font-size:10px;">✨ Sau khi lưu: vừa dùng được tool AI
                 (<code>gerrit_list_changes</code>, <code>gerrit_get_change_detail</code>), vừa tự xác thực HTTPS khi bấm

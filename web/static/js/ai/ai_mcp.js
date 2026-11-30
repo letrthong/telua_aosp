@@ -385,11 +385,17 @@
     }
   }
 
+  function _setAIMcpGerritSslHint(show) {
+    const hint = $("#ai-mcp-gerrit-ssl-hint");
+    if (hint) hint.style.display = show ? "inline" : "none";
+  }
+
   async function testAIMcpGerrit() {
     const btn = $("#btn-ai-mcp-gerrit-test");
     const out = $("#ai-mcp-gerrit-result");
     if (btn) { btn.disabled = true; btn.textContent = "⏳ Testing..."; }
     if (out) { out.textContent = "Checking Gerrit /a/accounts/self…"; out.style.color = ""; }
+    _setAIMcpGerritSslHint(false);
     try {
       const res = await api("/api/ai/gerrit/test", {
         method: "POST",
@@ -403,8 +409,15 @@
       if (out) { out.textContent = `✅ ${res.message || "OK"}`; out.style.color = "#3fb950"; }
       toast("Gerrit Login OK ✅", res.message || "Authenticated!", "ok", 4000);
     } catch (err) {
-      if (out) { out.textContent = `❌ ${err.message}`; out.style.color = "#f85149"; }
-      toast("Gerrit Login Failed", err.message, "err", 6000);
+      const msg = String(err?.message || err || "");
+      const sslFail = /CERTIFICATE_VERIFY_FAILED|certificate verify failed|SSL|ssl/i.test(msg);
+      if (out) { out.textContent = `❌ ${msg}`; out.style.color = "#f85149"; }
+      if (sslFail) {
+        _setAIMcpGerritSslHint(true);
+        toast("Gerrit Login Failed (SSL)", msg + " — Thử bỏ tích 'Verify SSL' rồi Test lại.", "err", 8000);
+      } else {
+        toast("Gerrit Login Failed", msg, "err", 6000);
+      }
     } finally {
       if (btn) { btn.disabled = false; btn.textContent = "🔌 Test Login"; }
     }
