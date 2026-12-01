@@ -18,6 +18,7 @@
 # ==============================================================================
 
 import json
+import os
 import threading
 import urllib.error
 import urllib.request
@@ -34,6 +35,11 @@ SUPPORTED_EMBEDDING_MODELS = {
     "bge-m3": {
         "name": "bge-m3 (Multilingual VN/EN · 8K Context)",
         "dims": 1024,
+        "max_tokens": 8192,
+    },
+    "gemini-embedding-2": {
+        "name": "gemini-embedding-2 (Google API · Multimodal & 8K)",
+        "dims": 1536,
         "max_tokens": 8192,
     },
 }
@@ -170,6 +176,86 @@ def embed_texts_ollama(
     raise RuntimeError(f"Unexpected Ollama /api/embed response: {str(data)[:200]}")
 
 
+def _resolve_google_api_key(explicit_key: str = "") -> str:
+    k = (explicit_key or "").strip()
+    if k:
+        return k
+    for env_name in ("GOOGLE_API_KEY", "GEMINI_API_KEY"):
+        val = str(os.environ.get(env_name) or "").strip()
+        if val:
+            return val
+    return ""
+
+
+def embed_texts_gemini(
+    texts: List[str],
+    api_key: str = "",
+    model_id: str = "gemini-embedding-2",
+    output_dimensionality: int = 1536,
+) -> List[List[float]]:
+    """Compute embeddings via Google Gemini REST API (:batchEmbedContents)."""
+    if not texts:
+        return []
+    key = _resolve_google_api_key(api_key)
+    if not key:
+        raise RuntimeError(
+            "Missing Google API Key. Paste your key in VectorDB -> Embedding Model -> gemini-embedding-2 "
+            "(or set GOOGLE_API_KEY / GEMINI_API_KEY)."
+        )
+    mid = (model_id or "gemini-embedding-2").strip()
+    if mid.startswith("models/"):
+        mid = mid[7:]
+    dims = max(128, min(int(output_dimensionality or 1536), 3072))
+
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{mid}:batchEmbedContents"
+    out_vecs: List[List[float]] = []
+    # Gemini batchEmbedContents supports up to 100 requests per batch
+    batch_size = 50
+    for i in range(0, len(texts), batch_size):
+        chunk = [str(t or " ") for t in texts[i : i + batch_size]]
+        reqs = [
+            {
+                "model": f"models/{mid}",
+                "content": {"parts": [{"text": txt}]},
+                "outputDimensionality": dims,
+            }
+            for txt in chunk
+        ]
+        payload = json.dumps({"requests": reqs}).encode("utf-8")
+        req = urllib.request.Request(
+            url,
+            data=payload,
+            headers={
+                "Content-Type": "application/json",
+                "Accept": "application/json",
+                "x-goog-api-key": key,
+            },
+            method="POST",
+        )
+        try:
+            with urllib.request.urlopen(req, timeout=60) as resp:
+                data = json.loads(resp.read().decode("utf-8", errors="replace"))
+        except urllib.error.HTTPError as exc:
+            body = ""
+            try:
+                body = exc.read().decode("utf-8", errors="replace")[:300]
+            except Exception:
+                pass
+            raise RuntimeError(f"Gemini API HTTP {exc.code}: {body or exc.reason}") from exc
+        except Exception as exc:
+            raise RuntimeError(f"Cannot connect to Google Gemini API: {exc}") from exc
+
+        embs = data.get("embeddings")
+        if not isinstance(embs, list) or len(embs) != len(chunk):
+            raise RuntimeError(f"Unexpected Gemini batchEmbedContents response: {str(data)[:220]}")
+        for item in embs:
+            vals = item.get("values") if isinstance(item, dict) else None
+            if not isinstance(vals, list) or not vals:
+                raise RuntimeError("Empty embedding vector returned by Gemini API.")
+            out_vecs.append(vals)
+    return out_vecs
+
+
 class TeluaBgeM3EmbeddingFunction:
     """ChromaDB-compatible EmbeddingFunction for bge-m3 (local ONNX or Ollama/Docker)."""
 
@@ -186,6 +272,26 @@ class TeluaBgeM3EmbeddingFunction:
         return embed_texts_local_bge_m3(list(input))
 
 
+class TeluaGeminiEmbeddingFunction:
+    """ChromaDB-compatible EmbeddingFunction for Google gemini-embedding-2."""
+
+    def __init__(self, api_key: str = "", model_id: str = "gemini-embedding-2", dims: int = 1536):
+        self.api_key = (api_key or "").strip()
+        self.model_id = (model_id or "gemini-embedding-2").strip()
+        self.dims = max(128, min(int(dims or 1536), 3072))
+
+    def name(self) -> str:
+        return f"telua-gemini-{self.model_id}-{self.dims}"
+
+    def __call__(self, input: List[str]) -> List[List[float]]:
+        return embed_texts_gemini(
+            list(input),
+            api_key=self.api_key,
+            model_id=self.model_id,
+            output_dimensionality=self.dims,
+        )
+
+
 def get_chroma_embedding_function(embed_cfg: Optional[dict] = None):
     """Return a ChromaDB EmbeddingFunction for the configured model (None = ChromaDB default MiniLM)."""
     cfg = embed_cfg or {}
@@ -195,6 +301,12 @@ def get_chroma_embedding_function(embed_cfg: Optional[dict] = None):
             runtime=str(cfg.get("bge_runtime") or "local_onnx").strip(),
             ollama_url=str(cfg.get("ollama_url") or "http://localhost:11434").strip(),
         )
+    if model == "gemini-embedding-2":
+        return TeluaGeminiEmbeddingFunction(
+            api_key=str(cfg.get("gemini_api_key") or "").strip(),
+            model_id=str(cfg.get("gemini_model_id") or "gemini-embedding-2").strip(),
+            dims=int(cfg.get("gemini_dims") or 1536),
+        )
     return None
 
 
@@ -202,6 +314,9 @@ def test_embedding_model(
     model: str = DEFAULT_EMBEDDING_MODEL,
     bge_runtime: str = "local_onnx",
     ollama_url: str = "http://localhost:11434",
+    gemini_api_key: str = "",
+    gemini_model_id: str = "gemini-embedding-2",
+    gemini_dims: int = 1536,
 ) -> Tuple[bool, str]:
     """Run a live smoke-test embedding call and verify vector dimensionality."""
     m = (model or DEFAULT_EMBEDDING_MODEL).strip()
@@ -220,6 +335,18 @@ def test_embedding_model(
             vecs = embed_texts_local_bge_m3(["Telua AOSP embedding test"])
             dim = len(vecs[0]) if vecs else 0
             return True, f"bge-m3 local ONNX OK ({dim} dims, offline CPU)"
+        except Exception as exc:
+            return False, str(exc)
+    if m == "gemini-embedding-2":
+        try:
+            vecs = embed_texts_gemini(
+                ["Telua AOSP embedding test"],
+                api_key=gemini_api_key,
+                model_id=gemini_model_id,
+                output_dimensionality=gemini_dims,
+            )
+            dim = len(vecs[0]) if vecs else 0
+            return True, f"{gemini_model_id or 'gemini-embedding-2'} OK ({dim} dims via Google Gemini API)"
         except Exception as exc:
             return False, str(exc)
     return False, f"Unsupported embedding model '{m}'."

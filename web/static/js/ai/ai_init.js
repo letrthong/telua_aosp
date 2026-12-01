@@ -153,6 +153,7 @@ async function initAI() {
     $("#ai-vdb-radio-weaviate")?.addEventListener("change", _syncAIVectorDbUI);
     $("#ai-emb-radio-minilm")?.addEventListener("change", _syncAIEmbedModelUI);
     $("#ai-emb-radio-bgem3")?.addEventListener("change", _syncAIEmbedModelUI);
+    $("#ai-emb-radio-gemini")?.addEventListener("change", _syncAIEmbedModelUI);
     $("#ai-emb-bge-runtime")?.addEventListener("change", _syncAIEmbedModelUI);
     $("#btn-ai-emb-test")?.addEventListener("click", testAIEmbeddingModel);
     $("#btn-ai-emb-save")?.addEventListener("click", saveAIEmbeddingModel);

@@ -792,20 +792,20 @@ def _tool_search_knowledge(args: dict) -> str:
         vdb = get_vector_db(base_dir=CHROMA_DATA_DIR)
         allow_private = bool(get_ai_guardrails().get("allow_private_in_rag", False))
         embed_model = str((get_vector_db_config().get("embedding") or {}).get("model") or "all-MiniLM-L6-v2")
-        is_bge = (embed_model == "bge-m3")
-        default_k = 10 if is_bge else 4
-        max_k = 20 if is_bge else 15
+        is_high_res = embed_model in ("bge-m3", "gemini-embedding-2")
+        default_k = 10 if is_high_res else 4
+        max_k = 20 if is_high_res else 15
         raw_k = args.get("n_results")
         n_results = max(1, min(int(raw_k if raw_k is not None else default_k), max_k))
-        fetch_n = n_results if allow_private else min(n_results * 3, 60 if is_bge else 30)
+        fetch_n = n_results if allow_private else min(n_results * 3, 60 if is_high_res else 30)
         project = _clean_filter_val(args.get("project")) or _clean_filter_val(getattr(_CHAT_CTX, "project", ""))
         source_id = _clean_filter_val(args.get("source_id"))
 
         versions = _parse_version_list(args.get("aosp_versions"))
         if len(versions) >= 2:
             # Multi-version comparison mode: query each version shard independently and group results
-            per_ver = max(1, min(n_results, 10 if is_bge else 6))
-            per_ver_fetch = per_ver if allow_private else min(per_ver * 3, 30 if is_bge else 18)
+            per_ver = max(1, min(n_results, 10 if is_high_res else 6))
+            per_ver_fetch = per_ver if allow_private else min(per_ver * 3, 30 if is_high_res else 18)
             sections = []
             for ver in versions[:6]:
                 raw_recs, _ = vdb.query(

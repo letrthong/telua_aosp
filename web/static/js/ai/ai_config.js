@@ -80,6 +80,7 @@
 
   let _aiVdbWeaviateVerified = false;
   let _aiActiveEmbedModel = "all-MiniLM-L6-v2";
+  let _aiActiveGeminiDims = 1536;
 
   function switchAIVectorDbSubtab(sub = "backend") {
     const target = sub === "model" ? "model" : "backend";
@@ -105,13 +106,16 @@
   }
 
   function _getSelectedEmbedModel() {
-    return $("#ai-emb-radio-bgem3")?.checked ? "bge-m3" : "all-MiniLM-L6-v2";
+    if ($("#ai-emb-radio-gemini")?.checked) return "gemini-embedding-2";
+    if ($("#ai-emb-radio-bgem3")?.checked) return "bge-m3";
+    return "all-MiniLM-L6-v2";
   }
 
   function _syncAIEmbedModelUI() {
     const sel = _getSelectedEmbedModel();
     $("#ai-emb-col-minilm")?.classList.toggle("vdb-col-active", sel === "all-MiniLM-L6-v2");
     $("#ai-emb-col-bgem3")?.classList.toggle("vdb-col-active", sel === "bge-m3");
+    $("#ai-emb-col-gemini")?.classList.toggle("vdb-col-active", sel === "gemini-embedding-2");
     const rt = $("#ai-emb-bge-runtime")?.value || "local_onnx";
     const isDocker = rt === "ollama_docker";
     const onnxHint = $("#ai-emb-bge-onnx-hint");
@@ -159,16 +163,34 @@
     if (v.embedding) {
       const e = v.embedding;
       _aiActiveEmbedModel = e.model || "all-MiniLM-L6-v2";
+      _aiActiveGeminiDims = parseInt(e.gemini_dims || "1536", 10) || 1536;
       const isBge = _aiActiveEmbedModel === "bge-m3";
+      const isGemini = _aiActiveEmbedModel === "gemini-embedding-2";
       const embBadge = $("#ai-vdb-embed-badge");
       if (embBadge) {
-        embBadge.textContent = isBge ? "🧬 bge-m3 (1024d)" : "🧬 all-MiniLM-L6-v2 (384d)";
+        embBadge.textContent = isGemini
+          ? `✨ gemini-embedding-2 (${_aiActiveGeminiDims}d)`
+          : isBge
+            ? "🧬 bge-m3 (1024d)"
+            : "🧬 all-MiniLM-L6-v2 (384d)";
         embBadge.className = "chip ok";
       }
-      if ($("#ai-emb-radio-minilm")) $("#ai-emb-radio-minilm").checked = !isBge;
+      if ($("#ai-emb-radio-minilm")) $("#ai-emb-radio-minilm").checked = (!isBge && !isGemini);
       if ($("#ai-emb-radio-bgem3")) $("#ai-emb-radio-bgem3").checked = isBge;
+      if ($("#ai-emb-radio-gemini")) $("#ai-emb-radio-gemini").checked = isGemini;
       if ($("#ai-emb-bge-runtime") && e.bge_runtime) $("#ai-emb-bge-runtime").value = e.bge_runtime;
       if ($("#ai-emb-ollama-url") && e.ollama_url) $("#ai-emb-ollama-url").value = e.ollama_url;
+      if ($("#ai-emb-gemini-model-id") && e.gemini_model_id) $("#ai-emb-gemini-model-id").value = e.gemini_model_id;
+      if ($("#ai-emb-gemini-dims") && e.gemini_dims) $("#ai-emb-gemini-dims").value = String(e.gemini_dims);
+      if ($("#ai-emb-gemini-key")) $("#ai-emb-gemini-key").value = "";
+
+      const gKeySt = $("#ai-emb-gemini-key-status");
+      if (gKeySt) {
+        gKeySt.textContent = e.has_gemini_api_key
+          ? `API Key: ✓ Saved (${e.gemini_api_key_masked || "***"})`
+          : "API Key: Not set";
+        gKeySt.style.color = e.has_gemini_api_key ? "#3fb950" : "";
+      }
 
       const mSt = $("#ai-emb-minilm-status");
       if (mSt) {
@@ -272,6 +294,9 @@
     const model = _getSelectedEmbedModel();
     const bgeRuntime = $("#ai-emb-bge-runtime")?.value || "local_onnx";
     const ollamaUrl = ($("#ai-emb-ollama-url")?.value || "http://localhost:11434").trim();
+    const geminiApiKey = ($("#ai-emb-gemini-key")?.value || "").trim();
+    const geminiModelId = ($("#ai-emb-gemini-model-id")?.value || "gemini-embedding-2").trim();
+    const geminiDims = parseInt($("#ai-emb-gemini-dims")?.value || "1536", 10) || 1536;
     const btn = $("#btn-ai-emb-test");
     const out = $("#ai-emb-result");
     if (btn) { btn.disabled = true; btn.textContent = "⏳ Testing…"; }
@@ -279,7 +304,14 @@
     try {
       const res = await api("/api/ai/vectordb/embedding/test", {
         method: "POST",
-        body: JSON.stringify({ model, bge_runtime: bgeRuntime, ollama_url: ollamaUrl }),
+        body: JSON.stringify({
+          model,
+          bge_runtime: bgeRuntime,
+          ollama_url: ollamaUrl,
+          gemini_api_key: geminiApiKey,
+          gemini_model_id: geminiModelId,
+          gemini_dims: geminiDims,
+        }),
       });
       if (out) { out.textContent = `✅ ${res.message || "OK"}`; out.style.color = "#3fb950"; }
       toast("Embedding Model OK ✅", res.message || "Verified!", "ok", 4500);
@@ -295,14 +327,18 @@
     const model = _getSelectedEmbedModel();
     const bgeRuntime = $("#ai-emb-bge-runtime")?.value || "local_onnx";
     const ollamaUrl = ($("#ai-emb-ollama-url")?.value || "http://localhost:11434").trim();
-    const isChangingModel = model !== _aiActiveEmbedModel;
+    const geminiApiKey = ($("#ai-emb-gemini-key")?.value || "").trim();
+    const geminiModelId = ($("#ai-emb-gemini-model-id")?.value || "gemini-embedding-2").trim();
+    const geminiDims = parseInt($("#ai-emb-gemini-dims")?.value || "1536", 10) || 1536;
+    const isChangingDims = model === "gemini-embedding-2" && _aiActiveEmbedModel === "gemini-embedding-2" && geminiDims !== _aiActiveGeminiDims;
+    const isChangingModel = (model !== _aiActiveEmbedModel) || isChangingDims;
 
     let confirmWipe = false;
     if (isChangingModel) {
       const ok = await confirmDialog({
         title: "Switch Embedding Model & Wipe VectorDB?",
-        message: `Switch embedding model from "${_aiActiveEmbedModel}" to "${model}"?`,
-        detail: `Vector dimensions change (${_aiActiveEmbedModel === "bge-m3" ? "1024d → 384d" : "384d → 1024d"}). Existing VectorDB shards are incompatible and MUST be deleted.`,
+        message: `Switch embedding model from "${_aiActiveEmbedModel}" to "${model}"${model === "gemini-embedding-2" ? ` (${geminiDims}d)` : ""}?`,
+        detail: "Vector dimensions or embedding space will change. Existing VectorDB shards are incompatible and MUST be deleted.",
         hint: "⚠️ ALL local VectorDB shards (ai_agent/data/shards/) and incremental hash caches will be permanently deleted. You will need to run '🔄 Sync to ChromaDB' afterward to re-index.",
         confirmText: "Yes, Delete All Data & Switch",
         cancelText: "Cancel",
@@ -323,6 +359,9 @@
           model,
           bge_runtime: bgeRuntime,
           ollama_url: ollamaUrl,
+          gemini_api_key: geminiApiKey,
+          gemini_model_id: geminiModelId,
+          gemini_dims: geminiDims,
           confirm_wipe: confirmWipe,
         }),
       });

@@ -1325,13 +1325,19 @@ def api_ai_vectordb_post():
 
 @ai_bp.post("/api/ai/vectordb/embedding/test")
 def api_ai_vectordb_embedding_test():
-    """Test active or candidate embedding model (all-MiniLM-L6-v2 or bge-m3 ONNX/Ollama)."""
+    """Test active or candidate embedding model (all-MiniLM-L6-v2, bge-m3, or gemini-embedding-2)."""
+    from .db import get_vector_db_config
     from .db.embeddings import test_embedding_model
     data = request.get_json(silent=True) or {}
+    saved_emb = get_vector_db_config().get("embedding") or {}
+    g_key = str(data.get("gemini_api_key") or "").strip() or str(saved_emb.get("gemini_api_key") or "").strip()
     ok, info = test_embedding_model(
         model=str(data.get("model") or "all-MiniLM-L6-v2").strip(),
         bge_runtime=str(data.get("bge_runtime") or "local_onnx").strip(),
         ollama_url=str(data.get("ollama_url") or "http://localhost:11434").strip(),
+        gemini_api_key=g_key,
+        gemini_model_id=str(data.get("gemini_model_id") or saved_emb.get("gemini_model_id") or "gemini-embedding-2").strip(),
+        gemini_dims=int(data.get("gemini_dims") or saved_emb.get("gemini_dims") or 1536),
     )
     if not ok:
         return jsonify({"ok": False, "error": info}), 400

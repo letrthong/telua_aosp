@@ -59,9 +59,12 @@ _DEFAULT_VDB_CFG = {
         "api_key": "",
     },
     "embedding": {
-        "model": DEFAULT_EMBEDDING_MODEL,  # "all-MiniLM-L6-v2" | "bge-m3"
+        "model": DEFAULT_EMBEDDING_MODEL,  # "all-MiniLM-L6-v2" | "bge-m3" | "gemini-embedding-2"
         "bge_runtime": "local_onnx",       # "local_onnx" | "ollama_docker"
         "ollama_url": "http://localhost:11434",
+        "gemini_api_key": "",
+        "gemini_model_id": "gemini-embedding-2",
+        "gemini_dims": 1536,
     },
 }
 
@@ -129,6 +132,10 @@ def get_vector_db_public_config() -> dict:
             "model": str(e.get("model") or DEFAULT_EMBEDDING_MODEL),
             "bge_runtime": str(e.get("bge_runtime") or "local_onnx"),
             "ollama_url": str(e.get("ollama_url") or "http://localhost:11434"),
+            "gemini_model_id": str(e.get("gemini_model_id") or "gemini-embedding-2"),
+            "gemini_dims": int(e.get("gemini_dims") or 1536),
+            "has_gemini_api_key": bool(str(e.get("gemini_api_key") or "").strip() or os.environ.get("GOOGLE_API_KEY") or os.environ.get("GEMINI_API_KEY")),
+            "gemini_api_key_masked": _mask_secret(str(e.get("gemini_api_key") or "")) if str(e.get("gemini_api_key") or "").strip() else ("env" if (os.environ.get("GOOGLE_API_KEY") or os.environ.get("GEMINI_API_KEY")) else ""),
             "minilm_local_installed": minilm_p.is_file(),
             "bge_onnx_installed": bool(bge_model_p and bge_tok_p),
             "bge_onnx_dir": str(bge_m3_dir()),
@@ -303,13 +310,28 @@ def save_embedding_model_config(
     if target_rt not in ("local_onnx", "ollama_docker"):
         target_rt = "local_onnx"
     target_ollama = str(updates.get("ollama_url") or cur_emb.get("ollama_url") or "http://localhost:11434").strip().rstrip("/")
+    target_gemini_mid = str(updates.get("gemini_model_id") or cur_emb.get("gemini_model_id") or "gemini-embedding-2").strip() or "gemini-embedding-2"
+    try:
+        target_gemini_dims = max(128, min(int(updates.get("gemini_dims") or cur_emb.get("gemini_dims") or 1536), 3072))
+    except (TypeError, ValueError):
+        target_gemini_dims = 1536
+    new_gemini_key = str(cur_emb.get("gemini_api_key") or "").strip()
+    if updates.get("clear_gemini_api_key"):
+        new_gemini_key = ""
+    elif "gemini_api_key" in updates and str(updates["gemini_api_key"] or "").strip():
+        new_gemini_key = str(updates["gemini_api_key"]).strip()
 
-    model_changed = target_model != cur_emb["model"]
+    dims_changed = (
+        target_model == "gemini-embedding-2"
+        and cur_emb["model"] == "gemini-embedding-2"
+        and target_gemini_dims != int(cur_emb.get("gemini_dims") or 1536)
+    )
+    model_changed = (target_model != cur_emb["model"]) or dims_changed
     if model_changed and not confirm_wipe:
         return (
             False,
             get_vector_db_public_config(),
-            f"Switching embedding model from '{cur_emb['model']}' to '{target_model}' requires wiping all existing VectorDB data.",
+            f"Switching embedding model/dimensions from '{cur_emb['model']}' to '{target_model}' requires wiping all existing VectorDB data.",
             True,
         )
 
@@ -318,6 +340,15 @@ def save_embedding_model_config(
         ok_t, msg_t = test_embedding_model(model="bge-m3", bge_runtime=target_rt, ollama_url=target_ollama)
         if not ok_t:
             return False, get_vector_db_public_config(), f"Cannot switch to bge-m3: {msg_t}", False
+    elif target_model == "gemini-embedding-2":
+        ok_t, msg_t = test_embedding_model(
+            model="gemini-embedding-2",
+            gemini_api_key=new_gemini_key,
+            gemini_model_id=target_gemini_mid,
+            gemini_dims=target_gemini_dims,
+        )
+        if not ok_t:
+            return False, get_vector_db_public_config(), f"Cannot switch to gemini-embedding-2: {msg_t}", False
 
     wipe_info = ""
     if model_changed:
@@ -331,6 +362,9 @@ def save_embedding_model_config(
             "model": target_model,
             "bge_runtime": target_rt,
             "ollama_url": target_ollama,
+            "gemini_api_key": new_gemini_key,
+            "gemini_model_id": target_gemini_mid,
+            "gemini_dims": target_gemini_dims,
         },
     }
     with _CFG_LOCK:

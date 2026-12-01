@@ -1054,6 +1054,16 @@ code,
   }
 }
 
+.ai-vdb-split.cols-3 {
+  grid-template-columns: repeat(3, 1fr);
+}
+
+@media (max-width: 1120px) {
+  .ai-vdb-split.cols-3 {
+    grid-template-columns: 1fr;
+  }
+}
+
 #modal-ai-config .ai-cfg-tabs,
 #modal-ai-config .modal-actions {
   flex-shrink: 0;
