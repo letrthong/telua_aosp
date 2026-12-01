@@ -802,6 +802,8 @@ function switchTab(tab) {
     applyDocsModeUI();
     if (_docsFiles.length === 0) {
       loadDocsFiles();
+    } else if (typeof refreshDocsFiles === "function") {
+      refreshDocsFiles(null, { reloadCurrentIfChanged: true });
     }
     return;
   }

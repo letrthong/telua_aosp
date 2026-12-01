@@ -172,6 +172,10 @@ function aiAppendApprovalCard(item) {
       card.querySelector(".ai-approval-actions")?.remove();
       if (statusEl) statusEl.innerHTML = `<span style="color:#3fb950;font-weight:600;">✅ Approved &amp; written:</span> ${esc(res.result || item.path)}`;
       toast("File Written ✅", res.result || item.path, "ok", 3000);
+      const writtenPath = String(res.path || item.path || "");
+      if (writtenPath.toLowerCase().endsWith(".rst") && typeof refreshDocsFiles === "function") {
+        refreshDocsFiles(writtenPath);
+      }
     } catch (err) {
       setPendingButtons(false);
       if (statusEl) statusEl.innerHTML = `<span style="color:#f85149;">⚠️ Write failed:</span> ${esc(err.message)}`;
@@ -239,6 +243,15 @@ async function aiSend() {
     (res.trace || []).forEach(t => aiAppendToolTrace(t.tool, t.args, t.output));
     if ((res.trace || []).some(t => t.tool === "create_task" || t.tool === "update_task" || t.tool === "add_task_comment") && typeof loadTasks === "function") {
       loadTasks();
+    }
+    const rstTrace = [...(res.trace || [])].reverse().find(
+      t => (t.tool === "write_file" || t.tool === "edit_file")
+        && String(t.args?.path || "").toLowerCase().endsWith(".rst")
+        && !String(t.output || "").startsWith("[ERROR")
+        && !String(t.output || "").startsWith("[PENDING")
+    );
+    if (rstTrace && typeof refreshDocsFiles === "function") {
+      refreshDocsFiles(rstTrace.args.path);
     }
     const answer = res.answer || res.error || "(no answer)";
     aiAppendMsg("assistant", esc(answer).replace(/\n/g, "<br>"));

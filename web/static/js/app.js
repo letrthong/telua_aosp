@@ -261,6 +261,12 @@ function wire() {
     closeAllDiagramMenus();
   });
 
+  $("#btn-docs-refresh")?.addEventListener("click", async () => {
+    if (typeof refreshDocsFiles === "function") {
+      await refreshDocsFiles(null, { reloadCurrentIfChanged: true });
+      toast("Docs Synced ⟳", "Đã đồng bộ danh sách file .rst từ ổ đĩa.", "ok", 2000);
+    }
+  });
   $("#btn-docs-add-table")?.addEventListener("click", () => insertTableBlock());
   $("#btn-docs-save")?.addEventListener("click", () => saveCurrentDoc());
   $("#btn-docs-build")?.addEventListener("click", () => buildSphinxDocs());
@@ -325,6 +331,19 @@ function wire() {
   }
 
   // Change Docs Root Directory Modal wiring
+  function setDocsDirValidationMsg(msg, isError = false) {
+    const el = $("#docs-dir-validation-msg");
+    if (!el) return;
+    if (!msg) {
+      el.style.display = "none";
+      el.textContent = "";
+      return;
+    }
+    el.style.display = "block";
+    el.style.color = isError ? "#f85149" : "#3fb950";
+    el.textContent = msg;
+  }
+
   $("#docs-active-dir-badge")?.addEventListener("click", () => {
     $("#btn-docs-change-dir")?.click();
   });
@@ -333,28 +352,63 @@ function wire() {
     const input = $("#input-docs-dir");
     const activeDir = _docsCustomDir || _docsActiveDir || localStorage.getItem("telua_web_docs_dir") || "";
     if (input) input.value = activeDir;
+    setDocsDirValidationMsg("");
     renderRecentDocsChips();
     modal?.classList.remove("hidden");
     setTimeout(() => input?.focus(), 40);
   });
+  $("#input-docs-dir")?.addEventListener("input", () => setDocsDirValidationMsg(""));
   $("#btn-docs-dir-cancel")?.addEventListener("click", () => {
+    setDocsDirValidationMsg("");
     $("#modal-docs-dir")?.classList.add("hidden");
   });
-  $("#btn-docs-dir-apply")?.addEventListener("click", () => {
+  $("#btn-docs-dir-apply")?.addEventListener("click", async () => {
     const input = $("#input-docs-dir");
-    const val = input ? input.value.trim() : "";
-    _docsCustomDir = val;
+    const applyBtn = $("#btn-docs-dir-apply");
+    const rawVal = input ? input.value.trim() : "";
+
+    setDocsDirValidationMsg("");
+    if (applyBtn) applyBtn.disabled = true;
     try {
-      if (val) {
-        localStorage.setItem("telua_web_docs_dir", _docsCustomDir);
-        saveRecentDocsDir(_docsCustomDir);
-      } else {
-        localStorage.removeItem("telua_web_docs_dir");
+      const res = await fetch("/api/docs/validate-dir", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ dir: rawVal }),
+      });
+      const data = await res.json();
+      if (!res.ok || !data.ok) {
+        setDocsDirValidationMsg(`⚠️ ${data.error || "Đường dẫn không hợp lệ."}`, true);
+        return;
       }
-    } catch { /* ignore */ }
-    $("#modal-docs-dir")?.classList.add("hidden");
-    loadDocsFiles(_docsCustomDir);
-    toast("Docs Root Updated 📁", val ? `Scanning: ${val}` : "Restored to default docs & templates.", "info", 3500);
+
+      const finalDir = data.resolved_dir ?? rawVal;
+      _docsCustomDir = finalDir;
+      try {
+        if (finalDir) {
+          localStorage.setItem("telua_web_docs_dir", _docsCustomDir);
+          saveRecentDocsDir(_docsCustomDir);
+        } else {
+          localStorage.removeItem("telua_web_docs_dir");
+        }
+      } catch { /* ignore */ }
+
+      $("#modal-docs-dir")?.classList.add("hidden");
+      loadDocsFiles(_docsCustomDir);
+      if (data.warning) {
+        toast("Docs Root Updated ⚠️", `${finalDir}\n${data.warning}`, "warn", 5000);
+      } else {
+        toast(
+          "Docs Root Updated 📁",
+          finalDir ? `Verified ${data.rst_count} .rst files in: ${finalDir}` : "Restored to default docs & templates.",
+          "ok",
+          3500
+        );
+      }
+    } catch (err) {
+      setDocsDirValidationMsg(`⚠️ Không thể kiểm tra thư mục: ${err.message || err}`, true);
+    } finally {
+      if (applyBtn) applyBtn.disabled = false;
+    }
   });
   document.querySelectorAll(".btn-docs-dir-chip").forEach(chip => {
     chip.addEventListener("click", () => {

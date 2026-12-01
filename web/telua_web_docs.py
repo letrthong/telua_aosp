@@ -184,10 +184,31 @@ def detect_docs_project_dir(current_file: Optional[str] = None, custom_dir: Opti
     if root is None:
         root = Path(__file__).resolve().parent.parent
 
+    def _has_sphinx_markers(d: Path) -> bool:
+        return d.is_dir() and any((d / m).is_file() for m in ("metadata.json", "conf.py", "index.rst"))
+
     # 1. Custom directory explicitly provided
     if custom_dir and custom_dir.strip():
-        base = Path(custom_dir.strip())
-        return base if base.is_absolute() else (root / base).resolve()
+        raw = Path(custom_dir.strip())
+        base = (raw if raw.is_absolute() else (root / raw)).resolve()
+        if _has_sphinx_markers(base):
+            return base
+        # User may have selected a repo root (e.g. /home/user/tel_doc) whose docs live in base/docs/
+        if current_file and current_file.strip():
+            clean_cf = current_file.replace("\\", "/").strip()
+            cf_path = Path(clean_cf)
+            if not cf_path.is_absolute():
+                cf_path = (base / clean_cf).resolve()
+            cur = cf_path if cf_path.is_dir() else cf_path.parent
+            while cur and cur != cur.parent and cur != base.parent:
+                if _has_sphinx_markers(cur):
+                    return cur
+                if cur == base:
+                    break
+                cur = cur.parent
+        if _has_sphinx_markers(base / "docs"):
+            return (base / "docs").resolve()
+        return base
 
     # 2. Derive from active/current file path (e.g. sphinx/templates/basic/... or docs/...)
     if current_file and current_file.strip():
@@ -716,6 +737,65 @@ def api_docs_files():
     return jsonify({"ok": True, "files": files, "dir": effective_dir})
 
 
+@docs_bp.post("/api/docs/validate-dir")
+def api_docs_validate_dir():
+    """Validate a user-entered Docs Root Directory before saving it."""
+    root = get_root()
+    payload = request.get_json(silent=True) or {}
+    raw_dir = str(payload.get("dir") or "").strip()
+
+    if not raw_dir:
+        files, effective_dir = scan_docs_files(root, custom_dir=None)
+        return jsonify({
+            "ok": True,
+            "resolved_dir": "",
+            "effective_dir": effective_dir,
+            "rst_count": len(files),
+            "has_sphinx_project": True,
+        })
+
+    cand = Path(raw_dir)
+    target = (cand if cand.is_absolute() else (root / cand)).resolve()
+    if not target.exists():
+        return jsonify({"ok": False, "error": f"Thư mục không tồn tại: {target}"}), 400
+    if not target.is_dir():
+        return jsonify({"ok": False, "error": f"Đường dẫn không phải thư mục: {target}"}), 400
+
+    def _has_markers(d: Path) -> bool:
+        return d.is_dir() and any((d / m).is_file() for m in ("metadata.json", "conf.py", "index.rst"))
+
+    resolved = target
+    auto_resolved = False
+    if not _has_markers(target) and _has_markers(target / "docs"):
+        resolved = (target / "docs").resolve()
+        auto_resolved = True
+
+    rst_files = [
+        p for p in resolved.rglob("*.rst")
+        if p.is_file() and not any(part in ("_build", ".staging", ".git") for part in p.parts)
+    ]
+    has_markers = _has_markers(resolved)
+
+    if not rst_files and not has_markers:
+        return jsonify({
+            "ok": False,
+            "error": f"Không tìm thấy file .rst hoặc Sphinx project (index.rst / conf.py / metadata.json) trong: {resolved}",
+        }), 400
+
+    warning = ""
+    if not has_markers:
+        warning = "Thư mục có file .rst nhưng thiếu index.rst / conf.py / metadata.json (có thể cần 'telua docs init' để build Sphinx)."
+
+    return jsonify({
+        "ok": True,
+        "resolved_dir": resolved.as_posix(),
+        "auto_resolved": auto_resolved,
+        "rst_count": len(rst_files),
+        "has_sphinx_project": has_markers,
+        "warning": warning,
+    })
+
+
 @docs_bp.get("/api/docs/file")
 def api_docs_file_read():
     """Read a specific .rst file, returning both raw RST and converted HTML."""
@@ -1117,16 +1197,37 @@ def api_docs_start():
     _kill_docs_server(target_dir=target_dir, port=port)
 
     # Always re-compile docs to ensure http://localhost:8789 serves 100% fresh content
+    build_ok = True
+    build_err_msg = ""
     if (root / "build_apk.sh").is_file() and not sys.platform.startswith("win"):
         try:
-            subprocess.run(["bash", "build_apk.sh", "docs", "build", str(target_dir)], cwd=str(root), capture_output=True, timeout=60)
-        except Exception:
-            pass
+            proc = subprocess.run(
+                ["bash", "build_apk.sh", "docs", "build", str(target_dir)],
+                cwd=str(root), capture_output=True, text=True, errors="replace", timeout=60,
+            )
+            if proc.returncode != 0:
+                build_ok = False
+                raw_err = (proc.stderr or proc.stdout or f"exit code {proc.returncode}").strip()
+                build_err_msg = re.sub(r"\x1b\[[0-9;]*m", "", raw_err)[-500:]
+        except Exception as exc:
+            build_ok = False
+            build_err_msg = str(exc)
     else:
         try:
-            _build_sphinx_docs_py(target_dir)
-        except Exception:
-            pass
+            ok, ret, stdout, stderr, _, _ = _build_sphinx_docs_py(target_dir)
+            if not ok:
+                build_ok = False
+                build_err_msg = (stderr or stdout or f"exit code {ret}").strip()[-500:]
+        except Exception as exc:
+            build_ok = False
+            build_err_msg = str(exc)
+
+    if not build_ok and not (html_dir / "index.html").is_file():
+        return jsonify({
+            "ok": False,
+            "error": build_err_msg or f"Sphinx build failed for '{target_dir}'",
+            "target_dir": str(target_dir),
+        }), 400
 
     if not html_dir.is_dir():
         html_dir.mkdir(parents=True, exist_ok=True)

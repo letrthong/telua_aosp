@@ -16,7 +16,10 @@ import difflib
 import json
 import os
 import re
+import shutil
 import subprocess
+import sys
+import tempfile
 import threading
 import uuid
 from datetime import datetime
@@ -377,6 +380,148 @@ def _tool_read_file(args: dict) -> str:
     return f"{header}\n{body}{footer}"
 
 
+def _validate_rst_sphinx_build(path: Path, new_text: str) -> Optional[str]:
+    """Validate that writing/editing a .rst file builds cleanly with Sphinx before saving.
+
+    Returns None if build succeeds, or an '[ERROR] ...' string describing build errors.
+    """
+    if path.suffix.lower() != ".rst":
+        return None
+
+    root = _repo_root().resolve()
+    resolved_path = path.resolve()
+
+    # Locate the Sphinx project directory containing this .rst file
+    docs_dir: Optional[Path] = None
+    active_dd = str(getattr(_CHAT_CTX, "docs_dir", "") or "").strip()
+    if active_dd:
+        cand_dd = Path(active_dd)
+        cand_dd = (cand_dd if cand_dd.is_absolute() else (root / cand_dd)).resolve()
+        if cand_dd.is_dir() and resolved_path.is_relative_to(cand_dd):
+            docs_dir = cand_dd
+
+    if docs_dir is None:
+        cur = resolved_path.parent
+        while cur and cur != cur.parent and cur != root.parent:
+            if any((cur / marker).is_file() for marker in ("conf.py", "metadata.json", "index.rst")):
+                docs_dir = cur
+                break
+            if cur == root:
+                break
+            cur = cur.parent
+
+    try:
+        with tempfile.TemporaryDirectory(prefix="telua_rst_check_") as tmp_root:
+            tmp_root_path = Path(tmp_root)
+            tmp_src = tmp_root_path / "src"
+            tmp_out = tmp_root_path / "html"
+
+            if docs_dir is not None and docs_dir.is_dir() and resolved_path.is_relative_to(docs_dir):
+                rel_in_docs = resolved_path.relative_to(docs_dir)
+                shutil.copytree(
+                    docs_dir,
+                    tmp_src,
+                    dirs_exist_ok=True,
+                    ignore=shutil.ignore_patterns("_build", ".git", ".staging", "__pycache__", "*.rst.bak"),
+                )
+            else:
+                tmp_src.mkdir(parents=True, exist_ok=True)
+                rel_in_docs = Path(resolved_path.name)
+
+            staged_file = tmp_src / rel_in_docs
+            staged_file.parent.mkdir(parents=True, exist_ok=True)
+            staged_file.write_text(new_text, encoding="utf-8")
+
+            # Ensure conf.py / _static / asset fallbacks match telua_web_docs._build_sphinx_docs_py
+            if not (tmp_src / "conf.py").is_file():
+                for candidate in (
+                    root / "sphinx" / "templates" / "basic" / "conf.py",
+                    root / "sphinx" / "templates" / "architecture" / "conf.py",
+                    root / "sphinx" / "conf.py",
+                ):
+                    if candidate.is_file():
+                        shutil.copy2(candidate, tmp_src / "conf.py")
+                        break
+
+            if not (tmp_src / "_static").is_dir():
+                for candidate in (
+                    root / "sphinx" / "templates" / "basic" / "_static",
+                    root / "sphinx" / "templates" / "architecture" / "_static",
+                ):
+                    if candidate.is_dir():
+                        shutil.copytree(candidate, tmp_src / "_static", dirs_exist_ok=True)
+                        break
+
+            if not (tmp_src / "asset").is_dir():
+                for candidate in (
+                    root / "sphinx" / "templates" / "basic" / "asset",
+                    root / "sphinx" / "templates" / "architecture" / "asset",
+                ):
+                    if candidate.is_dir():
+                        shutil.copytree(candidate, tmp_src / "asset", dirs_exist_ok=True)
+                        break
+
+            inject_script = root / "sphinx" / "scripts" / "inject_plantuml.py"
+            if inject_script.is_file():
+                subprocess.run(
+                    [sys.executable, str(inject_script), str(tmp_src)],
+                    capture_output=True, text=True, errors="replace", timeout=30,
+                )
+
+            merge_script = root / "sphinx" / "scripts" / "merge_docs.py"
+            if (tmp_src / "metadata.json").is_file() and merge_script.is_file():
+                subprocess.run(
+                    [sys.executable, str(merge_script), str(tmp_src)],
+                    capture_output=True, text=True, errors="replace", timeout=30,
+                )
+
+            if not (tmp_src / "index.rst").is_file():
+                doc_ref = rel_in_docs.with_suffix("").as_posix()
+                (tmp_src / "index.rst").write_text(
+                    f"Validation Index\n================\n\n.. toctree::\n   :maxdepth: 2\n\n   {doc_ref}\n",
+                    encoding="utf-8",
+                )
+
+            cmd = [sys.executable, "-m", "sphinx", "-E", "-a", "-q", "-b", "html", str(tmp_src), str(tmp_out)]
+            proc = subprocess.run(cmd, cwd=str(root), capture_output=True, text=True, errors="replace", timeout=60)
+            stderr = (proc.stderr or "").strip()
+            stdout = (proc.stdout or "").strip()
+
+            if proc.returncode != 0:
+                detail = (stderr or stdout or f"exit code {proc.returncode}")[-2000:]
+                return (
+                    f"[ERROR] Sphinx build failed for '{path.name}' (exit={proc.returncode}). "
+                    f"File was NOT saved. Fix the RST/Sphinx error and retry:\n{detail}"
+                )
+
+            # Sphinx often exits 0 on RST syntax errors/warnings unless -W is passed.
+            # Flag any CRITICAL globally, or SEVERE/ERROR/WARNING touching this file.
+            rel_posix = rel_in_docs.as_posix()
+            rel_stem = rel_in_docs.with_suffix("").as_posix()
+            err_lines = []
+            for ln in stderr.splitlines():
+                if any(lvl in ln for lvl in ("CRITICAL:", "SEVERE:", "ERROR:", "WARNING:")):
+                    if (
+                        "CRITICAL:" in ln
+                        or path.name in ln
+                        or rel_posix in ln
+                        or f"'{rel_stem}'" in ln
+                        or f"/{rel_stem}:" in ln
+                    ):
+                        err_lines.append(ln)
+            if err_lines:
+                detail = "\n".join(err_lines[:20])
+                return (
+                    f"[ERROR] Sphinx build reported RST errors/warnings in '{path.name}'. "
+                    f"File was NOT saved. Fix these issues and retry:\n{detail}"
+                )
+            return None
+    except subprocess.TimeoutExpired:
+        return f"[ERROR] Sphinx build validation timed out for '{path.name}'. File was NOT saved."
+    except Exception as exc:
+        return f"[ERROR] Sphinx build validation failed for '{path.name}': {exc}"
+
+
 def _tool_write_file(args: dict) -> str:
     """Create a new file or overwrite an existing file in the workspace (project docs are read-only)."""
     rel = str(args.get("path", "")).strip()
@@ -386,6 +531,9 @@ def _tool_write_file(args: dict) -> str:
     path, err = _resolve_workspace_or_docs_path(rel, allow_sources=False, allow_docs=False)
     if err or path is None:
         return err
+    build_err = _validate_rst_sphinx_build(path, str(content))
+    if build_err:
+        return build_err
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(content, encoding="utf-8")
@@ -411,6 +559,9 @@ def _tool_edit_file(args: dict) -> str:
         if target not in text:
             return f"[ERROR] target snippet not found in {rel}"
         new_text = text.replace(target, replacement, 1)
+        build_err = _validate_rst_sphinx_build(path, new_text)
+        if build_err:
+            return build_err
         path.write_text(new_text, encoding="utf-8")
         return f"[SUCCESS] updated {rel} (replaced target snippet)"
     except Exception as exc:
@@ -476,6 +627,10 @@ def _stage_pending_write(tool_name: str, args: dict) -> Tuple[str, Optional[dict
         summary = "Edit file (replace snippet)"
     else:
         return f"[ERROR] unsupported approval tool: {tool_name}", None
+
+    build_err = _validate_rst_sphinx_build(path, new_text)
+    if build_err:
+        return build_err, None
 
     preview = _build_write_preview(rel, old_text, new_text)
     approval_id = uuid.uuid4().hex[:12]

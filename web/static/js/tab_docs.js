@@ -1430,6 +1430,41 @@ async function loadDocsFiles(customDir = _docsCustomDir) {
   }
 }
 
+async function refreshDocsFiles(targetPath = null, options = {}) {
+  const prevMtime = _currentDoc?.mtime || 0;
+  const prevName = _currentDoc?.name || "";
+  await loadDocsFiles(_docsCustomDir);
+
+  const normTarget = targetPath ? String(targetPath).replace(/\\/g, "/").replace(/^\.\//, "") : "";
+  if (normTarget) {
+    const matched = _docsFiles.find((f) => {
+      const fn = String(f.name || "").replace(/\\/g, "/");
+      const fp = String(f.full_path || "").replace(/\\/g, "/");
+      return (
+        fn === normTarget ||
+        fp === normTarget ||
+        (fp && fp.endsWith("/" + normTarget)) ||
+        (fn && normTarget.endsWith("/" + fn))
+      );
+    });
+    if (matched) {
+      if (!_docsDirty) {
+        await loadDocFile(matched.name);
+      } else {
+        toast("Docs Synced", `Đã cập nhật danh sách (.rst mới: ${matched.name}). Lưu hoặc bỏ thay đổi hiện tại để mở.`, "info", 3500);
+      }
+      return;
+    }
+  }
+
+  if (options.reloadCurrentIfChanged && prevName && !_docsDirty) {
+    const curEntry = _docsFiles.find((f) => f.name === prevName);
+    if (curEntry && curEntry.mtime && curEntry.mtime !== prevMtime) {
+      await loadDocFile(prevName);
+    }
+  }
+}
+
 function renderDocsFileSelect() {
   const sel = $("#docs-file-select");
   if (!sel) return;
@@ -1850,8 +1885,9 @@ async function buildSphinxDocs() {
       toast("Sphinx Build Succeeded 🎉", `Source: ${data.target_dir}\nOutput: ${data.html_dir}`, "ok", 6000);
     } else {
       if (badge) badge.textContent = "Build Warning";
-      const errDetail = data.stderr || data.error || "Build returned non-zero code";
-      toast("Sphinx Build Warning", `Directory: ${data.target_dir || targetDirHint}\n${errDetail.slice(0, 160)}`, "warn", 6000);
+      const rawErr = data.stderr || data.stdout || data.error || "Build returned non-zero code";
+      const errDetail = String(rawErr).replace(/\x1b\[[0-9;]*m/g, "").trim();
+      toast("Sphinx Build Warning", `Directory: ${data.target_dir || targetDirHint}\n${errDetail.slice(-300)}`, "warn", 8000);
     }
   } catch (err) {
     if (badge) badge.textContent = "Build Error";

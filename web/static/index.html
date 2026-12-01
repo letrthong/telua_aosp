@@ -725,6 +725,9 @@
             title="Select .rst documentation file">
             <option value="">Loading .rst files…</option>
           </select>
+          <button class="btn ghost" id="btn-docs-refresh"
+            title="Sync / reload .rst file list from disk"
+            style="padding:4px 9px;font-size:12px;">⟳ Sync</button>
           <span id="docs-status-badge" class="run-badge">Ready</span>
         </div>
         <div class="editor-actions">
@@ -1627,6 +1630,7 @@
       <div style="margin:14px 0;">
         <input id="input-docs-dir" type="text" class="term-input mono" style="width:100%;box-sizing:border-box;"
           placeholder="e.g. /home/user/my_project/docs or packages/apps/Car/OemService/docs or sphinx/templates/architecture">
+        <div id="docs-dir-validation-msg" class="meta" style="margin-top:6px;font-size:12px;display:none;"></div>
       </div>
       <div id="docs-recent-dirs-container" style="margin-bottom:14px;display:none;">
         <span class="meta">🕒 Recently used directories:</span>
