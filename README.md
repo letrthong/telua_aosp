@@ -1127,7 +1127,7 @@ Local engineering skills and design patterns are indexed in a persistent vector 
 To protect proprietary company code, NDA documentation, and internal architecture while enabling seamless team sharing:
 * **Centralized AI Config Layout (`config/ai_agent/` vs `config/overlay/ai_agent/`):**
   - **Public / Shared Configs** (`ai_providers.json`, `ai_providers.template.json`, `mcp_skills_config.json`) live in `config/ai_agent/` and are tracked in Git.
-  - **Private / Runtime Configs** (`ai_providers.json` with API keys, `mcp_skills_private.json`, `mcp_skills_hashes_<backend>.json`, `mcp_skills_state.json`, `ai_guardrails.json`, `ai_token_usage.json`) live in `config/overlay/ai_agent/` (protected by `.gitignore: config/overlay/ai_agent/*`).
+  - **Private / Runtime Configs** (`ai_providers.json` with API keys, `ai_vectordb.json` for VectorDB & Embedding Model, `mcp_skills_private.json`, `mcp_skills_hashes_<backend>.json`, `mcp_skills_state.json`, `ai_guardrails.json`, `ai_token_usage.json`) live in `config/overlay/ai_agent/` (protected by `.gitignore: config/overlay/ai_agent/*`).
   - **Zero Git Leakage:** Teammates and public remotes never see your private file paths, API keys, or internal Git URLs.
   - **Web UI Security Switch:** Click the `🌐 Public` $\leftrightarrow$ `🔒 Private` badge in the Web UI to toggle any source's visibility instantly.
 * **Pluggable `VectorDB` Interface (`web/ai/db/`) & Sharded Storage:**
@@ -1135,10 +1135,27 @@ To protect proprietary company code, NDA documentation, and internal architectur
   - **ChromaDB Shards (`web/ai/db/chroma/`):** Isolated per `(project, aosp_version)` under `ai_agent/data/shards/<project>__<version>/` (git-ignored).
   - **Weaviate Ready (`web/ai/db/weaviate/`):** Includes a ready-to-fill skeleton for [Weaviate](https://weaviate.io) Multi-Tenancy + Hybrid Search (BM25 + Vector).
   - **Per-Backend Incremental Hashing:** Fast `(size, mtime, shard)` skip + MD5 verification stored per backend (`mcp_skills_hashes_<backend>.json`), so switching between ChromaDB and Weaviate works automatically without losing cache.
-* **Symmetric Read & Write Embedding Model (`all-MiniLM-L6-v2`):**
-  - Uses a lightweight local ONNX embedding model (`all-MiniLM-L6-v2`, 384 dimensions, ~80 MB memory footprint).
-  - **100% Offline & $0 Cost:** Runs locally on CPU (~5 ms/query) without requiring external API keys or consuming LLM tokens.
-  - **Mathematical Symmetry:** Both the indexing pipeline (Write: `sync_skills_to_chroma`) and retrieval tool (Read: `_tool_search_knowledge`) share the exact same embedding model instance, eliminating `DimensionMismatchError` and vector divergence.
+* **Pluggable Embedding Model Config (`config/overlay/ai_agent/ai_vectordb.json`):**
+  - Configured via **Web UI → ⚙ Config → 🗄️ VectorDB → 🧬 Embedding Model**, persisted privately in `config/overlay/ai_agent/ai_vectordb.json` (git-ignored):
+    ```json
+    {
+      "backend": "chroma",
+      "weaviate": { "url": "http://localhost:8080", "grpc_port": 50051, "api_key": "" },
+      "embedding": {
+        "model": "bge-m3",
+        "bge_runtime": "local_onnx",
+        "ollama_url": "http://localhost:11434",
+        "gemini_api_key": "",
+        "gemini_model_id": "gemini-embedding-2",
+        "gemini_dims": 1536
+      }
+    }
+    ```
+  - **Supported Models** ([web/ai/db/embeddings.py](web/ai/db/embeddings.py)):
+    - `all-MiniLM-L6-v2` *(default, 384 dims)*: Local ONNX (`ai_agent/models/onnx/`), 100% offline & $0 cost.
+    - `bge-m3` *(1024 dims, multilingual VN/EN, 8K context)*: `bge_runtime="local_onnx"` (`ai_agent/models/bge-m3/`, offline CPU via `onnxruntime`) or `bge_runtime="ollama_docker"`.
+    - `gemini-embedding-2` *(configurable dims, default 1536)*: Google Gemini Embedding API.
+  - **Mathematical Symmetry:** Both indexing (`sync_skills_to_chroma`) and querying (`_tool_search_knowledge` / `/api/ai/chroma/query`) use the same configured embedding model; switching models/dimensions automatically wipes existing shards and hash caches so a clean re-sync prevents `DimensionMismatchError`.
 
 ### 9.9 Token Shield & Infinite Loop Guardrails
 To prevent runaway LLM costs and context exhaustion:

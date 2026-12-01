@@ -266,10 +266,31 @@ class TeluaBgeM3EmbeddingFunction:
     def name(self) -> str:
         return f"telua-bge-m3-{self.runtime}"
 
+    def default_space(self) -> str:
+        return "l2"
+
+    def supported_spaces(self) -> List[str]:
+        return ["cosine", "l2", "ip"]
+
+    def get_config(self) -> dict:
+        return {"runtime": self.runtime, "ollama_url": self.ollama_url}
+
+    @staticmethod
+    def build_from_config(config: dict) -> "TeluaBgeM3EmbeddingFunction":
+        cfg = config if isinstance(config, dict) else {}
+        return TeluaBgeM3EmbeddingFunction(
+            runtime=str(cfg.get("runtime") or "local_onnx"),
+            ollama_url=str(cfg.get("ollama_url") or "http://localhost:11434"),
+        )
+
     def __call__(self, input: List[str]) -> List[List[float]]:
         if self.runtime == "ollama_docker":
             return embed_texts_ollama(list(input), ollama_url=self.ollama_url, model_name="bge-m3")
         return embed_texts_local_bge_m3(list(input))
+
+    def embed_query(self, input: List[str]) -> List[List[float]]:
+        """ChromaDB >= 1.0 calls embed_query() for collection.query(query_texts=...)."""
+        return self.__call__(input)
 
 
 class TeluaGeminiEmbeddingFunction:
@@ -283,6 +304,24 @@ class TeluaGeminiEmbeddingFunction:
     def name(self) -> str:
         return f"telua-gemini-{self.model_id}-{self.dims}"
 
+    def default_space(self) -> str:
+        return "l2"
+
+    def supported_spaces(self) -> List[str]:
+        return ["cosine", "l2", "ip"]
+
+    def get_config(self) -> dict:
+        return {"model_id": self.model_id, "dims": self.dims}
+
+    @staticmethod
+    def build_from_config(config: dict) -> "TeluaGeminiEmbeddingFunction":
+        cfg = config if isinstance(config, dict) else {}
+        return TeluaGeminiEmbeddingFunction(
+            api_key="",
+            model_id=str(cfg.get("model_id") or "gemini-embedding-2"),
+            dims=int(cfg.get("dims") or 1536),
+        )
+
     def __call__(self, input: List[str]) -> List[List[float]]:
         return embed_texts_gemini(
             list(input),
@@ -290,6 +329,10 @@ class TeluaGeminiEmbeddingFunction:
             model_id=self.model_id,
             output_dimensionality=self.dims,
         )
+
+    def embed_query(self, input: List[str]) -> List[List[float]]:
+        """ChromaDB >= 1.0 calls embed_query() for collection.query(query_texts=...)."""
+        return self.__call__(input)
 
 
 def get_chroma_embedding_function(embed_cfg: Optional[dict] = None):

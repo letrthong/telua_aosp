@@ -16,7 +16,9 @@
 #   chroma.sqlite3                                    (legacy root fallback, read-only)
 # ==============================================================================
 
+import gc
 import shutil
+import sys
 import threading
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -221,7 +223,8 @@ class ChromaVectorDB(VectorDB):
                         "distance": dist,
                         "shard": key,
                     })
-            except Exception:
+            except Exception as exc:
+                print(f"[Telua ChromaDB] query failed on shard '{key}': {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
                 continue
 
         hits.sort(key=lambda h: h["distance"])
@@ -346,4 +349,13 @@ class ChromaVectorDB(VectorDB):
 
     def close(self) -> None:
         with self._lock:
+            clients = list(self._clients.values())
             self._clients.clear()
+        for client in clients:
+            try:
+                sys_obj = getattr(client, "_system", None)
+                if sys_obj is not None and hasattr(sys_obj, "stop"):
+                    sys_obj.stop()
+            except Exception:
+                pass
+        gc.collect()

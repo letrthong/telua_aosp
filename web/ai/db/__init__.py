@@ -240,17 +240,27 @@ def save_vector_db_config(updates: dict, verify_weaviate: bool = True) -> Tuple[
         p.write_text(json.dumps(new_cfg, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
     # Reset cached instances so active backend switches immediately
-    with _INSTANCE_LOCK:
-        _INSTANCES.clear()
+    _clear_cached_instances()
 
     return True, get_vector_db_public_config(), verify_msg
+
+
+def _clear_cached_instances() -> None:
+    """Close and evict all cached VectorDB instances (releases ChromaDB SQLite/Rust handles)."""
+    with _INSTANCE_LOCK:
+        insts = list(_INSTANCES.values())
+        _INSTANCES.clear()
+    for inst in insts:
+        try:
+            inst.close()
+        except Exception:
+            pass
 
 
 def wipe_vector_db_data(base_dir: Optional[Path] = None) -> dict:
     """Delete all local VectorDB shards, legacy sqlite DB, and incremental hash caches."""
     root_data = Path(base_dir).resolve() if base_dir is not None else DEFAULT_DATA_DIR.resolve()
-    with _INSTANCE_LOCK:
-        _INSTANCES.clear()
+    _clear_cached_instances()
     clear_embedding_cache()
 
     deleted_shards = 0
@@ -372,8 +382,7 @@ def save_embedding_model_config(
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(json.dumps(new_cfg, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
-    with _INSTANCE_LOCK:
-        _INSTANCES.clear()
+    _clear_cached_instances()
     clear_embedding_cache()
 
     return True, get_vector_db_public_config(), f"Active embedding model: {target_model}.{wipe_info}", False

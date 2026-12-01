@@ -551,6 +551,241 @@ class TestVectorDbSwitcher(unittest.TestCase):
             self.assertTrue(store.drop_shard("aosp_aaos", "a16"))
 
 
+class TestEmbeddingModelSwitcherAndDispatch(unittest.TestCase):
+    """Verify embedding model config persistence, model switching, and ChromaDB upsert/query dispatch."""
+
+    def setUp(self):
+        import ai.db as db_mod
+        self.db_mod = db_mod
+        self.tmp = tempfile.TemporaryDirectory()
+        self.cfg_dir = Path(self.tmp.name) / "overlay"
+        self.cfg_dir.mkdir(parents=True, exist_ok=True)
+        self.cfg_path = self.cfg_dir / "ai_vectordb.json"
+        self.data_dir = Path(self.tmp.name) / "data"
+        self.data_dir.mkdir(parents=True, exist_ok=True)
+
+        self.p_cfg = patch.object(db_mod, "_vectordb_cfg_file", return_value=self.cfg_path)
+        self.p_data = patch.object(db_mod, "DEFAULT_DATA_DIR", self.data_dir)
+        self.p_cfg.start()
+        self.p_data.start()
+        db_mod._clear_cached_instances()
+
+    def tearDown(self):
+        self.db_mod._clear_cached_instances()
+        self.p_data.stop()
+        self.p_cfg.stop()
+        self.tmp.cleanup()
+
+    @staticmethod
+    def _make_fake_embedder(dims: int, calls_log: list):
+        def _embed(texts, *args, **kwargs):
+            calls_log.append(list(texts))
+            vecs = []
+            for t in texts:
+                base = float((sum(ord(c) for c in str(t)) % 97) + 1) / 100.0
+                v = [0.0] * dims
+                v[0] = base
+                v[1] = 1.0 - base
+                vecs.append(v)
+            return vecs
+        return _embed
+
+    def test_bge_m3_config_dispatches_to_bge_m3_and_supports_chroma_query(self):
+        """When ai_vectordb.json has embedding.model='bge-m3', ChromaDB upsert + query must use TeluaBgeM3EmbeddingFunction."""
+        from ai.db import get_vector_db, get_vector_db_config
+        from ai.db.embeddings import TeluaBgeM3EmbeddingFunction, TeluaGeminiEmbeddingFunction
+
+        self.cfg_path.write_text(json.dumps({
+            "backend": "chroma",
+            "embedding": {
+                "model": "bge-m3",
+                "bge_runtime": "local_onnx",
+                "ollama_url": "http://localhost:11434",
+            },
+        }), encoding="utf-8")
+
+        self.assertEqual(get_vector_db_config()["embedding"]["model"], "bge-m3")
+
+        # Protocol methods required by ChromaDB >= 1.0 must exist on both custom EFs
+        bge_ef = TeluaBgeM3EmbeddingFunction(runtime="local_onnx")
+        gem_ef = TeluaGeminiEmbeddingFunction(api_key="k", model_id="gemini-embedding-2", dims=768)
+        for ef in (bge_ef, gem_ef):
+            self.assertTrue(callable(getattr(ef, "embed_query", None)))
+            self.assertIn(ef.default_space(), ef.supported_spaces())
+            self.assertIsInstance(ef.get_config(), dict)
+
+        calls = []
+        fake_bge = self._make_fake_embedder(1024, calls)
+        with patch("ai.db.embeddings.embed_texts_local_bge_m3", side_effect=fake_bge):
+            vdb = get_vector_db(base_dir=self.data_dir)
+            ef = vdb._get_embedding_fn()
+            self.assertIsInstance(ef, TeluaBgeM3EmbeddingFunction)
+            self.assertEqual(ef.runtime, "local_onnx")
+
+            ok_avail, _ = vdb.is_available()
+            if not ok_avail:
+                self.skipTest("chromadb not installed in test environment")
+
+            vdb.upsert(
+                ids=["doc_audio_1"],
+                documents=["CarAudioService manages audio focus and volume groups on Android 16."],
+                metadatas=[{"project": "ad3", "aosp_version": "a16", "source_id": "src_a16", "is_private": False}],
+                project="ad3",
+                aosp_version="a16",
+            )
+            self.assertEqual(len(calls), 1, "upsert should invoke bge-m3 local ONNX embedder")
+
+            recs, shards = vdb.query(
+                query_text="CarAudioService volume groups",
+                n_results=3,
+                project="ad3",
+                aosp_version="a16",
+            )
+            self.assertEqual(len(calls), 2, "query should invoke bge-m3 embed_query -> local ONNX embedder")
+            self.assertEqual(shards, ["ad3__a16"])
+            self.assertEqual(len(recs), 1)
+            self.assertIn("CarAudioService", recs[0]["text"])
+
+    def test_switch_embedding_model_confirm_wipe_and_downstream_dispatch(self):
+        """Switching models requires confirm_wipe, persists config, wipes shards/hashes, and updates downstream EF."""
+        from ai.db import get_vector_db, get_vector_db_config, save_embedding_model_config
+        from ai.db.embeddings import TeluaBgeM3EmbeddingFunction, TeluaGeminiEmbeddingFunction
+
+        # Default is all-MiniLM-L6-v2
+        self.assertEqual(get_vector_db_config()["embedding"]["model"], "all-MiniLM-L6-v2")
+        self.assertIsNone(get_vector_db(base_dir=self.data_dir)._get_embedding_fn())
+
+        # Create dummy shard + hash cache to verify wipe behavior
+        old_shard = self.data_dir / "shards" / "ad3__a16"
+        old_shard.mkdir(parents=True, exist_ok=True)
+        (old_shard / "chroma.sqlite3").write_bytes(b"old")
+        old_hash = self.cfg_dir / "mcp_skills_hashes_chroma.json"
+        old_hash.write_text("{}", encoding="utf-8")
+
+        # 1) Switch to bge-m3 without confirm_wipe -> blocked (needs_confirm=True), data untouched
+        ok, _pub, _msg, needs_confirm = save_embedding_model_config(
+            {"model": "bge-m3", "bge_runtime": "local_onnx"},
+            confirm_wipe=False,
+        )
+        self.assertFalse(ok)
+        self.assertTrue(needs_confirm)
+        self.assertTrue(old_shard.is_dir())
+        self.assertTrue(old_hash.is_file())
+        self.assertEqual(get_vector_db_config()["embedding"]["model"], "all-MiniLM-L6-v2")
+
+        # 2) Switch to bge-m3 (local_onnx) with confirm_wipe=True -> wiped, persisted, downstream updated
+        bge_calls = []
+        with patch("ai.db.embeddings.embed_texts_local_bge_m3", side_effect=self._make_fake_embedder(1024, bge_calls)):
+            ok, pub, _msg, needs_confirm = save_embedding_model_config(
+                {"model": "bge-m3", "bge_runtime": "local_onnx"},
+                confirm_wipe=True,
+            )
+            self.assertTrue(ok)
+            self.assertFalse(needs_confirm)
+            self.assertFalse(old_shard.exists(), "old shard must be wiped on model switch")
+            self.assertFalse(old_hash.exists(), "old hash cache must be wiped on model switch")
+            self.assertEqual(pub["embedding"]["model"], "bge-m3")
+            saved_json = json.loads(self.cfg_path.read_text(encoding="utf-8"))
+            self.assertEqual(saved_json["embedding"]["model"], "bge-m3")
+            self.assertEqual(saved_json["embedding"]["bge_runtime"], "local_onnx")
+
+            vdb = get_vector_db(base_dir=self.data_dir)
+            ef = vdb._get_embedding_fn()
+            self.assertIsInstance(ef, TeluaBgeM3EmbeddingFunction)
+            self.assertEqual(ef.runtime, "local_onnx")
+
+        # 3) Switch bge_runtime to ollama_docker (same model -> no confirm_wipe required) -> calls Ollama
+        ollama_calls = []
+        with patch("ai.db.embeddings.embed_texts_ollama", side_effect=self._make_fake_embedder(1024, ollama_calls)):
+            ok, pub, _msg, needs_confirm = save_embedding_model_config(
+                {"model": "bge-m3", "bge_runtime": "ollama_docker", "ollama_url": "http://127.0.0.1:11434"},
+                confirm_wipe=False,
+            )
+            self.assertTrue(ok)
+            self.assertFalse(needs_confirm)
+            self.assertEqual(pub["embedding"]["bge_runtime"], "ollama_docker")
+            ef = get_vector_db(base_dir=self.data_dir)._get_embedding_fn()
+            self.assertIsInstance(ef, TeluaBgeM3EmbeddingFunction)
+            self.assertEqual(ef.runtime, "ollama_docker")
+            vecs = ef.embed_query(["test query"])
+            self.assertEqual(len(vecs[0]), 1024)
+            self.assertGreaterEqual(len(ollama_calls), 2)  # 1 test_embedding_model + 1 embed_query
+
+        # 4) Switch to gemini-embedding-2 (dims=768) -> persists & dispatches to TeluaGeminiEmbeddingFunction + ChromaDB
+        gem_calls = []
+        with patch("ai.db.embeddings.embed_texts_gemini", side_effect=self._make_fake_embedder(768, gem_calls)):
+            ok, pub, _msg, needs_confirm = save_embedding_model_config(
+                {"model": "gemini-embedding-2", "gemini_api_key": "fake_key_123", "gemini_dims": 768},
+                confirm_wipe=True,
+            )
+            self.assertTrue(ok)
+            self.assertFalse(needs_confirm)
+            self.assertEqual(pub["embedding"]["model"], "gemini-embedding-2")
+            self.assertEqual(pub["embedding"]["gemini_dims"], 768)
+
+            vdb = get_vector_db(base_dir=self.data_dir)
+            ef = vdb._get_embedding_fn()
+            self.assertIsInstance(ef, TeluaGeminiEmbeddingFunction)
+            self.assertEqual(ef.dims, 768)
+
+            ok_avail, _ = vdb.is_available()
+            if ok_avail:
+                vdb.upsert(
+                    ids=["gem_doc_1"],
+                    documents=["VehicleHal property subscription flow"],
+                    metadatas=[{"project": "ad3", "aosp_version": "a16", "source_id": "s1", "is_private": False}],
+                    project="ad3",
+                    aosp_version="a16",
+                )
+                recs, _ = vdb.query("VehicleHal property", n_results=2, project="ad3", aosp_version="a16")
+                self.assertEqual(len(recs), 1)
+                self.assertIn("VehicleHal", recs[0]["text"])
+
+        # 5) Switch back to default all-MiniLM-L6-v2 -> _get_embedding_fn() returns None
+        ok, pub, _msg, needs_confirm = save_embedding_model_config(
+            {"model": "all-MiniLM-L6-v2"},
+            confirm_wipe=True,
+        )
+        self.assertTrue(ok)
+        self.assertFalse(needs_confirm)
+        self.assertEqual(pub["embedding"]["model"], "all-MiniLM-L6-v2")
+        self.assertIsNone(get_vector_db(base_dir=self.data_dir)._get_embedding_fn())
+
+    def test_search_knowledge_tool_uses_bge_m3_high_res_defaults(self):
+        """AI agent search_knowledge tool uses high-res top-K (10) and reads bge-m3 ChromaDB shard cleanly."""
+        from ai.db import get_vector_db
+        import ai.agent_tools as tools_mod
+
+        self.cfg_path.write_text(json.dumps({
+            "backend": "chroma",
+            "embedding": {"model": "bge-m3", "bge_runtime": "local_onnx"},
+        }), encoding="utf-8")
+
+        calls = []
+        fake_bge = self._make_fake_embedder(1024, calls)
+        with patch("ai.db.embeddings.embed_texts_local_bge_m3", side_effect=fake_bge), \
+             patch.object(tools_mod, "CHROMA_DATA_DIR", self.data_dir):
+            vdb = get_vector_db(base_dir=self.data_dir)
+            ok_avail, _ = vdb.is_available()
+            if not ok_avail:
+                self.skipTest("chromadb not installed in test environment")
+
+            vdb.upsert(
+                ids=["k1"],
+                documents=["OemCarAudioDuckingServiceImpl evaluates audio ducking priorities."],
+                metadatas=[{"project": "ad3", "aosp_version": "a16", "source_id": "oem", "is_private": False, "title": "Ducking"}],
+                project="ad3",
+                aosp_version="a16",
+            )
+            out = tools_mod._tool_search_knowledge({
+                "query": "audio ducking priorities",
+                "project": "ad3",
+                "aosp_version": "a16",
+            })
+            self.assertIn("OemCarAudioDuckingServiceImpl", out)
+            self.assertNotIn("No knowledge records matched", out)
+
+
 class TestVisualCodeExplorer(unittest.TestCase):
     def test_code_tree_read_save_and_path_traversal_block(self):
         from flask import Flask
