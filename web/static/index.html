@@ -1141,6 +1141,7 @@
           <button class="btn btn-xs ghost" id="btn-vscode-font-dec" title="Giảm cỡ chữ">A-</button>
           <button class="btn btn-xs ghost" id="btn-vscode-font-inc" title="Tăng cỡ chữ">A+</button>
           <button class="btn btn-xs ghost" id="btn-vscode-reload" disabled title="Tải lại file từ ổ đĩa (bỏ thay đổi chưa lưu)">↺ Reload</button>
+          <button class="btn btn-xs ghost" id="btn-vscode-config" title="Cấu hình trình soạn thảo Visual Code (xóa khoảng trắng cuối dòng, Tab size, EOL...)">⚙ Config</button>
           <button class="btn btn-xs btn-3d" id="btn-vscode-save" disabled title="Lưu file (Ctrl+S)">💾 Save</button>
         </div>
       </div>
@@ -1403,6 +1404,70 @@
       </div>
     </section>
   </main>
+
+  <!-- ============ Visual Code Editor Config Modal ============ -->
+  <div class="modal hidden" id="modal-vscode-config">
+    <div class="modal-box" style="max-width:560px;">
+      <h3>⚙ Visual Code Configuration</h3>
+      <p class="meta" style="margin-bottom:12px;">
+        Configure editor formatting and save behavior (stored locally in your browser for the Visual Code tab).
+      </p>
+
+      <div class="settings-section" style="display:flex;flex-direction:column;gap:12px;">
+        <div>
+          <label class="meta" style="display:block;margin-bottom:4px;font-size:11.5px;font-weight:600;color:var(--text);">
+            ✂ Trailing Whitespace (Khoảng trắng cuối dòng):
+          </label>
+          <select id="vscode-cfg-trim-ws" class="theme-select" style="width:100%;font-size:12px;">
+            <option value="on_save" selected>✂ Auto-remove trailing whitespace on Save (Recommended for AOSP / Gerrit)</option>
+            <option value="off">○ Disabled (Keep trailing spaces as-is)</option>
+          </select>
+        </div>
+
+        <div>
+          <label class="meta" style="display:block;margin-bottom:4px;font-size:11.5px;font-weight:600;color:var(--text);">
+            ↵ Final Newline (Dòng trống cuối file):
+          </label>
+          <select id="vscode-cfg-final-newline" class="theme-select" style="width:100%;font-size:12px;">
+            <option value="on_save" selected>✓ Ensure single trailing newline on Save</option>
+            <option value="off">○ Disabled</option>
+          </select>
+        </div>
+
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+          <div>
+            <label class="meta" style="display:block;margin-bottom:4px;font-size:11.5px;font-weight:600;color:var(--text);">
+              ↹ Tab Size:
+            </label>
+            <select id="vscode-cfg-tab-size" class="theme-select" style="width:100%;font-size:12px;">
+              <option value="2">2 spaces</option>
+              <option value="4" selected>4 spaces (Default)</option>
+              <option value="8">8 spaces</option>
+            </select>
+          </div>
+          <div>
+            <label class="meta" style="display:block;margin-bottom:4px;font-size:11.5px;font-weight:600;color:var(--text);">
+              🔤 Line Endings (EOL on Save):
+            </label>
+            <select id="vscode-cfg-eol" class="theme-select" style="width:100%;font-size:12px;">
+              <option value="auto" selected>Keep original (Auto)</option>
+              <option value="lf">LF (\n — Linux / AOSP)</option>
+              <option value="crlf">CRLF (\r\n — Windows)</option>
+            </select>
+          </div>
+        </div>
+      </div>
+
+      <div class="modal-actions" style="justify-content:space-between;">
+        <button type="button" class="btn" id="btn-vscode-cfg-clean-now"
+          title="Remove trailing whitespace in the currently open file immediately">🧹 Clean Active File Now</button>
+        <div style="display:flex;gap:8px;">
+          <button type="button" class="btn" id="btn-vscode-cfg-cancel">Close</button>
+          <button type="button" class="btn primary" id="btn-vscode-cfg-save">💾 Save Config</button>
+        </div>
+      </div>
+    </div>
+  </div>
 
   <!-- ============ Task Create / Edit Modal ============ -->
   <div class="modal hidden" id="modal-task-edit">

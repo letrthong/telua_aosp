@@ -38,7 +38,118 @@ const vscodeState = {
   acWordStart: 0,
   acVisible: false,
   edCtxSymbol: "",
+  editorCfg: {
+    trimTrailingWhitespace: "on_save", // "on_save" | "off"
+    insertFinalNewline: "on_save",     // "on_save" | "off"
+    tabSize: 4,
+    eol: "auto",                       // "auto" | "lf" | "crlf"
+  },
 };
+
+const VSCODE_EDITOR_CFG_KEY = "telua_vscode_editor_cfg";
+
+function vscodeLoadEditorConfig() {
+  try {
+    const raw = localStorage.getItem(VSCODE_EDITOR_CFG_KEY);
+    if (raw) {
+      const parsed = JSON.parse(raw);
+      if (parsed && typeof parsed === "object") {
+        if (parsed.trimTrailingWhitespace === "on_save" || parsed.trimTrailingWhitespace === "off") {
+          vscodeState.editorCfg.trimTrailingWhitespace = parsed.trimTrailingWhitespace;
+        }
+        if (parsed.insertFinalNewline === "on_save" || parsed.insertFinalNewline === "off") {
+          vscodeState.editorCfg.insertFinalNewline = parsed.insertFinalNewline;
+        }
+        if ([2, 4, 8].includes(Number(parsed.tabSize))) {
+          vscodeState.editorCfg.tabSize = Number(parsed.tabSize);
+        }
+        if (["auto", "lf", "crlf"].includes(parsed.eol)) {
+          vscodeState.editorCfg.eol = parsed.eol;
+        }
+      }
+    }
+  } catch { /* ignore storage errors */ }
+  vscodeApplyEditorConfig();
+}
+
+function vscodeApplyEditorConfig() {
+  const ts = String(vscodeState.editorCfg.tabSize || 4);
+  const ta = $("#vscode-textarea");
+  const hl = $("#vscode-highlight");
+  if (ta) ta.style.tabSize = ts;
+  if (hl) hl.style.tabSize = ts;
+}
+
+function vscodeFormatContent(text, cfg = vscodeState.editorCfg) {
+  let out = String(text ?? "");
+  if (cfg.trimTrailingWhitespace === "on_save") {
+    out = out.replace(/[ \t]+(\r?\n)/g, "$1").replace(/[ \t]+$/, "");
+  }
+  if (cfg.eol === "lf") {
+    out = out.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+  } else if (cfg.eol === "crlf") {
+    out = out.replace(/\r\n/g, "\n").replace(/\r/g, "\n").replace(/\n/g, "\r\n");
+  }
+  if (cfg.insertFinalNewline === "on_save" && out.length > 0 && !out.endsWith("\n")) {
+    const nl = cfg.eol === "crlf" ? "\r\n" : "\n";
+    out += nl;
+  }
+  return out;
+}
+
+function vscodeOpenConfigModal() {
+  const cfg = vscodeState.editorCfg;
+  if ($("#vscode-cfg-trim-ws")) $("#vscode-cfg-trim-ws").value = cfg.trimTrailingWhitespace;
+  if ($("#vscode-cfg-final-newline")) $("#vscode-cfg-final-newline").value = cfg.insertFinalNewline;
+  if ($("#vscode-cfg-tab-size")) $("#vscode-cfg-tab-size").value = String(cfg.tabSize || 4);
+  if ($("#vscode-cfg-eol")) $("#vscode-cfg-eol").value = cfg.eol || "auto";
+  const tab = vscodeGetActiveTab();
+  const cleanBtn = $("#btn-vscode-cfg-clean-now");
+  if (cleanBtn) cleanBtn.disabled = !tab || tab.readonly;
+  $("#modal-vscode-config")?.classList.remove("hidden");
+}
+
+function vscodeSaveConfigModal() {
+  vscodeState.editorCfg = {
+    trimTrailingWhitespace: $("#vscode-cfg-trim-ws")?.value === "off" ? "off" : "on_save",
+    insertFinalNewline: $("#vscode-cfg-final-newline")?.value === "off" ? "off" : "on_save",
+    tabSize: parseInt($("#vscode-cfg-tab-size")?.value || "4", 10) || 4,
+    eol: $("#vscode-cfg-eol")?.value || "auto",
+  };
+  try {
+    localStorage.setItem(VSCODE_EDITOR_CFG_KEY, JSON.stringify(vscodeState.editorCfg));
+  } catch { /* ignore */ }
+  vscodeApplyEditorConfig();
+  $("#modal-vscode-config")?.classList.add("hidden");
+  toast(
+    "Visual Code Config Saved ⚙",
+    `Trim trailing spaces: ${vscodeState.editorCfg.trimTrailingWhitespace === "on_save" ? "ON" : "OFF"} · Tab: ${vscodeState.editorCfg.tabSize} · EOL: ${vscodeState.editorCfg.eol.toUpperCase()}`,
+    "ok",
+    3200
+  );
+}
+
+function vscodeCleanActiveTrailingSpaces() {
+  const tab = vscodeGetActiveTab();
+  const ta = $("#vscode-textarea");
+  if (!tab || tab.readonly || !ta) return;
+  const before = tab.content || "";
+  const cleaned = before.replace(/[ \t]+(\r?\n)/g, "$1").replace(/[ \t]+$/, "");
+  if (cleaned === before) {
+    toast("Visual Code 🧹", `'${tab.name}' không có khoảng trắng thừa cuối dòng.`, "info", 2200);
+    return;
+  }
+  const pos = Math.min(ta.selectionStart || 0, cleaned.length);
+  tab.content = cleaned;
+  ta.value = cleaned;
+  ta.selectionStart = ta.selectionEnd = pos;
+  const hl = $("#vscode-highlight");
+  if (hl) hl.innerHTML = vscodeHighlightCode(cleaned, tab.lang) + "\n";
+  vscodeRenderOpenTabs();
+  vscodeUpdateButtonsAndStatus();
+  $("#modal-vscode-config")?.classList.add("hidden");
+  toast("Đã xóa khoảng trắng cuối dòng 🧹", `'${tab.name}' đã được làm sạch (bấm Ctrl+S để lưu).`, "ok", 3000);
+}
 
 const VSCODE_LANG_LABELS = {
   java: "Java",
@@ -226,6 +337,7 @@ function vscodeHighlightCode(code, lang) {
 async function initVscodeTab() {
   if (!vscodeState.initialized) {
     vscodeState.initialized = true;
+    vscodeLoadEditorConfig();
     vscodeWireEvents();
     await vscodeLoadInfo();
   }
@@ -298,9 +410,14 @@ function vscodeWireEvents() {
       vscodeHideEditorContextMenu();
       vscodeHideAutocomplete();
       $("#vscode-def-picker")?.classList.add("hidden");
+      $("#modal-vscode-config")?.classList.add("hidden");
     }
   });
 
+  $("#btn-vscode-config")?.addEventListener("click", () => vscodeOpenConfigModal());
+  $("#btn-vscode-cfg-cancel")?.addEventListener("click", () => $("#modal-vscode-config")?.classList.add("hidden"));
+  $("#btn-vscode-cfg-save")?.addEventListener("click", () => vscodeSaveConfigModal());
+  $("#btn-vscode-cfg-clean-now")?.addEventListener("click", () => vscodeCleanActiveTrailingSpaces());
   $("#btn-vscode-goto-def")?.addEventListener("click", () => vscodeGoToDefinition());
   $("#btn-vscode-back")?.addEventListener("click", () => vscodeGoBack());
   $("#btn-vscode-ask-ai")?.addEventListener("click", () => vscodeAskAI());
@@ -893,6 +1010,18 @@ function vscodeUpdateCursorPos() {
 async function vscodeSaveActiveFile() {
   const tab = vscodeGetActiveTab();
   if (!tab || tab.readonly) return;
+  const formatted = vscodeFormatContent(tab.content, vscodeState.editorCfg);
+  if (formatted !== tab.content) {
+    tab.content = formatted;
+    const ta = $("#vscode-textarea");
+    const hl = $("#vscode-highlight");
+    if (ta) {
+      const pos = Math.min(ta.selectionStart || 0, formatted.length);
+      ta.value = formatted;
+      ta.selectionStart = ta.selectionEnd = pos;
+    }
+    if (hl) hl.innerHTML = vscodeHighlightCode(formatted, tab.lang) + "\n";
+  }
   if (tab.content === tab.savedContent) {
     toast("Visual Code", `'${tab.name}' không có thay đổi mới.`, "info", 1800);
     return;
