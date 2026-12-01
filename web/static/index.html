@@ -1144,7 +1144,8 @@
           <button class="btn btn-xs ghost" id="btn-vscode-font-dec" title="Giảm cỡ chữ">A-</button>
           <button class="btn btn-xs ghost" id="btn-vscode-font-inc" title="Tăng cỡ chữ">A+</button>
           <button class="btn btn-xs ghost" id="btn-vscode-reload" disabled title="Tải lại file từ ổ đĩa (bỏ thay đổi chưa lưu)">↺ Reload</button>
-          <button class="btn btn-xs ghost" id="btn-vscode-config" title="Cấu hình trình soạn thảo Visual Code (xóa khoảng trắng cuối dòng, Tab size, EOL...)">⚙ Config</button>
+          <button class="btn btn-xs ghost" id="btn-vscode-format" disabled title="Auto-Format code theo ngôn ngữ file đang mở (Shift+Alt+F)">✨ Format</button>
+          <button class="btn btn-xs ghost" id="btn-vscode-config" title="Cấu hình trình soạn thảo Visual Code (auto-format theo ngôn ngữ, khoảng trắng cuối dòng, Tab size, EOL...)">⚙ Config</button>
           <button class="btn btn-xs btn-3d" id="btn-vscode-save" disabled title="Lưu file (Ctrl+S)">💾 Save</button>
         </div>
       </div>
@@ -1209,6 +1210,7 @@
               <button type="button" class="vscode-ctx-item" id="btn-vscode-ed-goto-def">🎯 Go to Definition <span class="vscode-kbd">F12</span></button>
               <button type="button" class="vscode-ctx-item" id="btn-vscode-ed-suggest">💡 Trigger Suggest (Gợi ý hàm) <span class="vscode-kbd">Ctrl+Space</span></button>
               <button type="button" class="vscode-ctx-item" id="btn-vscode-ed-ask-ai">🤖 Ask AI about this code</button>
+              <button type="button" class="vscode-ctx-item" id="btn-vscode-ed-format">✨ Format Document <span class="vscode-kbd">Shift+Alt+F</span></button>
               <div class="vscode-ctx-sep"></div>
               <button type="button" class="vscode-ctx-item" id="btn-vscode-ed-go-back">◀ Go Back <span class="vscode-kbd">Alt+←</span></button>
             </div>
@@ -1419,6 +1421,41 @@
       <div class="settings-section" style="display:flex;flex-direction:column;gap:12px;">
         <div>
           <label class="meta" style="display:block;margin-bottom:4px;font-size:11.5px;font-weight:600;color:var(--text);">
+            ✨ Auto-Format Code Style (Phân biệt Java / Kotlin / C++ / JS / Python / JSON):
+          </label>
+          <select id="vscode-cfg-auto-format" class="theme-select" style="width:100%;font-size:12px;">
+            <option value="on_save" selected>✨ Auto-format on Save (Ctrl+S) &amp; Manual (Shift+Alt+F)</option>
+            <option value="manual">🖐 Manual only (✨ Format button / Shift+Alt+F)</option>
+            <option value="off">○ Disabled</option>
+          </select>
+          <div style="margin-top:8px;padding:8px 10px;border-radius:8px;background:var(--surface-2, rgba(255,255,255,0.03));border:1px solid var(--border);display:grid;grid-template-columns:repeat(3, 1fr);gap:6px 10px;font-size:11.5px;">
+            <label style="display:flex;align-items:center;gap:6px;cursor:pointer;" title="if(){ -> if () {, if  ( a ) -> if (a), synchronized/try">
+              <input type="checkbox" id="vscode-cfg-fmt-lang-java" checked> ☕ Java
+            </label>
+            <label style="display:flex;align-items:center;gap:6px;cursor:pointer;" title="if/for/while/when/catch spacing &amp; braces">
+              <input type="checkbox" id="vscode-cfg-fmt-lang-kotlin" checked> 🟣 Kotlin
+            </label>
+            <label style="display:flex;align-items:center;gap:6px;cursor:pointer;" title="if/for/while/switch/catch, if constexpr, giữ nguyên #include &amp; initializer list">
+              <input type="checkbox" id="vscode-cfg-fmt-lang-cpp" checked> ⚙️ C / C++
+            </label>
+            <label style="display:flex;align-items:center;gap:6px;cursor:pointer;" title="if/for/while/switch/catch, for await, ) =&gt; {, bỏ qua .catch() &amp; regex">
+              <input type="checkbox" id="vscode-cfg-fmt-lang-javascript" checked> 📜 JavaScript
+            </label>
+            <label style="display:flex;align-items:center;gap:6px;cursor:pointer;" title="if  ( a ) : -> if (a):, def  foo( a,b ) -> def foo(a, b), giữ nguyên slice [1 : 2]">
+              <input type="checkbox" id="vscode-cfg-fmt-lang-python" checked> 🐍 Python
+            </label>
+            <label style="display:flex;align-items:center;gap:6px;cursor:pointer;" title="Pretty-print JSON theo Tab Size">
+              <input type="checkbox" id="vscode-cfg-fmt-lang-json"> {} JSON
+            </label>
+          </div>
+          <div class="meta" style="font-size:10.5px;margin-top:5px;line-height:1.45;">
+            Tự động bỏ qua chuỗi (<code>"..."</code>, <code>'...'</code>, <code>"""..."""</code>) và comment (<code>//</code>, <code>/* */</code>, <code>#</code>).
+            Ví dụ: <code>if(){</code> → <code>if () {</code> · <code>if  ( a )</code> → <code>if (a)</code> · Python <code>if  ( a ) :</code> → <code>if (a):</code>.
+          </div>
+        </div>
+
+        <div>
+          <label class="meta" style="display:block;margin-bottom:4px;font-size:11.5px;font-weight:600;color:var(--text);">
             ✂ Trailing Whitespace (Khoảng trắng cuối dòng):
           </label>
           <select id="vscode-cfg-trim-ws" class="theme-select" style="width:100%;font-size:12px;">
@@ -1461,9 +1498,13 @@
         </div>
       </div>
 
-      <div class="modal-actions" style="justify-content:space-between;">
-        <button type="button" class="btn" id="btn-vscode-cfg-clean-now"
-          title="Remove trailing whitespace in the currently open file immediately">🧹 Clean Active File Now</button>
+      <div class="modal-actions" style="justify-content:space-between;flex-wrap:wrap;gap:8px;">
+        <div style="display:flex;gap:6px;">
+          <button type="button" class="btn" id="btn-vscode-cfg-format-now"
+            title="Auto-format code trong file đang mở ngay lập tức (Shift+Alt+F)">✨ Format Now</button>
+          <button type="button" class="btn" id="btn-vscode-cfg-clean-now"
+            title="Remove trailing whitespace in the currently open file immediately">🧹 Clean Spaces</button>
+        </div>
         <div style="display:flex;gap:8px;">
           <button type="button" class="btn" id="btn-vscode-cfg-cancel">Close</button>
           <button type="button" class="btn primary" id="btn-vscode-cfg-save">💾 Save Config</button>

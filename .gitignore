@@ -83,7 +83,7 @@ repos/
 # AI Agent persistent ChromaDB vector data
 ai_agent/data/
 ai_agent/*.db
-
+ai_agent/models/bge-m3/model_quantized.onnx
 # PyBuilder
 .pybuilder/
 target/

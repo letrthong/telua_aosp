@@ -43,10 +43,20 @@ const vscodeState = {
     insertFinalNewline: "on_save",     // "on_save" | "off"
     tabSize: 4,
     eol: "auto",                       // "auto" | "lf" | "crlf"
+    autoFormatCode: "on_save",         // "on_save" | "manual" | "off"
+    formatLangs: {
+      java: true,
+      kotlin: true,
+      cpp: true,
+      javascript: true,
+      python: true,
+      json: false,
+    },
   },
 };
 
 const VSCODE_EDITOR_CFG_KEY = "telua_vscode_editor_cfg";
+const VSCODE_FORMATTABLE_LANGS = ["java", "kotlin", "cpp", "javascript", "python", "json"];
 
 function vscodeLoadEditorConfig() {
   try {
@@ -66,6 +76,16 @@ function vscodeLoadEditorConfig() {
         if (["auto", "lf", "crlf"].includes(parsed.eol)) {
           vscodeState.editorCfg.eol = parsed.eol;
         }
+        if (["on_save", "manual", "off"].includes(parsed.autoFormatCode)) {
+          vscodeState.editorCfg.autoFormatCode = parsed.autoFormatCode;
+        }
+        if (parsed.formatLangs && typeof parsed.formatLangs === "object") {
+          for (const lang of VSCODE_FORMATTABLE_LANGS) {
+            if (typeof parsed.formatLangs[lang] === "boolean") {
+              vscodeState.editorCfg.formatLangs[lang] = parsed.formatLangs[lang];
+            }
+          }
+        }
       }
     }
   } catch { /* ignore storage errors */ }
@@ -80,8 +100,272 @@ function vscodeApplyEditorConfig() {
   if (hl) hl.style.tabSize = ts;
 }
 
-function vscodeFormatContent(text, cfg = vscodeState.editorCfg) {
+/* ---------------- Token-Safe Language-Aware Code Formatter ---------------- */
+function vscodeMaskProtectedTokens(src, lang) {
+  const tokens = [];
+  const pushTok = (str) => {
+    const idx = tokens.length;
+    tokens.push(str);
+    return `\uE000${idx}\uE001`;
+  };
+
+  const isPy = lang === "python";
+  const isJs = lang === "javascript";
+  const isCpp = lang === "cpp";
+  const isJavaKt = lang === "java" || lang === "kotlin";
+
+  let out = "";
+  let i = 0;
+  const n = src.length;
+
+  while (i < n) {
+    const ch = src[i];
+    const next = i + 1 < n ? src[i + 1] : "";
+
+    if (isPy) {
+      // Python line comment
+      if (ch === "#") {
+        const start = i;
+        while (i < n && src[i] !== "\n" && src[i] !== "\r") i++;
+        out += pushTok(src.slice(start, i));
+        continue;
+      }
+      // Python triple-quoted strings (""" or ''')
+      if ((ch === '"' && src.startsWith('"""', i)) || (ch === "'" && src.startsWith("'''", i))) {
+        const q = src.slice(i, i + 3);
+        const start = i;
+        i += 3;
+        while (i < n) {
+          if (src[i] === "\\") { i += 2; continue; }
+          if (src.startsWith(q, i)) { i += 3; break; }
+          i++;
+        }
+        out += pushTok(src.slice(start, i));
+        continue;
+      }
+      // Python single/double-quoted strings
+      if (ch === '"' || ch === "'") {
+        const q = ch;
+        const start = i;
+        i++;
+        while (i < n && src[i] !== "\n" && src[i] !== "\r") {
+          if (src[i] === "\\") { i += 2; continue; }
+          if (src[i] === q) { i++; break; }
+          i++;
+        }
+        out += pushTok(src.slice(start, i));
+        continue;
+      }
+      out += ch;
+      i++;
+      continue;
+    }
+
+    // C-style: Java / Kotlin / C++ / JavaScript
+    // Line comment //
+    if (ch === "/" && next === "/") {
+      const start = i;
+      while (i < n && src[i] !== "\n" && src[i] !== "\r") i++;
+      out += pushTok(src.slice(start, i));
+      continue;
+    }
+    // Block comment /* ... */
+    if (ch === "/" && next === "*") {
+      const start = i;
+      i += 2;
+      while (i < n) {
+        if (src[i] === "*" && src[i + 1] === "/") { i += 2; break; }
+        i++;
+      }
+      out += pushTok(src.slice(start, i));
+      continue;
+    }
+    // C++ #include lines (protect header paths like <vector> or "foo.h")
+    if (isCpp && ch === "#") {
+      const lineStart = out.lastIndexOf("\n") + 1;
+      if (/^[ \t]*$/.test(out.slice(lineStart)) && /^#[ \t]*include\b/.test(src.slice(i))) {
+        const start = i;
+        while (i < n && src[i] !== "\n" && src[i] !== "\r") i++;
+        out += pushTok(src.slice(start, i));
+        continue;
+      }
+    }
+    // C++ raw string literal R"delim(...)delim"
+    if (isCpp && ch === "R" && next === '"') {
+      const parenIdx = src.indexOf("(", i + 2);
+      if (parenIdx !== -1 && parenIdx - (i + 2) <= 16) {
+        const delim = src.slice(i + 2, parenIdx);
+        const endMarker = `)${delim}"`;
+        const endIdx = src.indexOf(endMarker, parenIdx + 1);
+        if (endIdx !== -1) {
+          out += pushTok(src.slice(i, endIdx + endMarker.length));
+          i = endIdx + endMarker.length;
+          continue;
+        }
+      }
+    }
+    // Java / Kotlin triple-quoted text blocks """..."""
+    if (isJavaKt && ch === '"' && src.startsWith('"""', i)) {
+      const start = i;
+      i += 3;
+      while (i < n) {
+        if (lang === "java" && src[i] === "\\") { i += 2; continue; }
+        if (src.startsWith('"""', i)) { i += 3; break; }
+        i++;
+      }
+      out += pushTok(src.slice(start, i));
+      continue;
+    }
+    // Double / single quoted string or char literal
+    if (ch === '"' || ch === "'") {
+      const q = ch;
+      const start = i;
+      i++;
+      while (i < n && src[i] !== "\n" && src[i] !== "\r") {
+        if (src[i] === "\\") { i += 2; continue; }
+        if (src[i] === q) { i++; break; }
+        i++;
+      }
+      out += pushTok(src.slice(start, i));
+      continue;
+    }
+    // JavaScript template literal `...`
+    if (isJs && ch === "`") {
+      const start = i;
+      i++;
+      while (i < n) {
+        if (src[i] === "\\") { i += 2; continue; }
+        if (src[i] === "`") { i++; break; }
+        i++;
+      }
+      out += pushTok(src.slice(start, i));
+      continue;
+    }
+    // JavaScript regex literal /.../flags
+    if (isJs && ch === "/" && next !== "/" && next !== "*") {
+      const prevTrim = out.trimEnd();
+      const prevChar = prevTrim.slice(-1);
+      const canStartRegex =
+        !prevTrim ||
+        "([{:;,=!&|?+-*%^~\n".includes(prevChar) ||
+        /\b(?:return|case|throw|in|of|typeof|instanceof|void|delete|await|yield)$/.test(prevTrim);
+      if (canStartRegex) {
+        const start = i;
+        let j = i + 1;
+        let inClass = false;
+        let closed = false;
+        while (j < n && src[j] !== "\n" && src[j] !== "\r") {
+          if (src[j] === "\\") { j += 2; continue; }
+          if (src[j] === "[") inClass = true;
+          else if (src[j] === "]") inClass = false;
+          else if (src[j] === "/" && !inClass) { closed = true; j++; break; }
+          j++;
+        }
+        if (closed) {
+          while (j < n && /[a-z]/i.test(src[j])) j++;
+          out += pushTok(src.slice(start, j));
+          i = j;
+          continue;
+        }
+      }
+    }
+
+    out += ch;
+    i++;
+  }
+
+  return { masked: out, tokens };
+}
+
+function vscodeRestoreProtectedTokens(masked, tokens) {
+  if (!tokens.length) return masked;
+  return masked.replace(/\uE000(\d+)\uE001/g, (_, idx) => tokens[Number(idx)] ?? "");
+}
+
+function vscodeFormatCodeStyle(text, lang, cfg = vscodeState.editorCfg, forceLang = false) {
+  const src = String(text ?? "");
+  if (!src || !lang || !VSCODE_FORMATTABLE_LANGS.includes(lang)) return src;
+  if (!forceLang && cfg.formatLangs && cfg.formatLangs[lang] === false) return src;
+
+  if (lang === "json") {
+    try {
+      const parsed = JSON.parse(src);
+      return JSON.stringify(parsed, null, cfg.tabSize || 4);
+    } catch {
+      return src;
+    }
+  }
+
+  const { masked, tokens } = vscodeMaskProtectedTokens(src, lang);
+  let out = masked;
+
+  if (lang === "python") {
+    // 1. Space between Python control keywords and '(' : if(a): -> if (a): , if  ( a ): -> if (a):
+    out = out.replace(/(?<![.\w])(if|elif|while|return|yield|assert|del|not)[ \t]*\(/g, "$1 (");
+    // 2. Collapse multiple spaces after Python keywords: if   a: -> if a:, def   foo(): -> def foo():
+    out = out.replace(/(?<![.\w])(if|elif|while|for|with|except|def|class)[ \t]{2,}/g, "$1 ");
+    // 3. Remove horizontal spaces immediately inside '(' and ')' (preserves multiline indentation)
+    for (let pass = 0; pass < 2; pass++) {
+      out = out.replace(/\([ \t]+/g, "(");
+      out = out.replace(/([^\s(])[ \t]+\)/g, "$1)");
+    }
+    // 4. Remove space before trailing ':' on block headers (not slices): if (a) : -> if (a):
+    out = out.replace(/([^\s:])[ \t]+:(?=[ \t]*(?:\r?\n|$|\uE000))/g, "$1:");
+    // 5. Normalize comma spacing: foo(a ,b) -> foo(a, b) (keeps single-element tuples (a,))
+    out = out.replace(/([^\s,])[ \t]+,/g, "$1,");
+    out = out.replace(/,([^\s\r\n,)\]}])/g, ", $1");
+  } else {
+    // C-style languages with distinct keyword sets per language
+    const kwByLang = {
+      java: "if|for|while|switch|catch|synchronized|try",
+      kotlin: "if|for|while|when|catch",
+      cpp: "if|for|while|switch|catch",
+      javascript: "if|for|while|switch|catch|with",
+    };
+    const kw = kwByLang[lang];
+    if (kw) {
+      const kwRe = new RegExp(`(?<![.\\w$>:])(${kw})[ \\t]*\\(`, "g");
+      out = out.replace(kwRe, "$1 (");
+    }
+    if (lang === "cpp") {
+      out = out.replace(/(?<![.\w$>:])if[ \t]+constexpr[ \t]*\(/g, "if constexpr (");
+    }
+    if (lang === "javascript") {
+      out = out.replace(/(?<![.\w$>:])for[ \t]+await[ \t]*\(/g, "for await (");
+    }
+    // else if( -> else if (
+    out = out.replace(/(?<![.\w$>:])else[ \t]+if[ \t]*\(/g, "else if (");
+
+    // Remove horizontal spaces immediately inside '(' and ')' (preserves multiline indentation)
+    for (let pass = 0; pass < 2; pass++) {
+      out = out.replace(/\([ \t]+/g, "(");
+      out = out.replace(/([^\s(])[ \t]+\)/g, "$1)");
+    }
+
+    // Space before opening brace '{': if (){ -> if () {, else{ -> else {, }else{ -> } else {
+    out = out.replace(/\)[ \t]*\{/g, ") {");
+    out = out.replace(/(?<![.\w$>:])(else|try|do|finally)[ \t]*\{/g, "$1 {");
+    out = out.replace(/\}[ \t]*(else|catch|finally)\b/g, "} $1");
+    if (lang === "javascript") {
+      out = out.replace(/\)[ \t]*=>[ \t]*\{/g, ") => {");
+    }
+
+    // Normalize comma spacing: foo(a ,b) -> foo(a, b)
+    out = out.replace(/([^\s,])[ \t]+,/g, "$1,");
+    out = out.replace(/,([^\s\r\n,)\]}])/g, ", $1");
+  }
+
+  return vscodeRestoreProtectedTokens(out, tokens);
+}
+
+function vscodeFormatContent(text, cfg = vscodeState.editorCfg, lang = "", isManual = false) {
   let out = String(text ?? "");
+  const shouldFormatCode = isManual
+    ? cfg.autoFormatCode !== "off"
+    : cfg.autoFormatCode === "on_save";
+  if (shouldFormatCode && lang) {
+    out = vscodeFormatCodeStyle(out, lang, cfg, isManual);
+  }
   if (cfg.trimTrailingWhitespace === "on_save") {
     out = out.replace(/[ \t]+(\r?\n)/g, "$1").replace(/[ \t]+$/, "");
   }
@@ -103,30 +387,73 @@ function vscodeOpenConfigModal() {
   if ($("#vscode-cfg-final-newline")) $("#vscode-cfg-final-newline").value = cfg.insertFinalNewline;
   if ($("#vscode-cfg-tab-size")) $("#vscode-cfg-tab-size").value = String(cfg.tabSize || 4);
   if ($("#vscode-cfg-eol")) $("#vscode-cfg-eol").value = cfg.eol || "auto";
+  if ($("#vscode-cfg-auto-format")) $("#vscode-cfg-auto-format").value = cfg.autoFormatCode || "on_save";
+  for (const lang of VSCODE_FORMATTABLE_LANGS) {
+    const cb = $(`#vscode-cfg-fmt-lang-${lang}`);
+    if (cb) cb.checked = !!(cfg.formatLangs && cfg.formatLangs[lang]);
+  }
   const tab = vscodeGetActiveTab();
   const cleanBtn = $("#btn-vscode-cfg-clean-now");
   if (cleanBtn) cleanBtn.disabled = !tab || tab.readonly;
+  const fmtBtn = $("#btn-vscode-cfg-format-now");
+  if (fmtBtn) fmtBtn.disabled = !tab || tab.readonly;
   $("#modal-vscode-config")?.classList.remove("hidden");
 }
 
 function vscodeSaveConfigModal() {
+  const formatLangs = {};
+  for (const lang of VSCODE_FORMATTABLE_LANGS) {
+    const cb = $(`#vscode-cfg-fmt-lang-${lang}`);
+    formatLangs[lang] = cb ? !!cb.checked : !!vscodeState.editorCfg.formatLangs[lang];
+  }
+  const autoFmtVal = $("#vscode-cfg-auto-format")?.value;
   vscodeState.editorCfg = {
     trimTrailingWhitespace: $("#vscode-cfg-trim-ws")?.value === "off" ? "off" : "on_save",
     insertFinalNewline: $("#vscode-cfg-final-newline")?.value === "off" ? "off" : "on_save",
     tabSize: parseInt($("#vscode-cfg-tab-size")?.value || "4", 10) || 4,
     eol: $("#vscode-cfg-eol")?.value || "auto",
+    autoFormatCode: ["on_save", "manual", "off"].includes(autoFmtVal) ? autoFmtVal : "on_save",
+    formatLangs,
   };
   try {
     localStorage.setItem(VSCODE_EDITOR_CFG_KEY, JSON.stringify(vscodeState.editorCfg));
   } catch { /* ignore */ }
   vscodeApplyEditorConfig();
   $("#modal-vscode-config")?.classList.add("hidden");
+  const enabledLangs = VSCODE_FORMATTABLE_LANGS.filter((l) => formatLangs[l]).join(", ") || "none";
   toast(
     "Visual Code Config Saved ⚙",
-    `Trim trailing spaces: ${vscodeState.editorCfg.trimTrailingWhitespace === "on_save" ? "ON" : "OFF"} · Tab: ${vscodeState.editorCfg.tabSize} · EOL: ${vscodeState.editorCfg.eol.toUpperCase()}`,
+    `Auto-Format: ${vscodeState.editorCfg.autoFormatCode.toUpperCase()} (${enabledLangs}) · Trim WS: ${vscodeState.editorCfg.trimTrailingWhitespace === "on_save" ? "ON" : "OFF"} · Tab: ${vscodeState.editorCfg.tabSize}`,
     "ok",
-    3200
+    3600
   );
+}
+
+function vscodeFormatActiveFileNow(closeModal = false) {
+  const tab = vscodeGetActiveTab();
+  const ta = $("#vscode-textarea");
+  if (!tab || tab.readonly || !ta) return;
+  const lang = tab.lang || "plaintext";
+  const before = tab.content || "";
+  const formatted = vscodeFormatContent(before, {
+    ...vscodeState.editorCfg,
+    autoFormatCode: "on_save",
+  }, lang, true);
+  if (closeModal) $("#modal-vscode-config")?.classList.add("hidden");
+  if (formatted === before) {
+    const label = VSCODE_LANG_LABELS[lang] || lang;
+    toast("Visual Code ✨", `'${tab.name}' (${label}) đã chuẩn format.`, "info", 2200);
+    return;
+  }
+  const pos = Math.min(ta.selectionStart || 0, formatted.length);
+  tab.content = formatted;
+  ta.value = formatted;
+  ta.selectionStart = ta.selectionEnd = pos;
+  vscodeSyncEditorRender();
+  vscodeRenderOpenTabs();
+  vscodeUpdateButtonsAndStatus();
+  const label = VSCODE_LANG_LABELS[lang] || lang;
+  toast("Đã Auto-Format Code ✨", `'${tab.name}' (${label}) đã được format (bấm Ctrl+S để lưu).`, "ok", 3000);
 }
 
 function vscodeCleanActiveTrailingSpaces() {
@@ -414,9 +741,11 @@ function vscodeWireEvents() {
   });
 
   $("#btn-vscode-config")?.addEventListener("click", () => vscodeOpenConfigModal());
+  $("#btn-vscode-format")?.addEventListener("click", () => vscodeFormatActiveFileNow(false));
   $("#btn-vscode-cfg-cancel")?.addEventListener("click", () => $("#modal-vscode-config")?.classList.add("hidden"));
   $("#btn-vscode-cfg-save")?.addEventListener("click", () => vscodeSaveConfigModal());
   $("#btn-vscode-cfg-clean-now")?.addEventListener("click", () => vscodeCleanActiveTrailingSpaces());
+  $("#btn-vscode-cfg-format-now")?.addEventListener("click", () => vscodeFormatActiveFileNow(true));
   $("#btn-vscode-goto-def")?.addEventListener("click", () => vscodeGoToDefinition());
   $("#btn-vscode-back")?.addEventListener("click", () => vscodeGoBack());
   $("#btn-vscode-ask-ai")?.addEventListener("click", () => vscodeAskAI());
@@ -436,6 +765,10 @@ function vscodeWireEvents() {
   $("#btn-vscode-ed-ask-ai")?.addEventListener("click", () => {
     vscodeHideEditorContextMenu();
     vscodeAskAI();
+  });
+  $("#btn-vscode-ed-format")?.addEventListener("click", () => {
+    vscodeHideEditorContextMenu();
+    vscodeFormatActiveFileNow(false);
   });
   $("#btn-vscode-ed-go-back")?.addEventListener("click", () => {
     vscodeHideEditorContextMenu();
@@ -538,6 +871,11 @@ function vscodeWireEvents() {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
       e.preventDefault();
       vscodeSaveActiveFile();
+      return;
+    }
+    if (e.shiftKey && e.altKey && e.key.toLowerCase() === "f") {
+      e.preventDefault();
+      vscodeFormatActiveFileNow(false);
       return;
     }
     if (e.key === "F12") {
@@ -956,6 +1294,7 @@ function vscodeRenderOpenTabs() {
 function vscodeUpdateButtonsAndStatus() {
   const tab = vscodeGetActiveTab();
   const btnSave = $("#btn-vscode-save");
+  const btnFormat = $("#btn-vscode-format");
   const btnReload = $("#btn-vscode-reload");
   const btnGoto = $("#btn-vscode-goto-def");
   const btnBack = $("#btn-vscode-back");
@@ -969,6 +1308,7 @@ function vscodeUpdateButtonsAndStatus() {
 
   if (!tab) {
     if (btnSave) btnSave.disabled = true;
+    if (btnFormat) btnFormat.disabled = true;
     if (btnReload) btnReload.disabled = true;
     if (btnGoto) btnGoto.disabled = true;
     if (btnAskAi) btnAskAi.disabled = true;
@@ -986,6 +1326,7 @@ function vscodeUpdateButtonsAndStatus() {
   const sizeStr = bytes >= 1024 ? `${(bytes / 1024).toFixed(1)} KB` : `${bytes} B`;
 
   if (btnSave) btnSave.disabled = tab.readonly || !isDirty;
+  if (btnFormat) btnFormat.disabled = tab.readonly;
   if (btnReload) btnReload.disabled = false;
   if (btnGoto) btnGoto.disabled = false;
   if (btnAskAi) btnAskAi.disabled = false;
@@ -1009,7 +1350,7 @@ function vscodeUpdateCursorPos() {
 async function vscodeSaveActiveFile() {
   const tab = vscodeGetActiveTab();
   if (!tab || tab.readonly) return;
-  const formatted = vscodeFormatContent(tab.content, vscodeState.editorCfg);
+  const formatted = vscodeFormatContent(tab.content, vscodeState.editorCfg, tab.lang, false);
   if (formatted !== tab.content) {
     tab.content = formatted;
     const ta = $("#vscode-textarea");
