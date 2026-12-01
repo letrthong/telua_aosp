@@ -1,121 +1,27 @@
 ================================================================================
-TELUA AOSP — AI AGENT BUG REPORT
+TELUA AOSP — AI AGENT BUG REPORT (OPEN BUGS ONLY)
 ================================================================================
-Date:        2026-11-27
+Date:        2026-11-27 (updated: 2026-12-01)
 Component:   Telua Web AI Agent (web/ai/*)
 Repo:        /home/xxx/telua_aosp
 Reporter:    Code review session (Copilot agent)
 Severity:    P1 = Critical | P2 = Major | P3 = Minor
-Status:      BUG-001, BUG-002, BUG-003 FIXED (2026-11-29) | BUG-004, BUG-005 OPEN (P2/P3)
+Status:      BUG-001, BUG-002, BUG-003 FIXED 2026-11-29 — removed from this
+             report (see git history & regression tests test_bug001_*,
+             test_bug002_* in tests/test_ai_integrations.py)
+             OPEN: BUG-004 (P2), BUG-005 (P3), BUG-006 (P1), BUG-007 (P2)
+Note:        Bug numbers stay stable (no renumbering) for traceability with
+             earlier commits and test names.
 ================================================================================
-
 --------------------------------------------------------------------------------
-BUG-001 [P1][Security] [FIXED 2026-11-29] Private skills leak into LLM cloud context
+BUG-004 [P2][Maintainability] [RE-VERIFIED 2026-12-01 — still OPEN, spread wider]
+26+ silent "except Exception: pass" swallow errors; NO logging framework
 --------------------------------------------------------------------------------
-Resolution:
-  Added `allow_private_in_rag` guardrail (default: False) in llm_providers.py,
-  enforced `_filter_rag_records()` in `_tool_search_knowledge` and
-  `/api/ai/chroma/query`, and added regression test `test_bug001_*`.
-Module:   web/ai/telua_web_ai.py
-Location: _tool_search_knowledge (~line 647), /api/ai/chroma/query (~line 1905)
-
-Description:
-  ChromaDB queries are performed WITHOUT a visibility filter. The metadata
-  field `is_private` is written during indexing (telua_mcp_skill.py, metadata
-  block ~line 722-742) but is never used at query time:
-
-      col.query(query_texts=[...])          # no where= filter
-
-  As a result, private/OEM-confidential skills (e.g. the "da3_a12" private
-  source) are returned by semantic search and injected into the LLM prompt
-  context. When the configured provider is a cloud endpoint (Gemini, DeepSeek,
-  OpenAI), confidential OEM source code and documentation leave the machine.
-
-Impact:
-  - Confidential OEM code/docs sent to third-party cloud LLM providers.
-  - Violates data-classification expectations for private skill sources.
-
-Reproduction:
-  1. Add a private skill source (visibility=private) in the Web UI config.
-  2. Sync to ChromaDB (POST /api/ai/mcp/sync).
-  3. In the AI chat, ask a question semantically close to a private skill.
-  4. Inspect the agent trace: private skill content appears in the prompt.
-
-Suggested fix:
-  - Add where={"is_private": False} to _tool_search_knowledge and
-    /api/ai/chroma/query (or a config opt-in "allow_private_in_rag").
-  - Add unit test: index one public + one private doc, assert private doc
-    never returned by search_knowledge.
-
---------------------------------------------------------------------------------
-BUG-002 [P1][Security] [FIXED 2026-11-29] API key exposed via GET /api/ai/config (no auth)
---------------------------------------------------------------------------------
-Resolution:
-  GET /api/ai/config now masks every `apiKey` via `_sanitize_providers_for_client()`
-  (returning `has_key` + `key_hint`), and POST /api/ai/config preserves the stored
-  secret server-side on masked round-trips. Verified by `test_bug002_*`.
-Module:   web/ai/telua_web_ai.py
-Location: GET /api/ai/config (~lines 1504-1509)
-
-Description:
-  The config endpoint returns the raw provider JSON including the plaintext
-  "apiKey" field over unauthenticated HTTP. Any local process (or LAN peer if
-  the server is started with --host 0.0.0.0) can read the key.
-
-  Additionally, config/overlay/ai_providers.json stores the API key in
-  plaintext on disk. python/config_crypto.py exists in the repo but is not
-  used for this file.
-
-Impact:
-  - API key theft -> billing abuse, account compromise.
-
-Reproduction:
-  curl http://127.0.0.1:8788/api/ai/config | jq '.[].apiKey'
-
-Suggested fix:
-  - Mask the key in GET responses: {"has_key": true, "key_hint": "****abcd"}.
-  - Keep round-trip of the real key server-side only (preserve old key when
-    the UI submits an empty key — this part already works).
-  - Encrypt the key at rest using python/config_crypto.py; chmod 600 the
-    overlay file as an interim measure.
-  - Consider a simple token auth for the whole ai_bp blueprint when binding
-    to a non-loopback host.
-
---------------------------------------------------------------------------------
-BUG-003 [P2][Reliability] [FIXED 2026-11-29] Global ChromaDB lock blocks HTTP requests for minutes
---------------------------------------------------------------------------------
-Resolution:
-  `telua_mcp_skill.py` now uses non-blocking `_CHROMA_LOCK.acquire(blocking=False)`
-  with background worker threads, live progress polling, and Cancel Sync support.
-Module:   web/ai/telua_mcp_skill.py
-Location: _CHROMA_LOCK (~line 654), sync_skills_to_chroma (~line 655)
-
-Description:
-  _CHROMA_LOCK is a module-level threading.Lock held for the entire duration
-  of sync_skills_to_chroma(). A full sync (embedding 134+ files) can take
-  minutes. Any concurrent request that triggers a sync — POST /api/ai/mcp/sync
-  or the startup scheduler — blocks the Flask worker thread with no timeout.
-
-  Observed 2026-11-27: web process stuck in uninterruptible 'D' state after
-  restart while a sync was in progress; HTTP requests hung.
-
-Related:
-  - _get_chroma_client (telua_web_ai.py ~line 279) initializes the
-    chromadb.PersistentClient singleton without a lock (mild race when two
-    threads first-call concurrently).
-
-Suggested fix:
-  - Use lock.acquire(timeout=N) and return a 409/503 "sync in progress"
-    response instead of blocking.
-  - Protect _get_chroma_client with double-checked locking.
-  - Consider running syncs in a single worker thread with a queue.
-
---------------------------------------------------------------------------------
-BUG-004 [P2][Maintainability] 26+ silent "except Exception: pass" swallow errors
---------------------------------------------------------------------------------
-Module:   web/ai/telua_web_ai.py, web/ai/telua_mcp_skill.py
-Location: e.g. telua_web_ai.py lines 107, 170, 221, 288, 301, 322, 392, 542;
-          telua_mcp_skill.py lines 93, 240, 462, 534, 620, 777
+Module:   web/ai/*.py (all 12 files)
+Location: grep -rn "except Exception:" web/ai/ → 71+ occurrences:
+          telua_mcp_skill.py (15), agent_tools.py (10), ai_teams.py (10),
+          ai_notify.py (7), ai_email.py (6), llm_providers.py (6), ...
+          grep -rn "logging\." web/ai/ → 0 matches (no logging at all)
 
 Description:
   Broad exception handlers silently discard errors (pass/continue). A corrupt
@@ -124,44 +30,146 @@ Description:
   download failure surfaced only via the raw Flask traceback in
   .telua_web.log).
 
-  The scheduler logs via sys.stderr.write (telua_mcp_skill.py ~lines 843, 870)
-  instead of the logging framework; there is no log rotation.
+  Verified 2026-12-01: the pattern has SPREAD to every integration module
+  added since the original report (ai_teams.py, ai_email.py,
+  ai_confluence.py, ai_gerrit.py). The scheduler still logs via
+  sys.stderr.write (telua_mcp_skill.py ~lines 1548-1601) instead of the
+  logging framework; there is no log rotation.
 
 Suggested fix:
-  - Introduce module-level logging with RotatingFileHandler writing to
-    .telua_web.log.
+  - Introduce web/ai/ai_log.py: module-level logging with RotatingFileHandler
+    (e.g. 5 MB x 3 backups) writing to .telua_web.log.
   - Replace bare pass/continue with logging.debug/warning including context.
   - Migrate scheduler sys.stderr writes to logging.
+  - Add a CI lint rule (ruff S110/BLE001 or pylint W7011) blocking new bare
+    "except Exception: pass" in web/ai/.
 
 --------------------------------------------------------------------------------
-BUG-005 [P3][Security-hardening] Command blacklist regex is bypassable
+BUG-005 [P3][Security-hardening] [RE-VERIFIED 2026-12-01 — still OPEN]
+Command blacklist regex is bypassable
 --------------------------------------------------------------------------------
-Module:   web/ai/telua_web_ai.py
-Location: BLOCKED_CMD_PATTERNS (~lines 226-237), _cmd_is_blocked (~line 428)
+Module:   web/ai/agent_tools.py
+Location: BLOCKED_CMD_PATTERNS (~lines 40-52), _cmd_is_blocked (~line 90)
 
 Description:
   run_tel executes commands via `bash -c` guarded by a regex blacklist.
-  Trivial variants bypass it, e.g.:
-      rm -fr /            (flag order)
+  Re-verified against current code — trivial variants still bypass it:
+      rm -fr /            (flag order — regex only matches "rm -rf")
       rm -r -f /          (split flags)
+      rm --recursive --force /   (long options)
       v="rm -rf /"; $v    (shell variable)
       echo cm0gLXJmIC8= | base64 -d | bash
+      $(echo cm0gLXJmIC8= | base64 -d)
 
   Accepted risk for a local dev tool, but undocumented.
 
 Suggested fix:
   - Document the threat model in README (local-only, trusted operator).
+  - Normalize the command string before matching: collapse whitespace,
+    expand single-dash flag clusters (rm -rf == rm -fr == rm -r -f),
+    strip quoting, then match.
   - Add heuristic warnings for pipes/redirects/command substitution.
-  - Add unit tests for _cmd_is_blocked with bypass payloads.
+  - Add unit tests for _cmd_is_blocked with bypass payloads (see TESTING
+    GAPS below).
   - Long term: allowlist model for destructive operations.
 
 --------------------------------------------------------------------------------
-TESTING GAPS (cross-cutting)
+BUG-006 [P1][Reliability] NEW 2026-12-01 — Web server hangs: ALL HTTP
+requests timeout (244 threads alive), no healthcheck / no auto-restart
 --------------------------------------------------------------------------------
-  - No unit test for the /api/ai/chat agent loop with a mocked LLM
-    (tests/test_telua_web.py covers only auxiliary endpoints).
-  - No tests for: _cmd_is_blocked bypass payloads, path traversal ("../")
-    in read/write/edit tools, loop breaker, private-skill filtering (BUG-001).
+Module:   web/telua_web.py, web/ai/llm_providers.py, src/telua_web.sh
+Location: app.run(..., threaded=True) (telua_web.py:538);
+          llm_providers.py urlopen(req, timeout=180) (~lines 563, 675)
+
+Description (incident 2026-12-01, pid 2555536):
+  Flask dev server (threaded=True, unbounded threads) stopped serving ALL
+  requests — even static files — while the process stayed alive (244
+  threads, sleeping). curl to / and /api/ai/status timed out after 5-8s
+  with 0 bytes received.
+
+  User-visible symptom: "⚙ Config button in AI Agent tab does nothing" —
+  the click fires openAIConfigModal() which awaits /api/ai/status +
+  /api/ai/config; both requests hang, so the modal never opens and no
+  error is shown (the catch only runs on rejection, not on a minutes-long
+  hang).
+
+  Contributing factors:
+  - LLM chat calls hold a worker thread up to 180s (timeout=180);
+    threaded=True spawns a new thread per request with no cap, so a few
+    hung LLM calls + background sync threads can wedge the server.
+  - No request-level timeout, no watchdog, no healthcheck endpoint, and
+    src/telua_web.sh has no liveness probe / auto-restart.
+  - BUG-004 (no logging) makes each hang untraceable after the fact.
+
+Impact:
+  - Entire Web UI (all tabs) unresponsive; requires manual restart.
+  - Silent failure in UI (button "does nothing") instead of an error toast.
+
+Suggested fix:
+  1. Short-term: add GET /api/health (ok + uptime + thread count); in
+     src/telua_web.sh add a watchdog: curl health every 30s, auto-restart
+     after N consecutive failures, append to .telua_web.log.
+  2. Reduce LLM urlopen timeout (e.g. 60s, connect/read split) and run
+     agent chat in a bounded pool (ThreadPoolExecutor max_workers=4)
+     returning 503 when saturated.
+  3. Frontend: openAIConfigModal() should show the modal/spinner
+     immediately and api() should use an AbortController timeout (~15s)
+     so a hung backend surfaces as a visible error toast.
+  4. Consider gunicorn (gthread, workers=2, threads=8) instead of the
+     Flask dev server for `tel web start`.
+
+Reproduction:
+  1. tel web start; send a chat message that hits a slow/unreachable LLM
+     endpoint.
+  2. While it hangs, click ⚙ Config in another tab → dialog never appears;
+     curl http://127.0.0.1:8788/ → timeout.
+
+--------------------------------------------------------------------------------
+BUG-007 [P2][Reliability] _get_chroma_client singleton init race
+(promoted from BUG-003 "Related" to its own bug)
+--------------------------------------------------------------------------------
+Module:   web/ai/agent_tools.py
+Location: _get_chroma_client (~lines 60-72)
+
+Description:
+  _CHROMA_CLIENT global is initialized without a lock. Two threads calling
+  _get_chroma_client concurrently (e.g. chat RAG query + sync job start)
+  can both construct chromadb.PersistentClient — chroma then raises
+  "An instance of Chroma already exists ... with different settings" or
+  double-opens SQLite, a known cause of wedged HTTP threads (see BUG-006).
+
+Suggested fix:
+  - Double-checked locking:
+      _CHROMA_CLIENT_LOCK = threading.Lock()
+      def _get_chroma_client():
+          global _CHROMA_CLIENT
+          if _CHROMA_CLIENT is not None:
+              return _CHROMA_CLIENT
+          with _CHROMA_CLIENT_LOCK:
+              if _CHROMA_CLIENT is None:
+                  ...init...
+              return _CHROMA_CLIENT
+  - Unit test: N threads race _get_chroma_client, assert single instance.
+
+--------------------------------------------------------------------------------
+TESTING GAPS (cross-cutting) — updated 2026-12-01
+--------------------------------------------------------------------------------
+  DONE since first report (tests/test_ai_integrations.py):
+    + test_bug001_private_skills_filtered_from_rag_by_default
+    + test_bug002_get_config_masks_apikey_and_post_preserves_secret
+    + path traversal block (test_code_tree_read_save_and_path_traversal_block)
+
+  STILL MISSING:
+    - Unit test for the /api/ai/chat agent loop with a mocked LLM
+      (tests/test_telua_web.py covers only auxiliary endpoints).
+    - _cmd_is_blocked bypass payloads (rm -fr /, split flags, shell vars,
+      base64 pipe) — see BUG-005.
+    - Loop breaker (duplicate tool-call detection) unit test.
+    - _get_chroma_client race test (BUG-007).
+    - /api/health endpoint test (BUG-006).
+    - No frontend JS tests at all (17.6k lines vanilla JS); at minimum add
+      ESLint + a smoke test that every $("#btn-...") id referenced in JS
+      exists in index.html.
 
 ================================================================================
 END OF REPORT
