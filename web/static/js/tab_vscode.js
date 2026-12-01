@@ -39,6 +39,9 @@ const vscodeState = {
   acWordStart: 0,
   acVisible: false,
   edCtxSymbol: "",
+  diagnostics: [],
+  diagTimer: null,
+  problemsOpen: false,
   editorCfg: {
     trimTrailingWhitespace: "on_save", // "on_save" | "off"
     insertFinalNewline: "on_save",     // "on_save" | "off"
@@ -705,6 +708,7 @@ function vscodeFormatActiveFileNow(closeModal = false) {
   vscodeSyncEditorRender();
   vscodeRenderOpenTabs();
   vscodeUpdateButtonsAndStatus();
+  vscodeScheduleDiagnostics(true);
   const label = VSCODE_LANG_LABELS[lang] || lang;
   toast("Đã Auto-Format Code ✨", `'${tab.name}' (${label}) đã được format (bấm Ctrl+S để lưu).`, "ok", 3000);
 }
@@ -728,6 +732,410 @@ function vscodeCleanActiveTrailingSpaces() {
   vscodeUpdateButtonsAndStatus();
   $("#modal-vscode-config")?.classList.add("hidden");
   toast("Đã xóa khoảng trắng cuối dòng 🧹", `'${tab.name}' đã được làm sạch (bấm Ctrl+S để lưu).`, "ok", 3000);
+}
+
+/* ==============================================================================
+   Lightweight Syntax Diagnostics / Linter (Problems Panel)
+   ============================================================================== */
+const VSCODE_LINTABLE_LANGS = new Set(["java", "kotlin", "cpp", "javascript", "python", "json"]);
+
+function vscodeOffsetToLineCol(text, offset) {
+  const safeOff = Math.max(0, Math.min(offset, text.length));
+  const slice = text.slice(0, safeOff);
+  const lines = slice.split("\n");
+  return { line: lines.length, col: lines[lines.length - 1].length + 1 };
+}
+
+function vscodeRunDiagnostics(text, lang, tabSize = 4) {
+  const src = String(text ?? "");
+  const diags = [];
+  if (!src || !lang || !VSCODE_LINTABLE_LANGS.has(lang) || src.length > 250000) return diags;
+
+  const pushDiag = (severity, line, col, message) => {
+    if (diags.length < 100) diags.push({ severity, line, col, message });
+  };
+
+  // 1. JSON syntax check
+  if (lang === "json") {
+    try {
+      JSON.parse(src);
+    } catch (err) {
+      const msg = String(err?.message || "Invalid JSON");
+      let line = 1;
+      let col = 1;
+      const posMatch = msg.match(/position\s+(\d+)/i);
+      const lcMatch = msg.match(/line\s+(\d+)\s+column\s+(\d+)/i);
+      if (lcMatch) {
+        line = parseInt(lcMatch[1], 10) || 1;
+        col = parseInt(lcMatch[2], 10) || 1;
+      } else if (posMatch) {
+        const lc = vscodeOffsetToLineCol(src, parseInt(posMatch[1], 10) || 0);
+        line = lc.line;
+        col = lc.col;
+      }
+      pushDiag("error", line, col, `JSON: ${msg}`);
+    }
+    return diags;
+  }
+
+  // 2. Scan for unclosed strings / block comments & build line-preserving masked code (replace literals/comments with spaces)
+  const isPy = lang === "python";
+  const isJs = lang === "javascript";
+  const isCpp = lang === "cpp";
+  const isJavaKt = lang === "java" || lang === "kotlin";
+  const maskedChars = [];
+  let i = 0;
+  let line = 1;
+  let col = 1;
+  const n = src.length;
+
+  const advance = (count, emitBlank = false) => {
+    for (let k = 0; k < count && i < n; k++, i++) {
+      const ch = src[i];
+      if (ch === "\n") {
+        maskedChars.push("\n");
+        line++;
+        col = 1;
+      } else {
+        maskedChars.push(emitBlank ? " " : ch);
+        col++;
+      }
+    }
+  };
+
+  while (i < n) {
+    const ch = src[i];
+    const next = i + 1 < n ? src[i + 1] : "";
+
+    if (isPy) {
+      if (ch === "#") {
+        while (i < n && src[i] !== "\n") advance(1, true);
+        continue;
+      }
+      if ((ch === '"' && src.startsWith('"""', i)) || (ch === "'" && src.startsWith("'''", i))) {
+        const q = src.slice(i, i + 3);
+        const startLine = line;
+        const startCol = col;
+        advance(3, true);
+        let closed = false;
+        while (i < n) {
+          if (src[i] === "\\") { advance(2, true); continue; }
+          if (src.startsWith(q, i)) { advance(3, true); closed = true; break; }
+          advance(1, true);
+        }
+        if (!closed) pushDiag("error", startLine, startCol, `Chuỗi ${q}...${q} chưa được đóng`);
+        continue;
+      }
+      if (ch === '"' || ch === "'") {
+        const q = ch;
+        const startLine = line;
+        const startCol = col;
+        advance(1, true);
+        let closed = false;
+        while (i < n && src[i] !== "\n") {
+          if (src[i] === "\\") { advance(2, true); continue; }
+          if (src[i] === q) { advance(1, true); closed = true; break; }
+          advance(1, true);
+        }
+        if (!closed) pushDiag("error", startLine, startCol, `Thiếu dấu đóng chuỗi ${q}`);
+        continue;
+      }
+      advance(1, false);
+      continue;
+    }
+
+    // C-style: Java / Kotlin / C++ / JavaScript
+    if (ch === "/" && next === "/") {
+      while (i < n && src[i] !== "\n") advance(1, true);
+      continue;
+    }
+    if (ch === "/" && next === "*") {
+      const startLine = line;
+      const startCol = col;
+      advance(2, true);
+      let closed = false;
+      while (i < n) {
+        if (src[i] === "*" && src[i + 1] === "/") { advance(2, true); closed = true; break; }
+        advance(1, true);
+      }
+      if (!closed) pushDiag("error", startLine, startCol, "Block comment /* chưa có dấu đóng */");
+      continue;
+    }
+    if (isCpp && ch === "R" && next === '"') {
+      const parenIdx = src.indexOf("(", i + 2);
+      if (parenIdx !== -1 && parenIdx - (i + 2) <= 16) {
+        const delim = src.slice(i + 2, parenIdx);
+        const endMarker = `)${delim}"`;
+        const endIdx = src.indexOf(endMarker, parenIdx + 1);
+        if (endIdx !== -1) {
+          advance(endIdx + endMarker.length - i, true);
+          continue;
+        }
+      }
+    }
+    if (isJavaKt && ch === '"' && src.startsWith('"""', i)) {
+      const startLine = line;
+      const startCol = col;
+      advance(3, true);
+      let closed = false;
+      while (i < n) {
+        if (lang === "java" && src[i] === "\\") { advance(2, true); continue; }
+        if (src.startsWith('"""', i)) { advance(3, true); closed = true; break; }
+        advance(1, true);
+      }
+      if (!closed) pushDiag("error", startLine, startCol, 'Text block """ chưa được đóng');
+      continue;
+    }
+    if (ch === '"' || ch === "'") {
+      const q = ch;
+      const startLine = line;
+      const startCol = col;
+      advance(1, true);
+      let closed = false;
+      while (i < n && src[i] !== "\n") {
+        if (src[i] === "\\") { advance(2, true); continue; }
+        if (src[i] === q) { advance(1, true); closed = true; break; }
+        advance(1, true);
+      }
+      if (!closed) pushDiag("error", startLine, startCol, `Thiếu dấu đóng chuỗi ${q}`);
+      continue;
+    }
+    if (isJs && ch === "`") {
+      const startLine = line;
+      const startCol = col;
+      advance(1, true);
+      let closed = false;
+      while (i < n) {
+        if (src[i] === "\\") { advance(2, true); continue; }
+        if (src[i] === "`") { advance(1, true); closed = true; break; }
+        advance(1, true);
+      }
+      if (!closed) pushDiag("error", startLine, startCol, "Template string `...` chưa được đóng");
+      continue;
+    }
+    if (isJs && ch === "/" && next !== "/" && next !== "*") {
+      const prevTrim = maskedChars.join("").trimEnd();
+      const prevChar = prevTrim.slice(-1);
+      const canStartRegex =
+        !prevTrim ||
+        "([{:;,=!&|?+-*%^~\n".includes(prevChar) ||
+        /\b(?:return|case|throw|in|of|typeof|instanceof|void|delete|await|yield)$/.test(prevTrim);
+      if (canStartRegex) {
+        let j = i + 1;
+        let inClass = false;
+        let closed = false;
+        while (j < n && src[j] !== "\n" && src[j] !== "\r") {
+          if (src[j] === "\\") { j += 2; continue; }
+          if (src[j] === "[") inClass = true;
+          else if (src[j] === "]") inClass = false;
+          else if (src[j] === "/" && !inClass) { closed = true; j++; break; }
+          j++;
+        }
+        if (closed) {
+          while (j < n && /[a-z]/i.test(src[j])) j++;
+          advance(j - i, true);
+          continue;
+        }
+      }
+    }
+
+    advance(1, false);
+  }
+
+  const masked = maskedChars.join("");
+  const maskedLines = masked.split("\n");
+  const rawLines = src.split("\n");
+
+  // 3. Unmatched / mismatched brackets: {}, (), []
+  const stack = [];
+  const pairs = { "{": "}", "(": ")", "[": "]" };
+  const openers = { "}": "{", ")": "(", "]": "[" };
+  for (let ln = 0; ln < maskedLines.length; ln++) {
+    const ml = maskedLines[ln];
+    if (isCpp && ml.trimStart().startsWith("#")) continue;
+    for (let c = 0; c < ml.length; c++) {
+      const ch = ml[c];
+      if (ch === "{" || ch === "(" || ch === "[") {
+        stack.push({ ch, line: ln + 1, col: c + 1 });
+      } else if (ch === "}" || ch === ")" || ch === "]") {
+        const expected = openers[ch];
+        if (!stack.length) {
+          pushDiag("error", ln + 1, c + 1, `Dư ngoặc đóng '${ch}' (không có ngoặc mở tương ứng)`);
+        } else if (stack[stack.length - 1].ch === expected) {
+          stack.pop();
+        } else {
+          const top = stack[stack.length - 1];
+          pushDiag(
+            "error",
+            ln + 1,
+            c + 1,
+            `Ngoặc đóng '${ch}' không khớp với '${top.ch}' ở dòng ${top.line}`
+          );
+          // Try to recover if matching opener exists deeper in stack
+          const matchIdx = stack.map((s) => s.ch).lastIndexOf(expected);
+          if (matchIdx !== -1) stack.splice(matchIdx);
+        }
+      }
+    }
+  }
+  for (const unclosed of stack) {
+    pushDiag(
+      "error",
+      unclosed.line,
+      unclosed.col,
+      `Thiếu ngoặc đóng '${pairs[unclosed.ch]}' cho '${unclosed.ch}' ở dòng ${unclosed.line}`
+    );
+  }
+
+  // 4. Language-specific lightweight checks
+  if (isPy) {
+    let pyBracketDepth = 0;
+    for (let ln = 0; ln < maskedLines.length; ln++) {
+      const rawLine = rawLines[ln] || "";
+      const trimmed = maskedLines[ln].trim();
+      if (!trimmed) continue;
+
+      const leadWs = (rawLine.match(/^[ \t]*/) || [""])[0];
+      if (leadWs.includes("\t") && leadWs.includes(" ")) {
+        pushDiag("warn", ln + 1, 1, "Trộn lẫn Tab và Space ở đầu dòng (dễ gây TabError trong Python)");
+      } else if (pyBracketDepth === 0 && leadWs.length > 0 && !leadWs.includes("\t") && (leadWs.length % tabSize !== 0)) {
+        pushDiag("warn", ln + 1, 1, `Thụt lề ${leadWs.length} spaces không phải bội số của ${tabSize}`);
+      }
+
+      // Check missing ':' on Python block headers (only when not inside multi-line brackets & not ending with '\')
+      if (
+        pyBracketDepth === 0 &&
+        !trimmed.endsWith(":") &&
+        !trimmed.endsWith("\\") &&
+        /^(?:(?:async\s+)?def\s+\w+|class\s+\w+|if\s+.+|elif\s+.+|else|for\s+.+\s+in\s+.+|while\s+.+|try|except\b.*|finally|with\s+.+)$/.test(trimmed)
+      ) {
+        // Compute net brackets on this line — skip if this line opens a multiline header like `def foo(\n`
+        let delta = 0;
+        for (const ch of trimmed) {
+          if (ch === "(" || ch === "[" || ch === "{") delta++;
+          else if (ch === ")" || ch === "]" || ch === "}") delta--;
+        }
+        if (delta === 0) {
+          pushDiag("error", ln + 1, trimmed.length + 1, "Thiếu dấu ':' ở cuối câu lệnh block Python");
+        }
+      }
+
+      for (const ch of trimmed) {
+        if (ch === "(" || ch === "[" || ch === "{") pyBracketDepth++;
+        else if (ch === ")" || ch === "]" || ch === "}") pyBracketDepth = Math.max(0, pyBracketDepth - 1);
+      }
+    }
+  } else if (lang === "java" || lang === "cpp") {
+    // High-confidence missing ';' warning for Java / C++
+    for (let ln = 0; ln < maskedLines.length; ln++) {
+      const cur = maskedLines[ln].trim();
+      if (!cur || (isCpp && cur.startsWith("#")) || cur.startsWith("@")) continue;
+      if (/[{};,:(\[\\+\-*/&|?=.]$/.test(cur) || /(?:->|::|&&|\|\|)$/.test(cur)) continue;
+      if (/^(?:if|else|for|while|switch|catch|try|do|finally|case\b|default\b|public\b|private\b|protected\b|class\b|interface\b|enum\b|struct\b|namespace\b|template\b)/.test(cur)) {
+        continue;
+      }
+      // Look at next non-empty line
+      let nextLine = "";
+      for (let k = ln + 1; k < maskedLines.length; k++) {
+        const t = maskedLines[k].trim();
+        if (t) { nextLine = t; break; }
+      }
+      if (!nextLine) continue;
+      const startsNewStmt =
+        nextLine.startsWith("}") ||
+        /^(?:return|break|continue|throw|if|else|for|while|switch|try|catch|finally|int|long|float|double|boolean|bool|char|byte|short|void|String|auto|const|final|static|public|private|protected)\b/.test(nextLine);
+      const looksLikeCompleteStmt =
+        /^(?:return\b|break$|continue$|throw\b|import\b|package\b)/.test(cur) ||
+        /[\w\])]$/.test(cur);
+      if (startsNewStmt && looksLikeCompleteStmt) {
+        pushDiag("warn", ln + 1, cur.length + 1, "Có thể thiếu dấu ';' ở cuối dòng");
+      }
+    }
+  }
+
+  diags.sort((a, b) => a.line - b.line || a.col - b.col);
+  return diags;
+}
+
+function vscodeScheduleDiagnostics(immediate = false) {
+  if (vscodeState.diagTimer) {
+    clearTimeout(vscodeState.diagTimer);
+    vscodeState.diagTimer = null;
+  }
+  const run = () => {
+    const tab = vscodeGetActiveTab();
+    if (!tab) {
+      vscodeState.diagnostics = [];
+      vscodeRenderDiagnostics();
+      return;
+    }
+    vscodeState.diagnostics = vscodeRunDiagnostics(
+      tab.content || "",
+      tab.lang || "plaintext",
+      vscodeState.editorCfg.tabSize || 4
+    );
+    vscodeRenderDiagnostics();
+  };
+  if (immediate) run();
+  else vscodeState.diagTimer = setTimeout(run, 250);
+}
+
+function vscodeRenderDiagnostics() {
+  const diags = vscodeState.diagnostics || [];
+  const errCount = diags.filter((d) => d.severity === "error").length;
+  const warnCount = diags.filter((d) => d.severity === "warn").length;
+
+  const badge = $("#vscode-sb-problems");
+  if (badge) {
+    badge.innerHTML = `<span class="diag-err">✕ ${errCount}</span> <span class="diag-warn">⚠ ${warnCount}</span>`;
+    badge.classList.toggle("has-err", errCount > 0);
+    badge.classList.toggle("has-warn", errCount === 0 && warnCount > 0);
+    badge.title = errCount + warnCount > 0
+      ? `${errCount} lỗi, ${warnCount} cảnh báo — bấm để mở bảng Problems`
+      : "Không có lỗi cú pháp — bấm để mở/đóng bảng Problems";
+  }
+
+  const countEl = $("#vscode-problems-count");
+  if (countEl) countEl.textContent = String(diags.length);
+
+  const listEl = $("#vscode-problems-list");
+  if (!listEl) return;
+  if (!diags.length) {
+    listEl.innerHTML = `<div class="vscode-problems-empty">✓ Không phát hiện lỗi cú pháp nào trong file hiện tại.</div>`;
+    return;
+  }
+
+  listEl.innerHTML = diags
+    .map((d, idx) => {
+      const icon = d.severity === "error" ? "✕" : "⚠";
+      const cls = d.severity === "error" ? "is-error" : "is-warn";
+      return `<button type="button" class="vscode-problem-item ${cls}" data-diag-idx="${idx}">
+        <span class="vscode-problem-icon">${icon}</span>
+        <span class="vscode-problem-msg">${vscodeEscapeHtml(d.message)}</span>
+        <span class="vscode-problem-loc mono">Ln ${d.line}, Col ${d.col}</span>
+      </button>`;
+    })
+    .join("");
+
+  listEl.querySelectorAll(".vscode-problem-item").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const idx = Number(btn.getAttribute("data-diag-idx"));
+      const item = diags[idx];
+      const tab = vscodeGetActiveTab();
+      if (item && tab) {
+        vscodeJumpToLocation(tab.root, tab.path, item.line, item.col, false);
+      }
+    });
+  });
+}
+
+function vscodeToggleProblemsPanel(forceState) {
+  const panel = $("#vscode-problems-panel");
+  if (!panel) return;
+  const next = typeof forceState === "boolean" ? forceState : panel.classList.contains("hidden");
+  vscodeState.problemsOpen = next;
+  panel.classList.toggle("hidden", !next);
+  if (next) vscodeScheduleDiagnostics(true);
 }
 
 const VSCODE_LANG_LABELS = {
@@ -999,6 +1407,9 @@ function vscodeWireEvents() {
   $("#btn-vscode-cfg-save")?.addEventListener("click", () => vscodeSaveConfigModal());
   $("#btn-vscode-cfg-clean-now")?.addEventListener("click", () => vscodeCleanActiveTrailingSpaces());
   $("#btn-vscode-cfg-format-now")?.addEventListener("click", () => vscodeFormatActiveFileNow(true));
+  $("#vscode-sb-problems")?.addEventListener("click", () => vscodeToggleProblemsPanel());
+  $("#btn-vscode-problems-close")?.addEventListener("click", () => vscodeToggleProblemsPanel(false));
+  $("#btn-vscode-problems-format")?.addEventListener("click", () => vscodeFormatActiveFileNow(false));
   $("#btn-vscode-goto-def")?.addEventListener("click", () => vscodeGoToDefinition());
   $("#btn-vscode-back")?.addEventListener("click", () => vscodeGoBack());
   $("#btn-vscode-ask-ai")?.addEventListener("click", () => vscodeAskAI());
@@ -1058,6 +1469,7 @@ function vscodeWireEvents() {
     vscodeRenderOpenTabs();
     vscodeUpdateButtonsAndStatus();
     vscodeTriggerAutocomplete(false);
+    vscodeScheduleDiagnostics(false);
   });
 
   ta?.addEventListener("scroll", () => {
@@ -1564,6 +1976,7 @@ function vscodeActivateTabUI() {
     if (bcEl) bcEl.textContent = "—";
     badgeEl?.classList.add("hidden");
     vscodeUpdateButtonsAndStatus();
+    vscodeScheduleDiagnostics(true);
     return;
   }
 
@@ -1585,6 +1998,7 @@ function vscodeActivateTabUI() {
   vscodeUpdateCursorPos();
   vscodePrefetchSymbols(tab);
   vscodeSyncAIContext(false);
+  vscodeScheduleDiagnostics(true);
 }
 
 function vscodeSyncEditorRender() {
@@ -1735,6 +2149,7 @@ async function vscodeSaveActiveFile() {
       ta.selectionStart = ta.selectionEnd = pos;
     }
     vscodeSyncEditorRender();
+    vscodeScheduleDiagnostics(true);
   }
   if (tab.content === tab.savedContent) {
     toast("Visual Code", `'${tab.name}' không có thay đổi mới.`, "info", 1800);

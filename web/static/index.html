@@ -1224,9 +1224,29 @@
             </div>
           </div>
 
+          <!-- Collapsible Problems / Syntax Diagnostics Panel -->
+          <div id="vscode-problems-panel" class="vscode-problems-panel hidden">
+            <div class="vscode-problems-head">
+              <div style="display:flex;align-items:center;gap:8px;">
+                <span class="vscode-problems-title">PROBLEMS</span>
+                <span id="vscode-problems-count" class="vscode-problems-badge">0</span>
+              </div>
+              <div style="display:flex;align-items:center;gap:6px;">
+                <button type="button" class="btn btn-xs ghost" id="btn-vscode-problems-format" title="Auto-Format file hiện tại (Shift+Alt+F)">✨ Auto-Format</button>
+                <button type="button" class="vscode-tab-close" id="btn-vscode-problems-close" title="Đóng bảng Problems">×</button>
+              </div>
+            </div>
+            <div id="vscode-problems-list" class="vscode-problems-list">
+              <div class="vscode-problems-empty">✓ Không phát hiện lỗi cú pháp nào trong file hiện tại.</div>
+            </div>
+          </div>
+
           <div class="vscode-statusbar">
             <div class="vscode-sb-left">
               <span id="vscode-sb-status">Ready</span>
+              <button type="button" id="vscode-sb-problems" class="vscode-sb-problems" title="Bấm để mở/đóng bảng Problems (kiểm tra lỗi cú pháp)">
+                <span class="diag-err">✕ 0</span> <span class="diag-warn">⚠ 0</span>
+              </button>
               <span id="vscode-sb-dirty" class="dirty hidden">● Unsaved changes</span>
             </div>
             <div class="vscode-sb-right">
