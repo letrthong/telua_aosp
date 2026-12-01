@@ -111,6 +111,10 @@ function renderTasksStats(stats) {
   if (quarterBadge) {
     quarterBadge.textContent = `🗓 3M Roadmap: ${s.quarter_count || 0}`;
   }
+  const curBadge = $("#tasks-subtab-current-badge");
+  if (curBadge) {
+    curBadge.textContent = String(s.total || 0);
+  }
   const revBadge = $("#tasks-subtab-review-badge");
   if (revBadge) {
     revBadge.textContent = String(s.review_open || 0);
@@ -435,9 +439,11 @@ function updateTasksGerritStatusUI(connected) {
 
 function applyTasksSubtabUI() {
   const isReview = _tasksSubtab === "review";
-  document.querySelectorAll("#tasks-subtab-bar .src-btn").forEach(b =>
-    b.classList.toggle("active", b.dataset.subtab === _tasksSubtab)
-  );
+  document.querySelectorAll("#tasks-subtab-bar .tasks-subtab-btn").forEach(b => {
+    const active = b.dataset.subtab === _tasksSubtab;
+    b.classList.toggle("active", active);
+    b.setAttribute("aria-selected", active ? "true" : "false");
+  });
   $("#tasks-review-toolbar")?.classList.toggle("hidden", !isReview);
   $("#tasks-scope-bar")?.classList.toggle("hidden", isReview);
   $("#tasks-quick-add-bar")?.classList.toggle("hidden", isReview);
@@ -838,7 +844,7 @@ function initTasksTab() {
     if (hideCb) hideCb.checked = _tasksHideDone;
 
     // Sub-tabs: Current Tasks vs Review Tasks
-    document.querySelectorAll("#tasks-subtab-bar .src-btn").forEach(btn => {
+    document.querySelectorAll("#tasks-subtab-bar .tasks-subtab-btn").forEach(btn => {
       btn.addEventListener("click", () => {
         _tasksSubtab = btn.dataset.subtab === "review" ? "review" : "current";
         _saveTasksFilterState();
