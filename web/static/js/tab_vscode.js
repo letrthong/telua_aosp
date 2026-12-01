@@ -26,6 +26,7 @@ const vscodeState = {
   expandedDirs: new Set(),     // rel paths of expanded folders
   dirCache: new Map(),         // rel path -> items[]
   openTabs: [],                // [{ key, root, path, name, lang, content, savedContent, readonly, size }]
+  openingFiles: new Map(),     // key -> in-flight Promise to prevent duplicate tabs on rapid clicks
   activeTabKey: null,
   fontSize: 13,
   searchTimer: null,
@@ -44,6 +45,7 @@ const vscodeState = {
     tabSize: 4,
     eol: "auto",                       // "auto" | "lf" | "crlf"
     autoFormatCode: "on_save",         // "on_save" | "manual" | "off"
+    formatScope: "full",               // "full" (indent + braces + newlines + spacing) | "spacing"
     formatLangs: {
       java: true,
       kotlin: true,
@@ -78,6 +80,9 @@ function vscodeLoadEditorConfig() {
         }
         if (["on_save", "manual", "off"].includes(parsed.autoFormatCode)) {
           vscodeState.editorCfg.autoFormatCode = parsed.autoFormatCode;
+        }
+        if (["full", "spacing"].includes(parsed.formatScope)) {
+          vscodeState.editorCfg.formatScope = parsed.formatScope;
         }
         if (parsed.formatLangs && typeof parsed.formatLangs === "object") {
           for (const lang of VSCODE_FORMATTABLE_LANGS) {
@@ -282,6 +287,243 @@ function vscodeRestoreProtectedTokens(masked, tokens) {
   return masked.replace(/\uE000(\d+)\uE001/g, (_, idx) => tokens[Number(idx)] ?? "");
 }
 
+function vscodeFormatCStyleLayout(masked, lang, tabSize = 4) {
+  const hasCrlf = masked.includes("\r\n");
+  let text = masked.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+
+  // 1. Collapse excessive blank lines (3+ newlines -> max 1 blank line)
+  text = text.replace(/\n{3,}/g, "\n\n");
+
+  // 2. Join Allman-style standalone '{' onto previous control/method/class/arrow line (skip if prev line ends with comment token)
+  text = text.replace(
+    /(\)|=>|\b(?:else|try|do|finally)|\b(?:class|interface|enum|struct|namespace|object|throws)\s+[^\n{};\uE000]+)[ \t]*\n[ \t]*\{/g,
+    (_, p1) => `${p1.trimEnd()} {`
+  );
+
+  // 3. Join standalone else/catch/finally onto closing '}' line
+  text = text.replace(/\}[ \t]*\n[ \t]*(else|catch|finally)\b/g, "} $1");
+
+  // 4. Split uneven inline braces onto separate lines (preserve empty {} and object/initializer literals without ';')
+  const preLines = text.split("\n");
+  const expandedLines = [];
+  for (const rawLine of preLines) {
+    const trimmed = rawLine.trim();
+    if (!trimmed || (lang === "cpp" && trimmed.startsWith("#"))) {
+      expandedLines.push(rawLine);
+      continue;
+    }
+
+    // Single-line statement block with ';' inside: e.g. if (a) { foo(); bar(); } -> split across lines
+    const singleBlock = trimmed.match(/^(.+?)\{[ \t]*([^\n{}]*;[^\n{}]*?)[ \t]*\}(;?[ \t]*(?:\uE000\d+\uE001)?)$/);
+    if (singleBlock && !/\bfor[ \t]*\(/.test(singleBlock[2])) {
+      const head = singleBlock[1].trimEnd();
+      const body = singleBlock[2].trim();
+      const tail = singleBlock[3] || "";
+      expandedLines.push(`${head} {`);
+      for (const part of body.split(/;[ \t]*/).map((s) => s.trim()).filter(Boolean)) {
+        const stmt = part.endsWith(";") ? part : `${part};`;
+        expandedLines.push(stmt);
+      }
+      expandedLines.push(`}${tail}`);
+      continue;
+    }
+
+    // Opening '{' followed by non-comment code with no matching '}' on the same line: e.g. if (a) { foo();
+    const openIdx = trimmed.indexOf("{");
+    if (openIdx !== -1 && trimmed.indexOf("}", openIdx) === -1) {
+      const afterOpen = trimmed.slice(openIdx + 1).trim();
+      if (afterOpen && !/^\uE000\d+\uE001$/.test(afterOpen)) {
+        expandedLines.push(trimmed.slice(0, openIdx + 1).trimEnd());
+        expandedLines.push(afterOpen);
+        continue;
+      }
+    }
+
+    // Code followed by closing '}' with no '{' on the same line: e.g. foo(); }
+    const closeIdx = trimmed.lastIndexOf("}");
+    if (closeIdx > 0 && trimmed.indexOf("{") === -1) {
+      const beforeClose = trimmed.slice(0, closeIdx).trim();
+      const afterClose = trimmed.slice(closeIdx).trim();
+      if (beforeClose && !/^[\}\)\]]+$/.test(beforeClose)) {
+        expandedLines.push(beforeClose);
+        expandedLines.push(afterClose);
+        continue;
+      }
+    }
+
+    expandedLines.push(rawLine);
+  }
+
+  // 5. Stack-based comprehensive indentation
+  const indentUnit = " ".repeat(tabSize || 4);
+  const stack = []; // [{ ch: '{'|'('|'[', baseIndent: number, inCase: boolean }]
+  let singleStmtExtra = 0;
+  const outLines = [];
+
+  for (const rawLine of expandedLines) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) {
+      outLines.push("");
+      singleStmtExtra = 0;
+      continue;
+    }
+
+    // C++ preprocessor directives stay at column 0
+    if (lang === "cpp" && trimmed.startsWith("#")) {
+      outLines.push(trimmed);
+      continue;
+    }
+
+    // Count leading closing brackets: '}', ')', ']'
+    let leadClose = 0;
+    while (leadClose < trimmed.length && "})]".includes(trimmed[leadClose])) {
+      leadClose++;
+    }
+
+    let lineIndent;
+    if (leadClose > 0) {
+      singleStmtExtra = 0;
+      let poppedBase = stack.length > 0 ? Math.max(0, stack[stack.length - 1].baseIndent) : 0;
+      for (let k = 0; k < leadClose; k++) {
+        const closer = trimmed[k];
+        const expectedOpen = closer === "}" ? "{" : (closer === ")" ? "(" : "[");
+        if (stack.length > 0) {
+          // Pop matching opener if present on stack
+          let matchIdx = -1;
+          for (let s = stack.length - 1; s >= 0; s--) {
+            if (stack[s].ch === expectedOpen) { matchIdx = s; break; }
+          }
+          if (matchIdx !== -1) {
+            poppedBase = stack[matchIdx].baseIndent;
+            stack.splice(matchIdx);
+          } else {
+            poppedBase = stack.pop().baseIndent;
+          }
+        } else {
+          poppedBase = 0;
+        }
+      }
+      lineIndent = Math.max(0, poppedBase);
+    } else {
+      const top = stack.length > 0 ? stack[stack.length - 1] : null;
+      const base = top ? top.baseIndent + 1 : 0;
+      const isCaseLabel = /^(?:case\b[^:]*|default)[ \t]*:/.test(trimmed);
+      const isCppAccess = lang === "cpp" && /^(?:public|private|protected)[ \t]*:/.test(trimmed);
+
+      if (isCaseLabel && top && top.ch === "{") {
+        lineIndent = base;
+        top.inCase = true;
+      } else if (isCppAccess && top && top.ch === "{") {
+        lineIndent = Math.max(0, base - 1);
+      } else {
+        const caseExtra = (top && top.ch === "{" && top.inCase) ? 1 : 0;
+        const stmtExtra = trimmed.startsWith("{") ? 0 : singleStmtExtra;
+        lineIndent = base + caseExtra + stmtExtra;
+      }
+    }
+
+    outLines.push(indentUnit.repeat(lineIndent) + trimmed);
+
+    // Update bracket stack from the remainder of the line
+    for (let k = leadClose; k < trimmed.length; k++) {
+      const ch = trimmed[k];
+      if (ch === "{" || ch === "(" || ch === "[") {
+        stack.push({ ch, baseIndent: lineIndent, inCase: false });
+      } else if (ch === "}" || ch === ")" || ch === "]") {
+        const expectedOpen = ch === "}" ? "{" : (ch === ")" ? "(" : "[");
+        let matchIdx = -1;
+        for (let s = stack.length - 1; s >= 0; s--) {
+          if (stack[s].ch === expectedOpen) { matchIdx = s; break; }
+        }
+        if (matchIdx !== -1) stack.splice(matchIdx);
+        else if (stack.length > 0) stack.pop();
+      }
+    }
+
+    // Track single-statement braceless control flow: if (a)\n    foo();
+    const codeOnly = trimmed.replace(/\uE000\d+\uE001/g, "").trim();
+    if (
+      /^(?:(?:else[ \t]+)?if|for|while)[ \t]*\(.*\)$/.test(codeOnly) ||
+      /^else$/.test(codeOnly)
+    ) {
+      singleStmtExtra = 1;
+    } else {
+      singleStmtExtra = 0;
+    }
+  }
+
+  let res = outLines.join("\n");
+  if (hasCrlf) res = res.replace(/\n/g, "\r\n");
+  return res;
+}
+
+function vscodeFormatPythonLayout(masked, tabSize = 4) {
+  const hasCrlf = masked.includes("\r\n");
+  let text = masked.replace(/\r\n/g, "\n").replace(/\r/g, "\n");
+
+  // PEP 8 allows up to 2 blank lines between top-level defs/classes
+  text = text.replace(/\n{4,}/g, "\n\n\n");
+
+  const indentUnit = " ".repeat(tabSize || 4);
+  const lines = text.split("\n");
+  const indentStack = [0]; // raw space widths of active Python block levels
+  let bracketDepth = 0;
+  const outLines = [];
+
+  for (const rawLine of lines) {
+    const trimmed = rawLine.trim();
+    if (!trimmed) {
+      outLines.push("");
+      continue;
+    }
+
+    // Measure raw leading indentation (expanding tabs to tabSize)
+    let rawIndent = 0;
+    for (let i = 0; i < rawLine.length; i++) {
+      if (rawLine[i] === " ") rawIndent += 1;
+      else if (rawLine[i] === "\t") rawIndent += (tabSize || 4);
+      else break;
+    }
+
+    let level;
+    if (bracketDepth > 0) {
+      // Inside multiline (), [], {}
+      const startsCloser = /^[\)\]\}]/.test(trimmed);
+      level = startsCloser ? Math.max(0, indentStack.length - 1) : indentStack.length;
+    } else {
+      const isDedentKw = /^(?:elif\b|else\s*:|except\b|finally\s*:)/.test(trimmed);
+      const topRaw = indentStack[indentStack.length - 1];
+      if (rawIndent > topRaw) {
+        indentStack.push(rawIndent);
+      } else if (rawIndent < topRaw) {
+        while (indentStack.length > 1 && rawIndent < indentStack[indentStack.length - 1]) {
+          const prevRaw = indentStack[indentStack.length - 2];
+          const currRaw = indentStack[indentStack.length - 1];
+          // Snap slightly uneven indent to nearest block level (unless dedent keyword)
+          if (!isDedentKw && rawIndent > prevRaw && (currRaw - rawIndent) < (rawIndent - prevRaw)) {
+            break;
+          }
+          indentStack.pop();
+        }
+      }
+      level = indentStack.length - 1;
+    }
+
+    outLines.push(indentUnit.repeat(level) + trimmed);
+
+    // Track open/close brackets for multiline expressions
+    for (let i = 0; i < trimmed.length; i++) {
+      const ch = trimmed[i];
+      if (ch === "(" || ch === "[" || ch === "{") bracketDepth++;
+      else if (ch === ")" || ch === "]" || ch === "}") bracketDepth = Math.max(0, bracketDepth - 1);
+    }
+  }
+
+  let res = outLines.join("\n");
+  if (hasCrlf) res = res.replace(/\n/g, "\r\n");
+  return res;
+}
+
 function vscodeFormatCodeStyle(text, lang, cfg = vscodeState.editorCfg, forceLang = false) {
   const src = String(text ?? "");
   if (!src || !lang || !VSCODE_FORMATTABLE_LANGS.includes(lang)) return src;
@@ -298,6 +540,7 @@ function vscodeFormatCodeStyle(text, lang, cfg = vscodeState.editorCfg, forceLan
 
   const { masked, tokens } = vscodeMaskProtectedTokens(src, lang);
   let out = masked;
+  const fullMode = (cfg.formatScope || "full") === "full";
 
   if (lang === "python") {
     // 1. Space between Python control keywords and '(' : if(a): -> if (a): , if  ( a ): -> if (a):
@@ -314,6 +557,9 @@ function vscodeFormatCodeStyle(text, lang, cfg = vscodeState.editorCfg, forceLan
     // 5. Normalize comma spacing: foo(a ,b) -> foo(a, b) (keeps single-element tuples (a,))
     out = out.replace(/([^\s,])[ \t]+,/g, "$1,");
     out = out.replace(/,([^\s\r\n,)\]}])/g, ", $1");
+    if (fullMode) {
+      out = vscodeFormatPythonLayout(out, cfg.tabSize || 4);
+    }
   } else {
     // C-style languages with distinct keyword sets per language
     const kwByLang = {
@@ -353,6 +599,10 @@ function vscodeFormatCodeStyle(text, lang, cfg = vscodeState.editorCfg, forceLan
     // Normalize comma spacing: foo(a ,b) -> foo(a, b)
     out = out.replace(/([^\s,])[ \t]+,/g, "$1,");
     out = out.replace(/,([^\s\r\n,)\]}])/g, ", $1");
+
+    if (fullMode) {
+      out = vscodeFormatCStyleLayout(out, lang, cfg.tabSize || 4);
+    }
   }
 
   return vscodeRestoreProtectedTokens(out, tokens);
@@ -388,6 +638,7 @@ function vscodeOpenConfigModal() {
   if ($("#vscode-cfg-tab-size")) $("#vscode-cfg-tab-size").value = String(cfg.tabSize || 4);
   if ($("#vscode-cfg-eol")) $("#vscode-cfg-eol").value = cfg.eol || "auto";
   if ($("#vscode-cfg-auto-format")) $("#vscode-cfg-auto-format").value = cfg.autoFormatCode || "on_save";
+  if ($("#vscode-cfg-format-scope")) $("#vscode-cfg-format-scope").value = cfg.formatScope || "full";
   for (const lang of VSCODE_FORMATTABLE_LANGS) {
     const cb = $(`#vscode-cfg-fmt-lang-${lang}`);
     if (cb) cb.checked = !!(cfg.formatLangs && cfg.formatLangs[lang]);
@@ -407,12 +658,14 @@ function vscodeSaveConfigModal() {
     formatLangs[lang] = cb ? !!cb.checked : !!vscodeState.editorCfg.formatLangs[lang];
   }
   const autoFmtVal = $("#vscode-cfg-auto-format")?.value;
+  const fmtScopeVal = $("#vscode-cfg-format-scope")?.value;
   vscodeState.editorCfg = {
     trimTrailingWhitespace: $("#vscode-cfg-trim-ws")?.value === "off" ? "off" : "on_save",
     insertFinalNewline: $("#vscode-cfg-final-newline")?.value === "off" ? "off" : "on_save",
     tabSize: parseInt($("#vscode-cfg-tab-size")?.value || "4", 10) || 4,
     eol: $("#vscode-cfg-eol")?.value || "auto",
     autoFormatCode: ["on_save", "manual", "off"].includes(autoFmtVal) ? autoFmtVal : "on_save",
+    formatScope: ["full", "spacing"].includes(fmtScopeVal) ? fmtScopeVal : "full",
     formatLangs,
   };
   try {
@@ -523,50 +776,50 @@ function vscodeEscapeHtml(s) {
 /* ---------------- Single-Pass Safe Syntax Highlighter ---------------- */
 const VSCODE_KEYWORDS = {
   java: new Set([
-    "abstract","assert","boolean","break","byte","case","catch","char","class","const","continue",
-    "default","do","double","else","enum","extends","final","finally","float","for","goto","if",
-    "implements","import","instanceof","int","interface","long","native","new","package","private",
-    "protected","public","return","short","static","strictfp","super","switch","synchronized","this",
-    "throw","throws","transient","try","void","volatile","while","true","false","null","var","record"
+    "abstract", "assert", "boolean", "break", "byte", "case", "catch", "char", "class", "const", "continue",
+    "default", "do", "double", "else", "enum", "extends", "final", "finally", "float", "for", "goto", "if",
+    "implements", "import", "instanceof", "int", "interface", "long", "native", "new", "package", "private",
+    "protected", "public", "return", "short", "static", "strictfp", "super", "switch", "synchronized", "this",
+    "throw", "throws", "transient", "try", "void", "volatile", "while", "true", "false", "null", "var", "record"
   ]),
   kotlin: new Set([
-    "package","import","class","interface","object","fun","val","var","if","else","when","for","while",
-    "do","return","break","continue","try","catch","finally","throw","in","is","as","override","open",
-    "private","protected","public","internal","companion","data","sealed","enum","suspend","lateinit",
-    "null","true","false","this","super","by","get","set","init","constructor"
+    "package", "import", "class", "interface", "object", "fun", "val", "var", "if", "else", "when", "for", "while",
+    "do", "return", "break", "continue", "try", "catch", "finally", "throw", "in", "is", "as", "override", "open",
+    "private", "protected", "public", "internal", "companion", "data", "sealed", "enum", "suspend", "lateinit",
+    "null", "true", "false", "this", "super", "by", "get", "set", "init", "constructor"
   ]),
   python: new Set([
-    "False","None","True","and","as","assert","async","await","break","class","continue","def","del",
-    "elif","else","except","finally","for","from","global","if","import","in","is","lambda","nonlocal",
-    "not","or","pass","raise","return","try","while","with","yield","self","cls"
+    "False", "None", "True", "and", "as", "assert", "async", "await", "break", "class", "continue", "def", "del",
+    "elif", "else", "except", "finally", "for", "from", "global", "if", "import", "in", "is", "lambda", "nonlocal",
+    "not", "or", "pass", "raise", "return", "try", "while", "with", "yield", "self", "cls"
   ]),
   cpp: new Set([
-    "alignas","auto","bool","break","case","catch","char","class","const","constexpr","continue",
-    "default","delete","do","double","else","enum","explicit","extern","false","float","for","friend",
-    "goto","if","inline","int","long","mutable","namespace","new","noexcept","nullptr","operator",
-    "private","protected","public","return","short","signed","sizeof","static","struct","switch",
-    "template","this","throw","true","try","typedef","typename","union","unsigned","using","virtual",
-    "void","volatile","while","#include","#define","#ifdef","#ifndef","#endif","#pragma","#if","#else"
+    "alignas", "auto", "bool", "break", "case", "catch", "char", "class", "const", "constexpr", "continue",
+    "default", "delete", "do", "double", "else", "enum", "explicit", "extern", "false", "float", "for", "friend",
+    "goto", "if", "inline", "int", "long", "mutable", "namespace", "new", "noexcept", "nullptr", "operator",
+    "private", "protected", "public", "return", "short", "signed", "sizeof", "static", "struct", "switch",
+    "template", "this", "throw", "true", "try", "typedef", "typename", "union", "unsigned", "using", "virtual",
+    "void", "volatile", "while", "#include", "#define", "#ifdef", "#ifndef", "#endif", "#pragma", "#if", "#else"
   ]),
   javascript: new Set([
-    "async","await","break","case","catch","class","const","continue","debugger","default","delete",
-    "do","else","export","extends","false","finally","for","function","if","import","in","instanceof",
-    "let","new","null","of","return","static","super","switch","this","throw","true","try","typeof",
-    "undefined","var","void","while","yield"
+    "async", "await", "break", "case", "catch", "class", "const", "continue", "debugger", "default", "delete",
+    "do", "else", "export", "extends", "false", "finally", "for", "function", "if", "import", "in", "instanceof",
+    "let", "new", "null", "of", "return", "static", "super", "switch", "this", "throw", "true", "try", "typeof",
+    "undefined", "var", "void", "while", "yield"
   ]),
   bash: new Set([
-    "if","then","else","elif","fi","for","in","do","done","while","until","case","esac","function",
-    "local","export","readonly","return","exit","break","continue","echo","printf","source","eval",
-    "set","unset","shift","true","false"
+    "if", "then", "else", "elif", "fi", "for", "in", "do", "done", "while", "until", "case", "esac", "function",
+    "local", "export", "readonly", "return", "exit", "break", "continue", "echo", "printf", "source", "eval",
+    "set", "unset", "shift", "true", "false"
   ]),
   bp: new Set([
-    "true","false","android_app","android_library","java_library","cc_library","cc_binary","prebuilt_etc",
-    "filegroup","genrule","name","srcs","deps","static_libs","libs","sdk_version","platform_apis",
-    "privileged","certificate","manifest","resource_dirs","overrides","required","defaults"
+    "true", "false", "android_app", "android_library", "java_library", "cc_library", "cc_binary", "prebuilt_etc",
+    "filegroup", "genrule", "name", "srcs", "deps", "static_libs", "libs", "sdk_version", "platform_apis",
+    "privileged", "certificate", "manifest", "resource_dirs", "overrides", "required", "defaults"
   ]),
   makefile: new Set([
-    "include","ifeq","ifneq","ifdef","ifndef","else","endif","define","endef","export","override",
-    "LOCAL_PATH","LOCAL_MODULE","LOCAL_SRC_FILES","LOCAL_PACKAGE_NAME","CLEAR_VARS","BUILD_PACKAGE"
+    "include", "ifeq", "ifneq", "ifdef", "ifndef", "else", "endif", "define", "endef", "export", "override",
+    "LOCAL_PATH", "LOCAL_MODULE", "LOCAL_SRC_FILES", "LOCAL_PACKAGE_NAME", "CLEAR_VARS", "BUILD_PACKAGE"
   ]),
 };
 
@@ -893,14 +1146,112 @@ function vscodeWireEvents() {
       vscodeTriggerAutocomplete(true);
       return;
     }
+    const tabSize = vscodeState.editorCfg.tabSize || 4;
+    const indentUnit = " ".repeat(tabSize);
+
     if (e.key === "Tab") {
       e.preventDefault();
       const start = ta.selectionStart;
       const end = ta.selectionEnd;
       const val = ta.value;
-      ta.value = val.substring(0, start) + "    " + val.substring(end);
-      ta.selectionStart = ta.selectionEnd = start + 4;
+      if (e.shiftKey && start === end) {
+        const lineStart = val.lastIndexOf("\n", start - 1) + 1;
+        const linePrefix = val.slice(lineStart, start);
+        const removeLen = linePrefix.startsWith(indentUnit)
+          ? tabSize
+          : (linePrefix.startsWith("\t") ? 1 : Math.min(tabSize, (linePrefix.match(/^ +/) || [""])[0].length));
+        if (removeLen > 0) {
+          ta.value = val.slice(0, lineStart) + val.slice(lineStart + removeLen);
+          ta.selectionStart = ta.selectionEnd = Math.max(lineStart, start - removeLen);
+          ta.dispatchEvent(new Event("input"));
+        }
+        return;
+      }
+      ta.value = val.substring(0, start) + indentUnit + val.substring(end);
+      ta.selectionStart = ta.selectionEnd = start + indentUnit.length;
       ta.dispatchEvent(new Event("input"));
+      return;
+    }
+
+    if (e.key === "Enter" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      const tab = vscodeGetActiveTab();
+      if (tab && !tab.readonly) {
+        e.preventDefault();
+        const start = ta.selectionStart;
+        const end = ta.selectionEnd;
+        const val = ta.value;
+        const lineStart = val.lastIndexOf("\n", start - 1) + 1;
+        const beforeCursorOnLine = val.slice(lineStart, start);
+        const baseIndent = (beforeCursorOnLine.match(/^[ \t]*/) || [""])[0];
+        const trimmedBefore = beforeCursorOnLine.trimEnd();
+        const afterCursor = val.slice(end);
+        const nextBraceMatch = afterCursor.match(/^([ \t]*)\}/);
+        const isPy = tab.lang === "python";
+
+        // Case 1: Enter between '{' and '}' -> expand block & align '}' with opening line
+        if (trimmedBefore.endsWith("{") && nextBraceMatch) {
+          const skipSpaces = nextBraceMatch[1].length;
+          const innerIndent = baseIndent + indentUnit;
+          const insert = `\n${innerIndent}\n${baseIndent}`;
+          ta.value = val.slice(0, start) + insert + val.slice(end + skipSpaces);
+          const cursorPos = start + 1 + innerIndent.length;
+          ta.selectionStart = ta.selectionEnd = cursorPos;
+          ta.dispatchEvent(new Event("input"));
+          return;
+        }
+
+        // Case 2: Line ends with block opener ('{', '(', '[', or Python ':') -> indent +1 level
+        const opensBlock =
+          trimmedBefore.endsWith("{") ||
+          trimmedBefore.endsWith("(") ||
+          trimmedBefore.endsWith("[") ||
+          (isPy && trimmedBefore.endsWith(":"));
+        const nextIndent = opensBlock ? baseIndent + indentUnit : baseIndent;
+        ta.value = val.slice(0, start) + "\n" + nextIndent + afterCursor;
+        const cursorPos = start + 1 + nextIndent.length;
+        ta.selectionStart = ta.selectionEnd = cursorPos;
+        ta.dispatchEvent(new Event("input"));
+        return;
+      }
+    }
+
+    if (e.key === "}" && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      const tab = vscodeGetActiveTab();
+      if (tab && !tab.readonly && ta.selectionStart === ta.selectionEnd) {
+        const start = ta.selectionStart;
+        const val = ta.value;
+        const lineStart = val.lastIndexOf("\n", start - 1) + 1;
+        const beforeCursorOnLine = val.slice(lineStart, start);
+        // Only auto-align when '}' is the first non-whitespace char on the line
+        if (/^[ \t]+$/.test(beforeCursorOnLine)) {
+          e.preventDefault();
+          // Find matching opening '{' backward to match its exact indentation
+          let depth = 0;
+          let targetIndent = null;
+          for (let i = lineStart - 1; i >= 0; i--) {
+            const ch = val[i];
+            if (ch === "}") depth++;
+            else if (ch === "{") {
+              if (depth === 0) {
+                const openLineStart = val.lastIndexOf("\n", i - 1) + 1;
+                targetIndent = (val.slice(openLineStart, i).match(/^[ \t]*/) || [""])[0];
+                break;
+              }
+              depth--;
+            }
+          }
+          if (targetIndent === null) {
+            // Fallback: dedent by one tabSize
+            targetIndent = beforeCursorOnLine.endsWith(indentUnit)
+              ? beforeCursorOnLine.slice(0, -tabSize)
+              : beforeCursorOnLine.replace(/ {1,4}$|\t$/, "");
+          }
+          ta.value = val.slice(0, lineStart) + targetIndent + "}" + val.slice(start);
+          ta.selectionStart = ta.selectionEnd = lineStart + targetIndent.length + 1;
+          ta.dispatchEvent(new Event("input"));
+          return;
+        }
+      }
     }
   });
 }
@@ -1142,7 +1493,8 @@ function vscodeGetActiveTab() {
 }
 
 async function vscodeOpenFile(rootId, relPath) {
-  const key = `${rootId}::${relPath}`;
+  const normPath = String(relPath || "").replace(/\\/g, "/").replace(/^\/+/, "");
+  const key = `${rootId}::${normPath}`;
   const existing = vscodeState.openTabs.find((t) => t.key === key);
   if (existing) {
     vscodeState.activeTabKey = key;
@@ -1150,26 +1502,49 @@ async function vscodeOpenFile(rootId, relPath) {
     return;
   }
 
-  try {
-    const qs = new URLSearchParams({ root: rootId, path: relPath });
-    const data = await api(`/api/code/file?${qs.toString()}`);
-    const tab = {
-      key,
-      root: rootId,
-      path: data.path || relPath,
-      name: data.name || relPath.split("/").pop(),
-      lang: data.language || "plaintext",
-      content: data.content ?? "",
-      savedContent: data.content ?? "",
-      readonly: Boolean(data.readonly),
-      size: data.size || 0,
-    };
-    vscodeState.openTabs.push(tab);
-    vscodeState.activeTabKey = key;
-    vscodeActivateTabUI();
-  } catch (err) {
-    toast("Không thể mở file", err.message, "err", 4000);
+  // Deduplicate rapid clicks while the file request is still in-flight
+  if (vscodeState.openingFiles.has(key)) {
+    return vscodeState.openingFiles.get(key);
   }
+
+  const openPromise = (async () => {
+    try {
+      const qs = new URLSearchParams({ root: rootId, path: normPath });
+      const data = await api(`/api/code/file?${qs.toString()}`);
+      const canonicalPath = String(data.path || normPath).replace(/\\/g, "/").replace(/^\/+/, "");
+      const canonicalKey = `${rootId}::${canonicalPath}`;
+
+      // Re-check after await in case another path alias already opened this file
+      const alreadyOpen = vscodeState.openTabs.find((t) => t.key === key || t.key === canonicalKey);
+      if (alreadyOpen) {
+        vscodeState.activeTabKey = alreadyOpen.key;
+        vscodeActivateTabUI();
+        return;
+      }
+
+      const tab = {
+        key: canonicalKey,
+        root: rootId,
+        path: canonicalPath,
+        name: data.name || canonicalPath.split("/").pop(),
+        lang: data.language || "plaintext",
+        content: data.content ?? "",
+        savedContent: data.content ?? "",
+        readonly: Boolean(data.readonly),
+        size: data.size || 0,
+      };
+      vscodeState.openTabs.push(tab);
+      vscodeState.activeTabKey = canonicalKey;
+      vscodeActivateTabUI();
+    } catch (err) {
+      toast("Không thể mở file", err.message, "err", 4000);
+    } finally {
+      vscodeState.openingFiles.delete(key);
+    }
+  })();
+
+  vscodeState.openingFiles.set(key, openPromise);
+  return openPromise;
 }
 
 function vscodeActivateTabUI() {
@@ -2184,27 +2559,27 @@ function vscodeSyncAIContext(immediate = false) {
   const send = () => {
     const payload = tab
       ? {
-          active_file: {
-            root: tab.root,
-            path: tab.path,
-            name: tab.name,
-            language: tab.lang,
-            line,
-            col,
-            total_lines: (tab.content || "").split("\n").length,
-            dirty: tab.content !== tab.savedContent,
-            selected_text: selectedText,
-            content_snippet: (tab.content || "").slice(0, 12000),
-          },
-          open_files: vscodeState.openTabs.map((t) => t.path),
-        }
+        active_file: {
+          root: tab.root,
+          path: tab.path,
+          name: tab.name,
+          language: tab.lang,
+          line,
+          col,
+          total_lines: (tab.content || "").split("\n").length,
+          dirty: tab.content !== tab.savedContent,
+          selected_text: selectedText,
+          content_snippet: (tab.content || "").slice(0, 12000),
+        },
+        open_files: vscodeState.openTabs.map((t) => t.path),
+      }
       : { active_file: null, open_files: [] };
 
     fetch("/api/code/ai-context", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify(payload),
-    }).catch(() => {});
+    }).catch(() => { });
   };
 
   if (_vscodeAiSyncTimer) clearTimeout(_vscodeAiSyncTimer);

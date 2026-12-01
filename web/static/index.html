@@ -1423,11 +1423,18 @@
           <label class="meta" style="display:block;margin-bottom:4px;font-size:11.5px;font-weight:600;color:var(--text);">
             ✨ Auto-Format Code Style (Phân biệt Java / Kotlin / C++ / JS / Python / JSON):
           </label>
-          <select id="vscode-cfg-auto-format" class="theme-select" style="width:100%;font-size:12px;">
-            <option value="on_save" selected>✨ Auto-format on Save (Ctrl+S) &amp; Manual (Shift+Alt+F)</option>
-            <option value="manual">🖐 Manual only (✨ Format button / Shift+Alt+F)</option>
-            <option value="off">○ Disabled</option>
-          </select>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+            <select id="vscode-cfg-auto-format" class="theme-select" style="width:100%;font-size:12px;">
+              <option value="on_save" selected>✨ On Save (Ctrl+S) &amp; Manual</option>
+              <option value="manual">🖐 Manual only (Shift+Alt+F)</option>
+              <option value="off">○ Disabled</option>
+            </select>
+            <select id="vscode-cfg-format-scope" class="theme-select" style="width:100%;font-size:12px;"
+              title="Chọn phạm vi format: Toàn diện (thụt lề, xuống dòng, ngoặc nhọn, khoảng trắng) hoặc chỉ khoảng trắng">
+              <option value="full" selected>📐 Full (Thụt lề + Xuống dòng + Ngoặc + Space)</option>
+              <option value="spacing">↔ Spacing only (if () {, (a), dấu phẩy)</option>
+            </select>
+          </div>
           <div style="margin-top:8px;padding:8px 10px;border-radius:8px;background:var(--surface-2, rgba(255,255,255,0.03));border:1px solid var(--border);display:grid;grid-template-columns:repeat(3, 1fr);gap:6px 10px;font-size:11.5px;">
             <label style="display:flex;align-items:center;gap:6px;cursor:pointer;" title="if(){ -> if () {, if  ( a ) -> if (a), synchronized/try">
               <input type="checkbox" id="vscode-cfg-fmt-lang-java" checked> ☕ Java
