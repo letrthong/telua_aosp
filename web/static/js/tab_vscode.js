@@ -143,8 +143,7 @@ function vscodeCleanActiveTrailingSpaces() {
   tab.content = cleaned;
   ta.value = cleaned;
   ta.selectionStart = ta.selectionEnd = pos;
-  const hl = $("#vscode-highlight");
-  if (hl) hl.innerHTML = vscodeHighlightCode(cleaned, tab.lang) + "\n";
+  vscodeSyncEditorRender();
   vscodeRenderOpenTabs();
   vscodeUpdateButtonsAndStatus();
   $("#modal-vscode-config")?.classList.add("hidden");
@@ -1014,13 +1013,12 @@ async function vscodeSaveActiveFile() {
   if (formatted !== tab.content) {
     tab.content = formatted;
     const ta = $("#vscode-textarea");
-    const hl = $("#vscode-highlight");
     if (ta) {
       const pos = Math.min(ta.selectionStart || 0, formatted.length);
       ta.value = formatted;
       ta.selectionStart = ta.selectionEnd = pos;
     }
-    if (hl) hl.innerHTML = vscodeHighlightCode(formatted, tab.lang) + "\n";
+    vscodeSyncEditorRender();
   }
   if (tab.content === tab.savedContent) {
     toast("Visual Code", `'${tab.name}' không có thay đổi mới.`, "info", 1800);
