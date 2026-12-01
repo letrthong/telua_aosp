@@ -5764,6 +5764,21 @@ code,
   flex-shrink: 0;
 }
 
+.tasks-subtab-badge {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 17px;
+  height: 15px;
+  padding: 0 5px;
+  margin-left: 4px;
+  border-radius: 999px;
+  font-size: 10px;
+  font-weight: 700;
+  background: rgba(163, 113, 247, 0.25);
+  color: #d2a8ff;
+}
+
 /* VS Code Dark+ Syntax Token Colors */
 .tok-kw {
   color: #c586c0;

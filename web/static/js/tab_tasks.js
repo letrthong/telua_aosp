@@ -23,6 +23,8 @@
 const TASKS_FILTER_KEY = "telua_web_tasks_filter";
 
 let _tasksInitialized = false;
+let _tasksSubtab = "current"; // "current" | "review"
+let _tasksGerritConnected = false;
 let _tasksScope = "current"; // "current" | "today" | "sprint_2w" | "quarter_3m" | "all"
 let _tasksYear = "";         // "" (active/current) | "2026"
 let _tasksMonth = "";        // "" | "2026-11"
@@ -37,6 +39,7 @@ let _taskDetailId = "";
 function _saveTasksFilterState() {
   try {
     localStorage.setItem(TASKS_FILTER_KEY, JSON.stringify({
+      subtab: _tasksSubtab,
       scope: _tasksScope,
       year: _tasksYear,
       month: _tasksMonth,
@@ -51,6 +54,7 @@ function _restoreTasksFilterState() {
     if (!raw) return;
     const saved = JSON.parse(raw);
     if (saved && typeof saved === "object") {
+      if (saved.subtab === "current" || saved.subtab === "review") _tasksSubtab = saved.subtab;
       if (saved.scope) _tasksScope = saved.scope;
       if (typeof saved.year === "string") _tasksYear = saved.year;
       if (typeof saved.month === "string") _tasksMonth = saved.month;
@@ -58,6 +62,13 @@ function _restoreTasksFilterState() {
     }
   } catch { /* ignore */ }
 }
+
+const TASK_REVIEW_STATUS_META = {
+  pending: { label: "⏳ Pending", color: "#e3b341", bg: "rgba(227,179,65,0.16)" },
+  reviewing: { label: "🔎 Reviewing", color: "#58a6ff", bg: "rgba(88,166,255,0.16)" },
+  changes_requested: { label: "🔧 Changes Req", color: "#f85149", bg: "rgba(248,81,73,0.16)" },
+  approved: { label: "✅ Approved", color: "#3fb950", bg: "rgba(63,185,80,0.16)" },
+};
 
 const TASK_HORIZON_META = {
   today: { label: "☀ Today", color: "#e3b341", bg: "rgba(227,179,65,0.16)" },
@@ -100,11 +111,15 @@ function renderTasksStats(stats) {
   if (quarterBadge) {
     quarterBadge.textContent = `🗓 3M Roadmap: ${s.quarter_count || 0}`;
   }
+  const revBadge = $("#tasks-subtab-review-badge");
+  if (revBadge) {
+    revBadge.textContent = String(s.review_open || 0);
+  }
 
-  // Update Today Focus summary strip
+  // Update Today Focus summary strip (only in Current Tasks sub-tab)
   const strip = $("#tasks-today-strip");
   if (strip) {
-    const showStrip = _tasksScope === "current" || _tasksScope === "today";
+    const showStrip = _tasksSubtab === "current" && (_tasksScope === "current" || _tasksScope === "today");
     strip.classList.toggle("hidden", !showStrip);
     if (showStrip) {
       const pct = s.today_avg_progress || 0;
@@ -169,8 +184,10 @@ function renderTasksList() {
   }
 
   container.innerHTML = visible.map(t => {
+    const isReview = (t.category || "current") === "review";
     const hm = TASK_HORIZON_META[t.horizon] || TASK_HORIZON_META.sprint_2w;
     const pm = TASK_PRIORITY_META[t.priority] || TASK_PRIORITY_META.medium;
+    const rsm = TASK_REVIEW_STATUS_META[t.review_status] || TASK_REVIEW_STATUS_META.pending;
     const prog = Math.max(0, Math.min(100, parseInt(t.progress || 0, 10)));
     const barColor = _taskBarColor(t.status, prog);
     const isDone = t.status === "done";
@@ -179,9 +196,26 @@ function renderTasksList() {
     const statusOpts = Object.entries(TASK_STATUS_LABELS).map(([k, lbl]) =>
       `<option value="${k}" ${t.status === k ? "selected" : ""}>${lbl}</option>`
     ).join("");
+    const reviewStatusOpts = Object.entries(TASK_REVIEW_STATUS_META).map(([k, m]) =>
+      `<option value="${k}" ${(t.review_status || "pending") === k ? "selected" : ""}>${m.label}</option>`
+    ).join("");
 
     const aiBadge = t.created_by === "ai"
       ? `<span class="chip" style="font-size:10px;padding:1px 6px;background:rgba(163,113,247,0.18);color:#d2a8ff;">🤖 AI</span>`
+      : "";
+    const clChip = isReview && t.gerrit_change_id
+      ? (t.gerrit_url
+        ? `<a href="${esc(t.gerrit_url)}" target="_blank" rel="noopener" class="chip mono" style="font-size:10px;padding:1px 6px;background:rgba(88,166,255,0.16);color:#58a6ff;text-decoration:none;" title="Open Gerrit CL #${esc(t.gerrit_change_id)}">🔗 CL #${esc(t.gerrit_change_id)}</a>`
+        : `<span class="chip mono" style="font-size:10px;padding:1px 6px;background:rgba(88,166,255,0.16);color:#58a6ff;">CL #${esc(t.gerrit_change_id)}</span>`)
+      : "";
+    const ownerChip = isReview && t.review_owner
+      ? `<span class="chip" style="font-size:10px;padding:1px 6px;">👤 ${esc(t.review_owner)}</span>`
+      : "";
+    const crChip = isReview && (t.gerrit_cr || t.gerrit_verified)
+      ? `<span class="chip mono" style="font-size:10px;padding:1px 6px;">CR:${esc(t.gerrit_cr || "0")}${t.gerrit_verified ? ` V:${esc(t.gerrit_verified)}` : ""}</span>`
+      : "";
+    const docChip = isReview && t.review_doc_path
+      ? `<span class="chip mono" style="font-size:10px;padding:1px 6px;background:rgba(63,185,80,0.16);color:#3fb950;" title="Review RST Doc: ${esc(t.review_doc_path)}">📄 ${esc(t.review_doc_path.split("/").pop())}</span>`
       : "";
     const dueChip = t.due_date
       ? `<span class="chip mono" style="font-size:10px;padding:1px 6px;" title="Due: ${esc(t.due_date)}">📅 ${esc(fmtDateTimeDM(t.due_date))}</span>`
@@ -203,16 +237,42 @@ function renderTasksList() {
       ? `<div class="meta" style="font-size:11px;margin-top:4px;white-space:pre-wrap;line-height:1.45;">${esc(t.notes)}</div>`
       : "";
 
+    const primaryBadge = isReview
+      ? `<span class="chip" style="font-size:10px;padding:1px 6px;background:${rsm.bg};color:${rsm.color};">${rsm.label}</span>`
+      : `<span class="chip" style="font-size:10px;padding:1px 6px;background:${hm.bg};color:${hm.color};">${hm.label}</span>`;
+
+    const rightControls = isReview
+      ? `<button class="btn btn-3d btn-3d-violet task-btn-ai-rst" data-id="${esc(t.id)}"
+            style="font-size:11px;padding:3px 9px;"
+            title="Nhờ AI Agent review CL này và tạo tài liệu nhận xét .rst">📝 AI Review → RST</button>
+          <select class="theme-select task-review-status-select" data-id="${esc(t.id)}"
+            style="font-size:11px;padding:3px 6px;" title="Review status">${reviewStatusOpts}</select>
+          <select class="theme-select task-status-select" data-id="${esc(t.id)}"
+            style="font-size:11px;padding:3px 6px;" title="Task status">${statusOpts}</select>
+          <button class="btn ghost task-btn-edit" data-id="${esc(t.id)}" style="font-size:11px;padding:3px 7px;" title="Edit review ticket">✎</button>
+          <button class="btn ghost task-btn-del" data-id="${esc(t.id)}" style="font-size:11px;padding:3px 7px;color:#f85149;" title="Delete review ticket">🗑</button>`
+      : `<button class="btn task-btn-today" data-id="${esc(t.id)}" data-today="${isToday ? "1" : "0"}"
+            style="font-size:11px;padding:3px 8px;${isToday ? "background:rgba(227,179,65,0.2);border-color:rgba(227,179,65,0.55);color:#e3b341;" : ""}"
+            title="Pin/unpin to Today Focus">☀ Today</button>
+          <select class="theme-select task-status-select" data-id="${esc(t.id)}"
+            style="font-size:11px;padding:3px 6px;" title="Task status">${statusOpts}</select>
+          <button class="btn ghost task-btn-edit" data-id="${esc(t.id)}" style="font-size:11px;padding:3px 7px;" title="Edit task">✎</button>
+          <button class="btn ghost task-btn-del" data-id="${esc(t.id)}" style="font-size:11px;padding:3px 7px;color:#f85149;" title="Delete task">🗑</button>`;
+
     return `
       <div class="flow-card task-card" data-task-id="${esc(t.id)}"
-        style="padding:11px 14px;border-left:3px solid ${barColor};opacity:${isDone ? "0.72" : "1"};cursor:pointer;"
+        style="padding:11px 14px;border-left:3px solid ${isReview ? rsm.color : barColor};opacity:${isDone ? "0.72" : "1"};cursor:pointer;"
         title="Click to view full task details">
         <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:10px;flex-wrap:wrap;">
           <div style="flex:1;min-width:220px;">
             <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
               <span title="Priority: ${pm.label}" style="display:inline-block;width:8px;height:8px;border-radius:50%;background:${pm.dot};flex-shrink:0;"></span>
               <span style="font-weight:600;font-size:13px;${isDone ? "text-decoration:line-through;" : ""}">${esc(t.title)}</span>
-              <span class="chip" style="font-size:10px;padding:1px 6px;background:${hm.bg};color:${hm.color};">${hm.label}</span>
+              ${primaryBadge}
+              ${clChip}
+              ${ownerChip}
+              ${crChip}
+              ${docChip}
               ${aiBadge}
               ${projChip}
               ${dueChip}
@@ -224,13 +284,7 @@ function renderTasksList() {
           </div>
 
           <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;flex-shrink:0;">
-            <button class="btn task-btn-today" data-id="${esc(t.id)}" data-today="${isToday ? "1" : "0"}"
-              style="font-size:11px;padding:3px 8px;${isToday ? "background:rgba(227,179,65,0.2);border-color:rgba(227,179,65,0.55);color:#e3b341;" : ""}"
-              title="Pin/unpin to Today Focus">☀ Today</button>
-            <select class="theme-select task-status-select" data-id="${esc(t.id)}"
-              style="font-size:11px;padding:3px 6px;" title="Task status">${statusOpts}</select>
-            <button class="btn ghost task-btn-edit" data-id="${esc(t.id)}" style="font-size:11px;padding:3px 7px;" title="Edit task">✎</button>
-            <button class="btn ghost task-btn-del" data-id="${esc(t.id)}" style="font-size:11px;padding:3px 7px;color:#f85149;" title="Delete task">🗑</button>
+            ${rightControls}
           </div>
         </div>
 
@@ -266,6 +320,23 @@ function renderTasksList() {
   container.querySelectorAll(".task-status-select").forEach(sel => {
     sel.addEventListener("change", (e) => {
       patchTask(e.target.dataset.id, { status: e.target.value });
+    });
+  });
+
+  container.querySelectorAll(".task-review-status-select").forEach(sel => {
+    sel.addEventListener("change", (e) => {
+      const revSt = e.target.value;
+      const patch = { review_status: revSt };
+      if (revSt === "approved") { patch.status = "done"; patch.progress = 100; }
+      else if (revSt === "reviewing") { patch.status = "in_progress"; }
+      patchTask(e.target.dataset.id, patch);
+    });
+  });
+
+  container.querySelectorAll(".task-btn-ai-rst").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const t = _tasksList.find(x => x.id === btn.dataset.id);
+      if (t) askAIReviewToRst(t);
     });
   });
 
@@ -344,10 +415,93 @@ function renderTasksPeriodSelects(periods) {
   }
 }
 
+function updateTasksGerritStatusUI(connected) {
+  _tasksGerritConnected = Boolean(connected);
+  const el = $("#tasks-gerrit-status");
+  if (el) {
+    if (_tasksGerritConnected) {
+      el.textContent = "🟢 Gerrit: Connected";
+      el.style.color = "#3fb950";
+      el.style.borderColor = "rgba(63,185,80,0.4)";
+    } else {
+      el.textContent = "○ Gerrit: Not connected";
+      el.style.color = "";
+      el.style.borderColor = "";
+    }
+  }
+  const syncBtn = $("#btn-tasks-sync-gerrit");
+  if (syncBtn) syncBtn.disabled = !_tasksGerritConnected;
+}
+
+function applyTasksSubtabUI() {
+  const isReview = _tasksSubtab === "review";
+  document.querySelectorAll("#tasks-subtab-bar .src-btn").forEach(b =>
+    b.classList.toggle("active", b.dataset.subtab === _tasksSubtab)
+  );
+  $("#tasks-review-toolbar")?.classList.toggle("hidden", !isReview);
+  $("#tasks-scope-bar")?.classList.toggle("hidden", isReview);
+  $("#tasks-quick-add-bar")?.classList.toggle("hidden", isReview);
+  $("#tasks-calendar-card")?.classList.toggle("hidden", isReview);
+  $("#tasks-today-strip")?.classList.toggle("hidden", isReview || !(_tasksScope === "current" || _tasksScope === "today"));
+  const newBtn = $("#btn-tasks-new");
+  if (newBtn) newBtn.textContent = isReview ? "➕ New Review Ticket" : "➕ New Task";
+}
+
+async function syncGerritReviewTasks() {
+  const btn = $("#btn-tasks-sync-gerrit");
+  const query = ($("#tasks-gerrit-query")?.value || "").trim() || "reviewer:self status:open";
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "⟳ Syncing…";
+  }
+  try {
+    const res = await api("/api/tasks/sync-gerrit", {
+      method: "POST",
+      body: JSON.stringify({ query, limit: 25 }),
+    });
+    toast(
+      "Gerrit Synced ✅",
+      `Đã lấy ${res.total_fetched || 0} CL (+${res.created || 0} mới, ${res.updated || 0} cập nhật).`,
+      "ok",
+      3200
+    );
+    await loadTasks();
+  } catch (err) {
+    toast("Sync Gerrit Failed", err.message, "err", 4500);
+  } finally {
+    if (btn) {
+      btn.disabled = !_tasksGerritConnected;
+      btn.textContent = "⟳ Sync Gerrit";
+    }
+  }
+}
+
+function askAIReviewToRst(task) {
+  if (!task) return;
+  const clId = (task.gerrit_change_id || "").trim();
+  const safeSlug = clId
+    ? `cl_${clId.replace(/[^a-zA-Z0-9_-]/g, "_")}_review.rst`
+    : `review_${(task.id || "ticket").replace(/[^a-zA-Z0-9_-]/g, "_")}.rst`;
+  const suggestedDoc = (task.review_doc_path || "").trim() || `docs/source/reviews/${safeSlug}`;
+  const gerritStep = clId
+    ? `1. Dùng các tool Gerrit (gerrit_get_change_detail, gerrit_get_change_diff và gerrit_get_file_content nếu cần) để kiểm tra chi tiết CL #${clId}${task.project ? ` (project: ${task.project})` : ""}.\n`
+    : `1. Kiểm tra ngữ cảnh Review Ticket [${task.id}] "${task.title}"${task.project ? ` (project: ${task.project})` : ""} và các file liên quan.\n`;
+  const prompt =
+    `Hãy review code cho Review Ticket [${task.id}] "${task.title}" và xuất báo cáo nhận xét định dạng Sphinx .rst:\n` +
+    gerritStep +
+    `2. Phân tích kỹ: logic/bug tiềm ẩn, edge case, thread-safety/memory/performance, tuân thủ coding style & AOSP guidelines.\n` +
+    `3. Dùng write_file tạo tài liệu Sphinx .rst tại \`${suggestedDoc}\` gồm: Thông tin CL/Ticket, Tóm tắt thay đổi, Bảng nhận xét chi tiết (Severity / File:Line / Vấn đề / Đề xuất sửa), và Kết luận đề xuất (CR+1/+2 hoặc CR-1).\n` +
+    `4. Sau khi tạo xong file .rst, gọi update_task(task_id="${task.id}", review_doc_path="${suggestedDoc}", review_status="reviewing" hoặc "changes_requested"/"approved" tùy kết quả, progress=80, comment="<tóm tắt ngắn gọn kết quả review bằng tiếng Việt>") để cập nhật tracking trong tab Review Tasks.`;
+  askAIAboutTasks(prompt);
+}
+
 async function loadTasks() {
   try {
-    const effectiveHorizon = (_tasksYear || _tasksMonth) && _tasksScope === "current" ? "all" : _tasksScope;
+    const effectiveHorizon = _tasksSubtab === "review"
+      ? "all"
+      : ((_tasksYear || _tasksMonth) && _tasksScope === "current" ? "all" : _tasksScope);
     const params = new URLSearchParams({
+      category: _tasksSubtab,
       horizon: effectiveHorizon,
       include_done: _tasksHideDone ? "0" : "1",
       _t: String(Date.now()),
@@ -356,6 +510,7 @@ async function loadTasks() {
     if (_tasksMonth) params.set("month", _tasksMonth);
     const res = await api(`/api/tasks?${params.toString()}`, { cache: "no-store" });
     _tasksList = res.tasks || [];
+    updateTasksGerritStatusUI(res.gerrit_connected);
     if (res.periods) renderTasksPeriodSelects(res.periods);
     renderTasksStats(res.stats || {});
     renderTasksList();
@@ -418,9 +573,28 @@ function openTaskDetailModal(task) {
   }
 
   const metaEl = $("#task-detail-meta");
+  const isReview = (task.category || "current") === "review";
   if (metaEl) {
     const fmt = (s) => s ? esc(fmtDateTimeDM(s)) : "—";
+    let reviewRows = "";
+    if (isReview) {
+      const rsm = TASK_REVIEW_STATUS_META[task.review_status] || TASK_REVIEW_STATUS_META.pending;
+      const clHtml = task.gerrit_change_id
+        ? (task.gerrit_url
+          ? `<a href="${esc(task.gerrit_url)}" target="_blank" rel="noopener" class="mono" style="color:#58a6ff;">CL #${esc(task.gerrit_change_id)} ↗</a>`
+          : `<code class="mono">CL #${esc(task.gerrit_change_id)}</code>`)
+        : "—";
+      reviewRows =
+        `<div><span class="meta">🔗 Gerrit CL:</span> ${clHtml}</div>` +
+        `<div><span class="meta">👤 Owner:</span> <code class="mono">${esc(task.review_owner || "—")}</code></div>` +
+        `<div><span class="meta">🔎 Review Status:</span> <span class="mono" style="color:${rsm.color};">${rsm.label}</span></div>` +
+        `<div><span class="meta">🌿 Branch / Score:</span> <code class="mono">${esc(task.gerrit_branch || "—")}${task.gerrit_cr ? ` · CR:${esc(task.gerrit_cr)}` : ""}</code></div>` +
+        (task.review_doc_path
+          ? `<div style="grid-column:1 / -1;"><span class="meta">📄 Review Doc (.rst):</span> <code class="mono" style="color:#3fb950;">${esc(task.review_doc_path)}</code></div>`
+          : "");
+    }
     metaEl.innerHTML =
+      reviewRows +
       `<div><span class="meta">📁 Project:</span> <code class="mono">${esc(task.project || "—")}</code></div>` +
       `<div><span class="meta">📅 Due Date:</span> <code class="mono">${esc(task.due_date || "—")}</code></div>` +
       `<div><span class="meta">🕒 Created:</span> <span class="mono">${fmt(task.created_at)}</span></div>` +
@@ -429,6 +603,9 @@ function openTaskDetailModal(task) {
         ? `<div style="grid-column:1 / -1;"><span class="meta">✅ Completed:</span> <span class="mono" style="color:#3fb950;">${fmt(task.completed_at)}</span></div>`
         : "");
   }
+
+  const rstBtn = $("#btn-task-detail-ai-review-rst");
+  if (rstBtn) rstBtn.classList.toggle("hidden", !isReview);
 
   const notesEl = $("#task-detail-notes");
   if (notesEl) {
@@ -562,27 +739,44 @@ async function quickAddTask() {
   }
 }
 
-function openTaskEditModal(task = null) {
+function toggleTaskEditReviewFields() {
+  const cat = $("#task-edit-category")?.value || "current";
+  $("#task-edit-review-fields")?.classList.toggle("hidden", cat !== "review");
+}
+
+function openTaskEditModal(task = null, defaultCategory = null) {
+  const cat = task ? (task.category || "current") : (defaultCategory || _tasksSubtab || "current");
   $("#task-edit-id").value = task ? task.id : "";
-  $("#task-edit-modal-title").textContent = task ? "✎ Edit Task" : "➕ New Task";
+  $("#task-edit-modal-title").textContent = task
+    ? (cat === "review" ? "✎ Edit Review Ticket" : "✎ Edit Task")
+    : (cat === "review" ? "➕ New Review Ticket" : "➕ New Task");
   $("#task-edit-title").value = task ? (task.title || "") : "";
-  $("#task-edit-horizon").value = task ? (task.horizon || "sprint_2w") : "sprint_2w";
+  if ($("#task-edit-category")) $("#task-edit-category").value = cat;
+  $("#task-edit-horizon").value = task ? (task.horizon || "sprint_2w") : (cat === "review" ? "today" : "sprint_2w");
   $("#task-edit-priority").value = task ? (task.priority || "medium") : "medium";
   $("#task-edit-status").value = task ? (task.status || "todo") : "todo";
   $("#task-edit-progress").value = task ? String(task.progress || 0) : "0";
   $("#task-edit-progress-val").textContent = `${$("#task-edit-progress").value}%`;
-  $("#task-edit-today").checked = task ? Boolean(task.is_today) : false;
+  $("#task-edit-today").checked = task ? Boolean(task.is_today) : (cat === "review");
   $("#task-edit-due").value = task ? (task.due_date || "") : "";
   $("#task-edit-project").value = task ? (task.project || "") : "";
   $("#task-edit-notes").value = task ? (task.notes || "") : "";
+  if ($("#task-edit-gerrit-cl")) $("#task-edit-gerrit-cl").value = task ? (task.gerrit_change_id || "") : "";
+  if ($("#task-edit-review-owner")) $("#task-edit-review-owner").value = task ? (task.review_owner || "") : "";
+  if ($("#task-edit-review-status")) $("#task-edit-review-status").value = task ? (task.review_status || "pending") : "pending";
+  if ($("#task-edit-gerrit-url")) $("#task-edit-gerrit-url").value = task ? (task.gerrit_url || "") : "";
+  if ($("#task-edit-review-doc")) $("#task-edit-review-doc").value = task ? (task.review_doc_path || "") : "";
+  toggleTaskEditReviewFields();
   $("#modal-task-edit")?.classList.remove("hidden");
   setTimeout(() => $("#task-edit-title")?.focus(), 40);
 }
 
 async function saveTaskEditModal() {
   const id = ($("#task-edit-id")?.value || "").trim();
+  const category = $("#task-edit-category")?.value || "current";
   const payload = {
     title: ($("#task-edit-title")?.value || "").trim(),
+    category,
     horizon: $("#task-edit-horizon")?.value || "sprint_2w",
     priority: $("#task-edit-priority")?.value || "medium",
     status: $("#task-edit-status")?.value || "todo",
@@ -592,6 +786,13 @@ async function saveTaskEditModal() {
     project: ($("#task-edit-project")?.value || "").trim(),
     notes: ($("#task-edit-notes")?.value || "").trim(),
   };
+  if (category === "review") {
+    payload.gerrit_change_id = ($("#task-edit-gerrit-cl")?.value || "").trim();
+    payload.review_owner = ($("#task-edit-review-owner")?.value || "").trim();
+    payload.review_status = $("#task-edit-review-status")?.value || "pending";
+    payload.gerrit_url = ($("#task-edit-gerrit-url")?.value || "").trim();
+    payload.review_doc_path = ($("#task-edit-review-doc")?.value || "").trim();
+  }
   if (!payload.title) {
     toast("Missing Title", "Please enter a task title.", "err");
     $("#task-edit-title")?.focus();
@@ -628,12 +829,47 @@ function initTasksTab() {
     _tasksInitialized = true;
     _restoreTasksFilterState();
 
-    // Sync restored scope & hide-done UI
+    // Sync restored sub-tab, scope & hide-done UI
+    applyTasksSubtabUI();
     document.querySelectorAll("#tasks-scope-bar .src-btn").forEach(b =>
       b.classList.toggle("active", b.dataset.scope === _tasksScope)
     );
     const hideCb = $("#tasks-hide-done");
     if (hideCb) hideCb.checked = _tasksHideDone;
+
+    // Sub-tabs: Current Tasks vs Review Tasks
+    document.querySelectorAll("#tasks-subtab-bar .src-btn").forEach(btn => {
+      btn.addEventListener("click", () => {
+        _tasksSubtab = btn.dataset.subtab === "review" ? "review" : "current";
+        _saveTasksFilterState();
+        applyTasksSubtabUI();
+        loadTasks();
+      });
+    });
+
+    $("#btn-tasks-sync-gerrit")?.addEventListener("click", syncGerritReviewTasks);
+    $("#tasks-gerrit-query")?.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        syncGerritReviewTasks();
+      }
+    });
+    $("#btn-tasks-gerrit-connect")?.addEventListener("click", () => {
+      if (typeof openAIConfigModal === "function") {
+        openAIConfigModal("mcp");
+      } else {
+        toast("Connect Gerrit", "Open AI Agent → ⚙ Config → MCP & Knowledge → Gerrit HTTPS.", "info", 4000);
+      }
+    });
+    $("#btn-tasks-ai-scan-reviews")?.addEventListener("click", () => {
+      const q = ($("#tasks-gerrit-query")?.value || "").trim() || "reviewer:self status:open";
+      askAIAboutTasks(
+        `Dùng tool gerrit_list_changes(query="${q}") để kiểm tra các Gerrit CL đang mở của team cần review. ` +
+        `Với mỗi CL quan trọng, hãy gọi create_task(category="review", title="CL <num>: <subject>", gerrit_change_id="<num>", gerrit_url="<url>", project="<project>", gerrit_branch="<branch>", review_owner="<owner>", priority="high/medium") để tạo Review Ticket vào tab Review Tasks cho mình dễ tracking.`
+      );
+    });
+    $("#btn-tasks-new-review")?.addEventListener("click", () => openTaskEditModal(null, "review"));
+    $("#task-edit-category")?.addEventListener("change", toggleTaskEditReviewFields);
 
     // Scope tabs (default: current = Today + 1-2w Sprint)
     document.querySelectorAll("#tasks-scope-bar .src-btn").forEach(btn => {
@@ -744,6 +980,11 @@ function initTasksTab() {
       const t = _tasksList.find(x => x.id === _taskDetailId);
       closeDetail();
       if (t) openTaskEditModal(t);
+    });
+    $("#btn-task-detail-ai-review-rst")?.addEventListener("click", () => {
+      const t = _tasksList.find(x => x.id === _taskDetailId);
+      closeDetail();
+      if (t) askAIReviewToRst(t);
     });
     $("#btn-task-detail-ask-ai")?.addEventListener("click", () => {
       const t = _tasksList.find(x => x.id === _taskDetailId);

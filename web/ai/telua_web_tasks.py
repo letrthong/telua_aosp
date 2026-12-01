@@ -50,6 +50,8 @@ _TASKS_LOCK = threading.Lock()
 VALID_HORIZONS = ("today", "sprint_2w", "quarter_3m")
 VALID_STATUSES = ("todo", "in_progress", "blocked", "done")
 VALID_PRIORITIES = ("high", "medium", "low")
+VALID_CATEGORIES = ("current", "review")
+VALID_REVIEW_STATUSES = ("pending", "reviewing", "changes_requested", "approved")
 
 _PRIORITY_RANK = {"high": 0, "medium": 1, "low": 2}
 _STATUS_RANK = {"in_progress": 0, "blocked": 1, "todo": 2, "done": 3}
@@ -244,6 +246,28 @@ def _normalize_priority(val: Optional[str], default: str = "medium") -> str:
     return default if default in VALID_PRIORITIES else "medium"
 
 
+def _normalize_category(val: Optional[str], default: str = "current") -> str:
+    s = str(val or "").strip().lower()
+    if s in ("review", "reviews", "gerrit", "code_review", "pr"):
+        return "review"
+    if s in ("current", "task", "tasks", "general"):
+        return "current"
+    return default if default in VALID_CATEGORIES else "current"
+
+
+def _normalize_review_status(val: Optional[str], default: str = "pending") -> str:
+    s = str(val or "").strip().lower().replace(" ", "_").replace("-", "_")
+    if s in VALID_REVIEW_STATUSES:
+        return s
+    if s in ("in_review", "wip", "doing"):
+        return "reviewing"
+    if s in ("need_fix", "needs_work", "rejected", "cr-1", "cr-2"):
+        return "changes_requested"
+    if s in ("lgtm", "merged", "done", "cr+2"):
+        return "approved"
+    return default if default in VALID_REVIEW_STATUSES else "pending"
+
+
 def _sync_status_and_progress(task: dict, status_explicit: bool, progress_explicit: bool) -> None:
     """Keep status, progress, and completed_at consistent."""
     prog = _clamp_progress(task.get("progress", 0))
@@ -291,9 +315,12 @@ def _sort_tasks(tasks: List[dict]) -> List[dict]:
 
 
 def compute_task_stats(tasks: List[dict]) -> dict:
-    today_tasks = [t for t in tasks if t.get("is_today") or t.get("horizon") == "today"]
-    sprint_tasks = [t for t in tasks if t.get("horizon") in ("today", "sprint_2w")]
-    quarter_tasks = [t for t in tasks if t.get("horizon") == "quarter_3m"]
+    cur_tasks = [t for t in tasks if _normalize_category(t.get("category")) == "current"]
+    rev_tasks = [t for t in tasks if _normalize_category(t.get("category")) == "review"]
+
+    today_tasks = [t for t in cur_tasks if t.get("is_today") or t.get("horizon") == "today"]
+    sprint_tasks = [t for t in cur_tasks if t.get("horizon") in ("today", "sprint_2w")]
+    quarter_tasks = [t for t in cur_tasks if t.get("horizon") == "quarter_3m"]
 
     def _avg(lst: List[dict]) -> int:
         if not lst:
@@ -301,7 +328,7 @@ def compute_task_stats(tasks: List[dict]) -> dict:
         return int(round(sum(_clamp_progress(x.get("progress", 0)) for x in lst) / len(lst)))
 
     return {
-        "total": len(tasks),
+        "total": len(cur_tasks),
         "today_count": len(today_tasks),
         "today_done": sum(1 for t in today_tasks if t.get("status") == "done"),
         "today_avg_progress": _avg(today_tasks),
@@ -311,8 +338,11 @@ def compute_task_stats(tasks: List[dict]) -> dict:
         "quarter_count": len(quarter_tasks),
         "quarter_done": sum(1 for t in quarter_tasks if t.get("status") == "done"),
         "quarter_avg_progress": _avg(quarter_tasks),
-        "in_progress_count": sum(1 for t in tasks if t.get("status") == "in_progress"),
-        "blocked_count": sum(1 for t in tasks if t.get("status") == "blocked"),
+        "in_progress_count": sum(1 for t in cur_tasks if t.get("status") == "in_progress"),
+        "blocked_count": sum(1 for t in cur_tasks if t.get("status") == "blocked"),
+        "review_total": len(rev_tasks),
+        "review_open": sum(1 for t in rev_tasks if t.get("status") != "done"),
+        "review_done": sum(1 for t in rev_tasks if t.get("status") == "done"),
     }
 
 
@@ -363,6 +393,7 @@ def list_tasks(
     include_done: bool = True,
     year: str = "",
     month: str = "",
+    category: str = "",
 ) -> Tuple[List[dict], dict]:
     with _TASKS_LOCK:
         pool, stats_pool = _load_scope_tasks_unlocked(year=year, month=month, include_done=include_done)
@@ -370,13 +401,18 @@ def list_tasks(
 
     h = str(horizon or "").strip().lower()
     st = str(status or "").strip().lower()
+    cat = str(category or "").strip().lower()
     filtered = []
     for t in pool:
+        t_cat = _normalize_category(t.get("category"))
+        if cat and cat != "all":
+            if t_cat != _normalize_category(cat):
+                continue
         if not include_done and t.get("status") == "done":
             continue
         if today_only and not (t.get("is_today") or t.get("horizon") == "today"):
             continue
-        if h and h != "all":
+        if h and h != "all" and t_cat != "review":
             if h == "current":
                 if t.get("horizon") not in ("today", "sprint_2w") and not t.get("is_today"):
                     continue
@@ -400,7 +436,12 @@ def create_task(payload: dict, created_by: str = "user") -> Tuple[Optional[dict]
     if not title:
         return None, "Missing task 'title'.", {}
 
-    horizon = _normalize_horizon(payload.get("horizon"), default="sprint_2w")
+    category = _normalize_category(payload.get("category"), default="current")
+    gerrit_change_id = str(payload.get("gerrit_change_id") or "").strip()[:80]
+    if gerrit_change_id and not payload.get("category"):
+        category = "review"
+
+    horizon = _normalize_horizon(payload.get("horizon"), default="today" if category == "review" else "sprint_2w")
     is_today = bool(payload.get("is_today", False)) or (horizon == "today")
     status_explicit = "status" in payload and payload.get("status") is not None
     progress_explicit = "progress" in payload and payload.get("progress") is not None
@@ -408,6 +449,7 @@ def create_task(payload: dict, created_by: str = "user") -> Tuple[Optional[dict]
     now = _now_iso()
     task = {
         "id": "tsk_" + uuid.uuid4().hex[:8],
+        "category": category,
         "title": title[:240],
         "horizon": horizon,
         "is_today": is_today,
@@ -415,7 +457,7 @@ def create_task(payload: dict, created_by: str = "user") -> Tuple[Optional[dict]
         "progress": _clamp_progress(payload.get("progress", 0)),
         "priority": _normalize_priority(payload.get("priority"), default="medium"),
         "due_date": str(payload.get("due_date") or "").strip()[:20],
-        "project": str(payload.get("project") or "").strip()[:60],
+        "project": str(payload.get("project") or "").strip()[:120],
         "notes": str(payload.get("notes") or "").strip()[:2000],
         "created_by": "ai" if created_by == "ai" else "user",
         "created_at": now,
@@ -423,10 +465,54 @@ def create_task(payload: dict, created_by: str = "user") -> Tuple[Optional[dict]
         "completed_at": "",
         "comments": [],
     }
+    if category == "review" or gerrit_change_id:
+        task["gerrit_change_id"] = gerrit_change_id
+        task["gerrit_url"] = str(payload.get("gerrit_url") or "").strip()[:300]
+        task["gerrit_branch"] = str(payload.get("gerrit_branch") or "").strip()[:80]
+        task["gerrit_cr"] = str(payload.get("gerrit_cr") or "").strip()[:16]
+        task["gerrit_verified"] = str(payload.get("gerrit_verified") or "").strip()[:16]
+        task["review_owner"] = str(payload.get("review_owner") or "").strip()[:80]
+        task["review_status"] = _normalize_review_status(payload.get("review_status"), default="pending")
+        task["review_doc_path"] = str(payload.get("review_doc_path") or "").strip()[:260]
+
     _sync_status_and_progress(task, status_explicit, progress_explicit)
 
     with _TASKS_LOCK:
         _migrate_legacy_unlocked()
+        # Deduplicate active review tickets by gerrit_change_id
+        if category == "review" and gerrit_change_id:
+            active = _read_json_list(_active_file())
+            for idx, existing in enumerate(active):
+                if (
+                    _normalize_category(existing.get("category")) == "review"
+                    and str(existing.get("gerrit_change_id") or "").strip() == gerrit_change_id
+                ):
+                    merged = dict(existing)
+                    merged["title"] = task["title"]
+                    if task.get("project"):
+                        merged["project"] = task["project"]
+                    if task.get("gerrit_url"):
+                        merged["gerrit_url"] = task["gerrit_url"]
+                    if task.get("gerrit_branch"):
+                        merged["gerrit_branch"] = task["gerrit_branch"]
+                    if task.get("gerrit_cr"):
+                        merged["gerrit_cr"] = task["gerrit_cr"]
+                    if task.get("gerrit_verified"):
+                        merged["gerrit_verified"] = task["gerrit_verified"]
+                    if task.get("review_owner"):
+                        merged["review_owner"] = task["review_owner"]
+                    if task.get("review_doc_path"):
+                        merged["review_doc_path"] = task["review_doc_path"]
+                    if payload.get("review_status"):
+                        merged["review_status"] = task["review_status"]
+                    if payload.get("notes"):
+                        merged["notes"] = task["notes"]
+                    merged["updated_at"] = now
+                    active[idx] = merged
+                    _write_json_list(_active_file(), active)
+                    _, stats_pool = _load_scope_tasks_unlocked()
+                    return merged, "", compute_task_stats(stats_pool)
+
         if task["status"] == "done":
             af = _archive_file(_task_ym(task))
             archived = _read_json_list(af)
@@ -481,9 +567,29 @@ def update_task(task_id: str, payload: dict) -> Tuple[Optional[dict], str, dict]
         if "due_date" in payload and payload["due_date"] is not None:
             target["due_date"] = str(payload["due_date"]).strip()[:20]
         if "project" in payload and payload["project"] is not None:
-            target["project"] = str(payload["project"]).strip()[:60]
+            target["project"] = str(payload["project"]).strip()[:120]
         if "notes" in payload and payload["notes"] is not None:
             target["notes"] = str(payload["notes"]).strip()[:2000]
+        if "category" in payload and payload["category"] is not None:
+            target["category"] = _normalize_category(payload["category"], default=target.get("category", "current"))
+        if "gerrit_change_id" in payload and payload["gerrit_change_id"] is not None:
+            target["gerrit_change_id"] = str(payload["gerrit_change_id"]).strip()[:80]
+        if "gerrit_url" in payload and payload["gerrit_url"] is not None:
+            target["gerrit_url"] = str(payload["gerrit_url"]).strip()[:300]
+        if "gerrit_branch" in payload and payload["gerrit_branch"] is not None:
+            target["gerrit_branch"] = str(payload["gerrit_branch"]).strip()[:80]
+        if "gerrit_cr" in payload and payload["gerrit_cr"] is not None:
+            target["gerrit_cr"] = str(payload["gerrit_cr"]).strip()[:16]
+        if "gerrit_verified" in payload and payload["gerrit_verified"] is not None:
+            target["gerrit_verified"] = str(payload["gerrit_verified"]).strip()[:16]
+        if "review_owner" in payload and payload["review_owner"] is not None:
+            target["review_owner"] = str(payload["review_owner"]).strip()[:80]
+        if "review_status" in payload and payload["review_status"] is not None:
+            target["review_status"] = _normalize_review_status(
+                payload["review_status"], default=target.get("review_status", "pending")
+            )
+        if "review_doc_path" in payload and payload["review_doc_path"] is not None:
+            target["review_doc_path"] = str(payload["review_doc_path"]).strip()[:260]
 
         status_explicit = "status" in payload and payload.get("status") is not None
         progress_explicit = "progress" in payload and payload.get("progress") is not None
@@ -583,6 +689,114 @@ def delete_task_comment(task_id: str, comment_id: str) -> Tuple[Optional[dict], 
         return dict(target), ""
 
 
+def sync_gerrit_review_tasks(
+    query: str = "reviewer:self status:open",
+    limit: int = 20,
+) -> Tuple[bool, dict, str]:
+    """Pull open Gerrit CLs and upsert them into Review Tasks (deduplicated by gerrit_change_id)."""
+    from .ai_gerrit import fetch_gerrit_changes
+
+    q = str(query or "").strip() or "reviewer:self status:open"
+    ok, changes, err = fetch_gerrit_changes(query=q, limit=limit)
+    if not ok:
+        return False, {}, err
+
+    created_count = 0
+    updated_count = 0
+    now = _now_iso()
+
+    with _TASKS_LOCK:
+        _migrate_legacy_unlocked()
+        active = _read_json_list(_active_file())
+        by_cl = {}
+        for idx, t in enumerate(active):
+            if _normalize_category(t.get("category")) == "review":
+                cid = str(t.get("gerrit_change_id") or "").strip()
+                if cid:
+                    by_cl[cid] = idx
+
+        for ch in changes:
+            num = str(ch.get("number") or ch.get("id") or "").strip()
+            if not num:
+                continue
+            cr = str(ch.get("cr") or "").strip()
+            verified = str(ch.get("verified") or "").strip()
+            if cr == "+2":
+                rev_st = "approved"
+            elif cr in ("-1", "-2"):
+                rev_st = "changes_requested"
+            else:
+                rev_st = "pending"
+
+            title = f"CL {num}: {ch.get('subject') or '(no subject)'}"[:240]
+            ins = int(ch.get("insertions") or 0)
+            dels = int(ch.get("deletions") or 0)
+            summary_note = (
+                f"Gerrit CL #{num} (+{ins}/-{dels}) · Branch: {ch.get('branch') or '-'} · "
+                f"Updated: {ch.get('updated') or '-'}"
+            )
+
+            if num in by_cl:
+                idx = by_cl[num]
+                existing = dict(active[idx])
+                existing["title"] = title
+                existing["project"] = str(ch.get("project") or existing.get("project") or "")[:120]
+                existing["gerrit_url"] = str(ch.get("url") or existing.get("gerrit_url") or "")[:300]
+                existing["gerrit_branch"] = str(ch.get("branch") or existing.get("gerrit_branch") or "")[:80]
+                existing["gerrit_cr"] = cr
+                existing["gerrit_verified"] = verified
+                existing["review_owner"] = str(ch.get("owner") or existing.get("review_owner") or "")[:80]
+                if existing.get("review_status") in ("", "pending", "changes_requested", "approved"):
+                    existing["review_status"] = rev_st
+                if not existing.get("notes"):
+                    existing["notes"] = summary_note
+                existing["updated_at"] = now
+                active[idx] = existing
+                updated_count += 1
+            else:
+                new_task = {
+                    "id": "tsk_" + uuid.uuid4().hex[:8],
+                    "category": "review",
+                    "title": title,
+                    "horizon": "today",
+                    "is_today": True,
+                    "status": "todo",
+                    "progress": 0,
+                    "priority": "high" if cr in ("-1", "-2") else "medium",
+                    "due_date": "",
+                    "project": str(ch.get("project") or "")[:120],
+                    "notes": summary_note,
+                    "gerrit_change_id": num,
+                    "gerrit_url": str(ch.get("url") or "")[:300],
+                    "gerrit_branch": str(ch.get("branch") or "")[:80],
+                    "gerrit_cr": cr,
+                    "gerrit_verified": verified,
+                    "review_owner": str(ch.get("owner") or "")[:80],
+                    "review_status": rev_st,
+                    "review_doc_path": "",
+                    "created_by": "ai",
+                    "created_at": now,
+                    "updated_at": now,
+                    "completed_at": "",
+                    "comments": [],
+                }
+                by_cl[num] = len(active)
+                active.append(new_task)
+                created_count += 1
+
+        _write_json_list(_active_file(), active)
+        _, stats_pool = _load_scope_tasks_unlocked()
+        stats = compute_task_stats(stats_pool)
+
+    return True, {
+        "query": q,
+        "total_fetched": len(changes),
+        "created": created_count,
+        "updated": updated_count,
+        "stats": stats,
+    }, ""
+
+
 # ------------------------------------------------------------------------------
 # REST API endpoints
 # ------------------------------------------------------------------------------
@@ -591,6 +805,7 @@ def delete_task_comment(task_id: str, comment_id: str) -> Tuple[Optional[dict], 
 def api_tasks_list():
     horizon = request.args.get("horizon", "current")
     status = request.args.get("status", "")
+    category = request.args.get("category", "current").strip()
     year = request.args.get("year", "").strip()
     month = request.args.get("month", "").strip()
     today_only = request.args.get("today_only", "").lower() in ("1", "true", "yes")
@@ -602,11 +817,36 @@ def api_tasks_list():
         include_done=include_done,
         year=year,
         month=month,
+        category=category,
     )
     periods = list_available_periods()
-    resp = jsonify({"ok": True, "tasks": tasks, "stats": stats, "periods": periods})
+    gerrit_connected = False
+    try:
+        from .ai_gerrit import get_ai_gerrit_public_config
+        gcfg = get_ai_gerrit_public_config()
+        gerrit_connected = bool(gcfg.get("enabled") and gcfg.get("base_url") and gcfg.get("has_password"))
+    except Exception:
+        gerrit_connected = False
+    resp = jsonify({
+        "ok": True,
+        "tasks": tasks,
+        "stats": stats,
+        "periods": periods,
+        "gerrit_connected": gerrit_connected,
+    })
     resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
     return resp
+
+
+@tasks_bp.post("/api/tasks/sync-gerrit")
+def api_tasks_sync_gerrit():
+    data = request.get_json(silent=True) or {}
+    query = str(data.get("query") or "reviewer:self status:open").strip()
+    limit = int(data.get("limit") or 20)
+    ok, result, err = sync_gerrit_review_tasks(query=query, limit=limit)
+    if not ok:
+        return jsonify({"ok": False, "error": err}), 400
+    return jsonify({"ok": True, **result, "periods": list_available_periods()})
 
 
 @tasks_bp.post("/api/tasks")

@@ -1432,10 +1432,11 @@ TOOL_EXECUTORS = {
 }
 
 def _tool_list_tasks(args: dict) -> str:
-    """List personal tasks from the Tasks tab (Today / 1-2w Sprint / 3-Month Roadmap / monthly or yearly archive)."""
+    """List personal tasks or team Gerrit review tickets from the Tasks tab."""
     from .telua_web_tasks import list_tasks as _list_tasks
     horizon = str(args.get("horizon") or "current").strip()
     status = str(args.get("status") or "").strip()
+    category = str(args.get("category") or "all").strip()
     year = str(args.get("year") or "").strip()
     month = str(args.get("month") or "").strip()
     today_only = bool(args.get("today_only", False))
@@ -1449,35 +1450,46 @@ def _tool_list_tasks(args: dict) -> str:
         include_done=include_done,
         year=year,
         month=month,
+        category=category,
     )
     period_lbl = f", month={month}" if month else (f", year={year}" if year else "")
+    cat_lbl = f", category={category}" if category else ""
     header = (
-        f"=== TASKS SUMMARY (scope={horizon}{period_lbl}) ===\n"
+        f"=== TASKS SUMMARY (scope={horizon}{cat_lbl}{period_lbl}) ===\n"
         f"Today: {stats['today_done']}/{stats['today_count']} done (avg {stats['today_avg_progress']}%) | "
         f"Current Sprint (1-2w): {stats['sprint_done']}/{stats['sprint_count']} done (avg {stats['sprint_avg_progress']}%) | "
         f"3-Month Roadmap: {stats['quarter_count']} task(s) | "
+        f"Review Tasks: {stats.get('review_open', 0)} open / {stats.get('review_total', 0)} total | "
         f"In-Progress: {stats['in_progress_count']} | Blocked: {stats['blocked_count']}\n"
     )
     if not tasks:
         return header + "(No tasks matched this filter.)"
     lines = []
     for t in tasks:
+        cat = t.get("category") or "current"
         today_tag = " [TODAY]" if (t.get("is_today") or t.get("horizon") == "today") else ""
         due = f" due:{t['due_date']}" if t.get("due_date") else ""
         done_at = f" done:{t['completed_at'][:10]}" if t.get("completed_at") else ""
         proj = f" proj:{t['project']}" if t.get("project") else ""
         cmts = t.get("comments") or []
         cmt_info = f" comments:{len(cmts)}" if cmts else ""
+        rev_info = ""
+        if cat == "review":
+            cl = f" CL:{t['gerrit_change_id']}" if t.get("gerrit_change_id") else ""
+            owner = f" owner:{t['review_owner']}" if t.get("review_owner") else ""
+            rst = f" review:{t.get('review_status', 'pending')}"
+            doc = f" doc:{t['review_doc_path']}" if t.get("review_doc_path") else ""
+            rev_info = f" [REVIEW{cl}{owner}{rst}{doc}]"
         notes = f" — {t['notes'][:120]}" if t.get("notes") else ""
         lines.append(
-            f"- [{t['id']}] ({t['horizon']}{today_tag} | {t['status']} {t['progress']}% | {t['priority']}){due}{done_at}{proj}{cmt_info}: "
+            f"- [{t['id']}]{rev_info} ({t['horizon']}{today_tag} | {t['status']} {t['progress']}% | {t['priority']}){due}{done_at}{proj}{cmt_info}: "
             f"{t['title']}{notes}"
         )
     return header + "\n".join(lines)
 
 
 def _tool_create_task(args: dict) -> str:
-    """Create a new task in the Tasks tab (Today / 1-2w Sprint / 3-Month Roadmap)."""
+    """Create a new task in Current Tasks or a team Review Ticket in Review Tasks."""
     from .telua_web_tasks import create_task as _create_task
     payload = dict(args or {})
     if not str(payload.get("due_date") or "").strip():
@@ -1487,10 +1499,16 @@ def _tool_create_task(args: dict) -> str:
     if err or not task:
         return f"[ERROR] {err}"
     due_str = f", due_date={task['due_date']}" if task.get("due_date") else ""
+    cat = task.get("category") or "current"
+    rev_str = ""
+    if cat == "review":
+        rev_str = f", category=review, cl={task.get('gerrit_change_id') or '-'}, review_status={task.get('review_status', 'pending')}"
+        if task.get("review_doc_path"):
+            rev_str += f", review_doc_path={task['review_doc_path']}"
     return (
         f"[SUCCESS] Created task {task['id']}: '{task['title']}' "
         f"(horizon={task['horizon']}, is_today={task['is_today']}, status={task['status']}, "
-        f"progress={task['progress']}%, priority={task['priority']}{due_str})"
+        f"progress={task['progress']}%, priority={task['priority']}{due_str}{rev_str})"
     )
 
 
@@ -1788,10 +1806,11 @@ TOOL_SCHEMAS = [
         "type": "function",
         "function": {
             "name": "list_tasks",
-            "description": "List tasks from the Tasks tab (active.json + YYYY/YYYY-MM.json archives) to check Today's plan, current 1-2w sprint, 3-month roadmap, or monthly/yearly history.",
+            "description": "List tasks from the Tasks tab (Current Tasks and/or Gerrit Review Tasks, plus archives) to check Today's plan, current 1-2w sprint, 3-month roadmap, or team review tickets.",
             "parameters": {
                 "type": "object",
                 "properties": {
+                    "category": {"type": "string", "description": "Optional sub-tab filter: 'current', 'review' (Gerrit/team review tickets), or 'all' (default)"},
                     "horizon": {"type": "string", "description": "Filter scope: 'current' (default: today + 1-2w sprint), 'today', 'sprint_2w', 'quarter_3m', or 'all'"},
                     "status": {"type": "string", "description": "Optional status filter: 'todo', 'in_progress', 'blocked', 'done'"},
                     "year": {"type": "string", "description": "Optional year filter for archive/summary (e.g. '2026')"},
@@ -1806,19 +1825,26 @@ TOOL_SCHEMAS = [
         "type": "function",
         "function": {
             "name": "create_task",
-            "description": "Create a new task in the Tasks tab (Today focus, 1-2 week sprint, or 3-month roadmap). Use this when the user asks you to plan, break down, or add tasks.",
+            "description": "Create a new task in Current Tasks OR a team Gerrit review ticket in Review Tasks (set category='review' and optional gerrit_change_id/gerrit_url/review_owner/review_doc_path; deduplicated automatically by gerrit_change_id).",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "title": {"type": "string", "description": "Concise, actionable task title"},
+                    "title": {"type": "string", "description": "Concise, actionable task or review ticket title (e.g. 'CL 123456: Fix CarAudio ducking')"},
+                    "category": {"type": "string", "description": "'current' (default) or 'review' (places ticket in Review Tasks sub-tab)"},
                     "horizon": {"type": "string", "description": "'today', 'sprint_2w' (1-2 weeks, default), or 'quarter_3m' (3-month roadmap)"},
                     "is_today": {"type": "boolean", "description": "Pin this task to Today's focus list"},
                     "priority": {"type": "string", "description": "'high', 'medium' (default), or 'low'"},
                     "progress": {"type": "integer", "description": "Initial completion percentage 0-100 (default 0)"},
                     "status": {"type": "string", "description": "'todo' (default), 'in_progress', 'blocked', or 'done'"},
                     "due_date": {"type": "string", "description": "Optional due date (YYYY-MM-DD)"},
-                    "project": {"type": "string", "description": "Optional project/module tag (e.g. 'aosp_aaos', 'CarAudio')"},
-                    "notes": {"type": "string", "description": "Optional implementation notes or sub-steps"}
+                    "project": {"type": "string", "description": "Optional project/module tag or Gerrit repo (e.g. 'aosp_aaos', 'platform/packages/apps/Car')"},
+                    "notes": {"type": "string", "description": "Optional implementation/review notes or checklist"},
+                    "gerrit_change_id": {"type": "string", "description": "Gerrit CL number (e.g. '123456') or Change-Id (auto-sets category='review')"},
+                    "gerrit_url": {"type": "string", "description": "Direct HTTPS link to the Gerrit CL"},
+                    "gerrit_branch": {"type": "string", "description": "Gerrit target branch"},
+                    "review_owner": {"type": "string", "description": "CL author / owner name"},
+                    "review_status": {"type": "string", "description": "'pending' (default), 'reviewing', 'changes_requested', or 'approved'"},
+                    "review_doc_path": {"type": "string", "description": "Optional path to generated Sphinx .rst review document"}
                 },
                 "required": ["title"],
             },
@@ -1828,11 +1854,12 @@ TOOL_SCHEMAS = [
         "type": "function",
         "function": {
             "name": "update_task",
-            "description": "Update an existing task's progress (e.g. 50%), status ('todo'/'in_progress'/'blocked'/'done'), is_today flag, horizon, priority, or notes.",
+            "description": "Update an existing task or review ticket (progress, status, review_status, review_doc_path, notes, or AI comment).",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "task_id": {"type": "string", "description": "Task ID from list_tasks (e.g. 'tsk_a1b2c3d4')"},
+                    "category": {"type": "string", "description": "'current' or 'review'"},
                     "status": {"type": "string", "description": "'todo', 'in_progress', 'blocked', or 'done'"},
                     "progress": {"type": "integer", "description": "Completion percentage 0-100"},
                     "is_today": {"type": "boolean", "description": "Pin/unpin task for Today"},
@@ -1840,7 +1867,10 @@ TOOL_SCHEMAS = [
                     "priority": {"type": "string", "description": "'high', 'medium', or 'low'"},
                     "due_date": {"type": "string", "description": "Due date (YYYY-MM-DD)"},
                     "notes": {"type": "string", "description": "Updated notes"},
-                    "comment": {"type": "string", "description": "Optional progress comment to log on this task (recorded as author='ai')"}
+                    "review_status": {"type": "string", "description": "For review tickets: 'pending', 'reviewing', 'changes_requested', or 'approved'"},
+                    "review_doc_path": {"type": "string", "description": "Path to generated .rst review doc (e.g. 'docs/source/reviews/cl_123456_review.rst')"},
+                    "gerrit_url": {"type": "string", "description": "Updated Gerrit CL URL"},
+                    "comment": {"type": "string", "description": "Optional progress/review summary comment to log on this task (recorded as author='ai')"}
                 },
                 "required": ["task_id"],
             },

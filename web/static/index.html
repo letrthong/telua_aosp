@@ -1323,13 +1323,51 @@
             title="Ask AI Agent to review current tasks and suggest Today's plan">🤖 AI Plan Today</button>
           <button class="btn" id="btn-tasks-ai-report" title="Ask AI Agent for a full progress &amp; blocker report">📊
             AI Progress</button>
-          <button class="btn primary" id="btn-tasks-new" title="Create a new task with full details">➕ New Task</button>
+          <button class="btn primary" id="btn-tasks-new" title="Create a new task or review ticket">➕ New Task</button>
           <button class="btn ghost" id="btn-tasks-refresh" title="Reload tasks">⟳</button>
         </div>
       </div>
 
+      <!-- Dedicated Sub-Tab Header Bar (Current Tasks | Review Tasks) -->
+      <div class="tasks-subtab-header" id="tasks-subtab-bar" role="tablist">
+        <button type="button" class="tasks-subtab-btn active" data-subtab="current" role="tab" aria-selected="true"
+          title="Công việc hiện tại (Today / 1-2w Sprint / 3M Roadmap)">
+          <span>📋 Current Tasks</span>
+          <span id="tasks-subtab-current-badge" class="tasks-subtab-badge">0</span>
+        </button>
+        <button type="button" class="tasks-subtab-btn" data-subtab="review" role="tab" aria-selected="false"
+          title="Danh sách CL Gerrit &amp; Review Ticket của team">
+          <span>🔍 Review Tasks</span>
+          <span id="tasks-subtab-review-badge" class="tasks-subtab-badge review">0</span>
+        </button>
+      </div>
+
+      <!-- Sub-Tab Body Container -->
+      <div class="tasks-subtab-body" id="tasks-subtab-body">
+      <!-- Review Tasks Gerrit Sync Bar (shown only in Review Tasks sub-tab) -->
+      <div id="tasks-review-toolbar" class="hidden"
+        style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 14px;background:rgba(163,113,247,0.06);border-bottom:1px solid var(--border);flex-wrap:wrap;">
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;flex:1;min-width:260px;">
+          <span id="tasks-gerrit-status" class="chip" style="font-size:10.5px;padding:2px 8px;">○ Gerrit: Not connected</span>
+          <input type="text" id="tasks-gerrit-query" class="term-input mono"
+            style="flex:1;min-width:200px;max-width:380px;font-size:11.5px;padding:4px 8px;"
+            value="reviewer:self status:open"
+            placeholder="Gerrit query (vd: reviewer:self status:open, project:...)">
+          <button type="button" class="btn primary" id="btn-tasks-sync-gerrit" style="font-size:11.5px;padding:4px 10px;"
+            title="Kéo các CL mở từ Gerrit về tab Review Tasks">⟳ Sync Gerrit</button>
+          <button type="button" class="btn ghost" id="btn-tasks-gerrit-connect" style="font-size:11px;padding:4px 8px;"
+            title="Cấu hình kết nối Gerrit HTTPS trong AI Config">⚙ Gerrit Config</button>
+        </div>
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+          <button type="button" class="btn btn-3d btn-3d-violet" id="btn-tasks-ai-scan-reviews" style="font-size:11.5px;padding:4px 10px;"
+            title="Nhờ AI Agent kiểm tra Gerrit CL của team và tự tạo Review Ticket để tracking">🤖 AI Quét CL Team</button>
+          <button type="button" class="btn" id="btn-tasks-new-review" style="font-size:11.5px;padding:4px 10px;"
+            title="Tạo Review Ticket thủ công">➕ New Review Ticket</button>
+        </div>
+      </div>
+
       <!-- Scope Filter Bar (default: Current = Today + 1-2w Sprint) -->
-      <div
+      <div id="tasks-filter-row"
         style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 14px;background:rgba(255,255,255,0.025);border-bottom:1px solid var(--border);flex-wrap:wrap;">
         <div class="src-switch" id="tasks-scope-bar">
           <button class="src-btn active" data-scope="current"
@@ -1357,7 +1395,7 @@
       </div>
 
       <!-- Quick Add Bar -->
-      <div
+      <div id="tasks-quick-add-bar"
         style="display:flex;align-items:center;gap:8px;padding:8px 14px;border-bottom:1px solid var(--border);flex-wrap:wrap;">
         <input type="text" id="task-quick-title" class="term-input"
           style="flex:1;min-width:220px;font-size:12px;padding:6px 10px;"
@@ -1590,14 +1628,57 @@
         </div>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
           <div>
-            <label class="meta" style="font-size:11px;display:block;margin-bottom:4px;">Due Date</label>
-            <input type="date" id="task-edit-due" class="term-input" style="width:100%;box-sizing:border-box;">
+            <label class="meta" style="font-size:11px;display:block;margin-bottom:4px;">Category</label>
+            <select id="task-edit-category" class="theme-select" style="width:100%;">
+              <option value="current">📋 Current Task</option>
+              <option value="review">🔍 Review Task (Gerrit / Team)</option>
+            </select>
           </div>
           <div>
             <label class="meta" style="font-size:11px;display:block;margin-bottom:4px;">Project / Module Tag</label>
             <input type="text" id="task-edit-project" class="term-input mono" style="width:100%;box-sizing:border-box;"
               placeholder="e.g. aosp_aaos, CarAudio">
           </div>
+        </div>
+        <div id="task-edit-review-fields" class="hidden"
+          style="display:flex;flex-direction:column;gap:8px;padding:10px;border-radius:8px;background:rgba(163,113,247,0.06);border:1px solid rgba(163,113,247,0.25);">
+          <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;">
+            <div>
+              <label class="meta" style="font-size:11px;display:block;margin-bottom:4px;">Gerrit CL #</label>
+              <input type="text" id="task-edit-gerrit-cl" class="term-input mono" style="width:100%;box-sizing:border-box;"
+                placeholder="e.g. 123456">
+            </div>
+            <div>
+              <label class="meta" style="font-size:11px;display:block;margin-bottom:4px;">Review Owner</label>
+              <input type="text" id="task-edit-review-owner" class="term-input" style="width:100%;box-sizing:border-box;"
+                placeholder="Author name">
+            </div>
+            <div>
+              <label class="meta" style="font-size:11px;display:block;margin-bottom:4px;">Review Status</label>
+              <select id="task-edit-review-status" class="theme-select" style="width:100%;">
+                <option value="pending">⏳ Pending</option>
+                <option value="reviewing">🔎 Reviewing</option>
+                <option value="changes_requested">🔧 Changes Requested</option>
+                <option value="approved">✅ Approved</option>
+              </select>
+            </div>
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+            <div>
+              <label class="meta" style="font-size:11px;display:block;margin-bottom:4px;">Gerrit URL</label>
+              <input type="text" id="task-edit-gerrit-url" class="term-input mono" style="width:100%;box-sizing:border-box;"
+                placeholder="https://gerrit.../c/.../+/123456">
+            </div>
+            <div>
+              <label class="meta" style="font-size:11px;display:block;margin-bottom:4px;">Review Doc (.rst)</label>
+              <input type="text" id="task-edit-review-doc" class="term-input mono" style="width:100%;box-sizing:border-box;"
+                placeholder="docs/source/reviews/cl_123456_review.rst">
+            </div>
+          </div>
+        </div>
+        <div>
+          <label class="meta" style="font-size:11px;display:block;margin-bottom:4px;">Due Date</label>
+          <input type="date" id="task-edit-due" class="term-input" style="width:100%;box-sizing:border-box;">
         </div>
         <div>
           <label class="meta" style="font-size:11px;display:block;margin-bottom:4px;">Notes / Checklist</label>
@@ -1649,9 +1730,7 @@
           <div class="meta" style="font-size:11px;font-weight:600;color:var(--text);margin-bottom:4px;">📝 Notes &amp;
             Details</div>
           <div id="task-detail-notes"
-            style="background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:10px 12px;font-size:12px;line-height:1.55;white-space:pre-wrap;max-height:220px;overflow-y:auto;">
-            style="background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:10px
-            12px;font-size:12px;line-height:1.55;white-space:pre-wrap;max-height:160px;overflow-y:auto;">
+            style="background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:10px 12px;font-size:12px;line-height:1.55;white-space:pre-wrap;max-height:180px;overflow-y:auto;">
           </div>
         </div>
 
@@ -1676,7 +1755,9 @@
 
       <div class="modal-actions"
         style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
-        <div style="display:flex;gap:6px;">
+        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+          <button class="btn btn-3d btn-3d-violet hidden" id="btn-task-detail-ai-review-rst"
+            title="Nhờ AI Agent đọc diff Gerrit CL này và tạo tài liệu nhận xét review định dạng Sphinx .rst">📝 AI Review → Docs RST</button>
           <button class="btn" id="btn-task-detail-ask-ai" title="Ask AI Agent to help with this task">🤖 Ask AI</button>
           <button class="btn ghost" id="btn-task-detail-delete" style="color:#f85149;">🗑 Delete</button>
         </div>
