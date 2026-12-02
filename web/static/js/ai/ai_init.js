@@ -19,6 +19,16 @@ async function initAI() {
     if (_aiInitialized) return;
     _aiInitialized = true;
 
+    // Wire Provider Config modal triggers FIRST so the Config button always works
+    // even if downstream cache restore or status fetches fail.
+    $("#btn-ai-config")?.addEventListener("click", () => {
+      if (typeof openAIConfigModal === "function") openAIConfigModal("provider");
+    });
+    $("#ai-header-token-badge")?.addEventListener("click", () => {
+      if (typeof openAIConfigModal === "function") openAIConfigModal("usage");
+    });
+    $("#btn-ai-cfg-cancel")?.addEventListener("click", () => $("#modal-ai-config")?.classList.add("hidden"));
+
     // Restore cached chat conversation & unsent prompt draft across page refresh / tab reopen
     restoreAIChatCache();
     const aiInputEl = $("#ai-input");
@@ -131,9 +141,6 @@ async function initAI() {
     });
 
     // ---- Provider config modal (⚙ Config) ----
-    $("#btn-ai-config")?.addEventListener("click", () => openAIConfigModal("provider"));
-    $("#ai-header-token-badge")?.addEventListener("click", () => openAIConfigModal("usage"));
-    $("#btn-ai-cfg-cancel")?.addEventListener("click", () => $("#modal-ai-config")?.classList.add("hidden"));
     document.querySelectorAll("#modal-ai-config .ai-cfg-tab").forEach(btn => {
       btn.addEventListener("click", () => switchAIConfigTab(btn.dataset.aiCfgTab || "provider"));
     });

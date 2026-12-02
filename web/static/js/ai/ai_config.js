@@ -37,6 +37,9 @@
   async function openAIConfigModal(initialTab = "provider") {
     const tab = typeof initialTab === "string" ? initialTab : "provider";
     switchAIConfigTab(tab);
+    // Show modal immediately so the Config button always feels responsive even if
+    // backend config fetches are slow or one sub-loader fails.
+    $("#modal-ai-config")?.classList.remove("hidden");
     try {
       // Fetch BOTH: status (active selection) and raw config (full JSON with
       // apiKey fields — the status endpoint strips keys for display).
@@ -60,22 +63,21 @@
       const jsonArea = $("#ai-cfg-json");
       if (jsonArea) jsonArea.value = JSON.stringify(_aiProviders, null, 2);
 
-    updateAIKeyStatus(entry);
-    loadAIMcpStatus();
-    loadAIMcpGithubToken();
-    loadAIMcpGerritConfig();
-    loadAIVectorDbConfig();
-    loadAIGuardrails();
-    loadAITokenUsage();
-    loadAINotifyConfig();
-    loadAITeamsConfig();
-    loadAIEmailConfig();
-    loadAISchedules();
-    $("#modal-ai-config")?.classList.remove("hidden");
-  } catch (err) {
-    toast("AI Config", err.message, "err");
+      if (typeof updateAIKeyStatus === "function") updateAIKeyStatus(entry);
+    } catch (err) {
+      toast("AI Config", err.message, "err");
+    }
+    if (typeof loadAIMcpStatus === "function") loadAIMcpStatus();
+    if (typeof loadAIMcpGithubToken === "function") loadAIMcpGithubToken();
+    if (typeof loadAIMcpGerritConfig === "function") loadAIMcpGerritConfig();
+    if (typeof loadAIVectorDbConfig === "function") loadAIVectorDbConfig();
+    if (typeof loadAIGuardrails === "function") loadAIGuardrails();
+    if (typeof loadAITokenUsage === "function") loadAITokenUsage();
+    if (typeof loadAINotifyConfig === "function") loadAINotifyConfig();
+    if (typeof loadAITeamsConfig === "function") loadAITeamsConfig();
+    if (typeof loadAIEmailConfig === "function") loadAIEmailConfig();
+    if (typeof loadAISchedules === "function") loadAISchedules();
   }
-}
 
 
   let _aiVdbWeaviateVerified = false;

@@ -208,10 +208,15 @@ log_test "Testing personal config backup and restore isolation..."
 TMP_TEST_DIR=$(mktemp -d "${TMPDIR:-/tmp}/telua_sh_test.XXXXXX")
 
 # Create mock repo environment (personal configs live in config/overlay/)
-mkdir -p "$TMP_TEST_DIR/config/overlay"
+mkdir -p "$TMP_TEST_DIR/config/overlay/ai_agent" "$TMP_TEST_DIR/config/overlay/json"
 echo "TEST_OVERLAY=1" > "$TMP_TEST_DIR/config/overlay/apk_overlays.config"
 echo "TEST_MY_CLI=1" > "$TMP_TEST_DIR/config/overlay/const_my_cli.config"
 echo "EXAMPLE_OVERLAY=1" > "$TMP_TEST_DIR/config/overlay/apk_overlays.config.example"
+echo '{"enabled":true,"access_token":"tok_teams"}' > "$TMP_TEST_DIR/config/overlay/ai_agent/ai_teams.json"
+echo '{"active_provider":"outlook","outlook":{"access_token":"tok_outlook"}}' > "$TMP_TEST_DIR/config/overlay/ai_agent/ai_email.json"
+echo '{"sample":true}' > "$TMP_TEST_DIR/config/overlay/ai_agent/ai_providers.json.example"
+echo 'readme' > "$TMP_TEST_DIR/config/overlay/ai_agent/ReadMe.txt"
+echo '{"filters":[]}' > "$TMP_TEST_DIR/config/overlay/logcat_filters.json"
 
 # Extract and run backup/restore functions in subshell
 (
@@ -237,16 +242,27 @@ echo "EXAMPLE_OVERLAY=1" > "$TMP_TEST_DIR/config/overlay/apk_overlays.config.exa
     # Test backup
     b_dir="$(backup_personal_configs "$TMP_TEST_DIR")"
     [ -n "$b_dir" ] && [ -f "$b_dir/config/overlay/apk_overlays.config" ]
+    [ -f "$b_dir/config/overlay/ai_agent/ai_teams.json" ]
+    [ -f "$b_dir/config/overlay/ai_agent/ai_email.json" ]
+    [ -f "$b_dir/config/overlay/logcat_filters.json" ]
+    [ ! -f "$b_dir/config/overlay/ai_agent/ai_providers.json.example" ]
+    [ ! -f "$b_dir/config/overlay/ai_agent/ReadMe.txt" ]
 
     # Simulate wipe
     rm -f "$TMP_TEST_DIR/config/overlay/apk_overlays.config"
+    rm -f "$TMP_TEST_DIR/config/overlay/ai_agent/ai_teams.json"
+    rm -f "$TMP_TEST_DIR/config/overlay/ai_agent/ai_email.json"
+    rm -f "$TMP_TEST_DIR/config/overlay/logcat_filters.json"
 
     # Test restore
     restore_personal_configs "$TMP_TEST_DIR" "$b_dir"
     [ -f "$TMP_TEST_DIR/config/overlay/apk_overlays.config" ]
     [ "$(cat "$TMP_TEST_DIR/config/overlay/apk_overlays.config")" = "TEST_OVERLAY=1" ]
+    [ "$(cat "$TMP_TEST_DIR/config/overlay/ai_agent/ai_teams.json")" = '{"enabled":true,"access_token":"tok_teams"}' ]
+    [ "$(cat "$TMP_TEST_DIR/config/overlay/ai_agent/ai_email.json")" = '{"active_provider":"outlook","outlook":{"access_token":"tok_outlook"}}' ]
+    [ -f "$TMP_TEST_DIR/config/overlay/logcat_filters.json" ]
 )
-assert_success "Backup and restore preserves personal configs" [ $? -eq 0 ]
+assert_success "Backup and restore preserves personal configs (including AI Teams/Email)" [ $? -eq 0 ]
 
 # Cleanup
 rm -rf "$TMP_TEST_DIR"

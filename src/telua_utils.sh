@@ -359,7 +359,7 @@ init_project_config() {
 # Prints the backup directory on stdout (empty if nothing to back up). Usage: backup_personal_configs <repo_dir>
 backup_personal_configs() {
     local repo_dir="$1"
-    local backup_dir rel saved=0
+    local backup_dir rel f saved=0
     backup_dir="$(mktemp -d "${TMPDIR:-/tmp}/telua_personal_backup.XXXXXX")" || return 1
     for rel in "${PERSONAL_CONFIG_FILES[@]}"; do
         if [ -f "$repo_dir/$rel" ]; then
@@ -367,6 +367,18 @@ backup_personal_configs() {
             cp -p "$repo_dir/$rel" "$backup_dir/$rel" || { rm -rf "$backup_dir"; return 1; }
             saved=$((saved + 1))
         fi
+    done
+    # Also protect personal AI Agent configs (MS Teams, Outlook/Gmail, Telegram, Providers, etc.)
+    # and other git-ignored overlay JSONs under config/overlay/
+    for f in "$repo_dir"/config/overlay/ai_agent/* "$repo_dir"/config/overlay/json/*.json "$repo_dir"/config/overlay/logcat_filters.json "$repo_dir"/config/overlay/github_token.json; do
+        [ -f "$f" ] || continue
+        case "$f" in
+            *.example|*/ReadMe.txt) continue ;;
+        esac
+        rel="${f#"$repo_dir/"}"
+        mkdir -p "$backup_dir/$(dirname "$rel")" || { rm -rf "$backup_dir"; return 1; }
+        cp -p "$f" "$backup_dir/$rel" || { rm -rf "$backup_dir"; return 1; }
+        saved=$((saved + 1))
     done
     if [ "$saved" -eq 0 ]; then
         rm -rf "$backup_dir"
@@ -381,21 +393,20 @@ backup_personal_configs() {
 restore_personal_configs() {
     local repo_dir="$1"
     local backup_dir="$2"
-    local rel failed=0
+    local rel f failed=0
     if [ -z "$backup_dir" ] || [ ! -d "$backup_dir" ]; then
         return 0
     fi
-    for rel in "${PERSONAL_CONFIG_FILES[@]}"; do
-        if [ -f "$backup_dir/$rel" ]; then
-            mkdir -p "$repo_dir/$(dirname "$rel")" 2>/dev/null || true
-            if cp -p "$backup_dir/$rel" "$repo_dir/$rel"; then
-                log_info "Restored personal config: $rel"
-            else
-                log_warn "Failed to restore personal config: $rel"
-                failed=1
-            fi
+    while IFS= read -r -d '' f; do
+        rel="${f#"$backup_dir/"}"
+        mkdir -p "$repo_dir/$(dirname "$rel")" 2>/dev/null || true
+        if cp -p "$f" "$repo_dir/$rel"; then
+            log_info "Restored personal config: $rel"
+        else
+            log_warn "Failed to restore personal config: $rel"
+            failed=1
         fi
-    done
+    done < <(find "$backup_dir" -type f -print0 2>/dev/null)
     if [ "$failed" -eq 0 ]; then
         rm -rf "$backup_dir"
     else

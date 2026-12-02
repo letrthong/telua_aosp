@@ -143,7 +143,7 @@ def ensure_project_apk_config(project_name):
                     cwd=str(root),
                     capture_output=True,
                     text=True,
-                    timeout=30,
+                    timeout=10,
                 )
             except Exception:
                 pass
