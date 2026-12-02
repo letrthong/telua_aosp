@@ -25,12 +25,18 @@ const TASKS_FILTER_KEY = "telua_web_tasks_filter";
 let _tasksInitialized = false;
 let _tasksSubtab = "current"; // "current" | "review"
 let _tasksGerritConnected = false;
+let _tasksReviewStatus = "all"; // "all" | "pending" | "reviewing" | "changes_requested" | "approved"
+let _tasksGerritQuery = "";
 let _tasksScope = "current"; // "current" | "today" | "sprint_2w" | "quarter_3m" | "all"
 let _tasksYear = "";         // "" (active/current) | "2026"
 let _tasksMonth = "";        // "" | "2026-11"
 let _tasksPeriods = { years: [], months: [] };
 let _tasksHideDone = false;
 let _tasksSearch = "";
+let _tasksCalDays = "7";
+let _tasksCalCollapsed = false;
+let _tasksQuickHorizon = "sprint_2w";
+let _tasksQuickPriority = "medium";
 let _tasksList = [];
 let _tasksStats = {};
 let _taskSliderTimers = new Map();
@@ -40,10 +46,17 @@ function _saveTasksFilterState() {
   try {
     localStorage.setItem(TASKS_FILTER_KEY, JSON.stringify({
       subtab: _tasksSubtab,
+      reviewStatus: _tasksReviewStatus,
+      gerritQuery: _tasksGerritQuery,
       scope: _tasksScope,
       year: _tasksYear,
       month: _tasksMonth,
       hideDone: _tasksHideDone,
+      search: _tasksSearch,
+      calDays: _tasksCalDays,
+      calCollapsed: _tasksCalCollapsed,
+      quickHorizon: _tasksQuickHorizon,
+      quickPriority: _tasksQuickPriority,
     }));
   } catch { /* ignore */ }
 }
@@ -55,10 +68,19 @@ function _restoreTasksFilterState() {
     const saved = JSON.parse(raw);
     if (saved && typeof saved === "object") {
       if (saved.subtab === "current" || saved.subtab === "review") _tasksSubtab = saved.subtab;
+      if (["all", "pending", "reviewing", "changes_requested", "approved"].includes(saved.reviewStatus)) {
+        _tasksReviewStatus = saved.reviewStatus;
+      }
+      if (typeof saved.gerritQuery === "string") _tasksGerritQuery = saved.gerritQuery;
       if (saved.scope) _tasksScope = saved.scope;
       if (typeof saved.year === "string") _tasksYear = saved.year;
       if (typeof saved.month === "string") _tasksMonth = saved.month;
       if (typeof saved.hideDone === "boolean") _tasksHideDone = saved.hideDone;
+      if (typeof saved.search === "string") _tasksSearch = saved.search;
+      if (typeof saved.calDays === "string" && saved.calDays) _tasksCalDays = saved.calDays;
+      if (typeof saved.calCollapsed === "boolean") _tasksCalCollapsed = saved.calCollapsed;
+      if (typeof saved.quickHorizon === "string" && saved.quickHorizon) _tasksQuickHorizon = saved.quickHorizon;
+      if (typeof saved.quickPriority === "string" && saved.quickPriority) _tasksQuickPriority = saved.quickPriority;
     }
   } catch { /* ignore */ }
 }
@@ -149,30 +171,48 @@ function renderTasksList() {
 
   const q = _tasksSearch.trim().toLowerCase();
   const visible = (_tasksList || []).filter(t => {
+    if (_tasksSubtab === "review" && _tasksReviewStatus !== "all") {
+      if ((t.review_status || "pending") !== _tasksReviewStatus) return false;
+    }
     if (!q) return true;
-    const hay = `${t.title || ""} ${t.notes || ""} ${t.project || ""} ${t.id || ""}`.toLowerCase();
+    const hay = `${t.title || ""} ${t.notes || ""} ${t.project || ""} ${t.id || ""} ${t.gerrit_change_id || ""} ${t.review_owner || ""} ${t.gerrit_branch || ""}`.toLowerCase();
     return hay.includes(q);
   });
 
   if (visible.length === 0) {
     const hiddenTotal = (_tasksStats.total || 0);
     const quarterCnt = (_tasksStats.quarter_count || 0);
-    const extraBtn = (_tasksScope !== "all" && hiddenTotal > 0)
+    const isReviewFilterActive = _tasksSubtab === "review" && _tasksReviewStatus !== "all";
+    const extraBtn = isReviewFilterActive
       ? `<div style="margin-top:10px;">` +
-          `<button class="btn primary" id="btn-tasks-show-all-hint" style="font-size:11px;">` +
-            `📋 Xem tất cả ${hiddenTotal} task` + (quarterCnt ? ` (gồm ${quarterCnt} task 3M Roadmap)` : "") +
+          `<button class="btn primary" id="btn-tasks-reset-review-filter" style="font-size:11px;">` +
+            `📋 Xem tất cả Review Tasks` +
           `</button>` +
         `</div>`
-      : "";
-    const scopeHint = _tasksScope === "current"
-      ? "Chưa có task nào trong tuần / sprint hiện tại (1–2 tuần). Thêm nhanh ở ô trên hoặc nhờ 🤖 AI Agent tạo kế hoạch!"
-      : "Không có task nào khớp bộ lọc hiện tại.";
+      : (_tasksScope !== "all" && hiddenTotal > 0)
+        ? `<div style="margin-top:10px;">` +
+            `<button class="btn primary" id="btn-tasks-show-all-hint" style="font-size:11px;">` +
+              `📋 Xem tất cả ${hiddenTotal} task` + (quarterCnt ? ` (gồm ${quarterCnt} task 3M Roadmap)` : "") +
+            `</button>` +
+          `</div>`
+        : "";
+    const scopeHint = isReviewFilterActive
+      ? `Không có Review Task nào ở trạng thái "${(TASK_REVIEW_STATUS_META[_tasksReviewStatus]?.label || _tasksReviewStatus)}".`
+      : (_tasksScope === "current"
+        ? "Chưa có task nào trong tuần / sprint hiện tại (1–2 tuần). Thêm nhanh ở ô trên hoặc nhờ 🤖 AI Agent tạo kế hoạch!"
+        : "Không có task nào khớp bộ lọc hiện tại.");
     container.innerHTML =
       `<div class="flow-card" style="text-align:center;padding:28px 16px;opacity:0.9;">` +
         `<div style="font-size:24px;margin-bottom:6px;">📋</div>` +
         `<div class="meta">${esc(scopeHint)}</div>` +
         extraBtn +
       `</div>`;
+    $("#btn-tasks-reset-review-filter")?.addEventListener("click", () => {
+      _tasksReviewStatus = "all";
+      _saveTasksFilterState();
+      applyTasksSubtabUI();
+      renderTasksList();
+    });
     $("#btn-tasks-show-all-hint")?.addEventListener("click", () => {
       _tasksScope = "all";
       _tasksYear = "";
@@ -446,6 +486,10 @@ function applyTasksSubtabUI() {
   });
   $("#tasks-review-toolbar")?.classList.toggle("hidden", !isReview);
   $("#tasks-scope-bar")?.classList.toggle("hidden", isReview);
+  $("#tasks-review-status-bar")?.classList.toggle("hidden", !isReview);
+  document.querySelectorAll("#tasks-review-status-bar .src-btn").forEach(b =>
+    b.classList.toggle("active", b.dataset.reviewStatus === _tasksReviewStatus)
+  );
   $("#tasks-quick-add-bar")?.classList.toggle("hidden", isReview);
   $("#tasks-calendar-card")?.classList.toggle("hidden", isReview);
   $("#tasks-today-strip")?.classList.toggle("hidden", isReview || !(_tasksScope === "current" || _tasksScope === "today"));
@@ -835,13 +879,28 @@ function initTasksTab() {
     _tasksInitialized = true;
     _restoreTasksFilterState();
 
-    // Sync restored sub-tab, scope & hide-done UI
+    // Sync restored sub-tab, scope, review status, search & hide-done UI
     applyTasksSubtabUI();
     document.querySelectorAll("#tasks-scope-bar .src-btn").forEach(b =>
       b.classList.toggle("active", b.dataset.scope === _tasksScope)
     );
     const hideCb = $("#tasks-hide-done");
     if (hideCb) hideCb.checked = _tasksHideDone;
+    const searchEl = $("#tasks-search");
+    if (searchEl && _tasksSearch) searchEl.value = _tasksSearch;
+    const gerritQueryEl = $("#tasks-gerrit-query");
+    if (gerritQueryEl && _tasksGerritQuery) gerritQueryEl.value = _tasksGerritQuery;
+    const calDaysEl = $("#tasks-cal-days");
+    if (calDaysEl && _tasksCalDays) calDaysEl.value = _tasksCalDays;
+    if (_tasksCalCollapsed) {
+      $("#tasks-cal-body")?.classList.add("hidden");
+      const calToggleBtn = $("#btn-tasks-cal-toggle");
+      if (calToggleBtn) calToggleBtn.textContent = "▸";
+    }
+    const qHorizonEl = $("#task-quick-horizon");
+    if (qHorizonEl && _tasksQuickHorizon) qHorizonEl.value = _tasksQuickHorizon;
+    const qPriorityEl = $("#task-quick-priority");
+    if (qPriorityEl && _tasksQuickPriority) qPriorityEl.value = _tasksQuickPriority;
 
     // Sub-tabs: Current Tasks vs Review Tasks
     document.querySelectorAll("#tasks-subtab-bar .tasks-subtab-btn").forEach(btn => {
@@ -853,7 +912,23 @@ function initTasksTab() {
       });
     });
 
+    // Review Tasks status filter (All | Pending | Reviewing | Changes Req | Approved)
+    document.querySelectorAll("#tasks-review-status-bar .src-btn").forEach(btn => {
+      btn.addEventListener("click", () => {
+        _tasksReviewStatus = btn.dataset.reviewStatus || "all";
+        _saveTasksFilterState();
+        document.querySelectorAll("#tasks-review-status-bar .src-btn").forEach(b =>
+          b.classList.toggle("active", b === btn)
+        );
+        renderTasksList();
+      });
+    });
+
     $("#btn-tasks-sync-gerrit")?.addEventListener("click", syncGerritReviewTasks);
+    $("#tasks-gerrit-query")?.addEventListener("input", (e) => {
+      _tasksGerritQuery = e.target.value || "";
+      _saveTasksFilterState();
+    });
     $("#tasks-gerrit-query")?.addEventListener("keydown", (e) => {
       if (e.key === "Enter") {
         e.preventDefault();
@@ -885,6 +960,7 @@ function initTasksTab() {
         document.querySelectorAll("#tasks-scope-bar .src-btn").forEach(b =>
           b.classList.toggle("active", b === btn)
         );
+        applyTasksSubtabUI();
         loadTasks();
       });
     });
@@ -912,6 +988,7 @@ function initTasksTab() {
     });
     $("#tasks-search")?.addEventListener("input", (e) => {
       _tasksSearch = e.target.value || "";
+      _saveTasksFilterState();
       renderTasksList();
     });
 
@@ -928,7 +1005,19 @@ function initTasksTab() {
       loadTasks();
       loadTasksCalendar();
     });
-    $("#tasks-cal-days")?.addEventListener("change", loadTasksCalendar);
+    $("#task-quick-horizon")?.addEventListener("change", (e) => {
+      _tasksQuickHorizon = e.target.value || "sprint_2w";
+      _saveTasksFilterState();
+    });
+    $("#task-quick-priority")?.addEventListener("change", (e) => {
+      _tasksQuickPriority = e.target.value || "medium";
+      _saveTasksFilterState();
+    });
+    $("#tasks-cal-days")?.addEventListener("change", (e) => {
+      _tasksCalDays = e.target.value || "7";
+      _saveTasksFilterState();
+      loadTasksCalendar();
+    });
     $("#btn-tasks-cal-refresh")?.addEventListener("click", loadTasksCalendar);
     $("#btn-tasks-cal-connect")?.addEventListener("click", () => {
       if (typeof openAIConfigModal === "function") {
@@ -945,6 +1034,8 @@ function initTasksTab() {
       const btn = $("#btn-tasks-cal-toggle");
       if (!body) return;
       const hidden = body.classList.toggle("hidden");
+      _tasksCalCollapsed = hidden;
+      _saveTasksFilterState();
       if (btn) btn.textContent = hidden ? "▸" : "▾";
     });
     $("#btn-tasks-ai-today")?.addEventListener("click", () => {

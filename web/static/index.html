@@ -1377,6 +1377,18 @@
           <button class="src-btn" data-scope="quarter_3m" title="3-month roadmap &amp; backlog">🗓 3 Months</button>
           <button class="src-btn" data-scope="all" title="Show all tasks across all horizons">📋 All</button>
         </div>
+        <div class="src-switch hidden" id="tasks-review-status-bar">
+          <button class="src-btn active" data-review-status="all"
+            title="Show all review tasks">📋 All</button>
+          <button class="src-btn" data-review-status="pending"
+            title="Filter Pending review tasks">⏳ Pending</button>
+          <button class="src-btn" data-review-status="reviewing"
+            title="Filter Reviewing tasks">🔎 Reviewing</button>
+          <button class="src-btn" data-review-status="changes_requested"
+            title="Filter Changes Requested tasks">🔧 Changes Req</button>
+          <button class="src-btn" data-review-status="approved"
+            title="Filter Approved review tasks">✅ Approved</button>
+        </div>
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
           <select id="tasks-filter-year" class="theme-select mono" style="font-size:11px;padding:3px 6px;"
             title="Filter archive by Year (e.g. 2026)">
