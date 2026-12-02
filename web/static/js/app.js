@@ -188,6 +188,9 @@ function wire() {
   $("#btn-docs-mode-wysiwyg")?.addEventListener("click", () => switchToEditorType("wysiwyg"));
   $("#btn-docs-mode-raw")?.addEventListener("click", () => switchToEditorType("raw"));
   $("#btn-docs-mode-split")?.addEventListener("click", () => toggleDocsSplit());
+  $("#btn-docs-full-view")?.addEventListener("click", () => {
+    if (typeof openDocsFullViewWindow === "function") openDocsFullViewWindow();
+  });
   $("#btn-docs-sync-scroll")?.addEventListener("click", () => {
     _docsSyncScroll = !_docsSyncScroll;
     try {
@@ -273,7 +276,7 @@ function wire() {
   $("#btn-docs-start")?.addEventListener("click", () => startSphinxDocs());
   $("#docs-raw-rst")?.addEventListener("input", () => {
     setDocsDirty(true);
-    if (_docsSplit) updateDocsPreview();
+    if (_docsSplit || (typeof _docsPopoutIsOpen === "function" && _docsPopoutIsOpen())) updateDocsPreview();
   });
 
   const docsWs = $("#docs-workspace");

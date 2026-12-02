@@ -26,6 +26,67 @@ let _docsDirty = false;
 let _docsCustomDir = localStorage.getItem("telua_web_docs_dir") || "";
 let _docsActiveDir = "";
 let _docsSyncScroll = localStorage.getItem("telua_web_docs_sync_scroll") !== "false"; // default true
+let _docsPopoutWin = null;
+let _docsPopoutBc = null;
+let _docsPopoutWatchdog = null;
+const DOCS_PREVIEW_SNAPSHOT_KEY = "telua_docs_preview_snapshot";
+try {
+  _docsPopoutBc = new BroadcastChannel("telua_docs_preview");
+  _docsPopoutBc.onmessage = (ev) => {
+    if (ev?.data?.type === "hello") updateDocsPreview();
+  };
+} catch { /* older browser */ }
+
+function _docsPopoutIsOpen() {
+  return Boolean(_docsPopoutWin && !_docsPopoutWin.closed);
+}
+
+function _broadcastDocsPreview(html, scrollRatio = 0) {
+  const payload = {
+    type: "update",
+    filename: _currentDoc?.name || "Sphinx Docs",
+    html: String(html || ""),
+    scrollRatio: Number(scrollRatio || 0),
+    theme: document.documentElement.getAttribute("data-theme") || localStorage.getItem("telua_theme") || "",
+    updatedAt: new Date().toLocaleTimeString(),
+  };
+  try { localStorage.setItem(DOCS_PREVIEW_SNAPSHOT_KEY, JSON.stringify(payload)); } catch { /* ignore */ }
+  try { if (_docsPopoutBc) _docsPopoutBc.postMessage(payload); } catch { /* ignore */ }
+}
+
+function openDocsFullViewWindow() {
+  if (_docsPopoutIsOpen()) {
+    _docsPopoutWin.focus();
+    updateDocsPreview();
+    return;
+  }
+  _docsPopoutWin = window.open(
+    "/static/docs_preview.html",
+    "telua_docs_full_view",
+    "width=1180,height=820,left=120,top=60"
+  );
+  if (!_docsPopoutWin) {
+    toast("Popup Blocked", "Trình duyệt đã chặn cửa sổ pop-out — hãy cho phép popup cho trang này.", "warn", 4000);
+    return;
+  }
+  $("#btn-docs-full-view")?.classList.add("active");
+  // Turn off cramped Split View on monitor #1? Keep user's choice, just broadcast live immediately!
+  updateDocsPreview();
+  toast(
+    "Full View đã mở 🖥",
+    "Kéo cửa sổ mới sang màn hình thứ 2 — nội dung sẽ tự cập nhật trực tiếp khi bạn gõ!",
+    "ok",
+    4000
+  );
+  if (_docsPopoutWatchdog) clearInterval(_docsPopoutWatchdog);
+  _docsPopoutWatchdog = setInterval(() => {
+    if (!_docsPopoutIsOpen()) {
+      clearInterval(_docsPopoutWatchdog);
+      _docsPopoutWatchdog = null;
+      $("#btn-docs-full-view")?.classList.remove("active");
+    }
+  }, 600);
+}
 let _syncScrollSource = null;
 let _syncScrollTimer = null;
 
@@ -887,7 +948,7 @@ function initQuill() {
   _quill.on("text-change", (delta, oldDelta, source) => {
     if (source === "user") {
       setDocsDirty(true);
-      if (_docsSplit && _docsEditorType === "wysiwyg") {
+      if ((_docsSplit || _docsPopoutIsOpen()) && _docsEditorType === "wysiwyg") {
         updateDocsPreview();
       }
     }
@@ -1533,7 +1594,7 @@ async function loadDocFile(name) {
       localStorage.setItem("telua_web_docs_last_file", name);
     } catch (e) { }
     applyDocsModeUI();
-    if (_docsSplit) updateDocsPreview();
+    if (_docsSplit || _docsPopoutIsOpen()) updateDocsPreview();
   } catch (err) {
     toast("Failed to open doc", String(err.message || err), "danger");
     if (badge) badge.textContent = "Error";
@@ -1634,6 +1695,15 @@ function updateSyncScrollButtonUI() {
     : "Synchronized scrolling is OFF. Click to toggle.";
 }
 
+function _broadcastDocsScroll(sourceEl) {
+  if (!_docsPopoutIsOpen() || !_docsPopoutBc || !sourceEl) return;
+  const maxS = sourceEl.scrollHeight - sourceEl.clientHeight;
+  if (maxS <= 0) return;
+  try {
+    _docsPopoutBc.postMessage({ type: "scroll", scrollRatio: sourceEl.scrollTop / maxS });
+  } catch { /* ignore */ }
+}
+
 function initSyncScroll() {
   updateSyncScrollButtonUI();
 
@@ -1653,6 +1723,7 @@ function initSyncScroll() {
       if (_docsEditorType === "raw" && preview) {
         syncScroll(rawTa, preview);
       }
+      if (_docsEditorType === "raw") _broadcastDocsScroll(rawTa);
     }, { passive: true });
   }
 
@@ -1663,6 +1734,7 @@ function initSyncScroll() {
       if (_docsEditorType === "wysiwyg" && preview) {
         syncScroll(qlEditor, preview);
       }
+      if (_docsEditorType === "wysiwyg") _broadcastDocsScroll(qlEditor);
     }, { passive: true });
   }
 
@@ -1783,6 +1855,7 @@ async function updateDocsPreview() {
               preview.scrollTop = Math.round(prevRatio * maxTarget);
             }
           }
+          if (_docsPopoutIsOpen()) _broadcastDocsPreview(preview.innerHTML, prevRatio);
         }
       } catch (err) {
         console.warn("Live preview convert error:", err);
@@ -1802,6 +1875,7 @@ async function updateDocsPreview() {
         preview.scrollTop = Math.round(prevRatio * maxTarget);
       }
     }
+    if (_docsPopoutIsOpen()) _broadcastDocsPreview(preview.innerHTML, prevRatio);
   }
 }
 

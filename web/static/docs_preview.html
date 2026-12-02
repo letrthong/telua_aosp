@@ -1,0 +1,219 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>📚 Telua Docs — Full View</title>
+  <link rel="stylesheet" href="/static/style.css">
+  <style>
+    html, body {
+      margin: 0;
+      padding: 0;
+      height: 100%;
+      background: var(--bg);
+      color: var(--text);
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+    .dv-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      padding: 8px 16px;
+      background: var(--panel);
+      border-bottom: 1px solid var(--border);
+      flex-shrink: 0;
+      flex-wrap: wrap;
+    }
+    .dv-title-group {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+      min-width: 0;
+    }
+    .dv-filename {
+      font-weight: 700;
+      font-size: 13.5px;
+      color: var(--accent);
+      overflow: hidden;
+      text-overflow: ellipsis;
+      white-space: nowrap;
+      max-width: 46vw;
+    }
+    .dv-live-pill {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 11px;
+      padding: 2px 8px;
+      border-radius: 999px;
+      background: rgba(63, 185, 80, 0.14);
+      border: 1px solid rgba(63, 185, 80, 0.4);
+      color: #3fb950;
+      font-weight: 600;
+    }
+    .dv-actions {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      flex-wrap: wrap;
+    }
+    .dv-scroll {
+      flex: 1;
+      overflow: auto;
+      padding: 28px 36px 64px 36px;
+      scroll-behavior: smooth;
+    }
+    .dv-paper {
+      max-width: 1080px;
+      margin: 0 auto;
+      background: var(--panel);
+      border: 1px solid var(--border);
+      border-radius: 12px;
+      padding: 32px 42px;
+      box-shadow: 0 8px 30px rgba(0, 0, 0, 0.22);
+      min-height: 75vh;
+    }
+    .dv-paper .docs-preview-body {
+      padding: 0;
+      overflow: visible;
+      height: auto;
+    }
+    .dv-empty {
+      text-align: center;
+      padding: 64px 20px;
+      color: var(--text-dim);
+      font-size: 13.5px;
+      line-height: 1.7;
+    }
+    @media print {
+      .dv-header { display: none !important; }
+      .dv-scroll { padding: 0; overflow: visible; }
+      .dv-paper { border: none; box-shadow: none; max-width: 100%; padding: 0; }
+    }
+  </style>
+</head>
+<body>
+  <header class="dv-header">
+    <div class="dv-title-group">
+      <span>📚</span>
+      <span id="dv-filename" class="dv-filename mono">Waiting for Docs…</span>
+      <span id="dv-live-pill" class="dv-live-pill">● Live Sync</span>
+      <span id="dv-updated" class="meta mono" style="font-size:11px;"></span>
+    </div>
+    <div class="dv-actions">
+      <button type="button" class="btn btn-xs" id="btn-dv-zoom-out" title="Giảm cỡ chữ">A-</button>
+      <span id="dv-zoom-val" class="mono meta" style="font-size:11px;min-width:38px;text-align:center;">100%</span>
+      <button type="button" class="btn btn-xs" id="btn-dv-zoom-in" title="Tăng cỡ chữ">A+</button>
+      <button type="button" class="btn btn-xs active" id="btn-dv-sync-scroll" title="Đồng bộ cuộn với trình soạn thảo">🔗 Sync Scroll</button>
+      <button type="button" class="btn btn-xs" id="btn-dv-print" title="In hoặc lưu PDF">🖨 Print / PDF</button>
+    </div>
+  </header>
+
+  <main class="dv-scroll" id="dv-scroll">
+    <article class="dv-paper">
+      <div id="dv-content" class="docs-preview-body">
+        <div class="dv-empty">
+          <div style="font-size:34px;margin-bottom:8px;">🖥</div>
+          <div><b>Telua Docs — Full View (Dual Monitor)</b></div>
+          <div>Kéo cửa sổ này sang màn hình thứ 2. Mọi thay đổi bạn gõ ở tab <b>Docs</b> bên màn hình chính sẽ tự cập nhật trực tiếp tại đây.</div>
+        </div>
+      </div>
+    </article>
+  </main>
+
+  <script>
+    (function () {
+      const SNAPSHOT_KEY = "telua_docs_preview_snapshot";
+      const ZOOM_KEY = "telua_docs_fullview_zoom";
+      const contentEl = document.getElementById("dv-content");
+      const scrollEl = document.getElementById("dv-scroll");
+      const filenameEl = document.getElementById("dv-filename");
+      const updatedEl = document.getElementById("dv-updated");
+      const zoomValEl = document.getElementById("dv-zoom-val");
+      const syncScrollBtn = document.getElementById("btn-dv-sync-scroll");
+
+      let syncScroll = true;
+      let zoomPct = Number(localStorage.getItem(ZOOM_KEY) || "100") || 100;
+
+      function applyTheme(theme) {
+        const t = theme || localStorage.getItem("telua_theme") || "";
+        if (t) document.documentElement.setAttribute("data-theme", t);
+      }
+
+      function applyZoom(pct) {
+        zoomPct = Math.max(70, Math.min(160, Math.round(pct)));
+        try { localStorage.setItem(ZOOM_KEY, String(zoomPct)); } catch {}
+        if (contentEl) contentEl.style.fontSize = `${zoomPct}%`;
+        if (zoomValEl) zoomValEl.textContent = `${zoomPct}%`;
+      }
+
+      function renderPayload(data) {
+        if (!data || typeof data !== "object") return;
+        if (data.theme) applyTheme(data.theme);
+        if (data.type === "scroll") {
+          if (syncScroll && scrollEl && typeof data.scrollRatio === "number") {
+            const maxS = scrollEl.scrollHeight - scrollEl.clientHeight;
+            if (maxS > 0) scrollEl.scrollTop = Math.round(data.scrollRatio * maxS);
+          }
+          return;
+        }
+        if (data.filename) {
+          filenameEl.textContent = data.filename;
+          document.title = `📚 ${data.filename} — Telua Docs Full View`;
+        }
+        if (typeof data.html === "string") {
+          const prevScroll = scrollEl ? scrollEl.scrollTop : 0;
+          contentEl.innerHTML = data.html || '<div class="dv-empty">(Empty document)</div>';
+          if (scrollEl) {
+            if (syncScroll && typeof data.scrollRatio === "number" && data.scrollRatio > 0) {
+              const maxS = scrollEl.scrollHeight - scrollEl.clientHeight;
+              if (maxS > 0) scrollEl.scrollTop = Math.round(data.scrollRatio * maxS);
+            } else {
+              scrollEl.scrollTop = prevScroll;
+            }
+          }
+        }
+        if (data.updatedAt && updatedEl) {
+          updatedEl.textContent = `Updated ${data.updatedAt}`;
+        }
+      }
+
+      document.getElementById("btn-dv-zoom-out")?.addEventListener("click", () => applyZoom(zoomPct - 10));
+      document.getElementById("btn-dv-zoom-in")?.addEventListener("click", () => applyZoom(zoomPct + 10));
+      document.getElementById("btn-dv-print")?.addEventListener("click", () => window.print());
+      syncScrollBtn?.addEventListener("click", () => {
+        syncScroll = !syncScroll;
+        syncScrollBtn.classList.toggle("active", syncScroll);
+      });
+
+      applyTheme();
+      applyZoom(zoomPct);
+
+      // Load initial snapshot immediately
+      try {
+        const raw = localStorage.getItem(SNAPSHOT_KEY);
+        if (raw) renderPayload(JSON.parse(raw));
+      } catch {}
+
+      // Listen for real-time updates via BroadcastChannel
+      try {
+        const bc = new BroadcastChannel("telua_docs_preview");
+        bc.onmessage = (ev) => renderPayload(ev.data);
+        bc.postMessage({ type: "hello" });
+      } catch {}
+
+      // Fallback via localStorage 'storage' event
+      window.addEventListener("storage", (ev) => {
+        if (ev.key === SNAPSHOT_KEY && ev.newValue) {
+          try { renderPayload(JSON.parse(ev.newValue)); } catch {}
+        } else if (ev.key === "telua_theme" && ev.newValue) {
+          applyTheme(ev.newValue);
+        }
+      });
+    })();
+  </script>
+</body>
+</html>
