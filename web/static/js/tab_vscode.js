@@ -23,8 +23,9 @@ const vscodeState = {
   activeRoot: "",
   selectedDir: "",             // currently selected folder rel path ("" = root)
   ctxDir: "",                  // folder target for right-click context menu
-  ctxPath: "",                 // exact file or folder rel path for Copy Path
+  ctxPath: "",                 // exact file or folder rel path for Copy Path / Cut / Copy / Rename / Delete
   ctxIsDir: true,
+  clipboard: null,             // { root, path, name, isDir, action: "copy" | "cut" }
   expandedDirs: new Set(),     // rel paths of expanded folders
   dirCache: new Map(),         // rel path -> items[]
   openTabs: [],                // [{ key, root, path, name, lang, content, savedContent, readonly, size }]
@@ -1443,6 +1444,26 @@ function vscodeWireEvents() {
     vscodePromptCreate(vscodeState.ctxDir, true);
   });
 
+  $("#btn-vscode-ctx-cut")?.addEventListener("click", () => {
+    const rel = vscodeState.ctxPath || "";
+    const isDir = vscodeState.ctxIsDir;
+    vscodeHideContextMenu();
+    if (rel) vscodeSetClipboard(rel, isDir, "cut");
+  });
+
+  $("#btn-vscode-ctx-copy")?.addEventListener("click", () => {
+    const rel = vscodeState.ctxPath || "";
+    const isDir = vscodeState.ctxIsDir;
+    vscodeHideContextMenu();
+    if (rel) vscodeSetClipboard(rel, isDir, "copy");
+  });
+
+  $("#btn-vscode-ctx-paste")?.addEventListener("click", () => {
+    const dstDir = vscodeState.ctxDir || "";
+    vscodeHideContextMenu();
+    vscodePasteInto(dstDir);
+  });
+
   $("#btn-vscode-ctx-refresh")?.addEventListener("click", async () => {
     const dir = vscodeState.ctxDir || "";
     vscodeHideContextMenu();
@@ -2041,13 +2062,26 @@ function vscodeShowContextMenu(x, y, targetDir, itemPath = "", isDir = true) {
     hdr.textContent = displayPath ? `${icon} ${displayPath}` : "📁 / (Root)";
   }
   const canModifyTarget = Boolean(vscodeState.ctxPath);
+  const cutBtn = $("#btn-vscode-ctx-cut");
+  if (cutBtn) cutBtn.disabled = !canModifyTarget;
+  const copyBtn = $("#btn-vscode-ctx-copy");
+  if (copyBtn) copyBtn.disabled = !canModifyTarget;
+  const pasteBtn = $("#btn-vscode-ctx-paste");
+  if (pasteBtn) {
+    const cb = vscodeState.clipboard;
+    const canPaste = Boolean(cb && cb.root === vscodeState.activeRoot && cb.path);
+    pasteBtn.disabled = !canPaste;
+    pasteBtn.textContent = canPaste
+      ? `📥 Paste (${cb.action === "cut" ? "Move" : "Copy"} ${cb.name})`
+      : "📥 Paste";
+  }
   const renameBtn = $("#btn-vscode-ctx-rename");
   if (renameBtn) renameBtn.disabled = !canModifyTarget;
   const deleteBtn = $("#btn-vscode-ctx-delete");
   if (deleteBtn) deleteBtn.disabled = !canModifyTarget;
   menu.classList.remove("hidden");
-  const mw = menu.offsetWidth || 190;
-  const mh = menu.offsetHeight || 220;
+  const mw = menu.offsetWidth || 210;
+  const mh = menu.offsetHeight || 290;
   const left = Math.min(x, window.innerWidth - mw - 10);
   const top = Math.min(y, window.innerHeight - mh - 10);
   menu.style.left = `${Math.max(8, left)}px`;
@@ -2092,6 +2126,93 @@ async function vscodePromptCreate(parentDir, isDir) {
     }
   } catch (err) {
     toast("Tạo thất bại", err.message, "err", 4500);
+  }
+}
+
+function vscodeSetClipboard(relPath, isDir, action = "copy") {
+  const cleanRel = String(relPath || "").replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+  if (!cleanRel) return;
+  const name = cleanRel.includes("/") ? cleanRel.slice(cleanRel.lastIndexOf("/") + 1) : cleanRel;
+  vscodeState.clipboard = {
+    root: vscodeState.activeRoot,
+    path: cleanRel,
+    name,
+    isDir: Boolean(isDir),
+    action: action === "cut" ? "cut" : "copy",
+  };
+  toast(
+    action === "cut" ? "Đã Cut ✂️" : "Đã Copy 📑",
+    `${isDir ? "📁" : "📄"} ${cleanRel} — chuột phải vào thư mục đích chọn Paste.`,
+    "info",
+    2600
+  );
+}
+
+async function vscodePasteInto(dstDir) {
+  const cb = vscodeState.clipboard;
+  if (!cb || cb.root !== vscodeState.activeRoot || !cb.path) {
+    toast("Visual Code", "Chưa có file/thư mục nào được Cut hoặc Copy.", "info", 2200);
+    return;
+  }
+  const cleanDst = String(dstDir || "").replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+  const oldParent = cb.path.includes("/") ? cb.path.slice(0, cb.path.lastIndexOf("/")) : "";
+
+  try {
+    const res = await api("/api/code/paste", {
+      method: "POST",
+      body: JSON.stringify({
+        root: vscodeState.activeRoot,
+        src_path: cb.path,
+        dst_dir: cleanDst,
+        action: cb.action,
+      }),
+    });
+    const newRel = res.path;
+    const rootId = vscodeState.activeRoot;
+
+    if (cb.action === "cut") {
+      // Update any open tabs affected by the move
+      const oldPrefix = `${cb.path}/`;
+      const newPrefix = `${newRel}/`;
+      for (const t of vscodeState.openTabs) {
+        if (t.root !== rootId) continue;
+        if (t.path === cb.path) {
+          const oldKey = t.key;
+          t.path = newRel;
+          t.name = res.name || t.name;
+          t.key = `${rootId}::${newRel}`;
+          if (vscodeState.activeTabKey === oldKey) vscodeState.activeTabKey = t.key;
+        } else if (cb.isDir && t.path.startsWith(oldPrefix)) {
+          const oldKey = t.key;
+          t.path = newPrefix + t.path.slice(oldPrefix.length);
+          t.key = `${rootId}::${t.path}`;
+          if (vscodeState.activeTabKey === oldKey) vscodeState.activeTabKey = t.key;
+        }
+      }
+      if (cb.isDir) {
+        vscodeState.dirCache.delete(cb.path);
+        if (vscodeState.expandedDirs.has(cb.path)) {
+          vscodeState.expandedDirs.delete(cb.path);
+          vscodeState.expandedDirs.add(newRel);
+        }
+      }
+      vscodeState.clipboard = null;
+      vscodeState.dirCache.delete(oldParent);
+      if (oldParent !== cleanDst) await vscodeLoadDir(oldParent);
+    }
+
+    if (cleanDst) vscodeState.expandedDirs.add(cleanDst);
+    vscodeState.dirCache.delete(cleanDst);
+    await vscodeLoadDir(cleanDst);
+    vscodeActivateTabUI();
+    toast(
+      cb.action === "cut" ? "Đã di chuyển (Move) 📥" : "Đã sao chép (Copy) 📥",
+      `${cb.name} → ${newRel}`,
+      "ok",
+      2800
+    );
+  } catch (err) {
+    toast("Paste thất bại", err.message, "err", 4500);
   }
 }
 
