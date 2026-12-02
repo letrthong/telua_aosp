@@ -36,7 +36,7 @@ import threading
 import uuid
 from datetime import datetime
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from flask import Blueprint, jsonify, request
 
@@ -894,3 +894,222 @@ def api_tasks_delete_comment(task_id: str, comment_id: str):
     if err or task is None:
         return jsonify({"ok": False, "error": err}), 404
     return jsonify({"ok": True, "task": task})
+
+
+_DEFAULT_DIGEST_FILTER: Dict[str, Any] = {
+    "source": "all",
+    "today_only": False,
+    "unread_only": False,
+    "senders": [],
+    "groups": [],
+    "keywords": [],
+    "exclude_keywords": [],
+    "limit": 20,
+    "ai_instruction": (
+        "Tóm tắt ngắn gọn theo nhóm chủ đề và người gửi. "
+        "Ưu tiên các email/tin nhắn có yêu cầu hành động, bug, review code, hoặc deadline; "
+        "bỏ qua thông báo tự động/quảng cáo không liên quan."
+    ),
+}
+
+
+def _digest_filter_file() -> Path:
+    return _ai_overlay_file("daily_digest_filter.json")
+
+
+def _normalize_str_list(val: Any) -> List[str]:
+    if isinstance(val, str):
+        raw_items = re.split(r"[,;\n]+", val)
+    elif isinstance(val, list):
+        raw_items = [str(x or "") for x in val]
+    else:
+        return []
+    out: List[str] = []
+    seen = set()
+    for item in raw_items:
+        s = item.strip()
+        if s and s.lower() not in seen:
+            seen.add(s.lower())
+            out.append(s)
+    return out
+
+
+def get_digest_filter_config() -> Dict[str, Any]:
+    with _TASKS_LOCK:
+        cfg = dict(_DEFAULT_DIGEST_FILTER)
+        p = _digest_filter_file()
+        if p.is_file():
+            try:
+                loaded = json.loads(p.read_text(encoding="utf-8", errors="ignore"))
+                if isinstance(loaded, dict):
+                    src = str(loaded.get("source") or "all").strip().lower()
+                    cfg["source"] = src if src in ("all", "email", "teams") else "all"
+                    cfg["today_only"] = bool(loaded.get("today_only", False))
+                    cfg["unread_only"] = bool(loaded.get("unread_only", False))
+                    cfg["senders"] = _normalize_str_list(loaded.get("senders"))
+                    cfg["groups"] = _normalize_str_list(loaded.get("groups"))
+                    cfg["keywords"] = _normalize_str_list(loaded.get("keywords"))
+                    cfg["exclude_keywords"] = _normalize_str_list(loaded.get("exclude_keywords"))
+                    try:
+                        cfg["limit"] = max(5, min(int(loaded.get("limit") or 20), 30))
+                    except (TypeError, ValueError):
+                        cfg["limit"] = 20
+                    if isinstance(loaded.get("ai_instruction"), str):
+                        cfg["ai_instruction"] = loaded["ai_instruction"].strip()
+            except (OSError, ValueError):
+                pass
+        return cfg
+
+
+def save_digest_filter_config(updates: dict) -> Dict[str, Any]:
+    cfg = get_digest_filter_config()
+    if isinstance(updates, dict):
+        if "source" in updates:
+            src = str(updates.get("source") or "all").strip().lower()
+            cfg["source"] = src if src in ("all", "email", "teams") else "all"
+        if "today_only" in updates:
+            cfg["today_only"] = bool(updates.get("today_only"))
+        if "unread_only" in updates:
+            cfg["unread_only"] = bool(updates.get("unread_only"))
+        if "senders" in updates:
+            cfg["senders"] = _normalize_str_list(updates.get("senders"))
+        if "groups" in updates:
+            cfg["groups"] = _normalize_str_list(updates.get("groups"))
+        if "keywords" in updates:
+            cfg["keywords"] = _normalize_str_list(updates.get("keywords"))
+        if "exclude_keywords" in updates:
+            cfg["exclude_keywords"] = _normalize_str_list(updates.get("exclude_keywords"))
+        if "limit" in updates:
+            try:
+                cfg["limit"] = max(5, min(int(updates.get("limit") or 20), 30))
+            except (TypeError, ValueError):
+                pass
+        if "ai_instruction" in updates and updates["ai_instruction"] is not None:
+            cfg["ai_instruction"] = str(updates["ai_instruction"]).strip()
+
+    with _TASKS_LOCK:
+        p = _digest_filter_file()
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps(cfg, ensure_ascii=False, indent=2), encoding="utf-8")
+    return cfg
+
+
+@tasks_bp.get("/api/tasks/daily-digest/filter")
+def api_tasks_digest_filter_get():
+    resp = jsonify({"ok": True, "filter": get_digest_filter_config()})
+    resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+    return resp
+
+
+@tasks_bp.post("/api/tasks/daily-digest/filter")
+def api_tasks_digest_filter_post():
+    data = request.get_json(silent=True) or {}
+    cfg = save_digest_filter_config(data)
+    return jsonify({"ok": True, "filter": cfg})
+
+
+@tasks_bp.get("/api/tasks/daily-digest")
+def api_tasks_daily_digest():
+    """Fetch recent Email (Outlook/Gmail) and MS Teams chats/messages for the Daily Digest sub-tab."""
+    filter_cfg = get_digest_filter_config()
+    try:
+        limit = max(1, min(int(request.args.get("limit") or filter_cfg.get("limit") or 20), 30))
+    except ValueError:
+        limit = 20
+    chat_id = str(request.args.get("chat_id") or "").strip()
+
+    email_out: Dict[str, Any] = {
+        "connected": False,
+        "provider": "outlook",
+        "items": [],
+        "error": "",
+    }
+    try:
+        from .ai_email import (
+            fetch_gmail_messages,
+            fetch_outlook_messages,
+            get_ai_email_config,
+        )
+        ecfg = get_ai_email_config()
+        active_prov = ecfg.get("active_provider") or "gmail"
+        o_cfg = ecfg.get("outlook") or {}
+        g_cfg = ecfg.get("gmail") or {}
+        if active_prov == "outlook" or (o_cfg.get("enabled") and not g_cfg.get("enabled")):
+            email_out["provider"] = "outlook"
+            if o_cfg.get("enabled"):
+                ok, msgs, err = fetch_outlook_messages(limit=limit)
+                if ok:
+                    email_out["connected"] = True
+                    email_out["items"] = msgs
+                else:
+                    email_out["error"] = err or "Outlook fetch failed"
+            else:
+                email_out["error"] = "Outlook chưa bật trong AI Config → Email."
+        else:
+            email_out["provider"] = "gmail"
+            if g_cfg.get("enabled"):
+                ok, msgs, err = fetch_gmail_messages(limit=limit)
+                if ok:
+                    email_out["connected"] = True
+                    email_out["items"] = msgs
+                else:
+                    email_out["error"] = err or "Gmail fetch failed"
+            else:
+                email_out["error"] = "Gmail chưa bật trong AI Config → Email."
+    except Exception as exc:
+        email_out["error"] = str(exc)
+
+    teams_out: Dict[str, Any] = {
+        "connected": False,
+        "chats": [],
+        "items": [],
+        "error": "",
+    }
+    try:
+        from .ai_teams import (
+            fetch_teams_chats,
+            fetch_teams_messages,
+            get_ai_teams_config,
+        )
+        tcfg = get_ai_teams_config()
+        if tcfg.get("enabled"):
+            ok_c, chats, err_c = fetch_teams_chats(limit=limit)
+            if ok_c:
+                teams_out["connected"] = True
+                teams_out["chats"] = chats
+                if chat_id:
+                    ok_m, msgs, err_m = fetch_teams_messages(chat_id=chat_id, limit=limit)
+                    if ok_m:
+                        topic_map = {c.get("chat_id"): c.get("topic") for c in chats}
+                        for m in msgs:
+                            m.setdefault("topic", topic_map.get(chat_id, ""))
+                        teams_out["items"] = msgs
+                    else:
+                        teams_out["error"] = err_m
+                else:
+                    teams_out["items"] = [
+                        {
+                            "chat_id": c.get("chat_id", ""),
+                            "from": c.get("last_sender") or c.get("topic") or "Unknown",
+                            "topic": c.get("topic", ""),
+                            "chat_type": c.get("chat_type", ""),
+                            "date": c.get("last_date", ""),
+                            "text": c.get("last_text", ""),
+                        }
+                        for c in chats
+                    ]
+            else:
+                teams_out["error"] = err_c or "Teams fetch failed"
+        else:
+            teams_out["error"] = "MS Teams chưa bật trong AI Config → Notify."
+    except Exception as exc:
+        teams_out["error"] = str(exc)
+
+    resp = jsonify({
+        "ok": True,
+        "email": email_out,
+        "teams": teams_out,
+        "filter": filter_cfg,
+    })
+    resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+    return resp

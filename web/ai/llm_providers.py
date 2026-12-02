@@ -453,8 +453,8 @@ def _call_openai(messages, model, base_url):
 
 
 def _call_llm(messages, provider, model, base_url):
-    # JSON provider registry takes precedence (custom endpoints, e.g. Bosch
-    # internal litellm / EMC AI gateways using the chat-completions API).
+    # JSON provider registry takes precedence (custom endpoints, e.g. internal
+    # litellm / enterprise AI gateways using the chat-completions API).
     providers = _read_providers_json()
     if providers:
         cfg = _read_ai_config()

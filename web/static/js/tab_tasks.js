@@ -23,10 +23,28 @@
 const TASKS_FILTER_KEY = "telua_web_tasks_filter";
 
 let _tasksInitialized = false;
-let _tasksSubtab = "current"; // "current" | "review"
+let _tasksSubtab = "current"; // "current" | "review" | "digest"
 let _tasksGerritConnected = false;
 let _tasksReviewStatus = "all"; // "all" | "pending" | "reviewing" | "changes_requested" | "approved"
 let _tasksGerritQuery = "";
+let _tasksDigestSource = "all"; // "all" | "email" | "teams"
+let _tasksDigestSender = "";
+let _tasksDigestGroup = "";
+let _digestFilterConfig = {
+  source: "all",
+  today_only: false,
+  unread_only: false,
+  senders: [],
+  groups: [],
+  keywords: [],
+  exclude_keywords: [],
+  limit: 20,
+  ai_instruction:
+    "Tóm tắt ngắn gọn theo nhóm chủ đề và người gửi. " +
+    "Ưu tiên các email/tin nhắn có yêu cầu hành động, bug, review code, hoặc deadline; " +
+    "bỏ qua thông báo tự động/quảng cáo không liên quan.",
+};
+let _digestData = { loaded: false, email: null, teams: null };
 let _tasksScope = "current"; // "current" | "today" | "sprint_2w" | "quarter_3m" | "all"
 let _tasksYear = "";         // "" (active/current) | "2026"
 let _tasksMonth = "";        // "" | "2026-11"
@@ -48,6 +66,10 @@ function _saveTasksFilterState() {
       subtab: _tasksSubtab,
       reviewStatus: _tasksReviewStatus,
       gerritQuery: _tasksGerritQuery,
+      digestSource: _tasksDigestSource,
+      digestSender: _tasksDigestSender,
+      digestGroup: _tasksDigestGroup,
+      digestFilterConfig: _digestFilterConfig,
       scope: _tasksScope,
       year: _tasksYear,
       month: _tasksMonth,
@@ -67,11 +89,17 @@ function _restoreTasksFilterState() {
     if (!raw) return;
     const saved = JSON.parse(raw);
     if (saved && typeof saved === "object") {
-      if (saved.subtab === "current" || saved.subtab === "review") _tasksSubtab = saved.subtab;
+      if (saved.subtab === "current" || saved.subtab === "review" || saved.subtab === "digest") _tasksSubtab = saved.subtab;
       if (["all", "pending", "reviewing", "changes_requested", "approved"].includes(saved.reviewStatus)) {
         _tasksReviewStatus = saved.reviewStatus;
       }
       if (typeof saved.gerritQuery === "string") _tasksGerritQuery = saved.gerritQuery;
+      if (["all", "email", "teams"].includes(saved.digestSource)) _tasksDigestSource = saved.digestSource;
+      if (typeof saved.digestSender === "string") _tasksDigestSender = saved.digestSender;
+      if (typeof saved.digestGroup === "string") _tasksDigestGroup = saved.digestGroup;
+      if (saved.digestFilterConfig && typeof saved.digestFilterConfig === "object") {
+        _digestFilterConfig = { ..._digestFilterConfig, ...saved.digestFilterConfig };
+      }
       if (saved.scope) _tasksScope = saved.scope;
       if (typeof saved.year === "string") _tasksYear = saved.year;
       if (typeof saved.month === "string") _tasksMonth = saved.month;
@@ -479,22 +507,405 @@ function updateTasksGerritStatusUI(connected) {
 
 function applyTasksSubtabUI() {
   const isReview = _tasksSubtab === "review";
+  const isDigest = _tasksSubtab === "digest";
+  const isCurrent = !isReview && !isDigest;
   document.querySelectorAll("#tasks-subtab-bar .tasks-subtab-btn").forEach(b => {
     const active = b.dataset.subtab === _tasksSubtab;
     b.classList.toggle("active", active);
     b.setAttribute("aria-selected", active ? "true" : "false");
   });
   $("#tasks-review-toolbar")?.classList.toggle("hidden", !isReview);
-  $("#tasks-scope-bar")?.classList.toggle("hidden", isReview);
+  $("#tasks-digest-toolbar")?.classList.toggle("hidden", !isDigest);
+  $("#tasks-scope-bar")?.classList.toggle("hidden", !isCurrent);
   $("#tasks-review-status-bar")?.classList.toggle("hidden", !isReview);
+  $("#tasks-digest-source-bar")?.classList.toggle("hidden", !isDigest);
+  $("#tasks-filter-year")?.classList.toggle("hidden", isDigest);
+  $("#tasks-filter-month")?.classList.toggle("hidden", isDigest);
+  $("#tasks-hide-done")?.closest("label")?.classList.toggle("hidden", isDigest);
   document.querySelectorAll("#tasks-review-status-bar .src-btn").forEach(b =>
     b.classList.toggle("active", b.dataset.reviewStatus === _tasksReviewStatus)
   );
-  $("#tasks-quick-add-bar")?.classList.toggle("hidden", isReview);
-  $("#tasks-calendar-card")?.classList.toggle("hidden", isReview);
-  $("#tasks-today-strip")?.classList.toggle("hidden", isReview || !(_tasksScope === "current" || _tasksScope === "today"));
+  document.querySelectorAll("#tasks-digest-source-bar .src-btn").forEach(b =>
+    b.classList.toggle("active", b.dataset.digestSource === _tasksDigestSource)
+  );
+  $("#tasks-quick-add-bar")?.classList.toggle("hidden", !isCurrent);
+  $("#tasks-calendar-card")?.classList.toggle("hidden", !isCurrent);
+  $("#tasks-today-strip")?.classList.toggle("hidden", !isCurrent || !(_tasksScope === "current" || _tasksScope === "today"));
   const newBtn = $("#btn-tasks-new");
   if (newBtn) newBtn.textContent = isReview ? "➕ New Review Ticket" : "➕ New Task";
+}
+
+function _buildDigestUnifiedItems() {
+  const items = [];
+  const emailItems = (_digestData.email?.items || []);
+  for (const em of emailItems) {
+    items.push({
+      source: "email",
+      provider: _digestData.email?.provider || "outlook",
+      sender: String(em.from || "").trim() || "Unknown",
+      group: "",
+      subject: String(em.subject || "(no subject)"),
+      preview: String(em.snippet || em.preview || em.body || ""),
+      date: String(em.date || ""),
+      unread: Boolean(em.unread),
+      raw: em,
+    });
+  }
+  const teamsItems = (_digestData.teams?.items || []);
+  for (const tm of teamsItems) {
+    items.push({
+      source: "teams",
+      provider: "teams",
+      sender: String(tm.from || "").trim() || "Unknown",
+      group: String(tm.topic || "").trim(),
+      subject: String(tm.topic || "MS Teams Chat"),
+      preview: String(tm.text || ""),
+      date: String(tm.date || ""),
+      unread: false,
+      chat_id: String(tm.chat_id || ""),
+      raw: tm,
+    });
+  }
+  return items;
+}
+
+function _populateDigestFilterSelects(items) {
+  const senderSel = $("#tasks-digest-sender");
+  if (senderSel) {
+    const senders = Array.from(new Set(items.map(i => i.sender).filter(Boolean))).sort((a, b) => a.localeCompare(b));
+    if (_tasksDigestSender && !senders.includes(_tasksDigestSender)) {
+      senders.unshift(_tasksDigestSender);
+    }
+    senderSel.innerHTML = `<option value="">👤 All Senders (${senders.length})</option>` +
+      senders.map(s => `<option value="${esc(s)}" ${s === _tasksDigestSender ? "selected" : ""}>${esc(s)}</option>`).join("");
+  }
+
+  const groupSel = $("#tasks-digest-group");
+  if (groupSel) {
+    const chats = (_digestData.teams?.chats || []);
+    const groupNames = Array.from(new Set([
+      ...chats.map(c => String(c.topic || "").trim()).filter(Boolean),
+      ...items.map(i => i.group).filter(Boolean),
+    ])).sort((a, b) => a.localeCompare(b));
+    if (_tasksDigestGroup && !groupNames.includes(_tasksDigestGroup)) {
+      groupNames.unshift(_tasksDigestGroup);
+    }
+    groupSel.innerHTML = `<option value="">💬 All Teams / Groups (${groupNames.length})</option>` +
+      groupNames.map(g => `<option value="${esc(g)}" ${g === _tasksDigestGroup ? "selected" : ""}>${esc(g)}</option>`).join("");
+  }
+}
+
+function _isTodayDateStr(dateStr) {
+  if (!dateStr) return false;
+  const now = new Date();
+  const dd = String(now.getDate()).padStart(2, "0");
+  const mm = String(now.getMonth() + 1).padStart(2, "0");
+  const yyyy = String(now.getFullYear());
+  return dateStr.includes(`${dd}/${mm}`) || dateStr.includes(`${yyyy}-${mm}-${dd}`);
+}
+
+function _getFilteredDigestItems() {
+  const all = _buildDigestUnifiedItems();
+  const q = _tasksSearch.trim().toLowerCase();
+  const cfg = _digestFilterConfig || {};
+  const cfgSenders = (cfg.senders || []).map(s => String(s).toLowerCase()).filter(Boolean);
+  const cfgGroups = (cfg.groups || []).map(s => String(s).toLowerCase()).filter(Boolean);
+  const cfgKeywords = (cfg.keywords || []).map(s => String(s).toLowerCase()).filter(Boolean);
+  const cfgExclude = (cfg.exclude_keywords || []).map(s => String(s).toLowerCase()).filter(Boolean);
+
+  return all.filter(it => {
+    if (_tasksDigestSource !== "all" && it.source !== _tasksDigestSource) return false;
+    if (_tasksDigestSender && it.sender !== _tasksDigestSender) return false;
+    if (_tasksDigestGroup && it.group !== _tasksDigestGroup) return false;
+    if (cfg.today_only && it.date && !_isTodayDateStr(it.date)) return false;
+    if (cfg.unread_only && it.source === "email" && !it.unread) return false;
+    if (cfgSenders.length > 0 && !cfgSenders.some(s => it.sender.toLowerCase().includes(s))) return false;
+    if (cfgGroups.length > 0 && !cfgGroups.some(g => it.group.toLowerCase().includes(g))) return false;
+
+    const hay = `${it.sender} ${it.group} ${it.subject} ${it.preview} ${it.date}`.toLowerCase();
+    if (cfgKeywords.length > 0 && !cfgKeywords.some(kw => hay.includes(kw))) return false;
+    if (cfgExclude.length > 0 && cfgExclude.some(ex => hay.includes(ex))) return false;
+    if (q && !hay.includes(q)) return false;
+    return true;
+  });
+}
+
+function renderDailyDigest() {
+  if (_tasksSubtab !== "digest") return;
+  const container = $("#tasks-list");
+  if (!container) return;
+
+  const emailBadge = $("#tasks-digest-email-status");
+  if (emailBadge) {
+    const em = _digestData.email;
+    if (em?.connected) {
+      emailBadge.textContent = `🟢 Email (${em.provider === "outlook" ? "Outlook" : "Gmail"}): ${(em.items || []).length}`;
+      emailBadge.style.color = "#3fb950";
+      emailBadge.style.borderColor = "rgba(63,185,80,0.4)";
+    } else {
+      emailBadge.textContent = em?.error ? "⚠ Email: Not connected" : "○ Email: —";
+      emailBadge.style.color = "";
+      emailBadge.style.borderColor = "";
+      if (em?.error) emailBadge.title = em.error;
+    }
+  }
+  const teamsBadge = $("#tasks-digest-teams-status");
+  if (teamsBadge) {
+    const tm = _digestData.teams;
+    if (tm?.connected) {
+      teamsBadge.textContent = `🟢 Teams: ${(tm.items || []).length}`;
+      teamsBadge.style.color = "#3fb950";
+      teamsBadge.style.borderColor = "rgba(63,185,80,0.4)";
+    } else {
+      teamsBadge.textContent = tm?.error ? "⚠ Teams: Not connected" : "○ Teams: —";
+      teamsBadge.style.color = "";
+      teamsBadge.style.borderColor = "";
+      if (tm?.error) teamsBadge.title = tm.error;
+    }
+  }
+
+  const allItems = _buildDigestUnifiedItems();
+  const digestTabBadge = $("#tasks-subtab-digest-badge");
+  if (digestTabBadge) digestTabBadge.textContent = String(allItems.length);
+  _populateDigestFilterSelects(allItems);
+
+  const visible = _getFilteredDigestItems();
+  if (!_digestData.loaded) {
+    container.innerHTML =
+      `<div class="flow-card" style="text-align:center;padding:28px 16px;opacity:0.9;">` +
+        `<div style="font-size:24px;margin-bottom:6px;">📬</div>` +
+        `<div class="meta">Đang tải Email &amp; tin nhắn MS Teams…</div>` +
+      `</div>`;
+    return;
+  }
+
+  if (visible.length === 0) {
+    const hint = allItems.length > 0
+      ? "Không có Email / Teams nào khớp bộ lọc hiện tại."
+      : (_digestData.email?.error || _digestData.teams?.error || "Chưa có dữ liệu Email / MS Teams.");
+    container.innerHTML =
+      `<div class="flow-card" style="text-align:center;padding:28px 16px;opacity:0.9;">` +
+        `<div style="font-size:24px;margin-bottom:6px;">📬</div>` +
+        `<div class="meta">${esc(hint)}</div>` +
+      `</div>`;
+    return;
+  }
+
+  container.innerHTML = visible.map((it, idx) => {
+    const isEmail = it.source === "email";
+    const accent = isEmail ? "#58a6ff" : "#bc8cff";
+    const srcLabel = isEmail ? `📧 ${it.provider === "outlook" ? "Outlook" : "Gmail"}` : "💬 MS Teams";
+    const groupChip = (!isEmail && it.group)
+      ? `<span class="chip" style="font-size:10px;padding:1px 6px;background:rgba(188,140,255,0.16);color:#bc8cff;">👥 ${esc(it.group)}</span>`
+      : "";
+    const unreadChip = it.unread
+      ? `<span class="chip" style="font-size:10px;padding:1px 6px;background:rgba(227,179,65,0.18);color:#e3b341;">● Unread</span>`
+      : "";
+    return (
+      `<div class="flow-card digest-item-card" style="padding:11px 14px;border-left:3px solid ${accent};">` +
+        `<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap;">` +
+          `<div style="flex:1;min-width:240px;">` +
+            `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:4px;">` +
+              `<span class="chip" style="font-size:10px;padding:1px 6px;background:${isEmail ? "rgba(88,166,255,0.16)" : "rgba(188,140,255,0.16)"};color:${accent};font-weight:700;">${srcLabel}</span>` +
+              `<strong style="font-size:13px;">${esc(it.subject)}</strong>` +
+              unreadChip +
+              groupChip +
+              `<span class="chip" style="font-size:10px;padding:1px 6px;">👤 ${esc(it.sender)}</span>` +
+              (it.date ? `<span class="meta mono" style="font-size:10px;">🕒 ${esc(it.date)}</span>` : "") +
+            `</div>` +
+            `<div class="meta" style="font-size:11.5px;white-space:pre-wrap;word-break:break-word;line-height:1.45;">${esc(it.preview || "(empty)")}</div>` +
+          `</div>` +
+          `<div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">` +
+            `<button type="button" class="btn ghost digest-btn-to-task" data-idx="${idx}" style="font-size:11px;padding:3px 8px;" title="Tạo Task từ nội dung này">➕ Task</button>` +
+            `<button type="button" class="btn ghost digest-btn-ask-ai" data-idx="${idx}" style="font-size:11px;padding:3px 8px;" title="Nhờ AI Agent tóm tắt / gợi ý trả lời">🤖 AI</button>` +
+          `</div>` +
+        `</div>` +
+      `</div>`
+    );
+  }).join("");
+
+  container.querySelectorAll(".digest-btn-to-task").forEach(btn => {
+    btn.addEventListener("click", async () => {
+      const it = visible[parseInt(btn.dataset.idx || "-1", 10)];
+      if (!it) return;
+      try {
+        await api("/api/tasks", {
+          method: "POST",
+          body: JSON.stringify({
+            title: `[${it.source === "email" ? "Email" : "Teams"}] ${it.subject}`.slice(0, 140),
+            horizon: "today",
+            priority: "medium",
+            notes: `From: ${it.sender}${it.group ? `\nGroup: ${it.group}` : ""}\nDate: ${it.date}\n\n${it.preview}`,
+          }),
+        });
+        toast("Task Created ✅", "Đã thêm vào Current Tasks (Today).", "ok", 2500);
+        loadTasks();
+      } catch (err) {
+        toast("Create Task Failed", err.message, "err");
+      }
+    });
+  });
+
+  container.querySelectorAll(".digest-btn-ask-ai").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const it = visible[parseInt(btn.dataset.idx || "-1", 10)];
+      if (!it) return;
+      askAIAboutTasks(
+        `Hãy tóm tắt nội dung sau và đề xuất cách phản hồi / việc cần làm (tiếng Việt):\n` +
+        `- Nguồn: ${it.source === "email" ? "Email" : "MS Teams"}\n` +
+        `- Người gửi: ${it.sender}\n` +
+        (it.group ? `- Nhóm/Chat: ${it.group}\n` : "") +
+        `- Chủ đề: ${it.subject}\n` +
+        `- Thời gian: ${it.date}\n` +
+        `- Nội dung:\n${it.preview}`
+      );
+    });
+  });
+}
+
+async function loadDailyDigest() {
+  const btn = $("#btn-tasks-digest-sync");
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "⟳ Syncing…";
+  }
+  try {
+    const lim = parseInt(_digestFilterConfig?.limit || 20, 10) || 20;
+    const res = await api(`/api/tasks/daily-digest?limit=${lim}&_t=${Date.now()}`, { cache: "no-store" });
+    if (res.filter && typeof res.filter === "object") {
+      _digestFilterConfig = { ..._digestFilterConfig, ...res.filter };
+      _saveTasksFilterState();
+    }
+    _digestData = {
+      loaded: true,
+      email: res.email || { connected: false, items: [] },
+      teams: res.teams || { connected: false, chats: [], items: [] },
+    };
+    renderDailyDigest();
+  } catch (err) {
+    _digestData.loaded = true;
+    toast("Daily Digest Failed", err.message, "err");
+    renderDailyDigest();
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = "⟳ Sync Email & Teams";
+    }
+  }
+}
+
+function _parseListInput(str) {
+  return String(str || "")
+    .split(/[,;\n]+/)
+    .map(s => s.trim())
+    .filter(Boolean);
+}
+
+function _renderDigestConfigChips(containerId, items, targetTextareaId) {
+  const box = $(containerId);
+  const ta = $(targetTextareaId);
+  if (!box || !ta) return;
+  const uniq = Array.from(new Set(items.filter(Boolean))).slice(0, 16);
+  box.innerHTML = uniq.map(val =>
+    `<button type="button" class="term-chip digest-cfg-chip" data-val="${esc(val)}" style="font-size:10px;padding:2px 7px;">+ ${esc(val)}</button>`
+  ).join("");
+  box.querySelectorAll(".digest-cfg-chip").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const v = btn.dataset.val || "";
+      if (!v) return;
+      const cur = _parseListInput(ta.value);
+      if (!cur.some(x => x.toLowerCase() === v.toLowerCase())) {
+        cur.push(v);
+        ta.value = cur.join(", ");
+      }
+    });
+  });
+}
+
+function _fillDigestFilterConfigModalFields() {
+  const cfg = _digestFilterConfig;
+  if ($("#digest-cfg-source")) $("#digest-cfg-source").value = cfg.source || "all";
+  if ($("#digest-cfg-limit")) $("#digest-cfg-limit").value = String(cfg.limit || 20);
+  if ($("#digest-cfg-today-only")) $("#digest-cfg-today-only").checked = Boolean(cfg.today_only);
+  if ($("#digest-cfg-unread-only")) $("#digest-cfg-unread-only").checked = Boolean(cfg.unread_only);
+  if ($("#digest-cfg-senders")) $("#digest-cfg-senders").value = (cfg.senders || []).join(", ");
+  if ($("#digest-cfg-groups")) $("#digest-cfg-groups").value = (cfg.groups || []).join(", ");
+  if ($("#digest-cfg-keywords")) $("#digest-cfg-keywords").value = (cfg.keywords || []).join(", ");
+  if ($("#digest-cfg-exclude")) $("#digest-cfg-exclude").value = (cfg.exclude_keywords || []).join(", ");
+  if ($("#digest-cfg-ai-instruction")) $("#digest-cfg-ai-instruction").value = cfg.ai_instruction || "";
+
+  const allItems = _buildDigestUnifiedItems();
+  _renderDigestConfigChips("#digest-cfg-sender-chips", allItems.map(i => i.sender), "#digest-cfg-senders");
+  const chats = (_digestData.teams?.chats || []).map(c => c.topic);
+  _renderDigestConfigChips("#digest-cfg-group-chips", [...chats, ...allItems.map(i => i.group)], "#digest-cfg-groups");
+}
+
+async function openDigestFilterConfigModal() {
+  _fillDigestFilterConfigModalFields();
+  $("#modal-digest-filter-config")?.classList.remove("hidden");
+  try {
+    const res = await api(`/api/tasks/daily-digest/filter?_t=${Date.now()}`, { cache: "no-store" });
+    if (res?.filter) {
+      _digestFilterConfig = { ..._digestFilterConfig, ...res.filter };
+      _saveTasksFilterState();
+      _fillDigestFilterConfigModalFields();
+    }
+  } catch { /* fallback to cached _digestFilterConfig */ }
+}
+
+async function saveDigestFilterConfigFromModal(runAiAfter = false) {
+  const btn = $("#btn-digest-cfg-save");
+  if (btn) { btn.disabled = true; btn.textContent = "⏳ Saving…"; }
+  try {
+    const payload = {
+      source: $("#digest-cfg-source")?.value || "all",
+      limit: parseInt($("#digest-cfg-limit")?.value || "20", 10) || 20,
+      today_only: Boolean($("#digest-cfg-today-only")?.checked),
+      unread_only: Boolean($("#digest-cfg-unread-only")?.checked),
+      senders: _parseListInput($("#digest-cfg-senders")?.value),
+      groups: _parseListInput($("#digest-cfg-groups")?.value),
+      keywords: _parseListInput($("#digest-cfg-keywords")?.value),
+      exclude_keywords: _parseListInput($("#digest-cfg-exclude")?.value),
+      ai_instruction: ($("#digest-cfg-ai-instruction")?.value || "").trim(),
+    };
+    const res = await api("/api/tasks/daily-digest/filter", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+    _digestFilterConfig = { ..._digestFilterConfig, ...(res.filter || payload) };
+    _tasksDigestSource = _digestFilterConfig.source || "all";
+    _saveTasksFilterState();
+    applyTasksSubtabUI();
+    renderDailyDigest();
+    $("#modal-digest-filter-config")?.classList.add("hidden");
+    toast("Daily Digest Filter Saved 💾", "Đã lưu bộ lọc & chỉ dẫn cho AI Agent.", "ok", 3000);
+    if (runAiAfter) {
+      summarizeDailyDigestWithAI();
+    }
+  } catch (err) {
+    toast("Save Filter Failed", err.message, "err");
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = "💾 Save Filter"; }
+  }
+}
+
+function summarizeDailyDigestWithAI() {
+  const visible = _getFilteredDigestItems();
+  if (visible.length === 0) {
+    toast("No Messages", "Không có Email / Teams nào theo bộ lọc hiện tại để tóm tắt.", "warn");
+    return;
+  }
+  const instruction = (_digestFilterConfig?.ai_instruction || "").trim()
+    || "Tóm tắt ngắn gọn theo chủ đề/người gửi, nêu rõ các việc cần làm / câu hỏi cần trả lời / deadline quan trọng.";
+  const lines = visible.slice(0, 20).map((it, idx) =>
+    `${idx + 1}. [${it.source === "email" ? "Email" : "Teams"}${it.group ? ` | ${it.group}` : ""}] ` +
+    `From: ${it.sender} | ${it.date}\n   Subject: ${it.subject}\n   Snippet: ${it.preview.slice(0, 260)}`
+  ).join("\n");
+  askAIAboutTasks(
+    `Hãy lọc và tóm tắt danh sách Email & MS Teams sau đây bằng tiếng Việt theo chỉ dẫn:\n` +
+    `📌 Chỉ dẫn lọc & tóm tắt: ${instruction}\n\n` +
+    `${lines}`
+  );
 }
 
 async function syncGerritReviewTasks() {
@@ -546,6 +957,10 @@ function askAIReviewToRst(task) {
 }
 
 async function loadTasks() {
+  if (_tasksSubtab === "digest") {
+    renderDailyDigest();
+    return;
+  }
   try {
     const effectiveHorizon = _tasksSubtab === "review"
       ? "all"
@@ -902,14 +1317,71 @@ function initTasksTab() {
     const qPriorityEl = $("#task-quick-priority");
     if (qPriorityEl && _tasksQuickPriority) qPriorityEl.value = _tasksQuickPriority;
 
-    // Sub-tabs: Current Tasks vs Review Tasks
+    // Sub-tabs: Current Tasks vs Review Tasks vs Daily Digest
     document.querySelectorAll("#tasks-subtab-bar .tasks-subtab-btn").forEach(btn => {
       btn.addEventListener("click", () => {
-        _tasksSubtab = btn.dataset.subtab === "review" ? "review" : "current";
+        const sub = btn.dataset.subtab;
+        _tasksSubtab = (sub === "review" || sub === "digest") ? sub : "current";
         _saveTasksFilterState();
         applyTasksSubtabUI();
-        loadTasks();
+        if (_tasksSubtab === "digest") {
+          if (!_digestData.loaded) loadDailyDigest();
+          else renderDailyDigest();
+        } else {
+          loadTasks();
+        }
       });
+    });
+
+    // Daily Digest filters & actions
+    document.querySelectorAll("#tasks-digest-source-bar .src-btn").forEach(btn => {
+      btn.addEventListener("click", () => {
+        _tasksDigestSource = btn.dataset.digestSource || "all";
+        _saveTasksFilterState();
+        document.querySelectorAll("#tasks-digest-source-bar .src-btn").forEach(b =>
+          b.classList.toggle("active", b === btn)
+        );
+        renderDailyDigest();
+      });
+    });
+    $("#tasks-digest-sender")?.addEventListener("change", (e) => {
+      _tasksDigestSender = e.target.value || "";
+      _saveTasksFilterState();
+      renderDailyDigest();
+    });
+    $("#tasks-digest-group")?.addEventListener("change", (e) => {
+      _tasksDigestGroup = e.target.value || "";
+      _saveTasksFilterState();
+      renderDailyDigest();
+    });
+    $("#btn-tasks-digest-sync")?.addEventListener("click", loadDailyDigest);
+    $("#btn-tasks-digest-ai-summary")?.addEventListener("click", summarizeDailyDigestWithAI);
+    $("#btn-tasks-digest-config")?.addEventListener("click", openDigestFilterConfigModal);
+    $("#btn-digest-cfg-cancel")?.addEventListener("click", () => $("#modal-digest-filter-config")?.classList.add("hidden"));
+    $("#btn-digest-cfg-save")?.addEventListener("click", () => saveDigestFilterConfigFromModal(false));
+    $("#btn-digest-cfg-save-ai")?.addEventListener("click", () => saveDigestFilterConfigFromModal(true));
+    $("#btn-digest-cfg-open-keys")?.addEventListener("click", () => {
+      $("#modal-digest-filter-config")?.classList.add("hidden");
+      if (typeof openAIConfigModal === "function") openAIConfigModal("email");
+    });
+    $("#btn-digest-cfg-preset")?.addEventListener("click", () => {
+      const el = $("#digest-cfg-ai-instruction");
+      if (el) {
+        el.value =
+          "Tóm tắt ngắn gọn theo nhóm chủ đề và người gửi. " +
+          "Ưu tiên các email/tin nhắn có yêu cầu hành động, bug, review code, hoặc deadline; " +
+          "bỏ qua thông báo tự động/quảng cáo không liên quan.";
+      }
+    });
+    $("#btn-digest-cfg-reset")?.addEventListener("click", () => {
+      if ($("#digest-cfg-source")) $("#digest-cfg-source").value = "all";
+      if ($("#digest-cfg-limit")) $("#digest-cfg-limit").value = "20";
+      if ($("#digest-cfg-today-only")) $("#digest-cfg-today-only").checked = false;
+      if ($("#digest-cfg-unread-only")) $("#digest-cfg-unread-only").checked = false;
+      if ($("#digest-cfg-senders")) $("#digest-cfg-senders").value = "";
+      if ($("#digest-cfg-groups")) $("#digest-cfg-groups").value = "";
+      if ($("#digest-cfg-keywords")) $("#digest-cfg-keywords").value = "";
+      if ($("#digest-cfg-exclude")) $("#digest-cfg-exclude").value = "";
     });
 
     // Review Tasks status filter (All | Pending | Reviewing | Changes Req | Approved)
@@ -1115,7 +1587,12 @@ function initTasksTab() {
   }
 
   // Always refresh on tab focus so tasks created/updated by AI Agent show up immediately
-  loadTasks();
+  if (_tasksSubtab === "digest") {
+    if (!_digestData.loaded) loadDailyDigest();
+    else renderDailyDigest();
+  } else {
+    loadTasks();
+  }
   loadTasksCalendar();
 }
 

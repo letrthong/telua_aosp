@@ -1340,10 +1340,32 @@
           <span>🔍 Review Tasks</span>
           <span id="tasks-subtab-review-badge" class="tasks-subtab-badge review">0</span>
         </button>
+        <button type="button" class="tasks-subtab-btn" data-subtab="digest" role="tab" aria-selected="false"
+          title="Tóm tắt Email (Outlook/Gmail) &amp; MS Teams trong ngày theo người gửi / nhóm">
+          <span>📬 Daily Digest</span>
+          <span id="tasks-subtab-digest-badge" class="tasks-subtab-badge">0</span>
+        </button>
       </div>
 
       <!-- Sub-Tab Body Container -->
       <div class="tasks-subtab-body" id="tasks-subtab-body">
+      <!-- Daily Digest Toolbar (shown only in Daily Digest sub-tab) -->
+      <div id="tasks-digest-toolbar" class="hidden"
+        style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 14px;background:rgba(56,189,248,0.06);border-bottom:1px solid var(--border);flex-wrap:wrap;">
+        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;flex:1;min-width:260px;">
+          <span id="tasks-digest-email-status" class="chip" style="font-size:10.5px;padding:2px 8px;">○ Email: —</span>
+          <span id="tasks-digest-teams-status" class="chip" style="font-size:10.5px;padding:2px 8px;">○ Teams: —</span>
+          <button type="button" class="btn primary" id="btn-tasks-digest-sync" style="font-size:11.5px;padding:4px 10px;"
+            title="Tải email &amp; tin nhắn MS Teams mới nhất">⟳ Sync Email &amp; Teams</button>
+          <button type="button" class="btn" id="btn-tasks-digest-config" style="font-size:11.5px;padding:4px 10px;"
+            title="Cấu hình bộ lọc người gửi, nhóm Teams, từ khóa &amp; chỉ dẫn cho AI Agent">⚙ Filter &amp; AI Config</button>
+        </div>
+        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+          <button type="button" class="btn btn-3d btn-3d-violet" id="btn-tasks-digest-ai-summary" style="font-size:11.5px;padding:4px 10px;"
+            title="Nhờ AI Agent tóm tắt các Email &amp; Teams đang lọc và trích xuất việc cần làm">🤖 AI Tóm tắt</button>
+        </div>
+      </div>
+
       <!-- Review Tasks Gerrit Sync Bar (shown only in Review Tasks sub-tab) -->
       <div id="tasks-review-toolbar" class="hidden"
         style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 14px;background:rgba(163,113,247,0.06);border-bottom:1px solid var(--border);flex-wrap:wrap;">
@@ -1388,6 +1410,19 @@
             title="Filter Changes Requested tasks">🔧 Changes Req</button>
           <button class="src-btn" data-review-status="approved"
             title="Filter Approved review tasks">✅ Approved</button>
+        </div>
+        <div class="src-switch hidden" id="tasks-digest-source-bar" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+          <button class="src-btn active" data-digest-source="all" title="Hiển thị cả Email và MS Teams">📋 All</button>
+          <button class="src-btn" data-digest-source="email" title="Chỉ hiển thị Email">📧 Email</button>
+          <button class="src-btn" data-digest-source="teams" title="Chỉ hiển thị MS Teams">💬 MS Teams</button>
+          <select id="tasks-digest-sender" class="theme-select" style="font-size:11px;padding:3px 6px;max-width:190px;"
+            title="Lọc theo người gửi (Email / Teams)">
+            <option value="">👤 All Senders</option>
+          </select>
+          <select id="tasks-digest-group" class="theme-select" style="font-size:11px;padding:3px 6px;max-width:210px;"
+            title="Lọc theo nhóm / cuộc trò chuyện MS Teams">
+            <option value="">💬 All Teams / Groups</option>
+          </select>
         </div>
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
           <select id="tasks-filter-year" class="theme-select mono" style="font-size:11px;padding:3px 6px;"
@@ -1703,6 +1738,103 @@
       <div class="modal-actions">
         <button class="btn" id="btn-task-edit-cancel">Cancel</button>
         <button class="btn primary" id="btn-task-edit-save">💾 Save Task</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ Daily Digest Filter & AI Config Modal ============ -->
+  <div class="modal hidden" id="modal-digest-filter-config">
+    <div class="modal-box wide" style="max-width:700px;">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:6px;">
+        <h3 style="margin:0;">📬 Daily Digest — Filter &amp; AI Agent Config</h3>
+        <button type="button" class="btn btn-xs ghost" id="btn-digest-cfg-open-keys"
+          title="Mở cài đặt Token / Kết nối Email &amp; MS Teams">🔑 Kết nối Email / Teams</button>
+      </div>
+      <p class="meta" style="margin:0 0 12px 0;">
+        Cấu hình bộ lọc mặc định và hướng dẫn cho AI Agent khi tóm tắt Email &amp; MS Teams.
+        Lưu tại <code>config/overlay/ai_agent/daily_digest_filter.json</code> (reload không mất).
+      </p>
+
+      <div style="display:flex;flex-direction:column;gap:10px;">
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+          <div>
+            <label class="meta" style="font-size:11px;display:block;margin-bottom:4px;">Default Source</label>
+            <select id="digest-cfg-source" class="theme-select" style="width:100%;">
+              <option value="all">📋 All (Email + MS Teams)</option>
+              <option value="email">📧 Email only</option>
+              <option value="teams">💬 MS Teams only</option>
+            </select>
+          </div>
+          <div>
+            <label class="meta" style="font-size:11px;display:block;margin-bottom:4px;">Fetch Limit (per source)</label>
+            <select id="digest-cfg-limit" class="theme-select" style="width:100%;">
+              <option value="10">10 items</option>
+              <option value="20" selected>20 items</option>
+              <option value="30">30 items</option>
+            </select>
+          </div>
+        </div>
+
+        <div style="display:flex;gap:16px;flex-wrap:wrap;padding:6px 10px;border-radius:6px;background:rgba(255,255,255,0.03);border:1px solid var(--border);">
+          <label style="font-size:11.5px;display:inline-flex;align-items:center;gap:6px;cursor:pointer;">
+            <input type="checkbox" id="digest-cfg-today-only"> 📅 Chỉ hiện tin trong ngày hôm nay (Today)
+          </label>
+          <label style="font-size:11.5px;display:inline-flex;align-items:center;gap:6px;cursor:pointer;">
+            <input type="checkbox" id="digest-cfg-unread-only"> ● Chỉ hiện Email chưa đọc (Unread)
+          </label>
+        </div>
+
+        <div>
+          <label class="meta" style="font-size:11px;display:block;margin-bottom:4px;">
+            👤 Filter Senders (người gửi cần theo dõi — phân tách bằng dấu phẩy hoặc xuống dòng, để trống = tất cả)
+          </label>
+          <textarea id="digest-cfg-senders" class="term-input" rows="2"
+            style="width:100%;box-sizing:border-box;font-size:11.5px;"
+            placeholder="vd: Nguyen Van A, boss@company.com"></textarea>
+          <div id="digest-cfg-sender-chips" style="display:flex;flex-wrap:wrap;gap:4px;margin-top:5px;"></div>
+        </div>
+
+        <div>
+          <label class="meta" style="font-size:11px;display:block;margin-bottom:4px;">
+            💬 Filter MS Teams Groups / Chats (nhóm cần theo dõi — phân tách bằng dấu phẩy hoặc xuống dòng)
+          </label>
+          <textarea id="digest-cfg-groups" class="term-input" rows="2"
+            style="width:100%;box-sizing:border-box;font-size:11.5px;"
+            placeholder="vd: Core Team, Daily Standup"></textarea>
+          <div id="digest-cfg-group-chips" style="display:flex;flex-wrap:wrap;gap:4px;margin-top:5px;"></div>
+        </div>
+
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+          <div>
+            <label class="meta" style="font-size:11px;display:block;margin-bottom:4px;">🔍 Include Keywords (từ khóa ưu tiên)</label>
+            <input type="text" id="digest-cfg-keywords" class="term-input" style="width:100%;box-sizing:border-box;"
+              placeholder="vd: urgent, bug, review, deadline">
+          </div>
+          <div>
+            <label class="meta" style="font-size:11px;display:block;margin-bottom:4px;">🚫 Exclude Keywords (từ khóa bỏ qua)</label>
+            <input type="text" id="digest-cfg-exclude" class="term-input" style="width:100%;box-sizing:border-box;"
+              placeholder="vd: newsletter, no-reply, automated">
+          </div>
+        </div>
+
+        <div>
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+            <label class="meta" style="font-size:11px;">🤖 AI Agent Filter &amp; Summary Instruction</label>
+            <button type="button" class="btn btn-xs ghost" id="btn-digest-cfg-preset">✨ Mẫu mặc định</button>
+          </div>
+          <textarea id="digest-cfg-ai-instruction" class="term-input" rows="3"
+            style="width:100%;box-sizing:border-box;font-size:11.5px;"
+            placeholder="Hướng dẫn AI Agent cách lọc, phân loại và tóm tắt Email / Teams..."></textarea>
+        </div>
+      </div>
+
+      <div class="modal-actions" style="justify-content:space-between;margin-top:14px;">
+        <button type="button" class="btn ghost" id="btn-digest-cfg-reset">↺ Clear Filters</button>
+        <div style="display:flex;gap:8px;flex-wrap:wrap;">
+          <button type="button" class="btn" id="btn-digest-cfg-cancel">Cancel</button>
+          <button type="button" class="btn btn-3d btn-3d-violet" id="btn-digest-cfg-save-ai">🤖 Save &amp; AI Tóm tắt</button>
+          <button type="button" class="btn primary" id="btn-digest-cfg-save">💾 Save Filter</button>
+        </div>
       </div>
     </div>
   </div>
