@@ -21,6 +21,7 @@
 
 import os
 import re
+import shutil
 import threading
 from datetime import datetime
 from pathlib import Path
@@ -357,6 +358,86 @@ def api_code_create():
             "name": target.name,
             "is_dir": is_dir,
             "lang": "" if is_dir else detect_language(target.name),
+        })
+    except Exception as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 500
+
+
+@code_bp.route("/api/code/rename", methods=["POST"])
+def api_code_rename():
+    """Rename a file or folder inside the selected workspace root."""
+    body = request.get_json(silent=True) or {}
+    root_id = str(body.get("root") or "")
+    rel_path = str(body.get("path") or "").replace("\\", "/").strip().strip("/")
+    new_name = str(body.get("new_name") or "").strip()
+
+    if not rel_path:
+        return jsonify({"ok": False, "error": "Cannot rename workspace root."}), 400
+    if not new_name or "/" in new_name or "\\" in new_name or new_name in (".", "..") or any(
+        c in new_name for c in (":", "*", "?", '"', "<", ">", "|")
+    ):
+        return jsonify({"ok": False, "error": f"Invalid new name: {new_name}"}), 400
+
+    base, src, err = _resolve_safe_path(root_id, rel_path)
+    if err or not src or not base:
+        return jsonify({"ok": False, "error": err or "Invalid path."}), 400
+    if src == base:
+        return jsonify({"ok": False, "error": "Cannot rename workspace root."}), 400
+    if not src.exists():
+        return jsonify({"ok": False, "error": f"Not found: {rel_path}"}), 404
+
+    parent_rel = rel_path.rsplit("/", 1)[0] if "/" in rel_path else ""
+    new_rel = f"{parent_rel}/{new_name}" if parent_rel else new_name
+    _, dst, err2 = _resolve_safe_path(root_id, new_rel)
+    if err2 or not dst:
+        return jsonify({"ok": False, "error": err2 or "Invalid target path."}), 400
+    if dst.exists() and src.resolve() != dst.resolve():
+        return jsonify({"ok": False, "error": f"Already exists: {new_rel}"}), 409
+
+    try:
+        is_dir = src.is_dir()
+        src.rename(dst)
+        norm_new = dst.relative_to(base).as_posix()
+        return jsonify({
+            "ok": True,
+            "old_path": rel_path,
+            "path": norm_new,
+            "name": dst.name,
+            "is_dir": is_dir,
+            "lang": "" if is_dir else detect_language(dst.name),
+        })
+    except Exception as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 500
+
+
+@code_bp.route("/api/code/delete", methods=["POST"])
+def api_code_delete():
+    """Delete a file or folder inside the selected workspace root."""
+    body = request.get_json(silent=True) or {}
+    root_id = str(body.get("root") or "")
+    rel_path = str(body.get("path") or "").replace("\\", "/").strip().strip("/")
+
+    if not rel_path:
+        return jsonify({"ok": False, "error": "Cannot delete workspace root."}), 400
+
+    base, target, err = _resolve_safe_path(root_id, rel_path)
+    if err or not target or not base:
+        return jsonify({"ok": False, "error": err or "Invalid path."}), 400
+    if target == base:
+        return jsonify({"ok": False, "error": "Cannot delete workspace root."}), 400
+    if not target.exists():
+        return jsonify({"ok": False, "error": f"Not found: {rel_path}"}), 404
+
+    try:
+        is_dir = target.is_dir()
+        if is_dir:
+            shutil.rmtree(target)
+        else:
+            target.unlink()
+        return jsonify({
+            "ok": True,
+            "path": rel_path,
+            "is_dir": is_dir,
         })
     except Exception as exc:
         return jsonify({"ok": False, "error": str(exc)}), 500

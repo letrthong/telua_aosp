@@ -1394,6 +1394,7 @@ async function loadDocsFiles(customDir = _docsCustomDir) {
     _docsFiles = data.files || [];
     const activeDir = data.dir || _docsCustomDir || "";
     _docsActiveDir = data.dir || _docsCustomDir || "";
+    if (typeof aiSyncDocsPathChip === "function") aiSyncDocsPathChip(_docsActiveDir);
     const dirLabel = $("#docs-dir-label");
     if (dirLabel) {
       if (data.dir) {

@@ -23,6 +23,8 @@ const vscodeState = {
   activeRoot: "",
   selectedDir: "",             // currently selected folder rel path ("" = root)
   ctxDir: "",                  // folder target for right-click context menu
+  ctxPath: "",                 // exact file or folder rel path for Copy Path
+  ctxIsDir: true,
   expandedDirs: new Set(),     // rel paths of expanded folders
   dirCache: new Map(),         // rel path -> items[]
   openTabs: [],                // [{ key, root, path, name, lang, content, savedContent, readonly, size }]
@@ -39,6 +41,7 @@ const vscodeState = {
   acWordStart: 0,
   acVisible: false,
   edCtxSymbol: "",
+  edCtxSel: { start: 0, end: 0 },
   diagnostics: [],
   diagTimer: null,
   problemsOpen: false,
@@ -47,7 +50,7 @@ const vscodeState = {
     insertFinalNewline: "on_save",     // "on_save" | "off"
     tabSize: 4,
     eol: "auto",                       // "auto" | "lf" | "crlf"
-    autoFormatCode: "on_save",         // "on_save" | "manual" | "off"
+    autoFormatCode: "manual",          // "manual" | "off" (never auto-formats on normal Ctrl+S)
     formatScope: "full",               // "full" (indent + braces + newlines + spacing) | "spacing"
     formatLangs: {
       java: true,
@@ -81,8 +84,10 @@ function vscodeLoadEditorConfig() {
         if (["auto", "lf", "crlf"].includes(parsed.eol)) {
           vscodeState.editorCfg.eol = parsed.eol;
         }
-        if (["on_save", "manual", "off"].includes(parsed.autoFormatCode)) {
-          vscodeState.editorCfg.autoFormatCode = parsed.autoFormatCode;
+        if (parsed.autoFormatCode === "off") {
+          vscodeState.editorCfg.autoFormatCode = "off";
+        } else {
+          vscodeState.editorCfg.autoFormatCode = "manual";
         }
         if (["full", "spacing"].includes(parsed.formatScope)) {
           vscodeState.editorCfg.formatScope = parsed.formatScope;
@@ -613,11 +618,9 @@ function vscodeFormatCodeStyle(text, lang, cfg = vscodeState.editorCfg, forceLan
 
 function vscodeFormatContent(text, cfg = vscodeState.editorCfg, lang = "", isManual = false) {
   let out = String(text ?? "");
-  const shouldFormatCode = isManual
-    ? cfg.autoFormatCode !== "off"
-    : cfg.autoFormatCode === "on_save";
-  if (shouldFormatCode && lang) {
-    out = vscodeFormatCodeStyle(out, lang, cfg, isManual);
+  // Never auto-format code style on normal Ctrl+S; only format when explicitly triggered by user
+  if (isManual && cfg.autoFormatCode !== "off" && lang) {
+    out = vscodeFormatCodeStyle(out, lang, cfg, true);
   }
   if (cfg.trimTrailingWhitespace === "on_save") {
     out = out.replace(/[ \t]+(\r?\n)/g, "$1").replace(/[ \t]+$/, "");
@@ -640,7 +643,7 @@ function vscodeOpenConfigModal() {
   if ($("#vscode-cfg-final-newline")) $("#vscode-cfg-final-newline").value = cfg.insertFinalNewline;
   if ($("#vscode-cfg-tab-size")) $("#vscode-cfg-tab-size").value = String(cfg.tabSize || 4);
   if ($("#vscode-cfg-eol")) $("#vscode-cfg-eol").value = cfg.eol || "auto";
-  if ($("#vscode-cfg-auto-format")) $("#vscode-cfg-auto-format").value = cfg.autoFormatCode || "on_save";
+  if ($("#vscode-cfg-auto-format")) $("#vscode-cfg-auto-format").value = cfg.autoFormatCode === "off" ? "off" : "manual";
   if ($("#vscode-cfg-format-scope")) $("#vscode-cfg-format-scope").value = cfg.formatScope || "full";
   for (const lang of VSCODE_FORMATTABLE_LANGS) {
     const cb = $(`#vscode-cfg-fmt-lang-${lang}`);
@@ -667,7 +670,7 @@ function vscodeSaveConfigModal() {
     insertFinalNewline: $("#vscode-cfg-final-newline")?.value === "off" ? "off" : "on_save",
     tabSize: parseInt($("#vscode-cfg-tab-size")?.value || "4", 10) || 4,
     eol: $("#vscode-cfg-eol")?.value || "auto",
-    autoFormatCode: ["on_save", "manual", "off"].includes(autoFmtVal) ? autoFmtVal : "on_save",
+    autoFormatCode: autoFmtVal === "off" ? "off" : "manual",
     formatScope: ["full", "spacing"].includes(fmtScopeVal) ? fmtScopeVal : "full",
     formatLangs,
   };
@@ -685,7 +688,7 @@ function vscodeSaveConfigModal() {
   );
 }
 
-function vscodeFormatActiveFileNow(closeModal = false) {
+async function vscodeFormatActiveFileNow(closeModal = false, alsoSave = false) {
   const tab = vscodeGetActiveTab();
   const ta = $("#vscode-textarea");
   if (!tab || tab.readonly || !ta) return;
@@ -693,24 +696,82 @@ function vscodeFormatActiveFileNow(closeModal = false) {
   const before = tab.content || "";
   const formatted = vscodeFormatContent(before, {
     ...vscodeState.editorCfg,
-    autoFormatCode: "on_save",
+    autoFormatCode: "manual",
   }, lang, true);
   if (closeModal) $("#modal-vscode-config")?.classList.add("hidden");
-  if (formatted === before) {
-    const label = VSCODE_LANG_LABELS[lang] || lang;
-    toast("Visual Code ✨", `'${tab.name}' (${label}) đã chuẩn format.`, "info", 2200);
+  if (formatted !== before) {
+    const pos = Math.min(ta.selectionStart || 0, formatted.length);
+    tab.content = formatted;
+    ta.value = formatted;
+    ta.selectionStart = ta.selectionEnd = pos;
+    vscodeSyncEditorRender();
+    vscodeRenderOpenTabs();
+    vscodeUpdateButtonsAndStatus();
+    vscodeScheduleDiagnostics(true);
+  }
+  if (alsoSave) {
+    await vscodeSaveActiveFile();
     return;
   }
-  const pos = Math.min(ta.selectionStart || 0, formatted.length);
-  tab.content = formatted;
-  ta.value = formatted;
-  ta.selectionStart = ta.selectionEnd = pos;
-  vscodeSyncEditorRender();
-  vscodeRenderOpenTabs();
-  vscodeUpdateButtonsAndStatus();
-  vscodeScheduleDiagnostics(true);
   const label = VSCODE_LANG_LABELS[lang] || lang;
-  toast("Đã Auto-Format Code ✨", `'${tab.name}' (${label}) đã được format (bấm Ctrl+S để lưu).`, "ok", 3000);
+  if (formatted === before) {
+    toast("Visual Code ✨", `'${tab.name}' (${label}) đã chuẩn format.`, "info", 2200);
+  } else {
+    toast("Đã Format Code ✨", `'${tab.name}' (${label}) đã được format (bấm Ctrl+S để lưu).`, "ok", 3000);
+  }
+}
+
+async function vscodeFormatSelectionAndSave(selStart, selEnd) {
+  const tab = vscodeGetActiveTab();
+  const ta = $("#vscode-textarea");
+  if (!tab || tab.readonly || !ta) return;
+  const fullText = tab.content || "";
+  let start = Math.max(0, Math.min(selStart, fullText.length));
+  let end = Math.max(start, Math.min(selEnd, fullText.length));
+  if (end <= start) {
+    await vscodeFormatActiveFileNow(false, true);
+    return;
+  }
+
+  // Expand start to line start if selection begins inside leading indentation
+  const lineStart = fullText.lastIndexOf("\n", start - 1) + 1;
+  const prefixOnFirstLine = fullText.slice(lineStart, start);
+  if (/^[ \t]*$/.test(prefixOnFirstLine)) {
+    start = lineStart;
+  }
+
+  const chunk = fullText.slice(start, end);
+  const lang = tab.lang || "plaintext";
+
+  // Capture base indentation of first non-empty line so formatted block stays aligned with surroundings
+  const firstNonEmpty = chunk.split(/\r?\n/).find((ln) => ln.trim().length > 0) || "";
+  const baseIndent = (firstNonEmpty.match(/^[ \t]*/) || [""])[0];
+
+  let formattedChunk = vscodeFormatCodeStyle(chunk, lang, {
+    ...vscodeState.editorCfg,
+    autoFormatCode: "manual",
+  }, true);
+
+  if ((vscodeState.editorCfg.formatScope || "full") === "full" && baseIndent) {
+    const eol = chunk.includes("\r\n") ? "\r\n" : "\n";
+    formattedChunk = formattedChunk
+      .split(/\r?\n/)
+      .map((ln) => (ln.trim().length > 0 ? baseIndent + ln : ""))
+      .join(eol);
+  }
+
+  const nextText = fullText.slice(0, start) + formattedChunk + fullText.slice(end);
+  if (nextText !== fullText) {
+    tab.content = nextText;
+    ta.value = nextText;
+    ta.selectionStart = start;
+    ta.selectionEnd = start + formattedChunk.length;
+    vscodeSyncEditorRender();
+    vscodeRenderOpenTabs();
+    vscodeUpdateButtonsAndStatus();
+    vscodeScheduleDiagnostics(true);
+  }
+  await vscodeSaveActiveFile();
 }
 
 function vscodeCleanActiveTrailingSpaces() {
@@ -1386,6 +1447,44 @@ function vscodeWireEvents() {
     await vscodeLoadDir(dir);
   });
 
+  $("#btn-vscode-ctx-copy-path")?.addEventListener("click", () => {
+    const rel = vscodeState.ctxPath || "";
+    vscodeHideContextMenu();
+    const rootObj = vscodeState.roots.find((r) => r.id === vscodeState.activeRoot);
+    const rootBase = String(rootObj?.path || "").replace(/[\\/]+$/, "");
+    const fullPath = rootBase ? (rel ? `${rootBase}/${rel}` : rootBase) : (rel || "/");
+    vscodeCopyText(fullPath, "Full Path");
+  });
+
+  $("#btn-vscode-ctx-copy-rel-path")?.addEventListener("click", () => {
+    const rel = vscodeState.ctxPath || "";
+    vscodeHideContextMenu();
+    vscodeCopyText(rel || "/", "Relative Path");
+  });
+
+  $("#btn-vscode-ctx-rename")?.addEventListener("click", () => {
+    const rel = vscodeState.ctxPath || "";
+    const isDir = vscodeState.ctxIsDir;
+    vscodeHideContextMenu();
+    if (rel) vscodePromptRename(rel, isDir);
+  });
+
+  $("#btn-vscode-ctx-delete")?.addEventListener("click", () => {
+    const rel = vscodeState.ctxPath || "";
+    const isDir = vscodeState.ctxIsDir;
+    vscodeHideContextMenu();
+    if (rel) vscodePromptDelete(rel, isDir);
+  });
+
+  // Right-click on active file breadcrumb path -> show Copy Path menu
+  $("#vscode-breadcrumb-path")?.addEventListener("contextmenu", (e) => {
+    const tab = vscodeGetActiveTab();
+    if (!tab) return;
+    e.preventDefault();
+    const parentDir = tab.path.includes("/") ? tab.path.slice(0, tab.path.lastIndexOf("/")) : "";
+    vscodeShowContextMenu(e.clientX, e.clientY, parentDir, tab.path, false);
+  });
+
   document.addEventListener("click", (e) => {
     if (!e.target.closest("#vscode-ctx-menu")) vscodeHideContextMenu();
     if (!e.target.closest("#vscode-editor-ctx-menu")) vscodeHideEditorContextMenu();
@@ -1402,7 +1501,6 @@ function vscodeWireEvents() {
   });
 
   $("#btn-vscode-config")?.addEventListener("click", () => vscodeOpenConfigModal());
-  $("#btn-vscode-format")?.addEventListener("click", () => vscodeFormatActiveFileNow(false));
   $("#btn-vscode-cfg-cancel")?.addEventListener("click", () => $("#modal-vscode-config")?.classList.add("hidden"));
   $("#btn-vscode-cfg-save")?.addEventListener("click", () => vscodeSaveConfigModal());
   $("#btn-vscode-cfg-clean-now")?.addEventListener("click", () => vscodeCleanActiveTrailingSpaces());
@@ -1431,8 +1529,13 @@ function vscodeWireEvents() {
     vscodeAskAI();
   });
   $("#btn-vscode-ed-format")?.addEventListener("click", () => {
+    const sel = vscodeState.edCtxSel || { start: 0, end: 0 };
     vscodeHideEditorContextMenu();
-    vscodeFormatActiveFileNow(false);
+    if (sel.end > sel.start) {
+      vscodeFormatSelectionAndSave(sel.start, sel.end);
+    } else {
+      vscodeFormatActiveFileNow(false, true);
+    }
   });
   $("#btn-vscode-ed-go-back")?.addEventListener("click", () => {
     vscodeHideEditorContextMenu();
@@ -1496,13 +1599,14 @@ function vscodeWireEvents() {
     }
   });
 
-  // Right-click inside code editor -> Go to Definition / Trigger Suggest
+  // Right-click inside code editor -> Go to Definition / Trigger Suggest / Format & Save
   ta?.addEventListener("contextmenu", (e) => {
     const tab = vscodeGetActiveTab();
     if (!tab) return;
     e.preventDefault();
     const sym = vscodeWordAtCursor();
     vscodeState.edCtxSymbol = sym;
+    vscodeState.edCtxSel = { start: ta.selectionStart || 0, end: ta.selectionEnd || 0 };
     vscodeShowEditorContextMenu(e.clientX, e.clientY, sym);
   });
 
@@ -1540,7 +1644,11 @@ function vscodeWireEvents() {
     }
     if (e.shiftKey && e.altKey && e.key.toLowerCase() === "f") {
       e.preventDefault();
-      vscodeFormatActiveFileNow(false);
+      if (ta.selectionEnd > ta.selectionStart) {
+        vscodeFormatSelectionAndSave(ta.selectionStart, ta.selectionEnd);
+      } else {
+        vscodeFormatActiveFileNow(false, true);
+      }
       return;
     }
     if (e.key === "F12") {
@@ -1838,20 +1946,53 @@ function vscodeWireTreeRows(treeEl) {
       const isDir = row.dataset.isdir === "1";
       const targetDir = isDir ? path : (path.includes("/") ? path.slice(0, path.lastIndexOf("/")) : "");
       vscodeState.selectedDir = targetDir;
-      vscodeShowContextMenu(e.clientX, e.clientY, targetDir);
+      vscodeShowContextMenu(e.clientX, e.clientY, targetDir, path, isDir);
     });
   });
 }
 
-function vscodeShowContextMenu(x, y, targetDir) {
+async function vscodeCopyText(text, label = "Path") {
+  const val = String(text || "");
+  if (!val) return;
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(val);
+    } else {
+      throw new Error("clipboard api unavailable");
+    }
+  } catch {
+    const ta = document.createElement("textarea");
+    ta.value = val;
+    ta.style.position = "fixed";
+    ta.style.opacity = "0";
+    document.body.appendChild(ta);
+    ta.select();
+    try { document.execCommand("copy"); } catch { /* ignore */ }
+    ta.remove();
+  }
+  toast(`Đã Copy ${label} 📋`, val, "ok", 2400);
+}
+
+function vscodeShowContextMenu(x, y, targetDir, itemPath = "", isDir = true) {
   const menu = $("#vscode-ctx-menu");
   if (!menu) return;
   vscodeState.ctxDir = targetDir || "";
+  vscodeState.ctxPath = itemPath || targetDir || "";
+  vscodeState.ctxIsDir = Boolean(isDir);
   const hdr = $("#vscode-ctx-target");
-  if (hdr) hdr.textContent = targetDir ? `📁 ${targetDir}` : "📁 / (Root)";
+  if (hdr) {
+    const displayPath = vscodeState.ctxPath;
+    const icon = vscodeState.ctxIsDir ? "📁" : "📄";
+    hdr.textContent = displayPath ? `${icon} ${displayPath}` : "📁 / (Root)";
+  }
+  const canModifyTarget = Boolean(vscodeState.ctxPath);
+  const renameBtn = $("#btn-vscode-ctx-rename");
+  if (renameBtn) renameBtn.disabled = !canModifyTarget;
+  const deleteBtn = $("#btn-vscode-ctx-delete");
+  if (deleteBtn) deleteBtn.disabled = !canModifyTarget;
   menu.classList.remove("hidden");
   const mw = menu.offsetWidth || 190;
-  const mh = menu.offsetHeight || 130;
+  const mh = menu.offsetHeight || 220;
   const left = Math.min(x, window.innerWidth - mw - 10);
   const top = Math.min(y, window.innerHeight - mh - 10);
   menu.style.left = `${Math.max(8, left)}px`;
@@ -1896,6 +2037,123 @@ async function vscodePromptCreate(parentDir, isDir) {
     }
   } catch (err) {
     toast("Tạo thất bại", err.message, "err", 4500);
+  }
+}
+
+async function vscodePromptRename(relPath, isDir) {
+  const cleanRel = String(relPath || "").replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+  if (!cleanRel) return;
+  const oldName = cleanRel.includes("/") ? cleanRel.slice(cleanRel.lastIndexOf("/") + 1) : cleanRel;
+  const parentDir = cleanRel.includes("/") ? cleanRel.slice(0, cleanRel.lastIndexOf("/")) : "";
+  const label = isDir ? "thư mục" : "file";
+  const raw = window.prompt(`Đổi tên ${label} '${oldName}':`, oldName);
+  if (raw === null) return;
+  const newName = raw.trim();
+  if (!newName || newName === oldName) return;
+
+  try {
+    const res = await api("/api/code/rename", {
+      method: "POST",
+      body: JSON.stringify({
+        root: vscodeState.activeRoot,
+        path: cleanRel,
+        new_name: newName,
+      }),
+    });
+    const newRel = res.path || (parentDir ? `${parentDir}/${newName}` : newName);
+
+    // Update any open tabs affected by this rename (file itself or files inside renamed folder)
+    const rootId = vscodeState.activeRoot;
+    const oldPrefix = `${cleanRel}/`;
+    const newPrefix = `${newRel}/`;
+    for (const t of vscodeState.openTabs) {
+      if (t.root !== rootId) continue;
+      if (t.path === cleanRel) {
+        const oldKey = t.key;
+        t.path = newRel;
+        t.name = res.name || newName;
+        if (res.lang) t.lang = res.lang;
+        t.key = `${rootId}::${newRel}`;
+        if (vscodeState.activeTabKey === oldKey) vscodeState.activeTabKey = t.key;
+      } else if (isDir && t.path.startsWith(oldPrefix)) {
+        const oldKey = t.key;
+        t.path = newPrefix + t.path.slice(oldPrefix.length);
+        t.key = `${rootId}::${t.path}`;
+        if (vscodeState.activeTabKey === oldKey) vscodeState.activeTabKey = t.key;
+      }
+    }
+
+    // Refresh folder caches & expanded dirs
+    if (isDir) {
+      vscodeState.dirCache.delete(cleanRel);
+      if (vscodeState.expandedDirs.has(cleanRel)) {
+        vscodeState.expandedDirs.delete(cleanRel);
+        vscodeState.expandedDirs.add(newRel);
+      }
+    }
+    vscodeState.dirCache.delete(parentDir);
+    await vscodeLoadDir(parentDir);
+    vscodeActivateTabUI();
+    toast("Đã đổi tên ✏️", `${oldName} → ${newName}`, "ok", 2600);
+  } catch (err) {
+    toast("Đổi tên thất bại", err.message, "err", 4500);
+  }
+}
+
+async function vscodePromptDelete(relPath, isDir) {
+  const cleanRel = String(relPath || "").replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+  if (!cleanRel) return;
+  const parentDir = cleanRel.includes("/") ? cleanRel.slice(0, cleanRel.lastIndexOf("/")) : "";
+  const kindLabel = isDir ? "thư mục (và toàn bộ file bên trong)" : "file";
+
+  const ok = typeof confirmDialog === "function"
+    ? await confirmDialog({
+        title: isDir ? "🗑 Xóa thư mục" : "🗑 Xóa file",
+        message: `Bạn có chắc muốn xóa ${kindLabel}:\n"${cleanRel}"?\nHành động này không thể hoàn tác.`,
+        confirmText: "🗑 Xác nhận xóa",
+        icon: "🗑",
+      })
+    : window.confirm(`Bạn có chắc muốn xóa ${kindLabel} "${cleanRel}"?`);
+  if (!ok) return;
+
+  try {
+    await api("/api/code/delete", {
+      method: "POST",
+      body: JSON.stringify({
+        root: vscodeState.activeRoot,
+        path: cleanRel,
+      }),
+    });
+
+    // Close any open tabs for the deleted file or inside the deleted folder
+    const rootId = vscodeState.activeRoot;
+    const prefix = `${cleanRel}/`;
+    const beforeLen = vscodeState.openTabs.length;
+    vscodeState.openTabs = vscodeState.openTabs.filter((t) => {
+      if (t.root !== rootId) return true;
+      if (t.path === cleanRel) return false;
+      if (isDir && t.path.startsWith(prefix)) return false;
+      return true;
+    });
+    if (vscodeState.openTabs.length !== beforeLen) {
+      const stillActive = vscodeState.openTabs.some((t) => t.key === vscodeState.activeTabKey);
+      if (!stillActive) {
+        vscodeState.activeTabKey = vscodeState.openTabs.length
+          ? vscodeState.openTabs[vscodeState.openTabs.length - 1].key
+          : null;
+      }
+    }
+
+    if (isDir) {
+      vscodeState.dirCache.delete(cleanRel);
+      vscodeState.expandedDirs.delete(cleanRel);
+    }
+    vscodeState.dirCache.delete(parentDir);
+    await vscodeLoadDir(parentDir);
+    vscodeActivateTabUI();
+    toast("Đã xóa 🗑", cleanRel, "ok", 2600);
+  } catch (err) {
+    toast("Xóa thất bại", err.message, "err", 4500);
   }
 }
 
@@ -2083,7 +2341,6 @@ function vscodeRenderOpenTabs() {
 function vscodeUpdateButtonsAndStatus() {
   const tab = vscodeGetActiveTab();
   const btnSave = $("#btn-vscode-save");
-  const btnFormat = $("#btn-vscode-format");
   const btnReload = $("#btn-vscode-reload");
   const btnGoto = $("#btn-vscode-goto-def");
   const btnBack = $("#btn-vscode-back");
@@ -2097,7 +2354,6 @@ function vscodeUpdateButtonsAndStatus() {
 
   if (!tab) {
     if (btnSave) btnSave.disabled = true;
-    if (btnFormat) btnFormat.disabled = true;
     if (btnReload) btnReload.disabled = true;
     if (btnGoto) btnGoto.disabled = true;
     if (btnAskAi) btnAskAi.disabled = true;
@@ -2115,7 +2371,6 @@ function vscodeUpdateButtonsAndStatus() {
   const sizeStr = bytes >= 1024 ? `${(bytes / 1024).toFixed(1)} KB` : `${bytes} B`;
 
   if (btnSave) btnSave.disabled = tab.readonly || !isDirty;
-  if (btnFormat) btnFormat.disabled = tab.readonly;
   if (btnReload) btnReload.disabled = false;
   if (btnGoto) btnGoto.disabled = false;
   if (btnAskAi) btnAskAi.disabled = false;
@@ -2266,10 +2521,27 @@ function vscodeWordAtCursor() {
 function vscodeShowEditorContextMenu(x, y, symbol) {
   const menu = $("#vscode-editor-ctx-menu");
   if (!menu) return;
+  const tab = vscodeGetActiveTab();
+  const sel = vscodeState.edCtxSel || { start: 0, end: 0 };
+  const hasSelection = sel.end > sel.start;
   const hdr = $("#vscode-ed-ctx-sym");
-  if (hdr) hdr.textContent = symbol ? `🎯 ${symbol}` : "🧩 Editor Actions";
+  if (hdr) {
+    if (hasSelection) {
+      const selLines = (tab?.content || "").slice(sel.start, sel.end).split("\n").length;
+      hdr.textContent = `✂ Selected (${selLines} line${selLines > 1 ? "s" : ""})`;
+    } else {
+      hdr.textContent = symbol ? `🎯 ${symbol}` : "🧩 Editor Actions";
+    }
+  }
   const gotoBtn = $("#btn-vscode-ed-goto-def");
   if (gotoBtn) gotoBtn.disabled = !symbol;
+  const fmtBtn = $("#btn-vscode-ed-format");
+  if (fmtBtn) {
+    fmtBtn.disabled = !tab || tab.readonly;
+    fmtBtn.innerHTML = hasSelection
+      ? `✨ Format đoạn đã chọn &amp; Save <span class="vscode-kbd">Shift+Alt+F</span>`
+      : `✨ Format this file &amp; Save <span class="vscode-kbd">Shift+Alt+F</span>`;
+  }
   const backBtn = $("#btn-vscode-ed-go-back");
   if (backBtn) backBtn.disabled = vscodeState.navHistory.length === 0;
 

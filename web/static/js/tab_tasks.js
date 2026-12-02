@@ -943,7 +943,11 @@ function askAIReviewToRst(task) {
   const safeSlug = clId
     ? `cl_${clId.replace(/[^a-zA-Z0-9_-]/g, "_")}_review.rst`
     : `review_${(task.id || "ticket").replace(/[^a-zA-Z0-9_-]/g, "_")}.rst`;
-  const suggestedDoc = (task.review_doc_path || "").trim() || `docs/source/reviews/${safeSlug}`;
+  const activeDocsDir = (typeof aiGetActiveDocsDir === "function" ? aiGetActiveDocsDir() : "")
+    .replace(/\\/g, "/")
+    .replace(/\/+$/, "");
+  const defaultDocPath = activeDocsDir ? `${activeDocsDir}/reviews/${safeSlug}` : `docs/source/reviews/${safeSlug}`;
+  const suggestedDoc = (task.review_doc_path || "").trim() || defaultDocPath;
   const gerritStep = clId
     ? `1. Dùng các tool Gerrit (gerrit_get_change_detail, gerrit_get_change_diff và gerrit_get_file_content nếu cần) để kiểm tra chi tiết CL #${clId}${task.project ? ` (project: ${task.project})` : ""}.\n`
     : `1. Kiểm tra ngữ cảnh Review Ticket [${task.id}] "${task.title}"${task.project ? ` (project: ${task.project})` : ""} và các file liên quan.\n`;

@@ -24,8 +24,59 @@ const AI_AUTO_CONFIRM_KEY = "telua_web_ai_auto_confirm";
 
 let _aiInitialized = false;
 let _aiBusy = false;
+let _aiAbortController = null;
+let _aiElapsedTimer = null;
+let _aiResolvedDocsDir = "";
 let _aiHistory = []; // [{ role: "user"|"assistant", content }]
 let _aiChatLog = []; // [{ type: "msg", role, html } | { type: "tool", tool, args, output }]
+
+function aiGetActiveDocsDir() {
+  if (typeof _docsActiveDir === "string" && _docsActiveDir.trim()) return _docsActiveDir.trim();
+  if (typeof _docsCustomDir === "string" && _docsCustomDir.trim()) return _docsCustomDir.trim();
+  if (_aiResolvedDocsDir) return _aiResolvedDocsDir;
+  try {
+    return (localStorage.getItem("telua_web_docs_dir") || "").trim();
+  } catch {
+    return "";
+  }
+}
+
+function aiSyncDocsPathChip(explicitDir = "") {
+  if (explicitDir && String(explicitDir).trim()) {
+    _aiResolvedDocsDir = String(explicitDir).trim();
+  }
+  const dir = aiGetActiveDocsDir();
+  const chip = $("#ai-docs-path-chip");
+  if (!chip) return;
+  if (dir) {
+    const norm = dir.replace(/\\/g, "/");
+    const parts = norm.split("/").filter(Boolean);
+    const shortLabel = parts.length > 2 ? `…/${parts.slice(-2).join("/")}` : norm;
+    chip.textContent = `📚 Docs: ${shortLabel}`;
+    chip.title = `Docs path (từ tab Docs): ${dir}\nAI Agent sẽ tạo file .rst vào thư mục này. Click để mở tab Docs / đổi thư mục.`;
+  } else {
+    chip.textContent = "📚 Docs: (default)";
+    chip.title = "Chưa có thư mục Docs cụ thể — click để mở tab Docs chọn thư mục .rst";
+  }
+}
+
+async function aiRefreshDocsPathFromServer() {
+  const existing = aiGetActiveDocsDir();
+  if (existing) {
+    aiSyncDocsPathChip(existing);
+    return;
+  }
+  try {
+    const res = await api("/api/docs/files");
+    if (res && res.dir) {
+      aiSyncDocsPathChip(res.dir);
+    } else {
+      aiSyncDocsPathChip("");
+    }
+  } catch {
+    aiSyncDocsPathChip("");
+  }
+}
 
 function saveAIChatCache() {
   try {
@@ -70,15 +121,65 @@ function restoreAIChatCache() {
 function aiSetBusy(busy) {
   _aiBusy = busy;
   const btn = $("#btn-ai-send");
+  const stopBtn = $("#btn-ai-stop");
   const badge = $("#ai-status-badge");
   if (btn) {
     btn.disabled = busy;
-    btn.textContent = busy ? "⏳ Thinking…" : "➤ Send";
+    btn.textContent = busy ? "⏳ Running…" : "➤ Send";
+  }
+  if (stopBtn) {
+    stopBtn.classList.toggle("hidden", !busy);
+    stopBtn.disabled = !busy;
   }
   if (badge) {
-    badge.textContent = busy ? "Agent running" : "Idle";
+    badge.textContent = busy ? "Agent streaming…" : "Idle";
     badge.className = busy ? "run-badge running" : "run-badge";
   }
+}
+
+function aiStop() {
+  if (_aiAbortController) {
+    try { _aiAbortController.abort(); } catch { /* ignore */ }
+  }
+}
+
+function aiCreateLiveStatus() {
+  const log = $("#ai-chat-log");
+  if (!log) return null;
+  const startMs = Date.now();
+  const el = document.createElement("div");
+  el.className = "ai-live-status";
+  el.innerHTML =
+    `<span class="ai-live-spinner"></span>` +
+    `<span class="ai-live-text">Connecting to AI Agent…</span>` +
+    `<span class="ai-live-elapsed mono">0s</span>`;
+  log.appendChild(el);
+  log.scrollTop = log.scrollHeight;
+
+  if (_aiElapsedTimer) clearInterval(_aiElapsedTimer);
+  _aiElapsedTimer = setInterval(() => {
+    const sec = Math.floor((Date.now() - startMs) / 1000);
+    const tEl = el.querySelector(".ai-live-elapsed");
+    if (tEl) tEl.textContent = `${sec}s`;
+  }, 500);
+
+  return {
+    el,
+    update(text) {
+      const span = el.querySelector(".ai-live-text");
+      if (span) span.textContent = text;
+      const badge = $("#ai-status-badge");
+      if (badge) badge.textContent = text.slice(0, 42);
+      log.scrollTop = log.scrollHeight;
+    },
+    remove() {
+      if (_aiElapsedTimer) {
+        clearInterval(_aiElapsedTimer);
+        _aiElapsedTimer = null;
+      }
+      el.remove();
+    },
+  };
 }
 
 function aiAppendMsg(role, html, persist = true) {
@@ -222,14 +323,46 @@ async function aiSend() {
   saveAIChatCache();
   aiSetBusy(true);
 
+  const liveStatus = aiCreateLiveStatus();
+  _aiAbortController = new AbortController();
+
+  // Wire Stop button (idempotent)
+  const stopBtn = $("#btn-ai-stop");
+  if (stopBtn && !stopBtn.dataset.boundStop) {
+    stopBtn.dataset.boundStop = "1";
+    stopBtn.addEventListener("click", aiStop);
+  }
+
+  let streamDiv = null;
+  let streamedAnswer = "";
+  let gotDone = false;
+  const log = $("#ai-chat-log");
+
+  const ensureStreamBubble = () => {
+    if (!streamDiv && log) {
+      streamDiv = document.createElement("div");
+      streamDiv.className = "ai-msg ai-msg-assistant";
+      // Keep live status bar at the bottom while streaming
+      if (liveStatus?.el && liveStatus.el.parentNode === log) {
+        log.insertBefore(streamDiv, liveStatus.el);
+      } else {
+        log.appendChild(streamDiv);
+      }
+    }
+    return streamDiv;
+  };
+
   try {
     const chatProject = ($("#ai-chat-project")?.value || "").trim();
     const chatVersion = ($("#ai-chat-version")?.value || "").trim();
-    let sphinxDocsDir = "";
-    try { sphinxDocsDir = (localStorage.getItem("telua_web_docs_dir") || "").trim(); } catch { /* ignore */ }
+    const sphinxDocsDir = aiGetActiveDocsDir();
+    aiSyncDocsPathChip(sphinxDocsDir);
     const autoConfirm = Boolean($("#ai-auto-confirm-coding")?.checked);
-    const res = await api("/api/ai/chat", {
+
+    const resp = await fetch("/api/ai/chat/stream", {
       method: "POST",
+      headers: { "Content-Type": "application/json" },
+      signal: _aiAbortController.signal,
       body: JSON.stringify({
         message: fullMsg,
         history: _aiHistory.slice(-10),
@@ -240,28 +373,130 @@ async function aiSend() {
         auto_confirm: autoConfirm,
       }),
     });
-    (res.trace || []).forEach(t => aiAppendToolTrace(t.tool, t.args, t.output));
-    if ((res.trace || []).some(t => t.tool === "create_task" || t.tool === "update_task" || t.tool === "add_task_comment") && typeof loadTasks === "function") {
-      loadTasks();
+
+    if (!resp.ok) {
+      let errMsg = `HTTP ${resp.status}`;
+      try {
+        const errJson = await resp.json();
+        if (errJson?.error) errMsg = errJson.error;
+      } catch { /* ignore */ }
+      throw new Error(errMsg);
     }
-    const rstTrace = [...(res.trace || [])].reverse().find(
-      t => (t.tool === "write_file" || t.tool === "edit_file")
-        && String(t.args?.path || "").toLowerCase().endsWith(".rst")
-        && !String(t.output || "").startsWith("[ERROR")
-        && !String(t.output || "").startsWith("[PENDING")
-    );
-    if (rstTrace && typeof refreshDocsFiles === "function") {
-      refreshDocsFiles(rstTrace.args.path);
+
+    const reader = resp.body?.getReader();
+    if (!reader) throw new Error("Streaming not supported by browser.");
+    const decoder = new TextDecoder("utf-8");
+    let buffer = "";
+
+    const handleEvent = (evt) => {
+      if (!evt || typeof evt !== "object") return;
+      if (evt.type === "status") {
+        liveStatus?.update(evt.message || "Thinking…");
+      } else if (evt.type === "thought" && evt.text) {
+        liveStatus?.update("Planning next step…");
+        const thoughtEl = document.createElement("div");
+        thoughtEl.className = "ai-msg ai-msg-assistant ai-thought-msg";
+        thoughtEl.innerHTML = `<span class="meta" style="font-size:11px;">💭 ${esc(evt.text).replace(/\n/g, "<br>")}</span>`;
+        if (log) {
+          if (liveStatus?.el && liveStatus.el.parentNode === log) log.insertBefore(thoughtEl, liveStatus.el);
+          else log.appendChild(thoughtEl);
+          log.scrollTop = log.scrollHeight;
+        }
+      } else if (evt.type === "tool_start") {
+        const argHint = evt.args?.path || evt.args?.change_id || evt.args?.query || evt.args?.command || "";
+        const hintStr = argHint ? ` (${String(argHint).slice(0, 48)})` : "";
+        liveStatus?.update(`🔧 Running ${evt.tool}${hintStr}…`);
+      } else if (evt.type === "tool_done") {
+        aiAppendToolTrace(evt.tool, evt.args, evt.output);
+        // Move live status back to bottom after newly appended tool trace
+        if (log && liveStatus?.el && liveStatus.el.parentNode === log) {
+          log.appendChild(liveStatus.el);
+          log.scrollTop = log.scrollHeight;
+        }
+        if ((evt.tool === "create_task" || evt.tool === "update_task" || evt.tool === "add_task_comment") && typeof loadTasks === "function") {
+          loadTasks();
+        }
+        if (
+          (evt.tool === "write_file" || evt.tool === "edit_file") &&
+          String(evt.args?.path || "").toLowerCase().endsWith(".rst") &&
+          !String(evt.output || "").startsWith("[ERROR") &&
+          !String(evt.output || "").startsWith("[PENDING") &&
+          typeof refreshDocsFiles === "function"
+        ) {
+          refreshDocsFiles(evt.args.path);
+        }
+      } else if (evt.type === "delta" && evt.text) {
+        liveStatus?.update("✍️ Writing response…");
+        streamedAnswer += evt.text;
+        const bubble = ensureStreamBubble();
+        if (bubble) {
+          bubble.innerHTML = esc(streamedAnswer).replace(/\n/g, "<br>");
+          if (log) log.scrollTop = log.scrollHeight;
+        }
+      } else if (evt.type === "done") {
+        gotDone = true;
+        const finalAnswer = evt.answer || streamedAnswer || "(no answer)";
+        const finalHtml = esc(finalAnswer).replace(/\n/g, "<br>");
+        const bubble = ensureStreamBubble();
+        if (bubble) bubble.innerHTML = finalHtml;
+        _aiChatLog.push({ type: "msg", role: "assistant", html: finalHtml });
+        _aiHistory.push({ role: "assistant", content: finalAnswer });
+        (evt.pending_approvals || []).forEach(aiAppendApprovalCard);
+        saveAIChatCache();
+        loadAITokenUsage();
+      } else if (evt.type === "error") {
+        throw new Error(evt.error || "Agent error");
+      }
+    };
+
+    while (true) {
+      const { value, done } = await reader.read();
+      if (done) break;
+      buffer += decoder.decode(value, { stream: true });
+      let sepIdx;
+      while ((sepIdx = buffer.indexOf("\n\n")) !== -1) {
+        const frame = buffer.slice(0, sepIdx);
+        buffer = buffer.slice(sepIdx + 2);
+        const dataLines = frame
+          .split("\n")
+          .filter((ln) => ln.startsWith("data:"))
+          .map((ln) => ln.slice(5).trim());
+        if (!dataLines.length) continue;
+        const payloadStr = dataLines.join("\n");
+        let parsed;
+        try {
+          parsed = JSON.parse(payloadStr);
+        } catch {
+          continue;
+        }
+        handleEvent(parsed);
+      }
     }
-    const answer = res.answer || res.error || "(no answer)";
-    aiAppendMsg("assistant", esc(answer).replace(/\n/g, "<br>"));
-    (res.pending_approvals || []).forEach(aiAppendApprovalCard);
-    _aiHistory.push({ role: "assistant", content: answer });
-    saveAIChatCache();
-    loadAITokenUsage();
+
+    if (!gotDone && streamedAnswer) {
+      const finalHtml = esc(streamedAnswer).replace(/\n/g, "<br>");
+      _aiChatLog.push({ type: "msg", role: "assistant", html: finalHtml });
+      _aiHistory.push({ role: "assistant", content: streamedAnswer });
+      saveAIChatCache();
+    }
   } catch (err) {
-    aiAppendMsg("assistant", `⚠️ <b>Error:</b> ${esc(err.message)}`);
+    if (err && err.name === "AbortError") {
+      if (streamedAnswer) {
+        const partialHtml = esc(streamedAnswer).replace(/\n/g, "<br>") + `<div class="meta" style="margin-top:6px;font-size:11px;color:#e3b341;">⏹ Đã dừng theo yêu cầu.</div>`;
+        const bubble = ensureStreamBubble();
+        if (bubble) bubble.innerHTML = partialHtml;
+        _aiChatLog.push({ type: "msg", role: "assistant", html: partialHtml });
+        _aiHistory.push({ role: "assistant", content: streamedAnswer });
+        saveAIChatCache();
+      } else {
+        aiAppendMsg("assistant", `<span class="meta" style="color:#e3b341;">⏹ Đã dừng AI Agent theo yêu cầu.</span>`);
+      }
+    } else {
+      aiAppendMsg("assistant", `⚠️ <b>Error:</b> ${esc(err?.message || String(err))}`);
+    }
   } finally {
+    liveStatus?.remove();
+    _aiAbortController = null;
     aiSetBusy(false);
     input?.focus();
   }

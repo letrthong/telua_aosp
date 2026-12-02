@@ -16,6 +16,7 @@
 "use strict";
 
 async function initAI() {
+    if (typeof aiRefreshDocsPathFromServer === "function") aiRefreshDocsPathFromServer();
     if (_aiInitialized) return;
     _aiInitialized = true;
 
@@ -23,6 +24,10 @@ async function initAI() {
     // even if downstream cache restore or status fetches fail.
     $("#btn-ai-config")?.addEventListener("click", () => {
       if (typeof openAIConfigModal === "function") openAIConfigModal("provider");
+    });
+    $("#ai-docs-path-chip")?.addEventListener("click", () => {
+      if (typeof switchTab === "function") switchTab("docs");
+      setTimeout(() => $("#btn-docs-change-dir")?.click(), 80);
     });
     $("#ai-header-token-badge")?.addEventListener("click", () => {
       if (typeof openAIConfigModal === "function") openAIConfigModal("usage");

@@ -32,7 +32,7 @@ import zipfile
 from datetime import datetime
 from pathlib import Path
 
-from flask import Blueprint, jsonify, request, send_file
+from flask import Blueprint, Response, jsonify, request, send_file, stream_with_context
 
 from .ai_config_paths import (
     candidates as _ai_cfg_candidates,
@@ -728,6 +728,300 @@ def api_ai_chat():
         _CHAT_CTX.aosp_version = ""
         _CHAT_CTX.docs_dir = ""
         _CHAT_CTX.target_dir = ""
+
+
+def _build_ai_chat_messages(data: dict):
+    """Prepare active chat context and message list for one AI agent turn."""
+    user_msg = str(data.get("message", "")).strip()
+    history = data.get("history") or []
+    chat_project = _clean_filter_val(data.get("project"))
+    chat_version = _clean_filter_val(data.get("aosp_version"))
+
+    active_docs_dir = str(data.get("docs_dir") or "").strip()
+    if not active_docs_dir:
+        try:
+            from .telua_mcp_skill import resolve_project_docs_dir
+            dd = resolve_project_docs_dir(chat_project)
+            if dd is not None:
+                active_docs_dir = str(dd)
+        except Exception:
+            pass
+    _CHAT_CTX.project = chat_project
+    _CHAT_CTX.aosp_version = chat_version
+    _CHAT_CTX.docs_dir = active_docs_dir
+
+    raw_target = str(data.get("target_path", "") or "").strip()
+    resolved_target = _resolve_target_project_dir(raw_target)
+    if raw_target and (not resolved_target or not Path(resolved_target).is_dir()):
+        aosp_dir = _resolve_aosp_source_dir()
+        if aosp_dir and Path(aosp_dir).is_dir():
+            resolved_target = aosp_dir
+    _CHAT_CTX.target_dir = resolved_target
+
+    messages = []
+    for h in history[-10:]:
+        role = h.get("role")
+        content = str(h.get("content", ""))[:4000]
+        if role in ("user", "assistant") and content:
+            messages.append({"role": role, "content": content})
+
+    ctx_parts = [f"Current_DateTime={datetime.now().strftime('%Y-%m-%d %H:%M:%S (%A)')}"]
+    if chat_project:
+        ctx_parts.append(f"Project={chat_project}")
+    if chat_version:
+        ctx_parts.append(f"AOSP_Version={chat_version}")
+    if active_docs_dir:
+        ctx_parts.append(f"Active_Docs_Dir={active_docs_dir}")
+    aosp_info = _get_aosp_build_info()
+    if aosp_info and aosp_info.get("active_project"):
+        ap = aosp_info["active_project"]
+        mod = aosp_info.get("module_name") or ""
+        prod = aosp_info.get("target_product") or ""
+        var = aosp_info.get("target_variant") or ""
+        lunch = f"{prod}-{var}" if prod and var else prod
+        src_p = aosp_info.get("source_path") or ""
+        dep_p = aosp_info.get("deploy_path") or ""
+        details = ", ".join(x for x in [
+            f"module={mod}" if mod else "",
+            f"target={lunch}" if lunch else "",
+            f"src={src_p}" if src_p else "",
+            f"deploy={dep_p}" if dep_p else "",
+        ] if x)
+        ctx_parts.append(f"AOSP_Tab_Profile={ap}({details})" if details else f"AOSP_Tab_Profile={ap}")
+    try:
+        from telua_web_bi import get_bi_ai_context
+        bi_ctx = get_bi_ai_context()
+        if bi_ctx.get("enabled") and bi_ctx.get("source_name"):
+            ctx_parts.append(
+                f"BI_Studio_AI_Analyze=ON({bi_ctx['source_name']}/{bi_ctx.get('active_sheet') or 'Sheet1'}, "
+                f"{bi_ctx.get('filtered_rows', 0)} rows, {len(bi_ctx.get('columns') or [])} cols)"
+            )
+    except Exception:
+        pass
+    try:
+        from telua_web_code import get_code_ai_context
+        code_ctx = get_code_ai_context()
+        af = code_ctx.get("active_file")
+        if isinstance(af, dict) and af.get("path"):
+            sel_hint = f", selected={len(af.get('selected_text') or '')} chars" if af.get("selected_text") else ""
+            ctx_parts.append(
+                f"Visual_Code_Active_File={af['path']} (lang={af.get('language')}, "
+                f"line={af.get('line', 1)}/{af.get('total_lines', 0)}, root={af.get('root')}{sel_hint}; "
+                f"call vscode_get_active_file to inspect buffer/selection)"
+            )
+    except Exception:
+        pass
+    effective_msg = f"[Active Context: {' | '.join(ctx_parts)}]\n{user_msg}" if ctx_parts else user_msg
+    messages.append({"role": "user", "content": effective_msg})
+    return user_msg, messages
+
+
+def _iter_ai_chat_stream_events(data: dict):
+    """Generator yielding live SSE event dicts during an AI Agent turn."""
+    user_msg, messages = _build_ai_chat_messages(data)
+    provider, model, base_url, max_iter, _active_name, _active_model = _ai_settings()
+    guardrails = get_ai_guardrails()
+    loop_breaker = bool(guardrails.get("loop_breaker_enabled", True))
+    max_output = max(1000, min(int(guardrails.get("max_tool_output_chars", 6000)), 20000))
+    auto_confirm = bool(data.get("auto_confirm", False))
+    seen_calls = {}
+    pending_approvals = []
+    trace = []
+    turn_prompt_tokens = 0
+    turn_completion_tokens = 0
+
+    try:
+        for step_idx in range(1, max_iter + 1):
+            yield {
+                "type": "status",
+                "step": step_idx,
+                "max_iter": max_iter,
+                "message": f"Thinking (step {step_idx}/{max_iter})…",
+            }
+            resp = _call_llm(messages, provider, model, base_url)
+            u = resp.get("usage") or {}
+            turn_prompt_tokens += int(u.get("prompt_tokens") or 0)
+            turn_completion_tokens += int(u.get("completion_tokens") or 0)
+
+            if not resp["tool_calls"]:
+                answer = resp["text"] or "(empty response)"
+                if turn_prompt_tokens > 0 or turn_completion_tokens > 0:
+                    record_ai_token_usage(
+                        turn_prompt_tokens,
+                        turn_completion_tokens,
+                        model=resp.get("model", model),
+                        provider=resp.get("provider", provider),
+                    )
+                # Stream answer progressively in smooth chunks so UI renders incrementally
+                chunk_size = 64
+                for pos in range(0, len(answer), chunk_size):
+                    yield {"type": "delta", "text": answer[pos:pos + chunk_size]}
+                yield {
+                    "type": "done",
+                    "ok": True,
+                    "answer": answer,
+                    "trace": trace,
+                    "pending_approvals": pending_approvals,
+                    "model": resp.get("model", model),
+                    "provider": resp.get("provider", provider),
+                    "usage": {
+                        "prompt_tokens": turn_prompt_tokens,
+                        "completion_tokens": turn_completion_tokens,
+                        "total_tokens": turn_prompt_tokens + turn_completion_tokens,
+                    },
+                }
+                return
+
+            # If LLM included intermediate reasoning text alongside tool calls, stream it
+            if resp.get("text") and str(resp["text"]).strip():
+                yield {"type": "thought", "text": str(resp["text"]).strip()}
+
+            messages.append(resp["raw_assistant_message"])
+            for tc in resp["tool_calls"]:
+                try:
+                    args = json.loads(tc["arguments"] or "{}")
+                except json.JSONDecodeError:
+                    args = {}
+
+                tool_name = tc["name"]
+                yield {
+                    "type": "tool_start",
+                    "step": step_idx,
+                    "max_iter": max_iter,
+                    "tool": tool_name,
+                    "args": args,
+                }
+
+                call_key = f"{tool_name}:{json.dumps(args, sort_keys=True)}"
+                call_count = seen_calls.get(call_key, 0) + 1
+                seen_calls[call_key] = call_count
+                approval_item = None
+
+                if loop_breaker and call_count >= 2:
+                    result = (
+                        f"[LOOP BREAKER SHIELD: You have executed '{tool_name}' with the exact same arguments "
+                        f"{call_count} times in this turn. To protect token limits and prevent infinite loops, "
+                        f"do not repeat this tool call. Please synthesize your final response now.]"
+                    )
+                elif not auto_confirm and tool_name in ("write_file", "edit_file"):
+                    try:
+                        result, approval_item = _stage_pending_write(tool_name, args)
+                        if approval_item is not None:
+                            pending_approvals.append(approval_item)
+                    except Exception as exc:
+                        result = f"[ERROR staging {tool_name}] {exc}"
+                else:
+                    fn = TOOL_EXECUTORS.get(tool_name)
+                    if fn:
+                        try:
+                            result = fn(args)
+                        except Exception as exc:
+                            result = f"[ERROR executing {tool_name}] {exc}"
+                    else:
+                        result = f"[ERROR] unknown tool: {tool_name}"
+
+                if len(result) > max_output:
+                    result = result[:max_output] + f"\n... [Truncated at {max_output} chars to protect token budget]"
+
+                trace_entry = {
+                    "tool": tool_name,
+                    "args": args,
+                    "output": result[:2000],
+                }
+                trace.append(trace_entry)
+                yield {
+                    "type": "tool_done",
+                    "step": step_idx,
+                    "tool": tool_name,
+                    "args": args,
+                    "output": result[:2000],
+                    "approval": approval_item,
+                }
+
+                if isinstance(result, str) and result.startswith("[ERROR"):
+                    _notify_telegram_async(
+                        f"Tool Error: {tool_name}",
+                        f"Model: {model}\nTool: {tool_name}\nOutput: {result[:1200]}",
+                        category="tool_error",
+                    )
+                messages.append({
+                    "role": "tool",
+                    "tool_call_id": tc["id"],
+                    "content": result,
+                })
+
+        if turn_prompt_tokens > 0 or turn_completion_tokens > 0:
+            record_ai_token_usage(turn_prompt_tokens, turn_completion_tokens, model=model, provider=provider)
+        _notify_telegram_async(
+            f"Guardrail Stop ({max_iter} turns)",
+            f"Model: {model}\nUser prompt: {user_msg[:400]}",
+            category="guardrail_stop",
+        )
+        stop_msg = (
+            f"⏹ Đã dừng sau {max_iter} bước agent (Guardrail Limit: Max {max_iter} iterations). "
+            "Agent đã thực hiện các bước ở trên để tránh đốt token."
+        )
+        yield {"type": "delta", "text": stop_msg}
+        yield {
+            "type": "done",
+            "ok": True,
+            "answer": stop_msg,
+            "trace": trace,
+            "pending_approvals": pending_approvals,
+            "model": model,
+            "provider": provider,
+            "usage": {
+                "prompt_tokens": turn_prompt_tokens,
+                "completion_tokens": turn_completion_tokens,
+                "total_tokens": turn_prompt_tokens + turn_completion_tokens,
+            },
+        }
+    except RuntimeError as exc:
+        if turn_prompt_tokens > 0 or turn_completion_tokens > 0:
+            record_ai_token_usage(turn_prompt_tokens, turn_completion_tokens, model=model, provider=provider)
+        _notify_telegram_async(
+            "Agent Runtime Error",
+            f"Provider: {provider} | Model: {model}\nError: {exc}\nPrompt: {user_msg[:400]}",
+            category="agent_error",
+        )
+        yield {"type": "error", "error": str(exc), "trace": trace}
+    except Exception as exc:  # pragma: no cover
+        if turn_prompt_tokens > 0 or turn_completion_tokens > 0:
+            record_ai_token_usage(turn_prompt_tokens, turn_completion_tokens, model=model, provider=provider)
+        _notify_telegram_async(
+            "Agent Unexpected Error",
+            f"Provider: {provider} | Model: {model}\nError: {exc}\nPrompt: {user_msg[:400]}",
+            category="agent_error",
+        )
+        yield {"type": "error", "error": f"Agent error: {exc}", "trace": trace}
+    finally:
+        _CHAT_CTX.project = ""
+        _CHAT_CTX.aosp_version = ""
+        _CHAT_CTX.docs_dir = ""
+        _CHAT_CTX.target_dir = ""
+
+
+@ai_bp.post("/api/ai/chat/stream")
+def api_ai_chat_stream():
+    """Stream AI Agent steps, tool calls, and answer chunks over Server-Sent Events (SSE)."""
+    data = request.get_json(silent=True) or {}
+    user_msg = str(data.get("message", "")).strip()
+    if not user_msg:
+        return jsonify({"ok": False, "error": "Missing 'message'."}), 400
+
+    def _sse_gen():
+        for evt in _iter_ai_chat_stream_events(data):
+            yield f"data: {json.dumps(evt, ensure_ascii=False)}\n\n"
+
+    return Response(
+        stream_with_context(_sse_gen()),
+        mimetype="text/event-stream",
+        headers={
+            "Cache-Control": "no-cache, no-transform",
+            "X-Accel-Buffering": "no",
+            "Connection": "keep-alive",
+        },
+    )
 
 
 @ai_bp.get("/api/ai/guardrails")

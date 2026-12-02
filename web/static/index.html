@@ -1112,6 +1112,9 @@
           placeholder="Path to file or folder (e.g., src/com/android/car/ or src/CarService.java)">
         <button class="btn" id="btn-ai-target-read" title="Inspect file or scan folder structure"
           style="font-size:11px;padding:4px 9px;white-space:nowrap;">📖 Read / Scan</button>
+        <button type="button" id="ai-docs-path-chip" class="chip mono"
+          style="font-size:11px;padding:3px 8px;cursor:pointer;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border:1px solid rgba(63,185,80,0.45);background:rgba(63,185,80,0.1);color:#3fb950;"
+          title="Thư mục Docs (.rst) lấy từ tab Docs — AI Agent sẽ tạo file .rst vào đây. Click để đổi thư mục Docs.">📚 Docs: …</button>
       </div>
       <div id="ai-chat-log" class="ai-chat-log">
         <div class="ai-msg ai-msg-assistant">Hello! I am <b>Telua AI Agent</b> — your autonomous engineer for AOSP &amp;
@@ -1123,6 +1126,7 @@
       </div>
       <div class="ai-input-bar">
         <textarea id="ai-input" rows="2" placeholder="Ask AI agent… (Enter = Send, Shift+Enter = New line)"></textarea>
+        <button class="btn hidden" id="btn-ai-stop" title="Dừng AI Agent ngay lập tức" style="background:rgba(248,81,73,0.16);border-color:rgba(248,81,73,0.5);color:#f85149;">⏹ Stop</button>
         <button class="btn primary" id="btn-ai-send" title="Send message to AI agent">➤ Send</button>
       </div>
     </section>
@@ -1144,8 +1148,7 @@
           <button class="btn btn-xs ghost" id="btn-vscode-font-dec" title="Giảm cỡ chữ">A-</button>
           <button class="btn btn-xs ghost" id="btn-vscode-font-inc" title="Tăng cỡ chữ">A+</button>
           <button class="btn btn-xs ghost" id="btn-vscode-reload" disabled title="Tải lại file từ ổ đĩa (bỏ thay đổi chưa lưu)">↺ Reload</button>
-          <button class="btn btn-xs ghost" id="btn-vscode-format" disabled title="Auto-Format code theo ngôn ngữ file đang mở (Shift+Alt+F)">✨ Format</button>
-          <button class="btn btn-xs ghost" id="btn-vscode-config" title="Cấu hình trình soạn thảo Visual Code (auto-format theo ngôn ngữ, khoảng trắng cuối dòng, Tab size, EOL...)">⚙ Config</button>
+          <button class="btn btn-xs ghost" id="btn-vscode-config" title="Cấu hình trình soạn thảo Visual Code (format theo ngôn ngữ, khoảng trắng cuối dòng, Tab size, EOL...)">⚙ Config</button>
           <button class="btn btn-xs btn-3d" id="btn-vscode-save" disabled title="Lưu file (Ctrl+S)">💾 Save</button>
         </div>
       </div>
@@ -1172,6 +1175,12 @@
             <div id="vscode-ctx-target" class="vscode-ctx-header mono">/</div>
             <button type="button" class="vscode-ctx-item" id="btn-vscode-ctx-new-file">📄 New File…</button>
             <button type="button" class="vscode-ctx-item" id="btn-vscode-ctx-new-folder">📁 New Folder…</button>
+            <div class="vscode-ctx-sep"></div>
+            <button type="button" class="vscode-ctx-item" id="btn-vscode-ctx-copy-path">📋 Copy Path</button>
+            <button type="button" class="vscode-ctx-item" id="btn-vscode-ctx-copy-rel-path">📄 Copy Relative Path</button>
+            <div class="vscode-ctx-sep"></div>
+            <button type="button" class="vscode-ctx-item" id="btn-vscode-ctx-rename">✏️ Rename…</button>
+            <button type="button" class="vscode-ctx-item" id="btn-vscode-ctx-delete" style="color:#f85149;">🗑 Delete…</button>
             <div class="vscode-ctx-sep"></div>
             <button type="button" class="vscode-ctx-item" id="btn-vscode-ctx-refresh">⟳ Refresh Folder</button>
           </div>
@@ -1210,7 +1219,7 @@
               <button type="button" class="vscode-ctx-item" id="btn-vscode-ed-goto-def">🎯 Go to Definition <span class="vscode-kbd">F12</span></button>
               <button type="button" class="vscode-ctx-item" id="btn-vscode-ed-suggest">💡 Trigger Suggest (Gợi ý hàm) <span class="vscode-kbd">Ctrl+Space</span></button>
               <button type="button" class="vscode-ctx-item" id="btn-vscode-ed-ask-ai">🤖 Ask AI about this code</button>
-              <button type="button" class="vscode-ctx-item" id="btn-vscode-ed-format">✨ Format Document <span class="vscode-kbd">Shift+Alt+F</span></button>
+              <button type="button" class="vscode-ctx-item" id="btn-vscode-ed-format">✨ Format this file &amp; Save <span class="vscode-kbd">Shift+Alt+F</span></button>
               <div class="vscode-ctx-sep"></div>
               <button type="button" class="vscode-ctx-item" id="btn-vscode-ed-go-back">◀ Go Back <span class="vscode-kbd">Alt+←</span></button>
             </div>
@@ -1531,8 +1540,7 @@
           </label>
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
             <select id="vscode-cfg-auto-format" class="theme-select" style="width:100%;font-size:12px;">
-              <option value="on_save" selected>✨ On Save (Ctrl+S) &amp; Manual</option>
-              <option value="manual">🖐 Manual only (Shift+Alt+F)</option>
+              <option value="manual" selected>🖐 Right-click / Shift+Alt+F (Không tự format khi Save)</option>
               <option value="off">○ Disabled</option>
             </select>
             <select id="vscode-cfg-format-scope" class="theme-select" style="width:100%;font-size:12px;"
