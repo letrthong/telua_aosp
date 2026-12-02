@@ -96,7 +96,309 @@ function clearAIChatCache() {
   } catch { /* ignore */ }
 }
 
+const _aiCodeBlockStore = new Map();
+let _aiCodeBlockSeq = 0;
+
+function _aiNormCodeLang(raw) {
+  const s = String(raw || "").trim().toLowerCase();
+  const map = {
+    java: "java",
+    kt: "kotlin",
+    kotlin: "kotlin",
+    py: "python",
+    python: "python",
+    c: "cpp",
+    cc: "cpp",
+    cpp: "cpp",
+    "c++": "cpp",
+    cxx: "cpp",
+    h: "cpp",
+    hpp: "cpp",
+    js: "javascript",
+    jsx: "javascript",
+    ts: "javascript",
+    tsx: "javascript",
+    javascript: "javascript",
+    typescript: "javascript",
+    sh: "bash",
+    bash: "bash",
+    shell: "bash",
+    zsh: "bash",
+    json: "json",
+    xml: "xml",
+    html: "xml",
+    css: "css",
+    yaml: "yaml",
+    yml: "yaml",
+    bp: "bp",
+    soong: "bp",
+    mk: "makefile",
+    makefile: "makefile",
+    diff: "diff",
+    patch: "diff",
+  };
+  return map[s] || s || "plaintext";
+}
+
+function _aiRenderInlineMd(escapedText) {
+  // Inline code first (protect from bold/italic regexes)
+  const inlineCodes = [];
+  let s = escapedText.replace(/`([^`\n]+)`/g, (_, code) => {
+    const idx = inlineCodes.length;
+    inlineCodes.push(`<code class="ai-md-inline-code">${code}</code>`);
+    return `\uE010${idx}\uE011`;
+  });
+  // Safe links [label](https://...)
+  s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener noreferrer" style="color:var(--accent);text-decoration:underline;">$1</a>');
+  // Bold **...** and italic *...*
+  s = s.replace(/\*\*([^*\n]+)\*\*/g, "<strong>$1</strong>");
+  s = s.replace(/(^|[^*])\*([^*\n]+)\*(?!\*)/g, "$1<em>$2</em>");
+  // Restore inline code spans
+  s = s.replace(/\uE010(\d+)\uE011/g, (_, idx) => inlineCodes[Number(idx)] || "");
+  return s;
+}
+
+function _aiRenderProseMd(rawProse) {
+  const lines = String(rawProse || "").replace(/\r\n/g, "\n").split("\n");
+  const out = [];
+  let i = 0;
+  while (i < lines.length) {
+    const line = lines[i];
+    const trimmed = line.trim();
+
+    if (!trimmed) {
+      i++;
+      continue;
+    }
+
+    // Horizontal rule
+    if (/^(?:-{3,}|\*{3,}|_{3,})$/.test(trimmed)) {
+      out.push('<hr class="ai-md-hr">');
+      i++;
+      continue;
+    }
+
+    // Headings
+    const hMatch = trimmed.match(/^(#{1,3})\s+(.+)$/);
+    if (hMatch) {
+      const lvl = hMatch[1].length;
+      out.push(`<div class="ai-md-h${lvl}">${_aiRenderInlineMd(esc(hMatch[2]))}</div>`);
+      i++;
+      continue;
+    }
+
+    // Markdown table
+    if (trimmed.includes("|") && i + 1 < lines.length && /^\s*\|?[\s:-]+\|[\s|:-]*$/.test(lines[i + 1])) {
+      const parseRow = (r) => r.trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map((c) => _aiRenderInlineMd(esc(c.trim())));
+      const headers = parseRow(line);
+      i += 2;
+      const rows = [];
+      while (i < lines.length && lines[i].trim() && lines[i].includes("|")) {
+        rows.push(parseRow(lines[i]));
+        i++;
+      }
+      const thHtml = headers.map((h) => `<th>${h}</th>`).join("");
+      const tbHtml = rows.map((r) => `<tr>${r.map((c) => `<td>${c}</td>`).join("")}</tr>`).join("");
+      out.push(`<div class="ai-md-table-wrap"><table class="ai-md-table"><thead><tr>${thHtml}</tr></thead><tbody>${tbHtml}</tbody></table></div>`);
+      continue;
+    }
+
+    // Blockquote
+    if (trimmed.startsWith(">")) {
+      const qLines = [];
+      while (i < lines.length && lines[i].trim().startsWith(">")) {
+        qLines.push(_aiRenderInlineMd(esc(lines[i].trim().replace(/^>\s?/, ""))));
+        i++;
+      }
+      out.push(`<blockquote class="ai-md-quote">${qLines.join("<br>")}</blockquote>`);
+      continue;
+    }
+
+    // Unordered list
+    if (/^[-*+]\s+/.test(trimmed)) {
+      const items = [];
+      while (i < lines.length && /^\s*[-*+]\s+/.test(lines[i])) {
+        items.push(`<li>${_aiRenderInlineMd(esc(lines[i].replace(/^\s*[-*+]\s+/, "")))}</li>`);
+        i++;
+      }
+      out.push(`<ul class="ai-md-list">${items.join("")}</ul>`);
+      continue;
+    }
+
+    // Ordered list
+    if (/^\d+\.\s+/.test(trimmed)) {
+      const items = [];
+      while (i < lines.length && /^\s*\d+\.\s+/.test(lines[i])) {
+        items.push(`<li>${_aiRenderInlineMd(esc(lines[i].replace(/^\s*\d+\.\s+/, "")))}</li>`);
+        i++;
+      }
+      out.push(`<ol class="ai-md-list">${items.join("")}</ol>`);
+      continue;
+    }
+
+    // Normal paragraph (collect consecutive plain lines)
+    const pLines = [];
+    while (
+      i < lines.length &&
+      lines[i].trim() &&
+      !/^#{1,3}\s+/.test(lines[i].trim()) &&
+      !/^[-*+]\s+/.test(lines[i].trim()) &&
+      !/^\d+\.\s+/.test(lines[i].trim()) &&
+      !lines[i].trim().startsWith(">") &&
+      !/^(?:-{3,}|\*{3,}|_{3,})$/.test(lines[i].trim())
+    ) {
+      pLines.push(_aiRenderInlineMd(esc(lines[i])));
+      i++;
+    }
+    out.push(`<div class="ai-md-p">${pLines.join("<br>")}</div>`);
+  }
+  return out.join("");
+}
+
+function aiRenderMarkdown(mdText) {
+  const src = String(mdText || "").replace(/\r\n/g, "\n");
+  if (!src) return "";
+
+  const parts = [];
+  const fenceRe = /```([a-zA-Z0-9_+#.-]*)[ \t]*\n([\s\S]*?)(?:```|$)/g;
+  let lastIdx = 0;
+  let match;
+
+  while ((match = fenceRe.exec(src)) !== null) {
+    if (match.index > lastIdx) {
+      parts.push(_aiRenderProseMd(src.slice(lastIdx, match.index)));
+    }
+    const rawLang = (match[1] || "").trim();
+    const normLang = _aiNormCodeLang(rawLang);
+    const rawCode = match[2].replace(/\n$/, "");
+    const codeId = `cb_${++_aiCodeBlockSeq}`;
+    _aiCodeBlockStore.set(codeId, { code: rawCode, lang: normLang });
+    if (_aiCodeBlockStore.size > 200) {
+      const firstKey = _aiCodeBlockStore.keys().next().value;
+      if (firstKey) _aiCodeBlockStore.delete(firstKey);
+    }
+
+    let highlightedHtml;
+    if (normLang === "diff" && typeof vscodeRenderColoredDiff === "function") {
+      highlightedHtml = vscodeRenderColoredDiff(rawCode);
+    } else if (typeof vscodeHighlightCode === "function") {
+      highlightedHtml = vscodeHighlightCode(rawCode, normLang);
+    } else {
+      highlightedHtml = esc(rawCode);
+    }
+
+    const langLabel = (rawLang || normLang || "TEXT").toUpperCase();
+    const applyBtn = normLang !== "diff"
+      ? `<button type="button" class="btn btn-xs ai-code-btn-apply" data-code-id="${codeId}" data-lang="${esc(normLang)}" title="Chèn / áp dụng đoạn code này vào file đang mở trong Visual Code">⚡ Apply to Visual Code</button>`
+      : "";
+
+    parts.push(
+      `<div class="ai-code-card" data-code-id="${codeId}">` +
+      `<div class="ai-code-head">` +
+      `<span class="ai-code-lang mono">${esc(langLabel)}</span>` +
+      `<div class="ai-code-actions">` +
+      `<button type="button" class="btn btn-xs ghost ai-code-btn-copy" data-code-id="${codeId}" title="Copy code">📋 Copy</button>` +
+      applyBtn +
+      `</div></div>` +
+      `<pre class="ai-code-pre mono"><code>${highlightedHtml}</code></pre>` +
+      `</div>`
+    );
+    lastIdx = fenceRe.lastIndex;
+  }
+
+  if (lastIdx < src.length) {
+    parts.push(_aiRenderProseMd(src.slice(lastIdx)));
+  }
+  return parts.join("");
+}
+
+async function aiApplyCodeToVscode(rawCode) {
+  const code = String(rawCode ?? "");
+  if (!code) return;
+  const tab = typeof vscodeGetActiveTab === "function" ? vscodeGetActiveTab() : null;
+  const ta = $("#vscode-textarea");
+  if (!tab || !ta) {
+    toast("Visual Code", "Hãy mở 1 file trong tab Visual Code trước rồi bấm Apply.", "info", 3200);
+    if (typeof switchTab === "function") switchTab("vscode");
+    return;
+  }
+  if (tab.readonly) {
+    toast("Read-only File", `'${tab.name}' đang ở chế độ chỉ đọc.`, "err", 3000);
+    return;
+  }
+
+  const start = ta.selectionStart || 0;
+  const end = ta.selectionEnd || 0;
+  const hasSel = end > start;
+  const fullVal = ta.value || "";
+
+  if (!hasSel && fullVal.trim().length > 0) {
+    const ok = typeof confirmDialog === "function"
+      ? await confirmDialog({
+          title: "⚡ Apply Code vào Visual Code",
+          message: `Chèn đoạn code vào vị trí con trỏ hiện tại trong '${tab.name}'?\n(Mẹo: bôi đen 1 đoạn trong Visual Code trước để thay thế đúng đoạn đó.)`,
+          confirmText: "⚡ Chèn vào Visual Code",
+          icon: "⚡",
+        })
+      : true;
+    if (!ok) return;
+  }
+
+  const nextVal = fullVal.slice(0, start) + code + fullVal.slice(end);
+  tab.content = nextVal;
+  ta.value = nextVal;
+  ta.selectionStart = start;
+  ta.selectionEnd = start + code.length;
+  if (typeof vscodeSyncEditorRender === "function") vscodeSyncEditorRender();
+  if (typeof vscodeRenderOpenTabs === "function") vscodeRenderOpenTabs();
+  if (typeof vscodeUpdateButtonsAndStatus === "function") vscodeUpdateButtonsAndStatus();
+  if (typeof vscodeScheduleDiagnostics === "function") vscodeScheduleDiagnostics(true);
+  if (typeof switchTab === "function") switchTab("vscode");
+  setTimeout(() => ta.focus(), 60);
+  toast(
+    "Đã Apply vào Visual Code ⚡",
+    hasSel
+      ? `Đã thay thế vùng chọn trong '${tab.name}' (bấm Ctrl+S để lưu).`
+      : `Đã chèn code vào '${tab.name}' (bấm Ctrl+S để lưu).`,
+    "ok",
+    3200
+  );
+}
+
+function aiBindChatCodeActions() {
+  const log = $("#ai-chat-log");
+  if (!log || log.dataset.boundCodeActions) return;
+  log.dataset.boundCodeActions = "1";
+  log.addEventListener("click", async (e) => {
+    const copyBtn = e.target.closest(".ai-code-btn-copy");
+    if (copyBtn) {
+      const card = copyBtn.closest(".ai-code-card");
+      const id = copyBtn.dataset.codeId || card?.dataset.codeId || "";
+      const stored = _aiCodeBlockStore.get(id);
+      const raw = stored ? stored.code : (card?.querySelector("pre code")?.textContent || "");
+      if (typeof vscodeCopyText === "function") {
+        await vscodeCopyText(raw, "Code");
+      } else {
+        try { await navigator.clipboard.writeText(raw); } catch { /* ignore */ }
+      }
+      const oldText = copyBtn.textContent;
+      copyBtn.textContent = "✓ Copied";
+      setTimeout(() => { copyBtn.textContent = oldText; }, 1400);
+      return;
+    }
+    const applyBtn = e.target.closest(".ai-code-btn-apply");
+    if (applyBtn) {
+      const card = applyBtn.closest(".ai-code-card");
+      const id = applyBtn.dataset.codeId || card?.dataset.codeId || "";
+      const stored = _aiCodeBlockStore.get(id);
+      const raw = stored ? stored.code : (card?.querySelector("pre code")?.textContent || "");
+      aiApplyCodeToVscode(raw);
+    }
+  });
+}
+
 function restoreAIChatCache() {
+  aiBindChatCodeActions();
   try {
     const savedHistory = JSON.parse(localStorage.getItem(AI_CHAT_HISTORY_KEY) || "[]");
     const savedLog = JSON.parse(localStorage.getItem(AI_CHAT_LOG_KEY) || "[]");
@@ -430,13 +732,13 @@ async function aiSend() {
         streamedAnswer += evt.text;
         const bubble = ensureStreamBubble();
         if (bubble) {
-          bubble.innerHTML = esc(streamedAnswer).replace(/\n/g, "<br>");
+          bubble.innerHTML = aiRenderMarkdown(streamedAnswer);
           if (log) log.scrollTop = log.scrollHeight;
         }
       } else if (evt.type === "done") {
         gotDone = true;
         const finalAnswer = evt.answer || streamedAnswer || "(no answer)";
-        const finalHtml = esc(finalAnswer).replace(/\n/g, "<br>");
+        const finalHtml = aiRenderMarkdown(finalAnswer);
         const bubble = ensureStreamBubble();
         if (bubble) bubble.innerHTML = finalHtml;
         _aiChatLog.push({ type: "msg", role: "assistant", html: finalHtml });
@@ -474,7 +776,7 @@ async function aiSend() {
     }
 
     if (!gotDone && streamedAnswer) {
-      const finalHtml = esc(streamedAnswer).replace(/\n/g, "<br>");
+      const finalHtml = aiRenderMarkdown(streamedAnswer);
       _aiChatLog.push({ type: "msg", role: "assistant", html: finalHtml });
       _aiHistory.push({ role: "assistant", content: streamedAnswer });
       saveAIChatCache();
@@ -482,7 +784,7 @@ async function aiSend() {
   } catch (err) {
     if (err && err.name === "AbortError") {
       if (streamedAnswer) {
-        const partialHtml = esc(streamedAnswer).replace(/\n/g, "<br>") + `<div class="meta" style="margin-top:6px;font-size:11px;color:#e3b341;">⏹ Đã dừng theo yêu cầu.</div>`;
+        const partialHtml = aiRenderMarkdown(streamedAnswer) + `<div class="meta" style="margin-top:6px;font-size:11px;color:#e3b341;">⏹ Đã dừng theo yêu cầu.</div>`;
         const bubble = ensureStreamBubble();
         if (bubble) bubble.innerHTML = partialHtml;
         _aiChatLog.push({ type: "msg", role: "assistant", html: partialHtml });
