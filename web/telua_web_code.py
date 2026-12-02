@@ -22,6 +22,7 @@
 import os
 import re
 import shutil
+import subprocess
 import threading
 from datetime import datetime
 from pathlib import Path
@@ -438,6 +439,133 @@ def api_code_delete():
             "ok": True,
             "path": rel_path,
             "is_dir": is_dir,
+        })
+    except Exception as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 500
+
+
+@code_bp.route("/api/code/git-diff", methods=["GET"])
+def api_code_git_diff():
+    """Return git diff (working tree, HEAD~1..HEAD, or staged) for a file or folder."""
+    root_id = str(request.args.get("root") or "")
+    rel_path = str(request.args.get("path") or "").replace("\\", "/").strip().strip("/")
+    mode = str(request.args.get("mode") or "working").strip().lower()
+    if mode not in ("working", "head1", "staged"):
+        mode = "working"
+
+    base, target, err = _resolve_safe_path(root_id, rel_path)
+    if err or not target or not base:
+        return jsonify({"ok": False, "error": err or "Invalid path."}), 400
+    if not target.exists():
+        return jsonify({"ok": False, "error": f"Not found: {rel_path}"}), 404
+
+    cwd = str(target if target.is_dir() else target.parent)
+    try:
+        top_proc = subprocess.run(
+            ["git", "rev-parse", "--show-toplevel"],
+            cwd=cwd,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=8,
+        )
+        if top_proc.returncode != 0:
+            return jsonify({"ok": False, "error": "Thư mục này không nằm trong Git repository."}), 400
+        repo_root = Path(top_proc.stdout.strip())
+    except FileNotFoundError:
+        return jsonify({"ok": False, "error": "Không tìm thấy lệnh 'git' trong PATH."}), 500
+    except Exception as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 500
+
+    try:
+        git_rel = target.resolve().relative_to(repo_root.resolve()).as_posix()
+    except Exception:
+        git_rel = "."
+
+    commit_info = ""
+    if mode == "head1":
+        cmd = ["git", "diff", "HEAD~1", "HEAD", "--", git_rel]
+        try:
+            log_p = subprocess.run(
+                ["git", "log", "-1", "--pretty=format:%h %s (%an, %ar)", "HEAD", "--", git_rel],
+                cwd=str(repo_root),
+                capture_output=True,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+                timeout=8,
+            )
+            if log_p.returncode == 0:
+                commit_info = log_p.stdout.strip()
+        except Exception:
+            pass
+    elif mode == "staged":
+        cmd = ["git", "diff", "--cached", "--", git_rel]
+    else:
+        cmd = ["git", "diff", "--", git_rel]
+
+    try:
+        proc = subprocess.run(
+            cmd,
+            cwd=str(repo_root),
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=15,
+        )
+        if proc.returncode != 0:
+            err_msg = (proc.stderr or proc.stdout or "git diff failed").strip()
+            if mode == "head1" and ("unknown revision" in err_msg.lower() or "bad revision" in err_msg.lower()):
+                return jsonify({
+                    "ok": True,
+                    "mode": mode,
+                    "path": rel_path or "/",
+                    "repo_root": str(repo_root),
+                    "commit_info": commit_info,
+                    "diff": "",
+                    "additions": 0,
+                    "deletions": 0,
+                    "empty_reason": "Repository mới chỉ có 1 commit (chưa có HEAD~1).",
+                })
+            return jsonify({"ok": False, "error": err_msg}), 400
+
+        diff_text = proc.stdout or ""
+        truncated = False
+        max_chars = 220000
+        if len(diff_text) > max_chars:
+            diff_text = diff_text[:max_chars] + "\n... [Diff truncated — quá lớn để hiển thị toàn bộ]"
+            truncated = True
+
+        additions = 0
+        deletions = 0
+        for ln in diff_text.splitlines():
+            if ln.startswith("+") and not ln.startswith("+++"):
+                additions += 1
+            elif ln.startswith("-") and not ln.startswith("---"):
+                deletions += 1
+
+        empty_reason = ""
+        if not diff_text.strip():
+            if mode == "working":
+                empty_reason = "Không có thay đổi chưa commit (Working tree sạch). Thử chuyển sang tab 'Last Commit (HEAD~1)' nếu code đã commit."
+            elif mode == "head1":
+                empty_reason = "Không có thay đổi nào cho file/thư mục này trong commit gần nhất (HEAD~1..HEAD)."
+            else:
+                empty_reason = "Không có thay đổi nào đang staged (git diff --cached)."
+
+        return jsonify({
+            "ok": True,
+            "mode": mode,
+            "path": rel_path or "/",
+            "repo_root": str(repo_root),
+            "commit_info": commit_info,
+            "diff": diff_text,
+            "additions": additions,
+            "deletions": deletions,
+            "truncated": truncated,
+            "empty_reason": empty_reason,
         })
     except Exception as exc:
         return jsonify({"ok": False, "error": str(exc)}), 500

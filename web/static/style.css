@@ -5883,6 +5883,49 @@ code,
   padding-bottom: 5px;
 }
 
+.vscode-diff-view {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 8px 0;
+  font-size: 12px;
+  line-height: 1.52;
+  white-space: pre;
+}
+
+.vscode-diff-line {
+  display: block;
+  padding: 0 12px;
+  min-height: 1.5em;
+}
+.vscode-diff-line.is-add {
+  background: rgba(63, 185, 80, 0.14);
+  color: #7ee787;
+}
+.vscode-diff-line.is-del {
+  background: rgba(248, 81, 73, 0.14);
+  color: #ffa198;
+}
+.vscode-diff-line.is-hunk {
+  background: rgba(88, 166, 255, 0.12);
+  color: #79c0ff;
+  font-weight: 600;
+}
+.vscode-diff-line.is-meta {
+  color: #d2a8ff;
+  font-weight: 600;
+}
+.vscode-diff-empty {
+  padding: 20px 16px;
+  color: var(--text-dim);
+  white-space: normal;
+  font-family: inherit;
+  font-size: 12.5px;
+}
+
 /* VS Code Dark+ Syntax Token Colors */
 .tok-kw {
   color: #c586c0;

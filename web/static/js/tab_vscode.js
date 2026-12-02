@@ -42,6 +42,9 @@ const vscodeState = {
   acVisible: false,
   edCtxSymbol: "",
   edCtxSel: { start: 0, end: 0 },
+  diffTargetPath: "",
+  diffMode: "working",
+  diffRawText: "",
   diagnostics: [],
   diagTimer: null,
   problemsOpen: false,
@@ -1462,6 +1465,12 @@ function vscodeWireEvents() {
     vscodeCopyText(rel || "/", "Relative Path");
   });
 
+  $("#btn-vscode-ctx-git-diff")?.addEventListener("click", () => {
+    const rel = vscodeState.ctxPath || "";
+    vscodeHideContextMenu();
+    vscodeOpenGitDiffModal(rel, "working");
+  });
+
   $("#btn-vscode-ctx-rename")?.addEventListener("click", () => {
     const rel = vscodeState.ctxPath || "";
     const isDir = vscodeState.ctxIsDir;
@@ -1497,7 +1506,48 @@ function vscodeWireEvents() {
       vscodeHideAutocomplete();
       $("#vscode-def-picker")?.classList.add("hidden");
       $("#modal-vscode-config")?.classList.add("hidden");
+      $("#modal-vscode-git-diff")?.classList.add("hidden");
     }
+  });
+
+  $("#btn-vscode-diff-close")?.addEventListener("click", () => $("#modal-vscode-git-diff")?.classList.add("hidden"));
+  $("#btn-vscode-diff-close-x")?.addEventListener("click", () => $("#modal-vscode-git-diff")?.classList.add("hidden"));
+  $("#modal-vscode-git-diff")?.addEventListener("click", (e) => {
+    if (e.target && e.target.id === "modal-vscode-git-diff") {
+      $("#modal-vscode-git-diff")?.classList.add("hidden");
+    }
+  });
+  document.querySelectorAll("#vscode-diff-mode-bar .src-btn").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const m = btn.dataset.diffMode || "working";
+      vscodeLoadGitDiff(m);
+    });
+  });
+  $("#btn-vscode-diff-copy")?.addEventListener("click", () => {
+    if (!vscodeState.diffRawText) {
+      toast("Git Diff", "Không có nội dung diff để copy.", "info", 2000);
+      return;
+    }
+    vscodeCopyText(vscodeState.diffRawText, "Git Diff");
+  });
+  $("#btn-vscode-diff-ask-ai")?.addEventListener("click", () => {
+    if (!vscodeState.diffRawText) {
+      toast("Git Diff", "Không có nội dung diff để gửi AI.", "info", 2000);
+      return;
+    }
+    $("#modal-vscode-git-diff")?.classList.add("hidden");
+    const modeLabel = vscodeState.diffMode === "head1" ? "git diff HEAD~1 HEAD" : (vscodeState.diffMode === "staged" ? "git diff --cached" : "git diff");
+    const snippet = vscodeState.diffRawText.slice(0, 6000);
+    const prompt =
+      `Hãy review đoạn ${modeLabel} của \`${vscodeState.diffTargetPath || "/"}\` sau đây — chỉ ra lỗi tiềm ẩn, edge case hoặc gợi ý tối ưu:\n\n\`\`\`diff\n${snippet}\n\`\`\``;
+    if (typeof switchTab === "function") switchTab("ai");
+    setTimeout(() => {
+      const inp = $("#ai-input");
+      if (inp) {
+        inp.value = prompt;
+        inp.focus();
+      }
+    }, 80);
   });
 
   $("#btn-vscode-config")?.addEventListener("click", () => vscodeOpenConfigModal());
@@ -1527,6 +1577,11 @@ function vscodeWireEvents() {
   $("#btn-vscode-ed-ask-ai")?.addEventListener("click", () => {
     vscodeHideEditorContextMenu();
     vscodeAskAI();
+  });
+  $("#btn-vscode-ed-git-diff")?.addEventListener("click", () => {
+    const tab = vscodeGetActiveTab();
+    vscodeHideEditorContextMenu();
+    if (tab) vscodeOpenGitDiffModal(tab.path, "working");
   });
   $("#btn-vscode-ed-format")?.addEventListener("click", () => {
     const sel = vscodeState.edCtxSel || { start: 0, end: 0 };
@@ -2154,6 +2209,84 @@ async function vscodePromptDelete(relPath, isDir) {
     toast("Đã xóa 🗑", cleanRel, "ok", 2600);
   } catch (err) {
     toast("Xóa thất bại", err.message, "err", 4500);
+  }
+}
+
+function vscodeRenderColoredDiff(diffText) {
+  return String(diffText || "")
+    .split("\n")
+    .map((line) => {
+      let cls = "";
+      if (line.startsWith("+++") || line.startsWith("---") || line.startsWith("diff --git") || line.startsWith("index ")) {
+        cls = "is-meta";
+      } else if (line.startsWith("@@")) {
+        cls = "is-hunk";
+      } else if (line.startsWith("+")) {
+        cls = "is-add";
+      } else if (line.startsWith("-")) {
+        cls = "is-del";
+      }
+      return `<span class="vscode-diff-line ${cls}">${vscodeEscapeHtml(line) || " "}</span>`;
+    })
+    .join("");
+}
+
+function vscodeOpenGitDiffModal(relPath, mode = "working") {
+  vscodeState.diffTargetPath = String(relPath || "").replace(/\\/g, "/").replace(/^\/+|\/+$/g, "");
+  vscodeState.diffMode = mode || "working";
+  vscodeState.diffRawText = "";
+  const pathEl = $("#vscode-diff-path");
+  if (pathEl) pathEl.textContent = vscodeState.diffTargetPath || "/ (Root)";
+  $("#modal-vscode-git-diff")?.classList.remove("hidden");
+  vscodeLoadGitDiff(vscodeState.diffMode);
+}
+
+async function vscodeLoadGitDiff(mode = "working") {
+  vscodeState.diffMode = mode;
+  document.querySelectorAll("#vscode-diff-mode-bar .src-btn").forEach((b) => {
+    b.classList.toggle("active", b.dataset.diffMode === mode);
+  });
+
+  const bodyEl = $("#vscode-diff-body");
+  const statsEl = $("#vscode-diff-stats");
+  const commitEl = $("#vscode-diff-commit");
+  if (bodyEl) bodyEl.innerHTML = `<div class="vscode-diff-empty">⏳ Đang chạy git diff…</div>`;
+  if (statsEl) statsEl.textContent = "+0 / -0";
+  if (commitEl) commitEl.textContent = "";
+
+  try {
+    const qs = new URLSearchParams({
+      root: vscodeState.activeRoot,
+      path: vscodeState.diffTargetPath || "",
+      mode,
+    });
+    const res = await api(`/api/code/git-diff?${qs.toString()}`);
+    vscodeState.diffRawText = res.diff || "";
+    if (statsEl) {
+      statsEl.innerHTML = `<span style="color:#7ee787;">+${res.additions || 0}</span> / <span style="color:#ffa198;">-${res.deletions || 0}</span>`;
+    }
+    if (commitEl) {
+      commitEl.textContent = res.commit_info ? `📦 ${res.commit_info}` : "";
+      commitEl.title = res.commit_info || "";
+    }
+    if (!vscodeState.diffRawText.trim()) {
+      const hintBtn = mode === "working"
+        ? `<div style="margin-top:10px;"><button type="button" class="btn primary" id="btn-vscode-diff-try-head1" style="font-size:11.5px;">📦 Xem Last Commit (git diff HEAD~1)</button></div>`
+        : "";
+      if (bodyEl) {
+        bodyEl.innerHTML = `<div class="vscode-diff-empty">✓ ${vscodeEscapeHtml(res.empty_reason || "Không có khác biệt.")}${hintBtn}</div>`;
+        $("#btn-vscode-diff-try-head1")?.addEventListener("click", () => vscodeLoadGitDiff("head1"));
+      }
+      return;
+    }
+    if (bodyEl) {
+      bodyEl.innerHTML = vscodeRenderColoredDiff(vscodeState.diffRawText);
+    }
+  } catch (err) {
+    vscodeState.diffRawText = "";
+    if (bodyEl) {
+      bodyEl.innerHTML = `<div class="vscode-diff-empty" style="color:#f87171;">⚠️ ${vscodeEscapeHtml(err.message)}</div>`;
+    }
   }
 }
 

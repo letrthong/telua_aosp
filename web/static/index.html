@@ -1178,6 +1178,7 @@
             <div class="vscode-ctx-sep"></div>
             <button type="button" class="vscode-ctx-item" id="btn-vscode-ctx-copy-path">📋 Copy Path</button>
             <button type="button" class="vscode-ctx-item" id="btn-vscode-ctx-copy-rel-path">📄 Copy Relative Path</button>
+            <button type="button" class="vscode-ctx-item" id="btn-vscode-ctx-git-diff">🔀 Git Diff (Working / HEAD~1)</button>
             <div class="vscode-ctx-sep"></div>
             <button type="button" class="vscode-ctx-item" id="btn-vscode-ctx-rename">✏️ Rename…</button>
             <button type="button" class="vscode-ctx-item" id="btn-vscode-ctx-delete" style="color:#f85149;">🗑 Delete…</button>
@@ -1219,6 +1220,7 @@
               <button type="button" class="vscode-ctx-item" id="btn-vscode-ed-goto-def">🎯 Go to Definition <span class="vscode-kbd">F12</span></button>
               <button type="button" class="vscode-ctx-item" id="btn-vscode-ed-suggest">💡 Trigger Suggest (Gợi ý hàm) <span class="vscode-kbd">Ctrl+Space</span></button>
               <button type="button" class="vscode-ctx-item" id="btn-vscode-ed-ask-ai">🤖 Ask AI about this code</button>
+              <button type="button" class="vscode-ctx-item" id="btn-vscode-ed-git-diff">🔀 Git Diff (Working / HEAD~1)</button>
               <button type="button" class="vscode-ctx-item" id="btn-vscode-ed-format">✨ Format this file &amp; Save <span class="vscode-kbd">Shift+Alt+F</span></button>
               <div class="vscode-ctx-sep"></div>
               <button type="button" class="vscode-ctx-item" id="btn-vscode-ed-go-back">◀ Go Back <span class="vscode-kbd">Alt+←</span></button>
@@ -1630,6 +1632,39 @@
           <button type="button" class="btn" id="btn-vscode-cfg-cancel">Close</button>
           <button type="button" class="btn primary" id="btn-vscode-cfg-save">💾 Save Config</button>
         </div>
+      </div>
+    </div>
+  </div>
+
+  <!-- ============ Visual Code Git Diff Modal ============ -->
+  <div class="modal hidden" id="modal-vscode-git-diff">
+    <div class="modal-box" style="width:96vw;max-width:96vw;height:92vh;max-height:92vh;display:flex;flex-direction:column;">
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:8px;">
+        <div style="display:flex;align-items:center;gap:8px;min-width:0;flex-wrap:wrap;">
+          <h3 style="margin:0;">🔀 Git Diff</h3>
+          <code id="vscode-diff-path" class="mono" style="font-size:11.5px;color:var(--accent);word-break:break-all;">—</code>
+          <span id="vscode-diff-stats" class="chip mono" style="font-size:10.5px;padding:1px 7px;">+0 / -0</span>
+        </div>
+        <button type="button" class="btn ghost" id="btn-vscode-diff-close-x" style="padding:2px 8px;" title="Đóng">✕</button>
+      </div>
+
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+        <div class="src-switch" id="vscode-diff-mode-bar">
+          <button type="button" class="src-btn active" data-diff-mode="working" title="git diff (thay đổi chưa commit)">📝 Working Diff (git diff)</button>
+          <button type="button" class="src-btn" data-diff-mode="head1" title="git diff HEAD~1 HEAD (thay đổi của commit gần nhất)">📦 Last Commit (HEAD~1)</button>
+          <button type="button" class="src-btn" data-diff-mode="staged" title="git diff --cached (thay đổi đã git add)">📌 Staged (--cached)</button>
+        </div>
+        <span id="vscode-diff-commit" class="meta mono" style="font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:380px;"></span>
+      </div>
+
+      <div id="vscode-diff-body" class="vscode-diff-view mono">Đang tải git diff…</div>
+
+      <div class="modal-actions" style="justify-content:space-between;flex-wrap:wrap;gap:8px;margin-top:10px;">
+        <div style="display:flex;gap:6px;flex-wrap:wrap;">
+          <button type="button" class="btn" id="btn-vscode-diff-copy">📋 Copy Diff</button>
+          <button type="button" class="btn btn-3d btn-3d-violet" id="btn-vscode-diff-ask-ai">🤖 Ask AI Review Diff</button>
+        </div>
+        <button type="button" class="btn primary" id="btn-vscode-diff-close">Close</button>
       </div>
     </div>
   </div>
