@@ -53,6 +53,7 @@ const vscodeState = {
     trimTrailingWhitespace: "on_save", // "on_save" | "off"
     insertFinalNewline: "on_save",     // "on_save" | "off"
     tabSize: 4,
+    fontSize: 13,
     eol: "auto",                       // "auto" | "lf" | "crlf"
     autoFormatCode: "manual",          // "manual" | "off" (never auto-formats on normal Ctrl+S)
     formatScope: "full",               // "full" (indent + braces + newlines + spacing) | "spacing"
@@ -85,6 +86,11 @@ function vscodeLoadEditorConfig() {
         if ([2, 4, 8].includes(Number(parsed.tabSize))) {
           vscodeState.editorCfg.tabSize = Number(parsed.tabSize);
         }
+        const fs = Number(parsed.fontSize);
+        if (Number.isFinite(fs) && fs >= 10 && fs <= 22) {
+          vscodeState.editorCfg.fontSize = Math.round(fs);
+          vscodeState.fontSize = Math.round(fs);
+        }
         if (["auto", "lf", "crlf"].includes(parsed.eol)) {
           vscodeState.editorCfg.eol = parsed.eol;
         }
@@ -115,6 +121,7 @@ function vscodeApplyEditorConfig() {
   const hl = $("#vscode-highlight");
   if (ta) ta.style.tabSize = ts;
   if (hl) hl.style.tabSize = ts;
+  vscodeSetFontSize(vscodeState.editorCfg.fontSize || vscodeState.fontSize || 13, false);
 }
 
 /* ---------------- Token-Safe Language-Aware Code Formatter ---------------- */
@@ -646,6 +653,7 @@ function vscodeOpenConfigModal() {
   if ($("#vscode-cfg-trim-ws")) $("#vscode-cfg-trim-ws").value = cfg.trimTrailingWhitespace;
   if ($("#vscode-cfg-final-newline")) $("#vscode-cfg-final-newline").value = cfg.insertFinalNewline;
   if ($("#vscode-cfg-tab-size")) $("#vscode-cfg-tab-size").value = String(cfg.tabSize || 4);
+  if ($("#vscode-cfg-font-val")) $("#vscode-cfg-font-val").textContent = `${cfg.fontSize || vscodeState.fontSize || 13}px`;
   if ($("#vscode-cfg-eol")) $("#vscode-cfg-eol").value = cfg.eol || "auto";
   if ($("#vscode-cfg-auto-format")) $("#vscode-cfg-auto-format").value = cfg.autoFormatCode === "off" ? "off" : "manual";
   if ($("#vscode-cfg-format-scope")) $("#vscode-cfg-format-scope").value = cfg.formatScope || "full";
@@ -673,6 +681,7 @@ function vscodeSaveConfigModal() {
     trimTrailingWhitespace: $("#vscode-cfg-trim-ws")?.value === "off" ? "off" : "on_save",
     insertFinalNewline: $("#vscode-cfg-final-newline")?.value === "off" ? "off" : "on_save",
     tabSize: parseInt($("#vscode-cfg-tab-size")?.value || "4", 10) || 4,
+    fontSize: vscodeState.fontSize || 13,
     eol: $("#vscode-cfg-eol")?.value || "auto",
     autoFormatCode: autoFmtVal === "off" ? "off" : "manual",
     formatScope: ["full", "spacing"].includes(fmtScopeVal) ? fmtScopeVal : "full",
@@ -1852,13 +1861,21 @@ function vscodeWireEvents() {
   });
 }
 
-function vscodeSetFontSize(sz) {
-  const clamped = Math.max(10, Math.min(22, sz));
+function vscodeSetFontSize(sz, persist = true) {
+  const clamped = Math.max(10, Math.min(22, Number(sz) || 13));
   vscodeState.fontSize = clamped;
+  vscodeState.editorCfg.fontSize = clamped;
   const wrap = $("#vscode-editor-wrap");
   if (wrap) {
     wrap.style.setProperty("--vscode-font-size", `${clamped}px`);
     wrap.style.setProperty("--vscode-line-height", `${Math.round(clamped * 1.54)}px`);
+  }
+  const lbl = $("#vscode-cfg-font-val");
+  if (lbl) lbl.textContent = `${clamped}px`;
+  if (persist) {
+    try {
+      localStorage.setItem(VSCODE_EDITOR_CFG_KEY, JSON.stringify(vscodeState.editorCfg));
+    } catch { /* ignore */ }
   }
 }
 

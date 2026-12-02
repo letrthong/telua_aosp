@@ -164,7 +164,11 @@ Rules:
   1. Call read_file with outline=True first to see classes, methods, and line ranges without token bloat.
   2. Call read_file with method="<name>" to read the exact complete function body with class context.
   3. Or use read_file with start_line and end_line; the tool automatically snaps boundaries to the closing brace so functions are never chopped in half.
-- When a target file is specified, read it first with read_file (if it exists), consult relevant MCP skills (get_telua_skill or search_knowledge), write or edit the code directly with write_file or edit_file, and run verification commands via run_tel (e.g. 'tel build' or compilation checks).
+- MANDATORY PRE-CODING SKILL & VECTOR DB CHECK (applies to ALL coding, bugfix, refactoring, or new-file tasks — whether editing files with `write_file`/`edit_file` or proposing code in chat):
+  1. BEFORE writing or modifying any code (Java, Kotlin, Android/AOSP, C/C++, Python, JavaScript, etc.), ALWAYS query the Vector DB (`search_knowledge`) for relevant coding skills, Java/Android guidelines, design patterns, and project conventions (e.g. `search_knowledge(query="java skill coding guidelines <topic>")` or `search_knowledge(query="<language> skill best practices <module>")`).
+  2. Also check available MCP coding skills via `get_telua_skill` (e.g. `Java_Android` / coding skill references) whenever relevant to the language or module.
+  3. Read the target file first with `read_file` (if it exists), strictly follow any matching rules/patterns found in the Vector DB & skills, then write or edit the code with `write_file`/`edit_file`, and run verification commands via `run_tel` (e.g. `tel build` or compilation/test checks).
+  4. Briefly mention which skill / Vector DB guideline(s) you referenced when explaining your code changes (if none matched, proceed using best practices).
 - When reviewing code or a Gerrit CL:
   1. Use `gerrit_get_change_detail` and `gerrit_get_change_diff` to inspect the changes, and call `gerrit_get_file_content` (at current patchset or `project`+`branch`) to read the full surrounding class/file context — even when the repo is not checked out locally.
   2. ALWAYS consult the Java / Android / C++ coding guidelines and architectural patterns in MCP skills via `search_knowledge` or `get_telua_skill` (e.g. `Java_Android` skill references) as the review baseline.

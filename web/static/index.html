@@ -1145,8 +1145,6 @@
           <button class="btn btn-xs ghost" id="btn-vscode-back" disabled title="Quay lại vị trí trước khi nhảy Definition (Alt+Left)">◀ Back</button>
           <button class="btn btn-xs ghost" id="btn-vscode-goto-def" disabled title="Nhảy tới nơi định nghĩa hàm/class đang chọn (F12 hoặc Chuột phải)">🎯 Go to Def</button>
           <button class="btn btn-xs ghost" id="btn-vscode-refresh" title="Tải lại cây thư mục">⟳ Refresh</button>
-          <button class="btn btn-xs ghost" id="btn-vscode-font-dec" title="Giảm cỡ chữ">A-</button>
-          <button class="btn btn-xs ghost" id="btn-vscode-font-inc" title="Tăng cỡ chữ">A+</button>
           <button class="btn btn-xs ghost" id="btn-vscode-reload" disabled title="Tải lại file từ ổ đĩa (bỏ thay đổi chưa lưu)">↺ Reload</button>
           <button class="btn btn-xs ghost" id="btn-vscode-config" title="Cấu hình trình soạn thảo Visual Code (format theo ngôn ngữ, khoảng trắng cuối dòng, Tab size, EOL...)">⚙ Config</button>
           <button class="btn btn-xs btn-3d" id="btn-vscode-save" disabled title="Lưu file (Ctrl+S)">💾 Save</button>
@@ -1601,7 +1599,17 @@
           </select>
         </div>
 
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+        <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;">
+          <div>
+            <label class="meta" style="display:block;margin-bottom:4px;font-size:11.5px;font-weight:600;color:var(--text);">
+              🔠 Font Size:
+            </label>
+            <div style="display:flex;align-items:center;gap:6px;">
+              <button type="button" class="btn btn-xs" id="btn-vscode-font-dec" title="Giảm cỡ chữ" style="padding:4px 9px;">A-</button>
+              <span id="vscode-cfg-font-val" class="mono" style="font-size:12px;font-weight:700;min-width:38px;text-align:center;">13px</span>
+              <button type="button" class="btn btn-xs" id="btn-vscode-font-inc" title="Tăng cỡ chữ" style="padding:4px 9px;">A+</button>
+            </div>
+          </div>
           <div>
             <label class="meta" style="display:block;margin-bottom:4px;font-size:11.5px;font-weight:600;color:var(--text);">
               ↹ Tab Size:
@@ -1614,7 +1622,7 @@
           </div>
           <div>
             <label class="meta" style="display:block;margin-bottom:4px;font-size:11.5px;font-weight:600;color:var(--text);">
-              🔤 Line Endings (EOL on Save):
+              🔤 Line Endings (EOL):
             </label>
             <select id="vscode-cfg-eol" class="theme-select" style="width:100%;font-size:12px;">
               <option value="auto" selected>Keep original (Auto)</option>
