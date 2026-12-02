@@ -44,6 +44,20 @@ def get_root() -> Path:
     return Path(__file__).resolve().parent.parent
 
 
+def _default_terminal_cwd() -> str:
+    """Prefer Visual Code's active existing workspace path if available, else toolkit root."""
+    try:
+        from telua_web_code import get_code_roots
+        roots = get_code_roots()
+        for r in roots:
+            p = str(r.get("path") or "").strip()
+            if r.get("exists") and p and Path(p).is_dir():
+                return p
+    except Exception:
+        pass
+    return str(get_root())
+
+
 def _kill_term_proc(proc):
     """Terminate a running terminal Popen process and its entire process group."""
     if proc is None:
@@ -111,17 +125,19 @@ def api_terminal_run():
     data = request.get_json(silent=True) or {}
     cmd = str(data.get("command", "")).strip()
     cwd = str(data.get("cwd", "")).strip()
+    if not cwd or not Path(cwd).is_dir():
+        cwd = _default_terminal_cwd()
     if not cmd:
         abort(400, description="Missing 'command' in request body.")
     env = dict(os.environ)
     env["PYTHONUNBUFFERED"] = "1"
     exec_args, use_shell = _resolve_terminal_exec(cmd, cwd)
-    root = get_root()
+    run_cwd = cwd if Path(cwd).is_dir() else str(get_root())
     try:
         proc = subprocess.run(
             exec_args,
             shell=use_shell,
-            cwd=str(root),
+            cwd=run_cwd,
             stdin=subprocess.DEVNULL,
             capture_output=True,
             text=True,
@@ -135,7 +151,7 @@ def api_terminal_run():
         output, code = "[ERROR] Command timed out after 300s.", 124
     except Exception as exc:  # pragma: no cover
         output, code = "[ERROR] Failed to execute command: %s" % exc, 1
-    return jsonify({"ok": code == 0, "exit_code": code, "output": output, "cwd": str(root)})
+    return jsonify({"ok": code == 0, "exit_code": code, "output": output, "cwd": run_cwd})
 
 
 @terminal_bp.post("/api/terminal/stream")
@@ -144,10 +160,12 @@ def api_terminal_stream():
     data = request.get_json(silent=True) or {}
     cmd = str(data.get("command", "")).strip()
     cwd = str(data.get("cwd", "")).strip()
+    if not cwd or not Path(cwd).is_dir():
+        cwd = _default_terminal_cwd()
     if not cmd:
         abort(400, description="Missing 'command' in request body.")
     exec_args, use_shell = _resolve_terminal_exec(cmd, cwd)
-    root = get_root()
+    run_cwd = cwd if Path(cwd).is_dir() else str(get_root())
 
     def generate():
         env = dict(os.environ)
@@ -157,7 +175,7 @@ def api_terminal_stream():
             proc = subprocess.Popen(
                 exec_args,
                 shell=use_shell,
-                cwd=str(root),
+                cwd=run_cwd,
                 stdin=subprocess.DEVNULL,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,

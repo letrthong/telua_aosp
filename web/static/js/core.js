@@ -794,6 +794,10 @@ function switchTab(tab) {
     return;
   }
   if (isTerminal) {
+    if (typeof syncTerminalCwdFromVscode === "function") syncTerminalCwdFromVscode(false);
+    return;
+  }
+  if (isTerminal) {
     setTimeout(() => $("#term-input")?.focus(), 40);
     return;
   }

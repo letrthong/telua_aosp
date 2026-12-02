@@ -127,6 +127,7 @@ function _restorePoppedConsoles() {
 
 let _termRunning = false;
 let _termCwd = "";
+let _termCwdManual = false;
 let _termAbortController = null;
 let _termStoppedByUser = false;
 
@@ -161,6 +162,23 @@ function _extractAndApplyTermPwd(rawText) {
   return cleaned.replace(/^\n+|\n+$/g, "") ? cleaned.replace(/\n+$/, "\n") : "";
 }
 
+async function syncTerminalCwdFromVscode(force = false) {
+  if (!force && _termCwdManual) return _termCwd;
+  let vscodeDir = typeof vscodeGetActiveFullDir === "function" ? vscodeGetActiveFullDir() : "";
+  if (!vscodeDir) {
+    try {
+      const info = await api("/api/code/info");
+      const firstValid = (info?.roots || []).find((r) => r.exists && r.path);
+      if (firstValid) vscodeDir = String(firstValid.path).replace(/[\\/]+$/, "");
+    } catch { /* ignore */ }
+  }
+  if (vscodeDir) {
+    _setTermCwd(vscodeDir);
+    return vscodeDir;
+  }
+  return _termCwd;
+}
+
 function clearTerminalOutput() {
   const outEl = $("#term-output");
   if (outEl) {
@@ -177,8 +195,10 @@ async function newTerminalSession() {
   if (_termRunning) {
     await stopTerminalCommand();
   }
+  _termCwdManual = false;
   try { localStorage.removeItem(TERM_CWD_KEY); } catch { /* ignore */ }
-  const rootDir = (state.status && state.status.root) || "";
+  const synced = await syncTerminalCwdFromVscode(true);
+  const rootDir = synced || (state.status && state.status.root) || "";
   if (rootDir) {
     _setTermCwd(rootDir);
   } else {
@@ -466,6 +486,7 @@ async function runTerminalCommand(explicitCmd = null) {
       const withoutExit = rawBuffer.replace(/\n?__TELUA_EXIT_CODE__:\s*-?\d+\s*$/, "");
       const finalOutput = _extractAndApplyTermPwd(withoutExit) ||
         (/^cd(\s|$)/.test(cmd) && exitCode === 0 ? `📂 cwd → ${_termCwd}\n` : "(no output)\n");
+      if (/^cd(\s|$)/.test(cmd) && exitCode === 0) _termCwdManual = true;
       const stoppedSuffix = _termStoppedByUser ? `\n<span style="color:#d29922;font-weight:700">^C [Stopped by Ctrl+C · ${elapsed}s]</span>\n` : "";
       const statusColor = exitCode === 0 ? "#3fb950" : "#f85149";
       if (outEl) {

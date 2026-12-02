@@ -2295,6 +2295,20 @@ function vscodeGetActiveTab() {
   return vscodeState.openTabs.find((t) => t.key === vscodeState.activeTabKey) || null;
 }
 
+function vscodeGetActiveFullDir() {
+  const rootObj = vscodeState.roots.find((r) => r.id === vscodeState.activeRoot);
+  if (!rootObj || !rootObj.exists || !rootObj.path) return "";
+  const base = String(rootObj.path).replace(/[\\/]+$/, "");
+  const tab = vscodeGetActiveTab();
+  let relDir = "";
+  if (tab && tab.root === rootObj.id && tab.path) {
+    relDir = tab.path.includes("/") ? tab.path.slice(0, tab.path.lastIndexOf("/")) : "";
+  } else if (vscodeState.selectedDir) {
+    relDir = String(vscodeState.selectedDir).replace(/^\/+|\/+$/g, "");
+  }
+  return relDir ? `${base}/${relDir}` : base;
+}
+
 async function vscodeOpenFile(rootId, relPath) {
   const normPath = String(relPath || "").replace(/\\/g, "/").replace(/^\/+/, "");
   const key = `${rootId}::${normPath}`;
