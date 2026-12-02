@@ -444,6 +444,82 @@ def api_code_delete():
         return jsonify({"ok": False, "error": str(exc)}), 500
 
 
+@code_bp.route("/api/code/paste", methods=["POST"])
+def api_code_paste():
+    """Copy or move (cut) a file or folder into a target directory within the workspace root."""
+    body = request.get_json(silent=True) or {}
+    root_id = str(body.get("root") or "")
+    src_rel = str(body.get("src_path") or "").replace("\\", "/").strip().strip("/")
+    dst_dir_rel = str(body.get("dst_dir") or "").replace("\\", "/").strip().strip("/")
+    action = str(body.get("action") or "copy").strip().lower()
+    if action not in ("copy", "cut"):
+        return jsonify({"ok": False, "error": f"Invalid action: {action}"}), 400
+    if not src_rel:
+        return jsonify({"ok": False, "error": "Missing source path."}), 400
+
+    base, src, err = _resolve_safe_path(root_id, src_rel)
+    if err or not src or not base:
+        return jsonify({"ok": False, "error": err or "Invalid source path."}), 400
+    if src == base:
+        return jsonify({"ok": False, "error": "Cannot cut or copy workspace root."}), 400
+    if not src.exists():
+        return jsonify({"ok": False, "error": f"Source not found: {src_rel}"}), 404
+
+    _, dst_dir, err2 = _resolve_safe_path(root_id, dst_dir_rel)
+    if err2 or not dst_dir:
+        return jsonify({"ok": False, "error": err2 or "Invalid target directory."}), 400
+    if not dst_dir.is_dir():
+        return jsonify({"ok": False, "error": f"Target is not a directory: {dst_dir_rel or '/'}"}), 400
+
+    src_resolved = src.resolve()
+    dst_dir_resolved = dst_dir.resolve()
+    is_dir = src.is_dir()
+
+    # Prevent copying/moving a folder into itself or its own descendant
+    if is_dir and (dst_dir_resolved == src_resolved or src_resolved in dst_dir_resolved.parents):
+        return jsonify({"ok": False, "error": "Không thể dán thư mục vào chính nó hoặc thư mục con của nó."}), 400
+
+    dst = dst_dir / src.name
+    if action == "cut":
+        if dst.resolve() == src_resolved:
+            return jsonify({"ok": False, "error": "File/thư mục đã nằm sẵn trong thư mục này."}), 400
+        if dst.exists():
+            return jsonify({"ok": False, "error": f"Đã tồn tại trong thư mục đích: {dst.name}"}), 409
+    else:
+        # Auto-suffix on copy if name already exists (e.g. Foo_copy.java, Foo_copy2.java)
+        if dst.exists():
+            stem = src.stem if not is_dir else src.name
+            suffix = src.suffix if not is_dir else ""
+            idx = 1
+            while True:
+                cand_name = f"{stem}_copy{'' if idx == 1 else idx}{suffix}"
+                cand = dst_dir / cand_name
+                if not cand.exists():
+                    dst = cand
+                    break
+                idx += 1
+
+    try:
+        if action == "cut":
+            shutil.move(str(src), str(dst))
+        elif is_dir:
+            shutil.copytree(src, dst)
+        else:
+            shutil.copy2(src, dst)
+        norm_new = dst.relative_to(base).as_posix()
+        return jsonify({
+            "ok": True,
+            "action": action,
+            "old_path": src_rel,
+            "path": norm_new,
+            "name": dst.name,
+            "is_dir": is_dir,
+            "lang": "" if is_dir else detect_language(dst.name),
+        })
+    except Exception as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 500
+
+
 @code_bp.route("/api/code/git-diff", methods=["GET"])
 def api_code_git_diff():
     """Return git diff (working tree, HEAD~1..HEAD, or staged) for a file or folder."""

@@ -3230,6 +3230,9 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
             </div>
 
             <div id="ai-teams-graph-section" class="hidden" style="display:flex;flex-direction:column;gap:10px;">
+              <div style="background:rgba(227,179,65,0.1);border:1px solid rgba(227,179,65,0.45);border-radius:6px;padding:7px 10px;font-size:11px;line-height:1.45;color:#e3b341;">
+                ⏱ <b>Lưu ý hết session (~1 giờ):</b> Microsoft Graph Access Token chỉ tồn tại khoảng <b>60 phút</b> rồi tự hết hạn (<code>HTTP 401</code>). Khi hết phiên, hãy lấy token mới từ Graph Explorer / <code>az account get-access-token</code> và dán lại (bật Auto-sync bên dưới sẽ tự cập nhật cho cả Outlook).
+              </div>
               <div>
                 <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
                   <label class="meta" style="font-size:11px;font-weight:600;color:var(--text);">Microsoft Graph Access
@@ -3485,6 +3488,10 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
               <input type="password" id="ai-email-outlook-token" class="term-input mono"
                 style="width:100%;box-sizing:border-box;"
                 placeholder="Paste Microsoft Graph Bearer token (leave empty to keep saved)" autocomplete="off">
+              <div id="ai-email-outlook-graph-notice"
+                style="margin-top:6px;background:rgba(227,179,65,0.1);border:1px solid rgba(227,179,65,0.45);border-radius:6px;padding:7px 10px;font-size:11px;line-height:1.45;color:#e3b341;">
+                ⏱ <b>Lưu ý hết session (~1 giờ):</b> Microsoft Graph Access Token chỉ có hiệu lực khoảng <b>60 phút</b> rồi tự hết hạn (<code>HTTP 401</code>). Nếu báo hết phiên, hãy copy token mới dán lại (hoặc dùng <b>Outlook Desktop COM</b> trên Windows nếu không muốn phải gia hạn token mỗi giờ).
+              </div>
             </div>
 
             <div id="ai-email-outlook-guide-box" class="hidden"

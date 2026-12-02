@@ -34,6 +34,7 @@ function _syncAIOutlookModeUI() {
       : "Paste Microsoft Graph Bearer token (leave empty to keep saved)";
     tokInput.disabled = mode === "desktop_com";
   }
+  $("#ai-email-outlook-graph-notice")?.classList.toggle("hidden", mode !== "graph_api");
 }
 
 function _renderAIEmailOutlookBadge(o) {

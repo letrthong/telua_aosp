@@ -530,7 +530,10 @@ def _graph_request(method: str, path: str, token: str, payload: Optional[dict] =
         except Exception:
             pass
         if exc.code == 401:
-            return False, {}, f"HTTP 401 Unauthorized: token expired or invalid ({err_detail})"
+            return False, {}, (
+                f"⏰ HTTP 401 Unauthorized — Phiên Microsoft Graph Token đã hết hạn (~1 giờ) hoặc không hợp lệ. "
+                f"Vui lòng lấy Access Token mới và dán lại ({err_detail})"
+            )
         return False, {}, f"HTTP {exc.code}: {err_detail}"
     except Exception as exc:
         return False, {}, str(exc)
