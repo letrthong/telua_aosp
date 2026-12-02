@@ -937,26 +937,37 @@ async function syncGerritReviewTasks() {
   }
 }
 
-function askAIReviewToRst(task) {
+async function askAIReviewToRst(task) {
   if (!task) return;
+  // Ensure Active_Docs_Dir from the Docs tab is resolved before composing the .rst target path
+  let rawDocsDir = typeof aiGetActiveDocsDir === "function" ? aiGetActiveDocsDir() : "";
+  if (!rawDocsDir && typeof aiRefreshDocsPathFromServer === "function") {
+    await aiRefreshDocsPathFromServer();
+    rawDocsDir = typeof aiGetActiveDocsDir === "function" ? aiGetActiveDocsDir() : "";
+  }
+  const activeDocsDir = String(rawDocsDir || "").replace(/\\/g, "/").replace(/\/+$/, "");
+
   const clId = (task.gerrit_change_id || "").trim();
-  const safeSlug = clId
-    ? `cl_${clId.replace(/[^a-zA-Z0-9_-]/g, "_")}_review.rst`
+  const safeFile = clId
+    ? `cl_${clId.replace(/[^a-zA-Z0-9_-]/g, "_")}.rst`
     : `review_${(task.id || "ticket").replace(/[^a-zA-Z0-9_-]/g, "_")}.rst`;
-  const activeDocsDir = (typeof aiGetActiveDocsDir === "function" ? aiGetActiveDocsDir() : "")
-    .replace(/\\/g, "/")
-    .replace(/\/+$/, "");
-  const defaultDocPath = activeDocsDir ? `${activeDocsDir}/reviews/${safeSlug}` : `docs/source/reviews/${safeSlug}`;
+  const defaultDocPath = activeDocsDir ? `${activeDocsDir}/review/${safeFile}` : `review/${safeFile}`;
+  const reviewIndexPath = activeDocsDir ? `${activeDocsDir}/review/index.rst` : `review/index.rst`;
   const suggestedDoc = (task.review_doc_path || "").trim() || defaultDocPath;
+
   const gerritStep = clId
-    ? `1. Dùng các tool Gerrit (gerrit_get_change_detail, gerrit_get_change_diff và gerrit_get_file_content nếu cần) để kiểm tra chi tiết CL #${clId}${task.project ? ` (project: ${task.project})` : ""}.\n`
-    : `1. Kiểm tra ngữ cảnh Review Ticket [${task.id}] "${task.title}"${task.project ? ` (project: ${task.project})` : ""} và các file liên quan.\n`;
+    ? `1. **Full File Context (Before & After)**: Dùng \`gerrit_get_change_detail\`, \`gerrit_get_change_diff\` và \`gerrit_get_file_content\` (cả patchset hiện tại lẫn \`parent=true\`) cho CL #${clId}${task.project ? ` (project: ${task.project})` : ""} để đọc trọn ngữ cảnh class/hàm bao quanh (lock, lifecycle, state machine) — KHÔNG chỉ đánh giá qua vài dòng diff.\n`
+    : `1. **Full File Context**: Đọc trọn file liên quan đến Review Ticket [${task.id}] "${task.title}"${task.project ? ` (project: ${task.project})` : ""} bằng \`read_file\`.\n`;
+
   const prompt =
-    `Hãy review code cho Review Ticket [${task.id}] "${task.title}" và xuất báo cáo nhận xét định dạng Sphinx .rst:\n` +
+    `Hãy thực hiện **5-Layer Deep Review** cho Review Ticket [${task.id}] "${task.title}" và xuất báo cáo Sphinx \`.rst\` vào đúng thư mục Docs hiện tại (\`${activeDocsDir || "Active_Docs_Dir"}\`):\n` +
     gerritStep +
-    `2. Phân tích kỹ: logic/bug tiềm ẩn, edge case, thread-safety/memory/performance, tuân thủ coding style & AOSP guidelines.\n` +
-    `3. Dùng write_file tạo tài liệu Sphinx .rst tại \`${suggestedDoc}\` gồm: Thông tin CL/Ticket, Tóm tắt thay đổi, Bảng nhận xét chi tiết (Severity / File:Line / Vấn đề / Đề xuất sửa), và Kết luận đề xuất (CR+1/+2 hoặc CR-1).\n` +
-    `4. Sau khi tạo xong file .rst, gọi update_task(task_id="${task.id}", review_doc_path="${suggestedDoc}", review_status="reviewing" hoặc "changes_requested"/"approved" tùy kết quả, progress=80, comment="<tóm tắt ngắn gọn kết quả review bằng tiếng Việt>") để cập nhật tracking trong tab Review Tasks.`;
+    `2. **Cross-File Impact & Callers**: Dùng \`grep_search\` (hoặc \`gerrit_get_file_content\` theo project/branch) để truy vết các caller/callee/AIDL chịu ảnh hưởng ngoài phạm vi diff.\n` +
+    `3. **Spec, Docs & Skill Baseline**: Gọi \`search_knowledge\` (Vector DB) và \`get_telua_skill\` để đối chiếu với tài liệu kiến trúc Sphinx Docs và chuẩn Java/Android/C++ skill.\n` +
+    `4. **Git History / Regression Check**: Nếu có source local, dùng \`get_file_git_history\` / \`get_commit_diff\` kiểm tra xem CL có vô tình làm hỏng hoặc xóa nhầm bugfix/workaround cũ không.\n` +
+    `5. **Xuất tài liệu Sphinx \`.rst\`** bằng \`write_file\` tại \`${suggestedDoc}\` (và đăng ký vào \`${reviewIndexPath}\` nếu chưa có) gồm đầy đủ: Thông tin CL, Tóm tắt luồng Before -> After (kèm sơ đồ PlantUML \`.. uml::\` nếu phù hợp), Impact Analysis, Bảng nhận xét chi tiết (Severity / File:Line / Vấn đề / Đề xuất), Kiểm tra Unit Test, **Các điểm chưa chứng minh được / Câu hỏi cần tác giả CL làm rõ**, và Kết luận đề xuất (CR+1/+2 hoặc CR-1).\n` +
+    `6. **Cập nhật Review Task**: Gọi \`update_task(task_id="${task.id}", review_doc_path="${suggestedDoc}", review_status="reviewing" hoặc "changes_requested"/"approved", progress=80, comment="<tóm tắt ngắn gọn kết quả review bằng tiếng Việt>")\`.`;
+
   askAIAboutTasks(prompt);
 }
 

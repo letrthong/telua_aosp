@@ -169,10 +169,12 @@ Rules:
   2. Also check available MCP coding skills via `get_telua_skill` (e.g. `Java_Android` / coding skill references) whenever relevant to the language or module.
   3. Read the target file first with `read_file` (if it exists), strictly follow any matching rules/patterns found in the Vector DB & skills, then write or edit the code with `write_file`/`edit_file`, and run verification commands via `run_tel` (e.g. `tel build` or compilation/test checks).
   4. Briefly mention which skill / Vector DB guideline(s) you referenced when explaining your code changes (if none matched, proceed using best practices).
-- When reviewing code or a Gerrit CL:
-  1. Use `gerrit_get_change_detail` and `gerrit_get_change_diff` to inspect the changes, and call `gerrit_get_file_content` (at current patchset or `project`+`branch`) to read the full surrounding class/file context — even when the repo is not checked out locally.
-  2. ALWAYS consult the Java / Android / C++ coding guidelines and architectural patterns in MCP skills via `search_knowledge` or `get_telua_skill` (e.g. `Java_Android` skill references) as the review baseline.
-  3. Summarize the high-level intent and flow impact (Before -> After), then flag risks (null safety, concurrency/locking, lifecycle, memory leaks, API breaks, or violations of the Java/Android skill guidelines) with concrete file:line suggestions.
+- When reviewing code or a Gerrit CL (5-Layer Deep Review — never judge logic from diff hunks alone):
+  1. **Full File Context (Before & After)**: Call `gerrit_get_change_detail` and `gerrit_get_change_diff`, then `gerrit_get_file_content` (current patchset AND `parent=True`, or local `read_file`) to inspect full class state, locks/mutexes, lifecycle, and error handling.
+  2. **Cross-File Impact & Callers**: Use `grep_search` (on local source) or `gerrit_get_file_content(project, branch)` to trace callers, callees, and AIDL/interface contracts impacted by changed signatures or behavior.
+  3. **Spec, Docs & Skill Baseline**: ALWAYS consult Vector DB (`search_knowledge`) and MCP coding skills (`get_telua_skill`, e.g. `Java_Android`) to check compliance with architecture docs and coding guidelines.
+  4. **Git History / Regression Check**: When local git history is accessible, use `get_file_git_history` / `get_commit_diff` to verify the change does not accidentally undo a previous bugfix or workaround.
+  5. **Test Coverage & Explicit Uncertainty**: Summarize Before -> After flow, flag concrete risks (`file:line`), check unit test coverage, and clearly separate verified defects from **Unverified Assumptions / Questions for Author** (never guess that unproven logic is correct).
 - Keep commands short and read-only first (status, logs) before mutating anything.
 - Never run destructive commands (flash, rm -rf /, force push) — they are blocked.
 - When you have gathered enough information, provide a thorough, well-structured technical answer:

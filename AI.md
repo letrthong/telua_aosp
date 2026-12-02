@@ -250,10 +250,16 @@ To prevent runaway token costs and infinite agent loops:
   - Cost is $0 and runs 100% offline without API tokens.
   - Write (`sync_skills_to_chroma`) and Read (`_tool_search_knowledge`) share the exact same embedding model, guaranteeing mathematical vector space consistency.
 
-#### 4.7.5 Gerrit Review Workflow, GitHub PAT, Confluence Cache & MS Teams / Outlook Sync
-* **Gerrit Code Review (`web/ai/ai_gerrit.py`, config: `config/overlay/ai_agent/ai_gerrit.json`):**
-  - When reviewing a CL, call `gerrit_get_change_detail` → `gerrit_get_change_diff` → `gerrit_get_file_content` (to inspect full class/file context even without local checkout) AND consult Java/Android/C++ skills via `search_knowledge` / `get_telua_skill`.
-  - **`allow_review_docs` flag (default `True`):** When enabled, the agent is permitted to create Sphinx `.rst` review reports with PlantUML sequence diagrams (`.. uml::`) inside the `review/` chapter of `Active_Docs_Dir` (e.g., `review/cl_<number>.rst`), while all other doc chapters remain strictly read-only.
+#### 4.7.5 Gerrit Review Workflow (5-Layer Deep Review), GitHub PAT, Confluence Cache & MS Teams / Outlook Sync
+* **Gerrit Code Review — 5-Layer Deep Review Protocol (`web/ai/ai_gerrit.py`, config: `config/overlay/ai_agent/ai_gerrit.json`):**
+  - Never judge logic from a diff hunk alone (a locally "clean" diff can still cause deadlocks, caller regressions, or spec violations). Always execute the **5-Layer Deep Review**:
+    1. **Full File Context (Before & After):** Call `gerrit_get_change_detail` → `gerrit_get_change_diff` → `gerrit_get_file_content` (both current patchset and `parent=True`, or local `read_file`) to inspect full class state, locks/mutexes, lifecycle, and error paths.
+    2. **Cross-File Impact & Callers:** Use `grep_search` (on local AOSP source) or `gerrit_get_file_content(project, branch)` to inspect callers, callees, AIDL/interface contracts, and shared state affected by the change.
+    3. **Spec, Docs & Skill Baseline:** Query Vector DB (`search_knowledge`) and MCP skills (`get_telua_skill`, e.g. `Java_Android`) to cross-check against Sphinx architecture docs, coding conventions, and known project pitfalls.
+    4. **Git History / Regression Check:** When local repo is available, use `get_file_git_history` / `get_commit_diff` on modified lines to verify the CL does not accidentally revert or break a prior bugfix/workaround.
+    5. **Test Coverage & Unverified Assumptions:** Check whether unit tests cover the new/changed paths; explicitly list any runtime/hardware assumptions or questions the CL author must confirm instead of guessing.
+  - **`allow_review_docs` flag (default `True`):** When enabled, the agent creates Sphinx `.rst` review reports (including PlantUML sequence diagrams `.. uml::`, Impact Analysis, Findings table, Regression Risks, and Author Questions) inside the `review/` chapter of **`Active_Docs_Dir`** (resolved from the **Docs** tab, e.g., `<Active_Docs_Dir>/review/cl_<number>.rst`, registered in `review/index.rst`), while all other doc chapters remain strictly read-only.
+  - **Review Tasks Tracking (`Tasks → 🔍 Review Tasks`):** After creating the `.rst` report, update the ticket via `update_task(task_id, review_doc_path, review_status, progress, comment)` so the team can track CL status and review docs in one place.
 * **Git / GitHub Private PAT (`config/overlay/github_token.json`):**
   - Configured in **AI Config → MCP & Knowledge → 🔐 Git / GitHub**; used ephemerally via `http.extraHeader` during `POST /api/ai/mcp/source/git-sync`.
   - Sources support **📁 Local Folder** and **🔗 Git Repository** modes, `🔒 Private` / `🌐 Public` visibility, and version targets `a12–a16` + `v1–v5`.
