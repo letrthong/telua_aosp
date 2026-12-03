@@ -332,12 +332,17 @@ def _resolve_workspace_or_docs_path(
         except Exception:
             pass
 
+    # Also check if target is a subpath of any allowed path or vice versa (parents/child check)
     for base in allowed:
         try:
             target.relative_to(base)
             return target, ""
         except ValueError:
-            continue
+            try:
+                base.relative_to(target)
+                return target, ""
+            except ValueError:
+                continue
     return None, "[ERROR] path outside toolkit root, Active_Docs_Dir, and configured AOSP_ROOT_DIR is not allowed"
 
 
@@ -625,7 +630,7 @@ def _tool_write_file(args: dict) -> str:
     content = args.get("content", "")
     if content is None:
         return "[ERROR] missing 'content'"
-    path, err = _resolve_workspace_or_docs_path(rel, allow_sources=False, allow_docs=True)
+    path, err = _resolve_workspace_or_docs_path(rel, allow_sources=True, allow_docs=True, allow_aosp_root=True)
     if err or path is None:
         return err
     build_err = _validate_rst_sphinx_build(path, str(content))
