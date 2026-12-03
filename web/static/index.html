@@ -611,8 +611,12 @@
           <span id="aosp-status-badge" class="run-badge">Ready</span>
         </div>
         <div class="editor-actions">
-          <button class="btn btn-3d-subtle" id="btn-aosp-sync-vscode"
-            title="Đồng bộ thư mục nguồn project AOSP hiện tại sang tab Visual Code và mở ngay">🧩 Sync to Visual</button>
+          <label class="chip" id="aosp-sync-vscode-pill"
+            style="cursor:pointer;display:inline-flex;align-items:center;gap:5px;font-size:11.5px;user-select:none;padding:4px 9px;"
+            title="Khi bật: hiện nhanh 2 nút 'tel b' và 'tel t' trên tab Visual Code để build/test ngay trong lúc code (log tự in bên tab AOSP)">
+            <input type="checkbox" id="chk-aosp-sync-vscode" style="margin:0;cursor:pointer;">
+            <span>🧩 Sync to Visual</span>
+          </label>
           <button class="btn" id="btn-aosp-open-dialog"
             title="Open AOSP Environment &amp; Lunch Configuration Dialog">⚙️ Config Settings</button>
           <button class="btn" id="btn-aosp-reload" title="Reload configuration from apk.config">↺ Reload</button>
@@ -1146,8 +1150,8 @@
           <span id="vscode-root-path" class="meta mono" style="font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:340px;" title=""></span>
         </div>
         <div class="vscode-topbar-right">
-          <button class="btn btn-xs btn-3d-subtle" id="btn-vscode-tel-b" title="Chạy build &amp; deploy AOSP (tel b) và xem log trực tiếp trên tab AOSP">🔨 tel b</button>
-          <button class="btn btn-xs btn-3d-subtle" id="btn-vscode-tel-t" title="Chạy unit test AOSP (tel t) và xem log trực tiếp trên tab AOSP">🧪 tel t</button>
+          <button class="btn btn-xs btn-3d-subtle hidden" id="btn-vscode-tel-b" title="Chạy ngầm 'tel b' (Build &amp; Deploy AOSP) — log tự in bên tab AOSP, không rời Visual Code">🔨 tel b</button>
+          <button class="btn btn-xs btn-3d-subtle hidden" id="btn-vscode-tel-t" title="Chạy ngầm 'tel t' (Unit Test AOSP) — log tự in bên tab AOSP, không rời Visual Code">🧪 tel t</button>
           <button class="btn btn-xs btn-3d btn-3d-violet" id="btn-vscode-ask-ai" disabled title="Gửi ngữ cảnh file/đoạn code đang mở sang tab AI Agent để hỏi hoặc nhờ sửa code">🤖 Ask AI</button>
           <button class="btn btn-xs ghost" id="btn-vscode-back" disabled title="Quay lại vị trí trước khi nhảy Definition (Alt+Left)">◀ Back</button>
           <button class="btn btn-xs ghost" id="btn-vscode-goto-def" disabled title="Nhảy tới nơi định nghĩa hàm/class đang chọn (F12 hoặc Chuột phải)">🎯 Go to Def</button>

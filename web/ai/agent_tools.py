@@ -751,6 +751,7 @@ def _stage_pending_write(tool_name: str, args: dict) -> Tuple[str, Optional[dict
         "tool": tool_name,
         "path": resolved_str,
         "docs_dir": str(getattr(_CHAT_CTX, "docs_dir", "") or "").strip(),
+        "target_dir": str(getattr(_CHAT_CTX, "target_dir", "") or "").strip(),
         "args": staged_args,
         "is_new": is_new,
         "summary": summary,

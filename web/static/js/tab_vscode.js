@@ -1863,15 +1863,27 @@ function vscodeWireEvents() {
   });
 }
 
-function vscodeRunAospShortcut(cmd, aospBtnSelector) {
-  if (typeof switchTab === "function") switchTab("aosp");
-  setTimeout(() => {
-    if (typeof runAospCommand === "function") {
-      runAospCommand(cmd, $(aospBtnSelector));
-    } else {
-      toast("AOSP Center", `Không tìm thấy handler chạy lệnh '${cmd}'.`, "err", 3000);
+async function vscodeRunAospShortcut(cmd, aospBtnSelector) {
+  if (typeof runAospCommand !== "function") {
+    toast("AOSP Center", `Không tìm thấy handler chạy lệnh '${cmd}'.`, "err", 3000);
+    return;
+  }
+  const btnId = cmd === "tel b" ? "#btn-vscode-tel-b" : "#btn-vscode-tel-t";
+  const btn = $(btnId);
+  const origLabel = btn ? btn.textContent : cmd;
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = `⏳ ${cmd}…`;
+  }
+  toast(`Đang chạy '${cmd}' 🔨`, "Log đang in trực tiếp bên tab AOSP — bạn cứ tiếp tục code tại đây.", "info", 2800);
+  try {
+    await runAospCommand(cmd, $(aospBtnSelector));
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = origLabel;
     }
-  }, 60);
+  }
 }
 
 function vscodeSetFontSize(sz, persist = true) {

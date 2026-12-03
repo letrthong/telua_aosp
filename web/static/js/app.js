@@ -118,14 +118,34 @@ function wire() {
   $("#tab-power")?.addEventListener("click", () => switchTab("power"));
 
   // AOSP Center wiring
-  $("#btn-aosp-sync-vscode")?.addEventListener("click", async () => {
-    if (typeof switchTab === "function") switchTab("vscode");
-    if (typeof vscodeLoadInfo === "function") {
-      if (typeof vscodeState !== "undefined" && vscodeState.dirCache) {
-        vscodeState.dirCache.clear();
+  const AOSP_SYNC_VSCODE_KEY = "telua_aosp_sync_vscode";
+  const applyAospSyncVscodeUI = (enabled) => {
+    const chk = $("#chk-aosp-sync-vscode");
+    if (chk) chk.checked = Boolean(enabled);
+    $("#btn-vscode-tel-b")?.classList.toggle("hidden", !enabled);
+    $("#btn-vscode-tel-t")?.classList.toggle("hidden", !enabled);
+    const pill = $("#aosp-sync-vscode-pill");
+    if (pill) {
+      pill.style.borderColor = enabled ? "rgba(56,189,248,0.55)" : "";
+      pill.style.background = enabled ? "rgba(56,189,248,0.14)" : "";
+      pill.style.color = enabled ? "var(--accent)" : "";
+    }
+  };
+  try {
+    applyAospSyncVscodeUI(localStorage.getItem(AOSP_SYNC_VSCODE_KEY) === "1");
+  } catch { /* ignore */ }
+  $("#chk-aosp-sync-vscode")?.addEventListener("change", async (e) => {
+    const on = Boolean(e.target.checked);
+    try { localStorage.setItem(AOSP_SYNC_VSCODE_KEY, on ? "1" : "0"); } catch { /* ignore */ }
+    applyAospSyncVscodeUI(on);
+    if (on) {
+      if (typeof vscodeLoadInfo === "function") {
+        if (typeof vscodeState !== "undefined" && vscodeState.dirCache) vscodeState.dirCache.clear();
+        vscodeLoadInfo("project");
       }
-      await vscodeLoadInfo("project");
-      toast("Synced to Visual Code 🧩", "Đã đồng bộ cây thư mục theo AOSP Project đang chọn.", "ok", 2600);
+      toast("Sync to Visual: ON 🧩", "Đã bật nút 'tel b' & 'tel t' trên tab Visual Code (log tự in bên tab AOSP).", "ok", 2800);
+    } else {
+      toast("Sync to Visual: OFF", "Đã ẩn nút 'tel b' & 'tel t' trên tab Visual Code.", "info", 2200);
     }
   });
   $("#btn-aosp-reload")?.addEventListener("click", () => loadAospConfig());

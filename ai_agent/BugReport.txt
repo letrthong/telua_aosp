@@ -150,22 +150,6 @@ Suggested fix:
                   ...init...
               return _CHROMA_CLIENT
   - Unit test: N threads race _get_chroma_client, assert single instance.
-Bug 08: Approve Failed
-✕
-Pending approval not found or already handled.
-
-[ERROR] path outside toolkit root, Active_Docs_Dir, and configured AOSP_ROOT_DIR is not allowed
-
-Lỗi [ERROR] path outside toolkit root, Active_Docs_Dir, and configured AOSP_ROOT_DIR is not allowed xảy ra không phải do code trong /home/etr1hc/telua_aosp bị lỗi cú pháp, mà do cơ chế bảo mật (path sanitization / security sandbox) của toolkit telua.
-Nguyên nhân cụ thể:
-Toolkit chỉ cho phép đọc/ghi file hoặc lưu báo cáo .rst bên trong 3 phạm vi được định nghĩa trước:
-Toolkit Root (thư mục chứa source code của tool telua)
-Active_Docs_Dir (/home/etr1hc/tel_doc/docs)
-Configured AOSP_ROOT_DIR (thư mục gốc AOSP đã cấu hình)
-Khi bạn hoặc hệ thống cố gắng ghi một tệp tin (hoặc trỏ đường dẫn tuyệt đối) ra ngoài 3 phạm vi này (ví dụ: vô tình ghi nhầm vào /home/etr1hc/telua_aosp hoặc một đường dẫn tuyệt đối ngoài AOSP_ROOT_DIR), hệ thống an toàn của tool sẽ chặn lại ngay lập tức và bắn ra lỗi [ERROR] path outside toolkit root....
-Cách khắc phục:
-Khi tạo/ghi tài liệu Sphinx .rst: Luôn sử dụng đường dẫn tương đối so với Active_Docs_Dir (ví dụ: viết review/cl_1329923.rst thay vì /home/etr1hc/tel_doc/docs/review/cl_1329923.rst). Tool sẽ tự động ghép nối với Active_Docs_Dir một cách an toàn.
-Khi làm việc với source code AOSP: Đảm bảo đường dẫn nằm trong AOSP_ROOT_DIR (tức là /home/etr1hc/da3_a16/android/qssi/...).
 
 --------------------------------------------------------------------------------
 TESTING GAPS (cross-cutting) — updated 2026-12-01

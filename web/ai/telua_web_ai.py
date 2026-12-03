@@ -2213,8 +2213,20 @@ def api_ai_approval_approve(approval_id: str):
         return jsonify({"ok": False, "error": "Pending approval not found or already handled."}), 404
     tool_name = item["tool"]
     fn = _tool_write_file if tool_name == "write_file" else _tool_edit_file
-    result = fn(item["args"])
+    # Restore chat context (Active_Docs_Dir / target_dir) captured when the write was staged
+    prev_docs = getattr(_CHAT_CTX, "docs_dir", "")
+    prev_target = getattr(_CHAT_CTX, "target_dir", "")
+    _CHAT_CTX.docs_dir = str(item.get("docs_dir") or "").strip()
+    _CHAT_CTX.target_dir = str(item.get("target_dir") or "").strip()
+    try:
+        result = fn(item["args"])
+    finally:
+        _CHAT_CTX.docs_dir = prev_docs
+        _CHAT_CTX.target_dir = prev_target
     if result.startswith("[ERROR"):
+        # Re-insert pending item so user can retry instead of hitting "not found"
+        with _PENDING_WRITES_LOCK:
+            _PENDING_WRITES[approval_id] = item
         return jsonify({"ok": False, "error": result, "path": item["path"]}), 400
     return jsonify({"ok": True, "result": result, "path": item["path"], "tool": tool_name})
 
