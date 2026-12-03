@@ -221,6 +221,36 @@ function wire() {
   $("#btn-docs-full-view")?.addEventListener("click", () => {
     if (typeof openDocsFullViewWindow === "function") openDocsFullViewWindow();
   });
+  $("#btn-docs-copy-path")?.addEventListener("click", async () => {
+    const docName = (typeof _currentDoc !== "undefined" && _currentDoc && _currentDoc.name) ? String(_currentDoc.name).trim() : "";
+    const baseDir = (typeof _docsActiveDir === "string" && _docsActiveDir.trim())
+      ? _docsActiveDir.trim().replace(/[\\/]+$/, "")
+      : "";
+    const fullPath = docName
+      ? (baseDir ? `${baseDir}/${docName.replace(/^[\\/]+/, "")}` : docName)
+      : baseDir;
+    if (!fullPath) {
+      toast("Docs Path", "Chưa chọn file .rst nào.", "info", 2000);
+      return;
+    }
+    if (typeof vscodeCopyText === "function") {
+      await vscodeCopyText(fullPath, "RST Path");
+    } else {
+      try {
+        await navigator.clipboard.writeText(fullPath);
+      } catch {
+        const ta = document.createElement("textarea");
+        ta.value = fullPath;
+        ta.style.position = "fixed";
+        ta.style.opacity = "0";
+        document.body.appendChild(ta);
+        ta.select();
+        try { document.execCommand("copy"); } catch { /* ignore */ }
+        ta.remove();
+      }
+      toast("Đã Copy RST Path 📋", fullPath, "ok", 2400);
+    }
+  });
   $("#btn-docs-sync-scroll")?.addEventListener("click", () => {
     _docsSyncScroll = !_docsSyncScroll;
     try {
