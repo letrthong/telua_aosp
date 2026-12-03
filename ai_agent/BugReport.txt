@@ -154,7 +154,7 @@ Bug 08: Approve Failed
 ✕
 Pending approval not found or already handled.
 
-
+[ERROR] path outside toolkit root, Active_Docs_Dir, and configured AOSP_ROOT_DIR is not allowed
 
 --------------------------------------------------------------------------------
 TESTING GAPS (cross-cutting) — updated 2026-12-01
