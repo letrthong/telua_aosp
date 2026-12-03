@@ -44,13 +44,15 @@ def _build_system_prompt() -> str:
         allow_review_docs = True
 
     review_docs_policy = (
-        "Gerrit Review Docs (ENABLED): When reviewing a Gerrit CL, you ARE permitted to create or update "
-        "a Sphinx `.rst` review report with a PlantUML sequence diagram (`.. uml::`) inside the `review/` "
-        "chapter of Active_Docs_Dir (e.g., `review/cl_<number>.rst` and register it in `review/index.rst`), "
-        "while keeping all other architecture/documentation chapters strictly READ-ONLY."
+        "Gerrit Review Docs (ENABLED): When reviewing a Gerrit CL, you ARE permitted to create or overwrite "
+        "a Sphinx `.rst` review report inside the `review/` chapter of Active_Docs_Dir "
+        "(e.g., `review/cl_<number>.rst` and register it in `review/index.rst`), while keeping all other "
+        "architecture/documentation chapters strictly READ-ONLY. For all diagrams (sequenceDiagram, graph TD/LR, "
+        "classDiagram, pie, xychart-beta), ALWAYS use `.. mermaid::` (matching the templates in `sphinx/templates/`, "
+        "NOT `.. uml::` / PlantUML unless the user explicitly asks for PlantUML)."
         if allow_review_docs else
         "Gerrit Review Docs (DISABLED): Do NOT create or modify `.rst` files during Gerrit CL reviews; "
-        "output the review summary and sequence diagram only in chat."
+        "output the review summary and Mermaid diagram only in chat."
     )
     return (
         f"{SYSTEM_PROMPT}\n\n"
