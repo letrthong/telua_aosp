@@ -212,19 +212,95 @@ def _tool_run_tel(args: dict) -> str:
         return f"[ERROR] {exc}"
 
 
+def _get_active_docs_dir_path(root: Path) -> Optional[Path]:
+    """Return resolved Active_Docs_Dir from current chat context if set."""
+    active_dd = str(getattr(_CHAT_CTX, "docs_dir", "") or "").strip()
+    if not active_dd:
+        return None
+    p_dd = Path(active_dd)
+    return (p_dd if p_dd.is_absolute() else (root / active_dd)).resolve()
+
+
+def _normalize_docs_and_workspace_path(
+    raw_path: str,
+    root: Path,
+    active_docs_dir: Optional[Path] = None,
+) -> Path:
+    """Normalize a tool path and guard against duplicated absolute prefixes
+    (e.g. 'docs/home/user/telua_aosp/docs/review/cl_1.rst' or
+    '/home/user/telua_aosp/docs/home/user/telua_aosp/docs/review/cl_1.rst').
+    """
+    p_str = str(raw_path or "").strip()
+    if os.name != "nt":
+        p_str = p_str.replace("\\", "/")
+
+    # 1. Collapse duplicated or embedded absolute prefixes from root or active_docs_dir
+    if os.name != "nt":
+        prefix_candidates: list[str] = []
+        if active_docs_dir is not None:
+            dd_posix = active_docs_dir.as_posix().rstrip("/")
+            if dd_posix and dd_posix != "/":
+                prefix_candidates.append(dd_posix)
+        root_posix = root.as_posix().rstrip("/")
+        if root_posix and root_posix != "/" and root_posix not in prefix_candidates:
+            prefix_candidates.append(root_posix)
+
+        # Check longest prefix first (e.g. /home/user/telua_aosp/docs before /home/user/telua_aosp)
+        prefix_candidates.sort(key=len, reverse=True)
+        norm_p = re.sub(r"/+", "/", p_str)
+        for pref in prefix_candidates:
+            no_lead = pref.lstrip("/")
+            if not no_lead:
+                continue
+            # Case A: missing leading '/' -> 'home/user/telua_aosp/docs/...'
+            if norm_p == no_lead or norm_p.startswith(no_lead + "/"):
+                norm_p = "/" + norm_p
+            # Case B: embedded prefix (e.g. '/.../docs/home/.../docs/...' or 'docs/home/.../docs/...')
+            marker = "/" + no_lead
+            idx = norm_p.rfind(marker)
+            if idx > 0:
+                tail = norm_p[idx:]
+                if tail == pref or tail.startswith(pref + "/"):
+                    norm_p = tail
+                    break
+        p_str = norm_p
+
+    cand = Path(p_str)
+    if cand.is_absolute():
+        return cand.resolve()
+
+    clean_rel = p_str.lstrip("/\\")
+
+    # 2. Relative .rst paths when Active_Docs_Dir is set (excluding sphinx/templates/...)
+    if (
+        active_docs_dir is not None
+        and clean_rel.lower().endswith(".rst")
+        and not clean_rel.startswith("sphinx/")
+    ):
+        # If Active_Docs_Dir already ends with 'docs' and LLM wrote 'docs/review/foo.rst', strip redundant 'docs/'
+        if clean_rel.startswith("docs/") and active_docs_dir.name == "docs":
+            sub_rel = clean_rel[len("docs/"):]
+            return (active_docs_dir / sub_rel).resolve()
+        # Otherwise, if it doesn't already point to an existing file directly under root, anchor in Active_Docs_Dir
+        if not (root / clean_rel).is_file():
+            return (active_docs_dir / clean_rel).resolve()
+
+    return (root / clean_rel).resolve()
+
+
 def _resolve_workspace_or_docs_path(
     raw_path: str,
     allow_sources: bool = False,
     allow_docs: bool = True,
     allow_aosp_root: bool = True,
 ) -> Tuple[Optional[Path], str]:
-    """Resolve a path inside toolkit root, configured AOSP_ROOT_DIR, or (read-only) project docs / MCP sources."""
+    """Resolve a path inside toolkit root, configured AOSP_ROOT_DIR, or project docs / MCP sources."""
     root = _repo_root().resolve()
     p_str = str(raw_path or "").strip()
     if not p_str:
         return None, "[ERROR] missing 'path'"
-    cand = Path(p_str)
-    target = cand.resolve() if cand.is_absolute() else (root / p_str.lstrip("/\\")).resolve()
+    active_dd_path = _get_active_docs_dir_path(root) if allow_docs else None
+    target = _normalize_docs_and_workspace_path(p_str, root, active_docs_dir=active_dd_path)
 
     allowed = [root]
     if allow_aosp_root:
@@ -240,10 +316,8 @@ def _resolve_workspace_or_docs_path(
         try:
             from .telua_mcp_skill import get_mcp_skill_config, get_all_configured_sources
             if allow_docs:
-                active_dd = str(getattr(_CHAT_CTX, "docs_dir", "") or "").strip()
-                if active_dd:
-                    p_dd = Path(active_dd)
-                    allowed.append((p_dd if p_dd.is_absolute() else (root / active_dd)).resolve())
+                if active_dd_path is not None:
+                    allowed.append(active_dd_path)
                 cfg = get_mcp_skill_config()
                 for proj in (cfg.get("projects") or []):
                     dp = str((proj or {}).get("docs_path") or "").strip()
@@ -264,7 +338,7 @@ def _resolve_workspace_or_docs_path(
             return target, ""
         except ValueError:
             continue
-    return None, "[ERROR] path outside toolkit root and configured AOSP_ROOT_DIR is not allowed"
+    return None, "[ERROR] path outside toolkit root, Active_Docs_Dir, and configured AOSP_ROOT_DIR is not allowed"
 
 
 def _tool_read_file(args: dict) -> str:
@@ -523,12 +597,12 @@ def _validate_rst_sphinx_build(path: Path, new_text: str) -> Optional[str]:
 
 
 def _tool_write_file(args: dict) -> str:
-    """Create a new file or overwrite an existing file in the workspace (project docs are read-only)."""
+    """Create a new file or overwrite an existing file in the workspace or Active_Docs_Dir."""
     rel = str(args.get("path", "")).strip()
     content = args.get("content", "")
     if content is None:
         return "[ERROR] missing 'content'"
-    path, err = _resolve_workspace_or_docs_path(rel, allow_sources=False, allow_docs=False)
+    path, err = _resolve_workspace_or_docs_path(rel, allow_sources=False, allow_docs=True)
     if err or path is None:
         return err
     build_err = _validate_rst_sphinx_build(path, str(content))
@@ -537,33 +611,33 @@ def _tool_write_file(args: dict) -> str:
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(content, encoding="utf-8")
-        return f"[SUCCESS] wrote {len(content)} characters to {rel}"
+        return f"[SUCCESS] wrote {len(content)} characters to {path.as_posix()}"
     except Exception as exc:
         return f"[ERROR] failed to write file: {exc}"
 
 
 def _tool_edit_file(args: dict) -> str:
-    """Replace an exact target snippet in an existing workspace file (project docs are read-only)."""
+    """Replace an exact target snippet in an existing workspace or Active_Docs_Dir file."""
     rel = str(args.get("path", "")).strip()
     target = args.get("target", "")
     replacement = args.get("replacement", "")
     if not target:
         return "[ERROR] missing 'target' snippet to replace"
-    path, err = _resolve_workspace_or_docs_path(rel, allow_sources=False, allow_docs=False)
+    path, err = _resolve_workspace_or_docs_path(rel, allow_sources=False, allow_docs=True)
     if err or path is None:
         return err
     if not path.is_file():
-        return f"[ERROR] file not found: {rel}"
+        return f"[ERROR] file not found: {path.as_posix()}"
     try:
         text = path.read_text(encoding="utf-8", errors="replace")
         if target not in text:
-            return f"[ERROR] target snippet not found in {rel}"
+            return f"[ERROR] target snippet not found in {path.as_posix()}"
         new_text = text.replace(target, replacement, 1)
         build_err = _validate_rst_sphinx_build(path, new_text)
         if build_err:
             return build_err
         path.write_text(new_text, encoding="utf-8")
-        return f"[SUCCESS] updated {rel} (replaced target snippet)"
+        return f"[SUCCESS] updated {path.as_posix()} (replaced target snippet)"
     except Exception as exc:
         return f"[ERROR] failed to edit file: {exc}"
 
@@ -601,10 +675,11 @@ def _build_write_preview(rel: str, old_text: Optional[str], new_text: str) -> st
 def _stage_pending_write(tool_name: str, args: dict) -> Tuple[str, Optional[dict]]:
     """Validate a write_file / edit_file call and stage it for user confirmation without touching disk."""
     rel = str(args.get("path", "")).strip()
-    path, err = _resolve_workspace_or_docs_path(rel, allow_sources=False, allow_docs=False)
+    path, err = _resolve_workspace_or_docs_path(rel, allow_sources=False, allow_docs=True)
     if err or path is None:
         return err, None
 
+    resolved_str = path.as_posix()
     is_new = not path.is_file()
     if tool_name == "write_file":
         content = args.get("content", "")
@@ -619,10 +694,10 @@ def _stage_pending_write(tool_name: str, args: dict) -> Tuple[str, Optional[dict
         if not target:
             return "[ERROR] missing 'target' snippet to replace", None
         if is_new:
-            return f"[ERROR] file not found: {rel}", None
+            return f"[ERROR] file not found: {resolved_str}", None
         old_text = path.read_text(encoding="utf-8", errors="replace")
         if target not in old_text:
-            return f"[ERROR] target snippet not found in {rel}", None
+            return f"[ERROR] target snippet not found in {resolved_str}", None
         new_text = old_text.replace(target, replacement, 1)
         summary = "Edit file (replace snippet)"
     else:
@@ -632,13 +707,16 @@ def _stage_pending_write(tool_name: str, args: dict) -> Tuple[str, Optional[dict
     if build_err:
         return build_err, None
 
-    preview = _build_write_preview(rel, old_text, new_text)
+    preview = _build_write_preview(resolved_str, old_text, new_text)
     approval_id = uuid.uuid4().hex[:12]
+    staged_args = dict(args)
+    staged_args["path"] = resolved_str
     record = {
         "id": approval_id,
         "tool": tool_name,
-        "path": rel,
-        "args": dict(args),
+        "path": resolved_str,
+        "docs_dir": str(getattr(_CHAT_CTX, "docs_dir", "") or "").strip(),
+        "args": staged_args,
         "is_new": is_new,
         "summary": summary,
         "preview": preview,
@@ -653,13 +731,13 @@ def _stage_pending_write(tool_name: str, args: dict) -> Tuple[str, Optional[dict
     public_item = {
         "id": approval_id,
         "tool": tool_name,
-        "path": rel,
+        "path": resolved_str,
         "is_new": is_new,
         "summary": summary,
         "preview": preview,
     }
     llm_msg = (
-        f"[PENDING USER APPROVAL id={approval_id}] Proposed {tool_name} on '{rel}' was staged "
+        f"[PENDING USER APPROVAL id={approval_id}] Proposed {tool_name} on '{resolved_str}' was staged "
         f"and NOT written to disk yet because Auto-Apply Edits is OFF. "
         f"Do NOT retry writing this file; summarize your proposed change and wait for the user "
         f"to click Approve or Reject in the UI."
@@ -1393,9 +1471,84 @@ def _tool_vscode_get_active_file(_args: dict) -> str:
     return "\n".join(parts)
 
 
+def _tool_get_sphinx_templates(args: dict) -> str:
+    """Inspect supported Sphinx RST templates, PlantUML (.. uml::) sequence/block, and Mermaid (.. mermaid::) syntax from sphinx/templates."""
+    template_name = str(args.get("template") or "").strip()
+    kind = str(args.get("kind") or "all").strip()
+    try:
+        max_examples = int(args.get("max_examples") or 8)
+    except (TypeError, ValueError):
+        max_examples = 8
+
+    try:
+        from telua_web_docs import extract_sphinx_templates_catalog
+    except ImportError:
+        web_dir = str(_repo_root() / "web")
+        if web_dir not in sys.path:
+            sys.path.insert(0, web_dir)
+        from telua_web_docs import extract_sphinx_templates_catalog
+
+    catalog = extract_sphinx_templates_catalog(
+        root=_repo_root(),
+        template_name=template_name,
+        kind=kind,
+        max_examples=max_examples,
+    )
+
+    lines = [
+        f"=== Sphinx Templates Catalog ({catalog['templates_dir']}) ===",
+        "Available template packs: " + ", ".join(
+            f"{t['name']} ({t['rst_count']} .rst, ext={','.join(t['extensions']) or 'default'}, mermaid={t['mermaid_version'] or 'default'})"
+            for t in catalog["templates"]
+        ),
+        "",
+        "Supported Directives:",
+    ]
+    for d in catalog["supported_directives"]:
+        lines.append(
+            f"- {d['directive']} [{d['engine']}] — kinds: {', '.join(d['supported_kinds'])}. {d['notes']}"
+        )
+
+    lines.append("\nMandatory Rules:")
+    for r in catalog["rules"]:
+        lines.append(f"- {r}")
+
+    # Include canonical snippets matching the requested kind
+    k_low = kind.lower()
+    canon = catalog.get("canonical_snippets") or {}
+    selected_canon = []
+    for cname, ccode in canon.items():
+        if k_low in ("", "all", "diagram"):
+            selected_canon.append((cname, ccode))
+        elif k_low in ("uml", "plantuml") and cname.startswith("plantuml_"):
+            selected_canon.append((cname, ccode))
+        elif k_low == "mermaid" and cname.startswith("mermaid_"):
+            selected_canon.append((cname, ccode))
+        elif k_low == "sequence" and cname.endswith("_sequence"):
+            selected_canon.append((cname, ccode))
+        elif k_low == "block" and cname.endswith("_block"):
+            selected_canon.append((cname, ccode))
+
+    if selected_canon:
+        lines.append("\nCanonical Supported Templates:")
+        for cname, ccode in selected_canon:
+            lines.append(f"\n--- {cname} ---\n{ccode}")
+
+    examples = catalog.get("examples") or []
+    if examples:
+        lines.append(f"\nLive Examples from sphinx/templates ({len(examples)} of {catalog.get('total_matching_blocks', len(examples))}):")
+        for ex in examples:
+            lines.append(
+                f"\n[{ex['template']} | {ex['directive']} ({ex['diagram_kind']}) | {ex['source_file']}]\n{ex['snippet']}"
+            )
+
+    return "\n".join(lines)
+
+
 TOOL_EXECUTORS = {
     "run_tel": _tool_run_tel,
     "get_aosp_project_info": _tool_get_aosp_project_info,
+    "get_sphinx_templates": _tool_get_sphinx_templates,
     "read_file": _tool_read_file,
     "write_file": _tool_write_file,
     "edit_file": _tool_edit_file,
@@ -1680,11 +1833,14 @@ TOOL_SCHEMAS = [
         "type": "function",
         "function": {
             "name": "write_file",
-            "description": "Write or create a code, configuration, or documentation file in the workspace.",
+            "description": "Write or create a code, configuration, or Sphinx .rst documentation file in the workspace, Active_Docs_Dir, or configured AOSP_ROOT_DIR.",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "path": {"type": "string", "description": "Relative file path inside the workspace (e.g. 'src/MyService.java')"},
+                    "path": {
+                        "type": "string",
+                        "description": "Relative path inside the workspace (e.g. 'src/MyService.java') OR exact path inside Active_Docs_Dir (e.g. '<Active_Docs_Dir>/review/cl_123.rst' or 'review/cl_123.rst'). NEVER prepend 'docs/' to an absolute path."
+                    },
                     "content": {"type": "string", "description": "The full text content to write into the file"}
                 },
                 "required": ["path", "content"],
@@ -1695,15 +1851,43 @@ TOOL_SCHEMAS = [
         "type": "function",
         "function": {
             "name": "edit_file",
-            "description": "Edit an existing file by replacing an exact code target snippet with new replacement code.",
+            "description": "Edit an existing file in the workspace, Active_Docs_Dir, or AOSP_ROOT_DIR by replacing an exact target snippet with new replacement text.",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "path": {"type": "string", "description": "Relative file path inside the workspace"},
+                    "path": {
+                        "type": "string",
+                        "description": "Relative path inside the workspace OR exact path inside Active_Docs_Dir (NEVER prepend 'docs/' to an absolute path)."
+                    },
                     "target": {"type": "string", "description": "Exact text or code snippet in the file to be replaced"},
                     "replacement": {"type": "string", "description": "New replacement text or code snippet"}
                 },
                 "required": ["path", "target", "replacement"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "get_sphinx_templates",
+            "description": "Inspect supported Sphinx RST templates, PlantUML (.. uml::) sequence/block diagrams, Mermaid (.. mermaid::) diagrams, and rules from sphinx/templates/. Call this before generating or editing .rst docs or UML/Mermaid diagrams.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "template": {
+                        "type": "string",
+                        "description": "Optional template pack filter: 'architecture', 'basic', 'api', 'minimal', or '' for all (default '')."
+                    },
+                    "kind": {
+                        "type": "string",
+                        "description": "Diagram/block kind filter: 'all', 'uml', 'sequence', 'block', 'mermaid', 'class', 'state', 'table', 'admonition' (default 'all')."
+                    },
+                    "max_examples": {
+                        "type": "integer",
+                        "description": "Max live examples to return from sphinx/templates (default 8, max 50)."
+                    }
+                },
+                "required": [],
             },
         },
     },

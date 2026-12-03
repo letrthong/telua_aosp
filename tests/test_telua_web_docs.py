@@ -428,6 +428,126 @@ class TestTeluaWebDocsAPI(unittest.TestCase):
         target, full = twd.resolve_rst_target("index.rst", tw.ROOT, custom_dir="sphinx/templates/architecture")
         self.assertEqual(target, real_file)
 
+    def test_api_docs_templates_catalog(self):
+        # Populate a sample PlantUML sequence & Mermaid flowchart in architecture template
+        sec_file = tw.ROOT / "sphinx" / "templates" / "architecture" / "chapter2_section1.rst"
+        sec_file.write_text(
+            "Sample Flow\n===========\n\n"
+            ".. uml::\n\n"
+            "   @startuml\n"
+            "   actor User\n"
+            "   participant API\n"
+            "   User -> API : Request\n"
+            "   @enduml\n\n"
+            ".. mermaid::\n\n"
+            "   flowchart LR\n"
+            "       A[Client] --> B[Server]\n",
+            encoding="utf-8",
+        )
+        res = self.client.get("/api/docs/templates?kind=all")
+        self.assertEqual(res.status_code, 200)
+        data = res.get_json()
+        self.assertTrue(data.get("ok"))
+        self.assertTrue(data.get("templates"))
+        self.assertTrue(data.get("supported_directives"))
+        self.assertIn("plantuml_sequence", data.get("canonical_snippets", {}))
+        self.assertIn("plantuml_block", data.get("canonical_snippets", {}))
+        self.assertTrue(any(ex.get("directive") == ".. uml::" and ex.get("diagram_kind") == "sequence" for ex in data.get("examples", [])))
+
+        res_uml = self.client.get("/api/docs/templates?kind=uml&template=architecture")
+        self.assertEqual(res_uml.status_code, 200)
+        uml_data = res_uml.get_json()
+        self.assertTrue(all(ex.get("category") == "uml" for ex in uml_data.get("examples", [])))
+
+
+class TestAgentDocsPathAndTemplates(unittest.TestCase):
+    def test_deduplicate_double_docs_path(self):
+        from ai import agent_tools as at
+
+        root = at._repo_root().resolve()
+        docs_dir = (root / "docs").resolve()
+        expected = (docs_dir / "review" / "cl_12345.rst").resolve()
+
+        prev_dd = getattr(at._CHAT_CTX, "docs_dir", "")
+        at._CHAT_CTX.docs_dir = str(docs_dir)
+        try:
+            # Doubled absolute path: /.../docs/.../docs/review/cl_12345.rst
+            p1, err1 = at._resolve_workspace_or_docs_path(
+                f"{docs_dir.as_posix()}/{docs_dir.as_posix().lstrip('/')}/review/cl_12345.rst",
+                allow_sources=False,
+                allow_docs=True,
+            )
+            self.assertEqual(err1, "")
+            self.assertEqual(p1, expected)
+
+            # Relative 'docs/' + missing leading slash: docs/home/.../docs/review/cl_12345.rst
+            p2, err2 = at._resolve_workspace_or_docs_path(
+                f"docs/{docs_dir.as_posix().lstrip('/')}/review/cl_12345.rst",
+                allow_sources=False,
+                allow_docs=True,
+            )
+            self.assertEqual(err2, "")
+            self.assertEqual(p2, expected)
+
+            # Missing leading slash only: home/.../docs/review/cl_12345.rst
+            p3, err3 = at._resolve_workspace_or_docs_path(
+                f"{docs_dir.as_posix().lstrip('/')}/review/cl_12345.rst",
+                allow_sources=False,
+                allow_docs=True,
+            )
+            self.assertEqual(err3, "")
+            self.assertEqual(p3, expected)
+        finally:
+            at._CHAT_CTX.docs_dir = prev_dd
+
+    def test_external_active_docs_dir_allowed_for_write(self):
+        from ai import agent_tools as at
+
+        with tempfile.TemporaryDirectory() as tmp:
+            ext_docs = (Path(tmp) / "docs").resolve()
+            ext_docs.mkdir(parents=True, exist_ok=True)
+            prev_dd = getattr(at._CHAT_CTX, "docs_dir", "")
+            at._CHAT_CTX.docs_dir = str(ext_docs)
+            try:
+                # Absolute path inside external Active_Docs_Dir
+                p1, err1 = at._resolve_workspace_or_docs_path(
+                    f"{ext_docs.as_posix()}/review/cl_99.rst",
+                    allow_sources=False,
+                    allow_docs=True,
+                )
+                self.assertEqual(err1, "")
+                self.assertEqual(p1, (ext_docs / "review" / "cl_99.rst").resolve())
+
+                # Relative .rst path resolves inside external Active_Docs_Dir
+                p2, err2 = at._resolve_workspace_or_docs_path(
+                    "review/cl_99.rst",
+                    allow_sources=False,
+                    allow_docs=True,
+                )
+                self.assertEqual(err2, "")
+                self.assertEqual(p2, (ext_docs / "review" / "cl_99.rst").resolve())
+
+                # Redundant 'docs/' prefix stripped when Active_Docs_Dir ends with 'docs'
+                p3, err3 = at._resolve_workspace_or_docs_path(
+                    "docs/review/cl_99.rst",
+                    allow_sources=False,
+                    allow_docs=True,
+                )
+                self.assertEqual(err3, "")
+                self.assertEqual(p3, (ext_docs / "review" / "cl_99.rst").resolve())
+            finally:
+                at._CHAT_CTX.docs_dir = prev_dd
+
+    def test_tool_get_sphinx_templates(self):
+        from ai import agent_tools as at
+
+        out = at._tool_get_sphinx_templates({"kind": "uml", "template": "architecture"})
+        self.assertIn("Sphinx Templates Catalog", out)
+        self.assertIn(".. uml::", out)
+        self.assertIn("@startuml", out)
+        self.assertIn("plantuml_sequence", out)
+        self.assertIn("plantuml_block", out)
+
 
 if __name__ == "__main__":
     unittest.main()
