@@ -642,9 +642,11 @@ def _tool_write_file(args: dict) -> str:
     if build_err:
         return build_err
     try:
+        existed = path.is_file()
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(content, encoding="utf-8")
-        return f"[SUCCESS] wrote {len(content)} characters to {path.as_posix()}"
+        verb = "overwrote" if existed else "wrote"
+        return f"[SUCCESS] {verb} {len(content)} characters to {path.as_posix()}"
     except Exception as exc:
         return f"[ERROR] failed to write file: {exc}"
 
