@@ -150,6 +150,11 @@ Suggested fix:
                   ...init...
               return _CHROMA_CLIENT
   - Unit test: N threads race _get_chroma_client, assert single instance.
+Bug 08: Approve Failed
+✕
+Pending approval not found or already handled.
+
+
 
 --------------------------------------------------------------------------------
 TESTING GAPS (cross-cutting) — updated 2026-12-01
