@@ -1,0 +1,15 @@
+Trong VectorDB, nội dung của topic sphinx_plantuml_rules (và các quy tắc liên quan) hiện lưu trữ các quy chuẩn cốt lõi sau:
+Quy tắc sử dụng directive:
+Luôn sử dụng .. uml:: thay vì .. code-block:: text cho mọi sơ đồ luồng (Sequence/Activity) trong file .rst review report.
+Cấu trúc bên trong khối PlantUML:
+Nội dung sơ đồ phải được bọc chặt chẽ giữa hai thẻ @startuml và @enduml.
+Tránh lỗi thuộc tính :caption::
+Không đặt thuộc tính :caption: trực tiếp ngay bên dưới dòng .. uml:: để tránh gây xung đột cú pháp với extension sphinxcontrib-plantuml hoặc các template khác. Thay vào đó, hãy dùng tiêu đề heading chuẩn của .rst hoặc lệnh title <Name> bên trong @startuml.
+Tham khảo Template gốc:
+Trước khi tạo hoặc sửa đổi tài liệu review, luôn đối chiếu với cấu trúc mẫu tại thư mục /home/etr1hc/telua_aosp/sphinx/templates/.
+Quy trình hoàn thiện tài liệu (Sphinx Build & Indexing):
+Khi tạo hoặc cập nhật file .rst, luôn thực hiện đủ chuỗi: 
+Viết/chỉnh sửa nội dung .rst.
+Đăng ký link vào file index.rst (toctree).
+Build lại tài liệu Sphinx bằng lệnh sphinx-build -b html . _build/html (tại thư mục docs).
+Lưu trữ các kiến thức/quy tắc quan trọng vào VectorDB.
