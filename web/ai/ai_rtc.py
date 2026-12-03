@@ -1,0 +1,452 @@
+#!/usr/bin/env python3
+# ==============================================================================
+# Copyright (C) 2026 Thong Le <letrthong@gmail.com>
+# Author & Maintainer: Thong Le <letrthong@gmail.com>
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+# ==============================================================================
+#
+# ai_rtc.py — IBM RTC (Rational Team Concert / EWM) OSLC REST API Integration
+#   - Auth modes:
+#       * jazz_form (default): Username + Password via Jazz j_security_check (with Basic fallback)
+#       * basic             : HTTP Basic Auth (Username + Password)
+#       * cookie            : Browser Session Cookie (SSO / LtpaToken2 / JSESSIONID)
+#       * bearer            : Bearer / Personal Access Token
+#   - Supports optional `verify_ssl: false` for internal corporate RTC CAs
+#   - Config stored privately in: config/overlay/ai_agent/ai_rtc.json (git-ignored)
+# ==============================================================================
+
+import base64
+import http.cookiejar
+import json
+import os
+import re
+import ssl
+import threading
+import urllib.error
+import urllib.parse
+import urllib.request
+from pathlib import Path
+from typing import Dict, List, Optional, Tuple
+
+from .ai_config_paths import overlay_file as _ai_overlay_file
+
+_RTC_LOCK = threading.Lock()
+
+VALID_RTC_AUTH_MODES = ("jazz_form", "basic", "cookie", "bearer")
+
+_DEFAULT_RTC_CFG = {
+    "enabled": False,
+    "base_url": "",           # e.g. https://rtc.company.com/ccm
+    "project_area": "",       # Optional Project Area UUID (e.g. _abc123...) or name
+    "auth_mode": "jazz_form", # "jazz_form" | "basic" | "cookie" | "bearer"
+    "username": "",
+    "password": "",           # Password (for jazz_form/basic), Cookie string (for cookie), or Token (for bearer)
+    "default_query": "oslc_cm:closed=false",
+    "verify_ssl": False,
+}
+
+
+def _rtc_cfg_file() -> Path:
+    return _ai_overlay_file("ai_rtc.json")
+
+
+def get_ai_rtc_config() -> dict:
+    """Load private IBM RTC config from config/overlay/ai_agent/ai_rtc.json."""
+    with _RTC_LOCK:
+        cfg = dict(_DEFAULT_RTC_CFG)
+        p = _rtc_cfg_file()
+        if p.is_file():
+            try:
+                raw = json.loads(p.read_text(encoding="utf-8"))
+                if isinstance(raw, dict):
+                    cfg.update(raw)
+            except Exception:
+                pass
+        if cfg.get("auth_mode") not in VALID_RTC_AUTH_MODES:
+            cfg["auth_mode"] = "jazz_form"
+        return cfg
+
+
+def get_ai_rtc_public_config() -> dict:
+    """Return RTC config with secret password/cookie/token masked."""
+    cfg = get_ai_rtc_config()
+    secret = str(cfg.get("password") or "")
+    masked = ("*" * min(len(secret), 8) + secret[-4:]) if len(secret) > 6 else ("****" if secret else "")
+    return {
+        "enabled": bool(cfg.get("enabled")),
+        "base_url": str(cfg.get("base_url") or ""),
+        "project_area": str(cfg.get("project_area") or ""),
+        "auth_mode": str(cfg.get("auth_mode") or "jazz_form"),
+        "username": str(cfg.get("username") or ""),
+        "has_password": bool(secret),
+        "password_masked": masked,
+        "default_query": str(cfg.get("default_query") or _DEFAULT_RTC_CFG["default_query"]),
+        "verify_ssl": bool(cfg.get("verify_ssl", False)),
+    }
+
+
+def save_ai_rtc_config(updates: dict) -> dict:
+    """Persist IBM RTC configuration into config/overlay/ai_agent/ai_rtc.json."""
+    if not isinstance(updates, dict):
+        return get_ai_rtc_config()
+    with _RTC_LOCK:
+        p = _rtc_cfg_file()
+        cfg = dict(_DEFAULT_RTC_CFG)
+        if p.is_file():
+            try:
+                raw = json.loads(p.read_text(encoding="utf-8"))
+                if isinstance(raw, dict):
+                    cfg.update(raw)
+            except Exception:
+                pass
+        if "enabled" in updates:
+            cfg["enabled"] = bool(updates["enabled"])
+        if "base_url" in updates and updates["base_url"] is not None:
+            cfg["base_url"] = str(updates["base_url"]).strip().rstrip("/")
+        if "project_area" in updates and updates["project_area"] is not None:
+            cfg["project_area"] = str(updates["project_area"]).strip()
+        if "auth_mode" in updates and str(updates["auth_mode"]).strip() in VALID_RTC_AUTH_MODES:
+            cfg["auth_mode"] = str(updates["auth_mode"]).strip()
+        if "username" in updates and updates["username"] is not None:
+            cfg["username"] = str(updates["username"]).strip()
+        if "password" in updates and str(updates["password"] or "").strip():
+            # Only overwrite saved secret when a non-empty value is supplied
+            cfg["password"] = str(updates["password"]).strip()
+        if "default_query" in updates and updates["default_query"] is not None:
+            cfg["default_query"] = str(updates["default_query"]).strip() or _DEFAULT_RTC_CFG["default_query"]
+        if "verify_ssl" in updates:
+            cfg["verify_ssl"] = bool(updates["verify_ssl"])
+
+        p.parent.mkdir(parents=True, exist_ok=True)
+        tmp = p.with_suffix(".json.tmp")
+        tmp.write_text(json.dumps(cfg, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        os.replace(str(tmp), str(p))
+        return cfg
+
+
+def _resolve_rtc_creds(override: Optional[dict] = None) -> Tuple[Optional[dict], str]:
+    cfg = get_ai_rtc_config()
+    if isinstance(override, dict):
+        for k in ("base_url", "project_area", "auth_mode", "username", "default_query"):
+            if override.get(k):
+                cfg[k] = str(override[k]).strip()
+        if str(override.get("password") or "").strip():
+            cfg["password"] = str(override["password"]).strip()
+        if "verify_ssl" in override and override["verify_ssl"] is not None:
+            cfg["verify_ssl"] = bool(override["verify_ssl"])
+        if "enabled" in override:
+            cfg["enabled"] = bool(override["enabled"])
+
+    base_url = str(cfg.get("base_url") or "").strip().rstrip("/")
+    auth_mode = str(cfg.get("auth_mode") or "jazz_form").strip()
+    username = str(cfg.get("username") or "").strip()
+    password = str(cfg.get("password") or "").strip()
+
+    if not base_url:
+        return None, "IBM RTC Base URL is not configured (open AI Config → MCP & Knowledge → 🎫 IBM RTC)."
+    if auth_mode in ("jazz_form", "basic"):
+        if not username or not password:
+            return None, "IBM RTC Username and Password are required for Username/Password auth."
+    elif not password:
+        return None, f"IBM RTC credential ({'Cookie' if auth_mode == 'cookie' else 'Token'}) is not configured."
+
+    return {
+        "base_url": base_url,
+        "project_area": str(cfg.get("project_area") or "").strip(),
+        "auth_mode": auth_mode,
+        "username": username,
+        "password": password,
+        "default_query": str(cfg.get("default_query") or _DEFAULT_RTC_CFG["default_query"]),
+        "verify_ssl": bool(cfg.get("verify_ssl", False)),
+    }, ""
+
+
+def _build_rtc_opener(creds: dict) -> urllib.request.OpenerDirector:
+    cj = http.cookiejar.CookieJar()
+    handlers = [urllib.request.HTTPCookieProcessor(cj)]
+    if not creds.get("verify_ssl", False):
+        ctx = ssl.create_default_context()
+        ctx.check_hostname = False
+        ctx.verify_mode = ssl.CERT_NONE
+        handlers.append(urllib.request.HTTPSHandler(context=ctx))
+    return urllib.request.build_opener(*handlers)
+
+
+def _apply_auth_headers(headers: dict, creds: dict) -> None:
+    mode = creds.get("auth_mode") or "jazz_form"
+    if mode == "basic":
+        raw = f"{creds['username']}:{creds['password']}".encode("utf-8")
+        headers["Authorization"] = "Basic " + base64.b64encode(raw).decode("ascii")
+    elif mode == "cookie":
+        headers["Cookie"] = creds["password"]
+    elif mode == "bearer":
+        tok = creds["password"]
+        headers["Authorization"] = tok if tok.lower().startswith("bearer ") else f"Bearer {tok}"
+
+
+def _jazz_form_login(opener: urllib.request.OpenerDirector, creds: dict, timeout: int = 15) -> Tuple[bool, str]:
+    """Perform IBM Jazz form-based login (authenticated/identity -> j_security_check)."""
+    base = creds["base_url"].rstrip("/")
+    id_url = f"{base}/authenticated/identity"
+    try:
+        req = urllib.request.Request(id_url, headers={"Accept": "application/json", "OSLC-Core-Version": "2.0"})
+        with opener.open(req, timeout=timeout) as resp:
+            auth_hdr = str(resp.headers.get("X-com-ibm-team-repository-web-auth-msg") or "")
+            if auth_hdr != "authrequired":
+                return True, ""
+    except urllib.error.HTTPError as exc:
+        if exc.code not in (401, 302):
+            return False, f"RTC identity probe failed (HTTP {exc.code}): {exc.reason}"
+    except Exception as exc:
+        return False, f"Cannot reach IBM RTC server ({base}): {exc}"
+
+    # Submit j_security_check
+    login_url = f"{base}/authenticated/j_security_check"
+    form_data = urllib.parse.urlencode({
+        "j_username": creds["username"],
+        "j_password": creds["password"],
+    }).encode("utf-8")
+    try:
+        login_req = urllib.request.Request(
+            login_url,
+            data=form_data,
+            headers={"Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json"},
+            method="POST",
+        )
+        with opener.open(login_req, timeout=timeout) as resp:
+            auth_msg = str(resp.headers.get("X-com-ibm-team-repository-web-auth-msg") or "")
+            if "authfailed" in auth_msg.lower():
+                return False, "IBM RTC authentication failed (invalid username or password)."
+            return True, ""
+    except urllib.error.HTTPError as exc:
+        if exc.code == 401:
+            return False, "IBM RTC authentication failed (HTTP 401)."
+        return False, f"IBM RTC login failed (HTTP {exc.code}): {exc.reason}"
+    except Exception as exc:
+        return False, f"IBM RTC login error: {exc}"
+
+
+def _rtc_request_json(path_or_url: str, creds: dict, timeout: int = 20) -> Tuple[bool, object, str]:
+    opener = _build_rtc_opener(creds)
+    mode = creds.get("auth_mode") or "jazz_form"
+    if mode == "jazz_form":
+        ok_login, login_err = _jazz_form_login(opener, creds, timeout=timeout)
+        if not ok_login:
+            return False, {}, login_err
+
+    url = path_or_url if path_or_url.startswith("http") else f"{creds['base_url'].rstrip('/')}{path_or_url}"
+    headers = {
+        "Accept": "application/json",
+        "OSLC-Core-Version": "2.0",
+    }
+    _apply_auth_headers(headers, creds)
+
+    try:
+        req = urllib.request.Request(url, headers=headers)
+        with opener.open(req, timeout=timeout) as resp:
+            raw = resp.read().decode("utf-8", errors="replace").strip()
+            if not raw:
+                return True, {}, ""
+            try:
+                return True, json.loads(raw), ""
+            except json.JSONDecodeError:
+                return False, {}, f"RTC returned non-JSON response (check Base URL / SSO auth): {raw[:200]}"
+    except urllib.error.HTTPError as exc:
+        detail = ""
+        try:
+            detail = exc.read().decode("utf-8", errors="replace")[:240]
+        except Exception:
+            pass
+        if exc.code == 401:
+            return False, {}, f"HTTP 401 Unauthorized — check IBM RTC credentials or session cookie ({detail})"
+        return False, {}, f"HTTP {exc.code}: {detail or exc.reason}"
+    except Exception as exc:
+        return False, {}, str(exc)
+
+
+def _strip_html(val: str) -> str:
+    txt = re.sub(r"<[^>]+>", " ", str(val or ""))
+    return re.sub(r"\s+", " ", txt).strip()
+
+
+def _extract_oslc_label(val) -> str:
+    if isinstance(val, dict):
+        return str(
+            val.get("dcterms:title")
+            or val.get("dc:title")
+            or val.get("foaf:name")
+            or val.get("title")
+            or val.get("rdf:resource")
+            or ""
+        ).strip()
+    return str(val or "").strip()
+
+
+def _normalize_work_item(raw: dict, base_url: str) -> dict:
+    wid = str(raw.get("dcterms:identifier") or raw.get("dc:identifier") or raw.get("id") or "").strip()
+    if not wid:
+        about = str(raw.get("rdf:about") or raw.get("rdf:resource") or "")
+        m = re.search(r"/workitems/(\d+)", about)
+        if m:
+            wid = m.group(1)
+    title = _strip_html(raw.get("dcterms:title") or raw.get("dc:title") or raw.get("title") or "")
+    desc = _strip_html(raw.get("dcterms:description") or raw.get("dc:description") or raw.get("description") or "")
+    wi_type = _extract_oslc_label(raw.get("dcterms:type") or raw.get("dc:type") or raw.get("rtc_cm:type"))
+    state = _extract_oslc_label(raw.get("oslc_cm:status") or raw.get("rtc_cm:state") or raw.get("status"))
+    priority = _extract_oslc_label(raw.get("oslc_cmx:priority") or raw.get("rtc_cm:priority") or raw.get("priority"))
+    owner = _extract_oslc_label(raw.get("dcterms:contributor") or raw.get("rtc_cm:ownedBy") or raw.get("owner"))
+    updated = str(raw.get("dcterms:modified") or raw.get("dc:modified") or raw.get("modified") or "")[:19]
+    url = str(raw.get("rdf:about") or "").strip()
+    if not url and wid:
+        url = f"{base_url.rstrip('/')}/web/projects#action=com.ibm.team.workitem.viewWorkItem&id={wid}"
+    return {
+        "id": wid,
+        "title": title,
+        "type": wi_type,
+        "status": state,
+        "priority": priority,
+        "owner": owner,
+        "updated": updated,
+        "url": url,
+        "description": desc[:1200],
+    }
+
+
+def test_rtc_connection(override: Optional[dict] = None) -> Tuple[bool, dict, str]:
+    """Verify IBM RTC connectivity & credentials via /oslc/workitems/catalog."""
+    creds, err = _resolve_rtc_creds(override)
+    if err or not creds:
+        return False, {}, err
+    ok, data, req_err = _rtc_request_json("/oslc/workitems/catalog", creds, timeout=15)
+    if not ok:
+        return False, {}, req_err
+    providers = []
+    if isinstance(data, dict):
+        raw_sp = data.get("oslc:serviceProvider") or data.get("oslc_cm:serviceProvider") or []
+        if isinstance(raw_sp, dict):
+            raw_sp = [raw_sp]
+        for sp in raw_sp[:20]:
+            if isinstance(sp, dict):
+                providers.append(str(sp.get("dcterms:title") or sp.get("dc:title") or sp.get("title") or ""))
+    return True, {
+        "base_url": creds["base_url"],
+        "auth_mode": creds["auth_mode"],
+        "project_areas_count": len(providers),
+        "project_areas_sample": [p for p in providers if p][:6],
+    }, ""
+
+
+def fetch_rtc_work_items(
+    query: str = "",
+    limit: int = 20,
+    project_area: str = "",
+    override: Optional[dict] = None,
+) -> Tuple[bool, List[Dict], str]:
+    """Query IBM RTC Work Items via OSLC-CM JSON API."""
+    creds, err = _resolve_rtc_creds(override)
+    if err or not creds:
+        return False, [], err
+
+    lim = max(1, min(int(limit or 20), 50))
+    q = str(query or creds.get("default_query") or "").strip()
+    proj = str(project_area or creds.get("project_area") or "").strip()
+
+    # Replace {user} convenience placeholder with configured username
+    if "{user}" in q and creds.get("username"):
+        q = q.replace("{user}", creds["username"])
+
+    params = [
+        ("oslc.pageSize", str(lim)),
+        ("oslc.properties", "dcterms:identifier,dcterms:title,dcterms:type,dcterms:modified,dcterms:description,oslc_cm:status,oslc_cmx:priority,rtc_cm:ownedBy,dcterms:contributor"),
+    ]
+    if q:
+        params.append(("oslc.where", q))
+    qs = urllib.parse.urlencode(params)
+
+    if proj:
+        path = f"/oslc/contexts/{urllib.parse.quote(proj)}/workitems.json?{qs}"
+    else:
+        path = f"/oslc/workitems.json?{qs}"
+
+    ok, data, req_err = _rtc_request_json(path, creds, timeout=20)
+    if not ok:
+        return False, [], req_err
+
+    raw_items = []
+    if isinstance(data, dict):
+        raw_items = (
+            data.get("oslc:results")
+            or data.get("oslc_cm:results")
+            or data.get("rdfs:member")
+            or []
+        )
+    elif isinstance(data, list):
+        raw_items = data
+
+    items = [_normalize_work_item(x, creds["base_url"]) for x in raw_items if isinstance(x, dict)]
+    return True, items[:lim], ""
+
+
+def fetch_rtc_work_item_detail(work_item_id: str, override: Optional[dict] = None) -> Tuple[bool, dict, str]:
+    """Fetch full detail for one IBM RTC Work Item by numeric ID."""
+    creds, err = _resolve_rtc_creds(override)
+    if err or not creds:
+        return False, {}, err
+    wid = re.sub(r"[^0-9]", "", str(work_item_id or "").strip())
+    if not wid:
+        return False, {}, "Invalid IBM RTC work item ID (expected numeric ID, e.g. '12345')."
+    ok, data, req_err = _rtc_request_json(f"/oslc/workitems/{wid}.json", creds, timeout=20)
+    if not ok:
+        return False, {}, req_err
+    if not isinstance(data, dict):
+        return False, {}, "Unexpected response from IBM RTC."
+    item = _normalize_work_item(data, creds["base_url"])
+    return True, item, ""
+
+
+# ------------------------------------------------------------------------------
+# AI Agent Tool Executors
+# ------------------------------------------------------------------------------
+
+def _tool_rtc_list_work_items(args: dict) -> str:
+    cfg = get_ai_rtc_config()
+    if not cfg.get("enabled"):
+        return "[ERROR] IBM RTC integration is disabled. Enable it in AI Config → MCP & Knowledge → 🎫 IBM RTC."
+    query = str(args.get("query") or cfg.get("default_query") or "").strip()
+    project_area = str(args.get("project_area") or "").strip()
+    limit = int(args.get("limit") or 15)
+    ok, items, err = fetch_rtc_work_items(query=query, limit=limit, project_area=project_area)
+    if not ok:
+        return f"[ERROR] IBM RTC query failed: {err}"
+    if not items:
+        return f"=== IBM RTC WORK ITEMS (query='{query}') ===\n(No matching work items found.)"
+    lines = [f"=== IBM RTC WORK ITEMS ({len(items)} items, query='{query}') ==="]
+    for it in items:
+        lines.append(
+            f"- [RTC #{it['id']}] ({it['type'] or 'WorkItem'} | {it['status'] or '-'} | {it['priority'] or '-'} | owner:{it['owner'] or '-'}) "
+            f"{it['title']} — {it['url']}"
+        )
+    return "\n".join(lines)
+
+
+def _tool_rtc_get_work_item(args: dict) -> str:
+    cfg = get_ai_rtc_config()
+    if not cfg.get("enabled"):
+        return "[ERROR] IBM RTC integration is disabled. Enable it in AI Config → MCP & Knowledge → 🎫 IBM RTC."
+    wid = str(args.get("work_item_id") or args.get("id") or "").strip()
+    ok, it, err = fetch_rtc_work_item_detail(wid)
+    if not ok:
+        return f"[ERROR] IBM RTC get_work_item failed: {err}"
+    return (
+        f"=== IBM RTC WORK ITEM #{it['id']} ===\n"
+        f"Title: {it['title']}\n"
+        f"Type: {it['type'] or '-'} | Status: {it['status'] or '-'} | Priority: {it['priority'] or '-'}\n"
+        f"Owner: {it['owner'] or '-'} | Updated: {it['updated'] or '-'}\n"
+        f"URL: {it['url']}\n"
+        f"Description:\n{it['description'] or '(no description)'}"
+    )

@@ -35,6 +35,10 @@ from .ai_gerrit import (
     _tool_gerrit_get_file_content,
     _tool_gerrit_list_changes,
 )
+from .ai_rtc import (
+    _tool_rtc_get_work_item,
+    _tool_rtc_list_work_items,
+)
 from .ai_confluence import _tool_get_confluence_page, _tool_search_confluence
 from .llm_providers import DEFAULT_MAX_TOOL_OUTPUT, _repo_root, get_ai_guardrails
 
@@ -1613,6 +1617,8 @@ TOOL_EXECUTORS = {
     "gerrit_get_change_detail": lambda args: _tool_gerrit_get_change_detail(args),
     "gerrit_get_change_diff": lambda args: _tool_gerrit_get_change_diff(args),
     "gerrit_get_file_content": lambda args: _tool_gerrit_get_file_content(args),
+    "rtc_list_work_items": lambda args: _tool_rtc_list_work_items(args),
+    "rtc_get_work_item": lambda args: _tool_rtc_get_work_item(args),
     "search_confluence": lambda args: _tool_search_confluence(args),
     "get_confluence_page": lambda args: _tool_get_confluence_page(args),
     "bi_get_active_data": lambda args: _tool_bi_get_active_data(args),
@@ -2349,6 +2355,35 @@ TOOL_SCHEMAS = [
             "parameters": {
                 "type": "object",
                 "properties": {},
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "rtc_list_work_items",
+            "description": "Query IBM RTC (Rational Team Concert / EWM) work items (tasks, defects, stories) via OSLC REST API (configured in AI Config -> MCP & Knowledge -> IBM RTC).",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "description": "Optional OSLC where filter (e.g. 'oslc_cm:closed=false', default uses configured query)"},
+                    "project_area": {"type": "string", "description": "Optional RTC Project Area UUID"},
+                    "limit": {"type": "integer", "description": "Max work items to return (default 15, max 50)"}
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "rtc_get_work_item",
+            "description": "Fetch full details (title, type, status, priority, owner, description, URL) for a specific IBM RTC Work Item by numeric ID.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "work_item_id": {"type": "string", "description": "Numeric IBM RTC Work Item ID (e.g. '12345')"}
+                },
+                "required": ["work_item_id"],
             },
         },
     },

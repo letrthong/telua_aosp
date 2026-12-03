@@ -2264,6 +2264,8 @@
               data-ai-mcp-subtab="gerrit" role="tab" aria-selected="false">🔧 Gerrit</button>
             <button type="button" class="btn btn-3d-subtle ai-mcp-subtab" id="btn-ai-mcp-subtab-confluence"
               data-ai-mcp-subtab="confluence" role="tab" aria-selected="false">📚 Confluence</button>
+            <button type="button" class="btn btn-3d-subtle ai-mcp-subtab" id="btn-ai-mcp-subtab-rtc"
+              data-ai-mcp-subtab="rtc" role="tab" aria-selected="false">🎫 IBM RTC</button>
           </div>
 
           <!-- Sub-pane 1: Sources & Sync -->
@@ -2652,6 +2654,91 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
 
               <div id="ai-mcp-confluence-results-box" class="hidden"
                 style="margin-top:8px;background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:8px 10px;max-height:260px;overflow-y:auto;font-size:10.5px;">
+              </div>
+            </div>
+          </div>
+
+          <!-- Sub-pane 5: IBM RTC (Rational Team Concert / EWM OSLC) -->
+          <div class="ai-mcp-pane hidden" id="ai-mcp-pane-rtc" data-ai-mcp-pane="rtc">
+            <div style="border:1px solid var(--border);border-radius:8px;padding:12px 14px;background:rgba(255,255,255,0.02);margin-bottom:10px;">
+              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
+                <h4 style="margin:0;font-size:13px;">🎫 IBM RTC (Rational Team Concert / EWM)</h4>
+                <span class="chip" id="ai-mcp-rtc-badge" style="font-size:10.5px;">○ Disabled</span>
+              </div>
+              <p class="meta" style="font-size:11px;margin:0 0 10px 0;">
+                Kết nối IBM RTC qua <b>OSLC-CM REST API</b> để AI Agent lấy danh sách Work Items (<code>rtc_list_work_items</code>, <code>rtc_get_work_item</code>) và đồng bộ thẳng vào tab <b>Tasks</b>.
+                Lưu riêng trong <code>config/overlay/ai_agent/ai_rtc.json</code> (git-ignored).
+              </p>
+
+              <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:10px;">
+                <label style="display:inline-flex;align-items:center;gap:6px;font-size:11.5px;cursor:pointer;">
+                  <input type="checkbox" id="ai-mcp-rtc-enabled">
+                  <span><b>Enable IBM RTC Integration</b></span>
+                </label>
+                <label style="display:inline-flex;align-items:center;gap:6px;font-size:11px;cursor:pointer;"
+                  title="Bỏ chọn nếu server RTC nội bộ dùng chứng chỉ SSL tự ký (internal CA)">
+                  <input type="checkbox" id="ai-mcp-rtc-verify-ssl">
+                  <span>Verify SSL Certificate</span>
+                </label>
+              </div>
+
+              <div style="display:grid;grid-template-columns:1.5fr 1fr;gap:8px;margin-bottom:8px;">
+                <div>
+                  <label class="meta" style="font-size:10.5px;display:block;margin-bottom:3px;">RTC Base URL *</label>
+                  <input type="text" id="ai-mcp-rtc-url" class="term-input mono" style="width:100%;box-sizing:border-box;font-size:11.5px;"
+                    placeholder="https://rtc.company.com/ccm" autocomplete="off">
+                </div>
+                <div>
+                  <label class="meta" style="font-size:10.5px;display:block;margin-bottom:3px;">Auth Mode (Kiểu xác thực)</label>
+                  <select id="ai-mcp-rtc-auth-mode" class="theme-select" style="width:100%;font-size:11.5px;">
+                    <option value="jazz_form" selected>🔑 Username / Password (Jazz Form — Default)</option>
+                    <option value="basic">🔐 Username / Password (HTTP Basic)</option>
+                    <option value="cookie">🍪 Session Cookie (SSO / LtpaToken2)</option>
+                    <option value="bearer">🎟 Bearer / Personal Access Token</option>
+                  </select>
+                </div>
+              </div>
+
+              <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px;">
+                <div id="ai-mcp-rtc-user-wrap">
+                  <label class="meta" style="font-size:10.5px;display:block;margin-bottom:3px;">Username</label>
+                  <input type="text" id="ai-mcp-rtc-user" class="term-input mono" style="width:100%;box-sizing:border-box;font-size:11.5px;"
+                    placeholder="e.g. abc1hc" autocomplete="off">
+                </div>
+                <div>
+                  <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:3px;">
+                    <label id="ai-mcp-rtc-secret-label" class="meta" style="font-size:10.5px;">Password</label>
+                    <span id="ai-mcp-rtc-secret-status" class="meta mono" style="font-size:10px;">Not set</span>
+                  </div>
+                  <input type="password" id="ai-mcp-rtc-secret" class="term-input mono" style="width:100%;box-sizing:border-box;font-size:11.5px;"
+                    placeholder="Password (leave empty to keep saved)" autocomplete="off">
+                </div>
+              </div>
+
+              <div style="display:grid;grid-template-columns:1fr 1.5fr;gap:8px;margin-bottom:10px;">
+                <div>
+                  <label class="meta" style="font-size:10.5px;display:block;margin-bottom:3px;">Project Area UUID (Optional)</label>
+                  <input type="text" id="ai-mcp-rtc-project" class="term-input mono" style="width:100%;box-sizing:border-box;font-size:11.5px;"
+                    placeholder="e.g. _aBcDeFgHiJkLmNoP (optional)" autocomplete="off">
+                </div>
+                <div>
+                  <label class="meta" style="font-size:10.5px;display:block;margin-bottom:3px;">Default OSLC Query</label>
+                  <input type="text" id="ai-mcp-rtc-query" class="term-input mono" style="width:100%;box-sizing:border-box;font-size:11.5px;"
+                    value="oslc_cm:closed=false" placeholder="oslc_cm:closed=false" autocomplete="off">
+                </div>
+              </div>
+
+              <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+                <button type="button" class="btn btn-xs primary" id="btn-ai-mcp-rtc-save">💾 Save RTC</button>
+                <button type="button" class="btn btn-xs" id="btn-ai-mcp-rtc-test">🔌 Test Connection</button>
+                <button type="button" class="btn btn-xs" id="btn-ai-mcp-rtc-preview">📥 Preview Work Items</button>
+                <button type="button" class="btn btn-xs btn-3d-subtle" id="btn-ai-mcp-rtc-sync-tasks"
+                  title="Kéo Work Items từ IBM RTC về tab Tasks → Current Tasks (tự chống trùng theo RTC ID)">📋 Sync to Tasks</button>
+                <span id="ai-mcp-rtc-result" class="meta" style="font-size:10.5px;"></span>
+              </div>
+
+              <div id="ai-mcp-rtc-preview-box" class="hidden"
+                style="margin-top:8px;background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:8px 10px;max-height:240px;overflow-y:auto;font-size:10.5px;">
               </div>
             </div>
           </div>

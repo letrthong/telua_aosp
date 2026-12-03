@@ -17,7 +17,7 @@
 
   /* ---------------- MCP Skill & ChromaDB Integration ---------------- */
   function switchAIMcpSubtab(sub = "sources") {
-    const valid = ["sources", "git", "gerrit", "confluence"];
+    const valid = ["sources", "git", "gerrit", "confluence", "rtc"];
     const target = valid.includes(sub) ? sub : "sources";
     document.querySelectorAll("#ai-cfg-pane-mcp .ai-mcp-subtab").forEach(btn => {
       const active = btn.dataset.aiMcpSubtab === target;
@@ -998,4 +998,180 @@
         startAIMcpSyncPolling();
       }
     } catch (_) { /* ignore */ }
+  }
+
+  /* ---------------- IBM RTC (Rational Team Concert / EWM) ---------------- */
+  function _syncAIRtcAuthModeUI() {
+    const mode = $("#ai-mcp-rtc-auth-mode")?.value || "jazz_form";
+    const needUser = mode === "jazz_form" || mode === "basic";
+    const userWrap = $("#ai-mcp-rtc-user-wrap");
+    if (userWrap) userWrap.style.opacity = needUser ? "1" : "0.45";
+    const userInp = $("#ai-mcp-rtc-user");
+    if (userInp) userInp.disabled = !needUser;
+
+    const lbl = $("#ai-mcp-rtc-secret-label");
+    const inp = $("#ai-mcp-rtc-secret");
+    if (mode === "cookie") {
+      if (lbl) lbl.textContent = "Session Cookie (JSESSIONID / LtpaToken2)";
+      if (inp) inp.placeholder = "Paste browser Cookie header (leave empty to keep saved)";
+    } else if (mode === "bearer") {
+      if (lbl) lbl.textContent = "Bearer / Personal Access Token";
+      if (inp) inp.placeholder = "Paste Bearer token (leave empty to keep saved)";
+    } else {
+      if (lbl) lbl.textContent = "Password";
+      if (inp) inp.placeholder = "Password (leave empty to keep saved)";
+    }
+  }
+
+  function _renderAIRtcBadge(r) {
+    const badge = $("#ai-mcp-rtc-badge");
+    const secStatus = $("#ai-mcp-rtc-secret-status");
+    if (secStatus) {
+      secStatus.textContent = r?.has_password ? `Saved (${r.password_masked || "****"})` : "Not set";
+    }
+    if (!badge) return;
+    if (r?.enabled && r?.base_url && r?.has_password) {
+      badge.textContent = `● Active (${r.auth_mode || "jazz_form"})`;
+      badge.className = "chip ok";
+    } else if (r?.enabled) {
+      badge.textContent = "⚠ Incomplete";
+      badge.className = "chip";
+    } else {
+      badge.textContent = "○ Disabled";
+      badge.className = "chip";
+    }
+  }
+
+  async function loadAIMcpRtcConfig() {
+    try {
+      const res = await api("/api/ai/rtc");
+      const r = res?.rtc;
+      if (!r) return;
+      if ($("#ai-mcp-rtc-enabled")) $("#ai-mcp-rtc-enabled").checked = Boolean(r.enabled);
+      if ($("#ai-mcp-rtc-verify-ssl")) $("#ai-mcp-rtc-verify-ssl").checked = Boolean(r.verify_ssl);
+      if ($("#ai-mcp-rtc-url")) $("#ai-mcp-rtc-url").value = r.base_url || "";
+      if ($("#ai-mcp-rtc-auth-mode")) $("#ai-mcp-rtc-auth-mode").value = r.auth_mode || "jazz_form";
+      if ($("#ai-mcp-rtc-user")) $("#ai-mcp-rtc-user").value = r.username || "";
+      if ($("#ai-mcp-rtc-secret")) $("#ai-mcp-rtc-secret").value = "";
+      if ($("#ai-mcp-rtc-project")) $("#ai-mcp-rtc-project").value = r.project_area || "";
+      if ($("#ai-mcp-rtc-query")) $("#ai-mcp-rtc-query").value = r.default_query || "oslc_cm:closed=false";
+      _syncAIRtcAuthModeUI();
+      _renderAIRtcBadge(r);
+    } catch { /* ignore */ }
+  }
+
+  function _collectAIRtcFormPayload() {
+    return {
+      enabled: Boolean($("#ai-mcp-rtc-enabled")?.checked),
+      verify_ssl: Boolean($("#ai-mcp-rtc-verify-ssl")?.checked),
+      base_url: ($("#ai-mcp-rtc-url")?.value || "").trim(),
+      auth_mode: $("#ai-mcp-rtc-auth-mode")?.value || "jazz_form",
+      username: ($("#ai-mcp-rtc-user")?.value || "").trim(),
+      password: ($("#ai-mcp-rtc-secret")?.value || "").trim(),
+      project_area: ($("#ai-mcp-rtc-project")?.value || "").trim(),
+      default_query: ($("#ai-mcp-rtc-query")?.value || "").trim() || "oslc_cm:closed=false",
+    };
+  }
+
+  async function saveAIMcpRtcConfig() {
+    const btn = $("#btn-ai-mcp-rtc-save");
+    const resEl = $("#ai-mcp-rtc-result");
+    if (btn) { btn.disabled = true; btn.textContent = "⏳ Saving…"; }
+    try {
+      const res = await api("/api/ai/rtc", {
+        method: "POST",
+        body: JSON.stringify(_collectAIRtcFormPayload()),
+      });
+      if ($("#ai-mcp-rtc-secret")) $("#ai-mcp-rtc-secret").value = "";
+      _renderAIRtcBadge(res?.rtc);
+      if (resEl) resEl.innerHTML = `<span style="color:#3fb950;">✓ Saved</span>`;
+      toast("IBM RTC Saved 🎫", "Đã lưu cấu hình IBM RTC vào ai_rtc.json.", "ok", 2600);
+    } catch (err) {
+      if (resEl) resEl.innerHTML = `<span style="color:#f85149;">✕ ${esc(err.message)}</span>`;
+      toast("Save RTC Failed", err.message, "err", 4000);
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = "💾 Save RTC"; }
+    }
+  }
+
+  async function testAIMcpRtcConnection() {
+    const btn = $("#btn-ai-mcp-rtc-test");
+    const resEl = $("#ai-mcp-rtc-result");
+    if (btn) { btn.disabled = true; btn.textContent = "⏳ Testing…"; }
+    if (resEl) resEl.textContent = "Connecting to IBM RTC…";
+    try {
+      const res = await api("/api/ai/rtc/test", {
+        method: "POST",
+        body: JSON.stringify(_collectAIRtcFormPayload()),
+      });
+      const info = res?.info || {};
+      const msg = `✓ Connected (${info.auth_mode || "ok"} · ${info.project_areas_count || 0} project areas)`;
+      if (resEl) resEl.innerHTML = `<span style="color:#3fb950;">${esc(msg)}</span>`;
+      toast("IBM RTC Connected 🎫", msg, "ok", 3200);
+    } catch (err) {
+      if (resEl) resEl.innerHTML = `<span style="color:#f85149;">✕ ${esc(err.message)}</span>`;
+      toast("IBM RTC Test Failed", err.message, "err", 4500);
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = "🔌 Test Connection"; }
+    }
+  }
+
+  async function previewAIMcpRtcWorkItems() {
+    const btn = $("#btn-ai-mcp-rtc-preview");
+    const box = $("#ai-mcp-rtc-preview-box");
+    const resEl = $("#ai-mcp-rtc-result");
+    if (btn) { btn.disabled = true; btn.textContent = "⏳ Loading…"; }
+    try {
+      const payload = _collectAIRtcFormPayload();
+      const res = await api("/api/ai/rtc/preview", {
+        method: "POST",
+        body: JSON.stringify({ ...payload, query: payload.default_query, limit: 15 }),
+      });
+      const items = res?.items || [];
+      if (resEl) resEl.innerHTML = `<span style="color:#3fb950;">✓ ${items.length} work item(s)</span>`;
+      if (box) {
+        box.classList.remove("hidden");
+        if (!items.length) {
+          box.innerHTML = `<div class="meta">Không tìm thấy Work Item nào khớp query hiện tại.</div>`;
+        } else {
+          box.innerHTML = items.map(it =>
+            `<div style="padding:5px 0;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;gap:8px;align-items:center;">` +
+            `<div style="min-width:0;">` +
+            `<a href="${esc(it.url || "#")}" target="_blank" rel="noopener" class="mono" style="color:var(--accent);font-weight:700;">#${esc(it.id)}</a> ` +
+            `<span>${esc(it.title)}</span>` +
+            `</div>` +
+            `<span class="chip mono" style="font-size:10px;flex-shrink:0;">${esc(it.status || it.type || "-")}</span>` +
+            `</div>`
+          ).join("");
+        }
+      }
+    } catch (err) {
+      if (resEl) resEl.innerHTML = `<span style="color:#f85149;">✕ ${esc(err.message)}</span>`;
+      toast("Preview RTC Failed", err.message, "err", 4500);
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = "📥 Preview Work Items"; }
+    }
+  }
+
+  async function syncAIMcpRtcToTasks() {
+    const btn = $("#btn-ai-mcp-rtc-sync-tasks");
+    const resEl = $("#ai-mcp-rtc-result");
+    if (btn) { btn.disabled = true; btn.textContent = "⏳ Syncing…"; }
+    try {
+      const query = ($("#ai-mcp-rtc-query")?.value || "").trim();
+      const project_area = ($("#ai-mcp-rtc-project")?.value || "").trim();
+      const res = await api("/api/tasks/sync-rtc", {
+        method: "POST",
+        body: JSON.stringify({ query, project_area, limit: 25 }),
+      });
+      const msg = `✓ Synced ${res.total_fetched || 0} RTC items (+${res.created || 0} new, ${res.updated || 0} updated)`;
+      if (resEl) resEl.innerHTML = `<span style="color:#3fb950;">${esc(msg)}</span>`;
+      if (typeof loadTasks === "function") loadTasks();
+      toast("RTC Synced to Tasks ✅", msg, "ok", 3500);
+    } catch (err) {
+      if (resEl) resEl.innerHTML = `<span style="color:#f85149;">✕ ${esc(err.message)}</span>`;
+      toast("Sync RTC Failed", err.message, "err", 4500);
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = "📋 Sync to Tasks"; }
+    }
   }

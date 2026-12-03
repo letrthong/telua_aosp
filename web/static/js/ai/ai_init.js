@@ -375,6 +375,11 @@ async function initAI() {
     $("#btn-ai-mcp-confluence-test")?.addEventListener("click", testAIMcpConfluence);
     $("#btn-ai-mcp-confluence-sync")?.addEventListener("click", syncAIMcpConfluenceCache);
     $("#btn-ai-mcp-confluence-clear")?.addEventListener("click", clearAIMcpConfluenceCache);
+    $("#ai-mcp-rtc-auth-mode")?.addEventListener("change", _syncAIRtcAuthModeUI);
+    $("#btn-ai-mcp-rtc-save")?.addEventListener("click", saveAIMcpRtcConfig);
+    $("#btn-ai-mcp-rtc-test")?.addEventListener("click", testAIMcpRtcConnection);
+    $("#btn-ai-mcp-rtc-preview")?.addEventListener("click", previewAIMcpRtcWorkItems);
+    $("#btn-ai-mcp-rtc-sync-tasks")?.addEventListener("click", syncAIMcpRtcToTasks);
     $("#btn-ai-mcp-confluence-search")?.addEventListener("click", searchAIMcpConfluence);
     $("#ai-mcp-confluence-search-q")?.addEventListener("keydown", (e) => {
       if (e.key === "Enter") searchAIMcpConfluence();

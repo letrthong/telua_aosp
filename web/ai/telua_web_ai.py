@@ -1520,6 +1520,50 @@ def api_ai_gerrit_changes():
     return jsonify({"ok": True, "changes": changes, "count": len(changes)})
 
 
+@ai_bp.get("/api/ai/rtc")
+def api_ai_rtc_get():
+    """Get IBM RTC (EWM) OSLC integration config (secret masked)."""
+    from .ai_rtc import get_ai_rtc_public_config
+    return jsonify({"ok": True, "rtc": get_ai_rtc_public_config()})
+
+
+@ai_bp.post("/api/ai/rtc")
+def api_ai_rtc_post():
+    """Save IBM RTC config into config/overlay/ai_agent/ai_rtc.json."""
+    from .ai_rtc import save_ai_rtc_config, get_ai_rtc_public_config
+    data = request.get_json(silent=True) or {}
+    try:
+        save_ai_rtc_config(data)
+    except Exception as exc:
+        return jsonify({"ok": False, "error": f"Failed to save IBM RTC config: {exc}"}), 500
+    return jsonify({"ok": True, "rtc": get_ai_rtc_public_config()})
+
+
+@ai_bp.post("/api/ai/rtc/test")
+def api_ai_rtc_test():
+    """Verify IBM RTC connectivity & credentials via OSLC catalog."""
+    from .ai_rtc import test_rtc_connection
+    data = request.get_json(silent=True) or {}
+    ok, info, err = test_rtc_connection(override=data if data else None)
+    if not ok:
+        return jsonify({"ok": False, "error": err}), 400
+    return jsonify({"ok": True, "info": info})
+
+
+@ai_bp.post("/api/ai/rtc/preview")
+def api_ai_rtc_preview():
+    """Preview IBM RTC Work Items matching a query."""
+    from .ai_rtc import fetch_rtc_work_items
+    data = request.get_json(silent=True) or {}
+    query = str(data.get("query") or "").strip()
+    project_area = str(data.get("project_area") or "").strip()
+    limit = max(1, min(int(data.get("limit") or 15), 30))
+    ok, items, err = fetch_rtc_work_items(query=query, limit=limit, project_area=project_area, override=data)
+    if not ok:
+        return jsonify({"ok": False, "error": err}), 400
+    return jsonify({"ok": True, "items": items, "count": len(items)})
+
+
 @ai_bp.get("/api/ai/confluence")
 def api_ai_confluence_get():
     """Get Confluence/Docupedia integration config (PAT masked)."""

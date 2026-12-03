@@ -849,6 +849,107 @@ def api_tasks_sync_gerrit():
     return jsonify({"ok": True, **result, "periods": list_available_periods()})
 
 
+def sync_rtc_work_items_to_tasks(query: str = "", limit: int = 20, project_area: str = "") -> Tuple[bool, dict, str]:
+    """Pull IBM RTC Work Items and upsert them into Current Tasks (deduplicated by rtc_id)."""
+    from .ai_rtc import fetch_rtc_work_items
+
+    ok, items, err = fetch_rtc_work_items(query=query, limit=limit, project_area=project_area)
+    if not ok:
+        return False, {}, err
+
+    created_count = 0
+    updated_count = 0
+    now = _now_iso()
+
+    with _TASKS_LOCK:
+        _migrate_legacy_unlocked()
+        active = _read_json_list(_active_file())
+        by_rtc = {}
+        for idx, t in enumerate(active):
+            rid = str(t.get("rtc_id") or "").strip()
+            if rid:
+                by_rtc[rid] = idx
+
+        for wi in items:
+            wid = str(wi.get("id") or "").strip()
+            if not wid:
+                continue
+            title = f"RTC #{wid}: {wi.get('title') or '(untitled)'}"[:240]
+            prio_raw = str(wi.get("priority") or "").lower()
+            prio = "high" if any(k in prio_raw for k in ("high", "critical", "blocker", "p1", "p0")) else (
+                "low" if any(k in prio_raw for k in ("low", "minor", "p3")) else "medium"
+            )
+            st_raw = str(wi.get("status") or "").lower()
+            st = "in_progress" if any(k in st_raw for k in ("progress", "started", "working", "active")) else (
+                "blocked" if "block" in st_raw else "todo"
+            )
+            note_lines = [
+                f"IBM RTC #{wid} ({wi.get('type') or 'WorkItem'} · {wi.get('status') or '-'})",
+                f"Owner: {wi.get('owner') or '-'} · URL: {wi.get('url') or '-'}",
+            ]
+            if wi.get("description"):
+                note_lines.append(wi["description"][:600])
+            note_text = "\n".join(note_lines)[:2000]
+
+            if wid in by_rtc:
+                idx = by_rtc[wid]
+                existing = dict(active[idx])
+                existing["title"] = title
+                existing["rtc_url"] = str(wi.get("url") or existing.get("rtc_url") or "")[:300]
+                if not existing.get("notes"):
+                    existing["notes"] = note_text
+                existing["updated_at"] = now
+                active[idx] = existing
+                updated_count += 1
+            else:
+                new_task = {
+                    "id": "tsk_" + uuid.uuid4().hex[:8],
+                    "category": "current",
+                    "title": title,
+                    "horizon": "sprint_2w",
+                    "is_today": False,
+                    "status": st,
+                    "progress": 20 if st == "in_progress" else 0,
+                    "priority": prio,
+                    "due_date": "",
+                    "project": str(wi.get("type") or "IBM-RTC")[:120],
+                    "notes": note_text,
+                    "rtc_id": wid,
+                    "rtc_url": str(wi.get("url") or "")[:300],
+                    "created_by": "ai",
+                    "created_at": now,
+                    "updated_at": now,
+                    "completed_at": "",
+                    "comments": [],
+                }
+                by_rtc[wid] = len(active)
+                active.append(new_task)
+                created_count += 1
+
+        _write_json_list(_active_file(), active)
+        _, stats_pool = _load_scope_tasks_unlocked()
+        stats = compute_task_stats(stats_pool)
+
+    return True, {
+        "total_fetched": len(items),
+        "created": created_count,
+        "updated": updated_count,
+        "stats": stats,
+    }, ""
+
+
+@tasks_bp.post("/api/tasks/sync-rtc")
+def api_tasks_sync_rtc():
+    data = request.get_json(silent=True) or {}
+    query = str(data.get("query") or "").strip()
+    project_area = str(data.get("project_area") or "").strip()
+    limit = int(data.get("limit") or 20)
+    ok, result, err = sync_rtc_work_items_to_tasks(query=query, limit=limit, project_area=project_area)
+    if not ok:
+        return jsonify({"ok": False, "error": err}), 400
+    return jsonify({"ok": True, **result, "periods": list_available_periods()})
+
+
 @tasks_bp.post("/api/tasks")
 def api_tasks_create():
     data = request.get_json(silent=True) or {}
