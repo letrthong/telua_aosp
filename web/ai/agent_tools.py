@@ -498,6 +498,25 @@ def _validate_rst_sphinx_build(path: Path, new_text: str) -> Optional[str]:
                     dirs_exist_ok=True,
                     ignore=shutil.ignore_patterns("_build", ".git", ".staging", "__pycache__", "*.rst.bak"),
                 )
+                # Also overlay any pending staged .rst writes in the same docs_dir so
+                # editing review/index.rst right after staging a new review/cl_xxx.rst validates cleanly.
+                with _PENDING_WRITES_LOCK:
+                    pending_snapshot = list(_PENDING_WRITES.values())
+                for rec in pending_snapshot:
+                    if rec.get("tool") != "write_file":
+                        continue
+                    rec_path_str = str(rec.get("path") or "").strip()
+                    if not rec_path_str.lower().endswith(".rst"):
+                        continue
+                    try:
+                        rec_p = Path(rec_path_str).resolve()
+                        if rec_p.is_relative_to(docs_dir):
+                            rec_rel = rec_p.relative_to(docs_dir)
+                            rec_dst = tmp_src / rec_rel
+                            rec_dst.parent.mkdir(parents=True, exist_ok=True)
+                            rec_dst.write_text(str((rec.get("args") or {}).get("content") or ""), encoding="utf-8")
+                    except Exception:
+                        continue
             else:
                 tmp_src.mkdir(parents=True, exist_ok=True)
                 rel_in_docs = Path(resolved_path.name)
@@ -570,10 +589,14 @@ def _validate_rst_sphinx_build(path: Path, new_text: str) -> Optional[str]:
 
             # Sphinx often exits 0 on RST syntax errors/warnings unless -W is passed.
             # Flag any CRITICAL globally, or SEVERE/ERROR/WARNING touching this file.
+            # Ignore 'document isn't included in any toctree' ([toc.not_included]) because
+            # brand-new .rst files are created BEFORE being registered in index.rst's toctree.
             rel_posix = rel_in_docs.as_posix()
             rel_stem = rel_in_docs.with_suffix("").as_posix()
             err_lines = []
             for ln in stderr.splitlines():
+                if "document isn't included in any toctree" in ln or "[toc.not_included]" in ln:
+                    continue
                 if any(lvl in ln for lvl in ("CRITICAL:", "SEVERE:", "ERROR:", "WARNING:")):
                     if (
                         "CRITICAL:" in ln
