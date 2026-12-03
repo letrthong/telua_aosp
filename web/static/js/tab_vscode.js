@@ -1590,6 +1590,8 @@ function vscodeWireEvents() {
   $("#btn-vscode-problems-format")?.addEventListener("click", () => vscodeFormatActiveFileNow(false));
   $("#btn-vscode-goto-def")?.addEventListener("click", () => vscodeGoToDefinition());
   $("#btn-vscode-back")?.addEventListener("click", () => vscodeGoBack());
+  $("#btn-vscode-tel-b")?.addEventListener("click", () => vscodeRunAospShortcut("tel b", "#btn-aosp-build"));
+  $("#btn-vscode-tel-t")?.addEventListener("click", () => vscodeRunAospShortcut("tel t", "#btn-aosp-test"));
   $("#btn-vscode-ask-ai")?.addEventListener("click", () => vscodeAskAI());
   $("#ai-vscode-link-chip")?.addEventListener("click", () => switchTab("vscode"));
   $("#btn-vscode-def-picker-close")?.addEventListener("click", () => $("#vscode-def-picker")?.classList.add("hidden"));
@@ -1859,6 +1861,17 @@ function vscodeWireEvents() {
       }
     }
   });
+}
+
+function vscodeRunAospShortcut(cmd, aospBtnSelector) {
+  if (typeof switchTab === "function") switchTab("aosp");
+  setTimeout(() => {
+    if (typeof runAospCommand === "function") {
+      runAospCommand(cmd, $(aospBtnSelector));
+    } else {
+      toast("AOSP Center", `Không tìm thấy handler chạy lệnh '${cmd}'.`, "err", 3000);
+    }
+  }, 60);
 }
 
 function vscodeSetFontSize(sz, persist = true) {

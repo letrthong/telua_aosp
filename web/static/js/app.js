@@ -118,6 +118,16 @@ function wire() {
   $("#tab-power")?.addEventListener("click", () => switchTab("power"));
 
   // AOSP Center wiring
+  $("#btn-aosp-sync-vscode")?.addEventListener("click", async () => {
+    if (typeof switchTab === "function") switchTab("vscode");
+    if (typeof vscodeLoadInfo === "function") {
+      if (typeof vscodeState !== "undefined" && vscodeState.dirCache) {
+        vscodeState.dirCache.clear();
+      }
+      await vscodeLoadInfo("project");
+      toast("Synced to Visual Code 🧩", "Đã đồng bộ cây thư mục theo AOSP Project đang chọn.", "ok", 2600);
+    }
+  });
   $("#btn-aosp-reload")?.addEventListener("click", () => loadAospConfig());
   $("#btn-aosp-open-dialog")?.addEventListener("click", () => openAospConfigModal());
   $("#btn-aosp-edit-dialog")?.addEventListener("click", () => openAospConfigModal());
