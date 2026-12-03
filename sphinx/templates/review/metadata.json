@@ -1,0 +1,28 @@
+[
+  {
+    "chapter": "guidelines.rst",
+    "author": "Engineering Team",
+    "updateCreated": "2026-12-03",
+    "dataList": [
+      {
+        "filePath": "guidelines.rst",
+        "title": "5-Layer Deep Review Protocol & Checklist",
+        "description": "Standard AOSP & team code review checklist (concurrency, lifecycle, AIDL, regression, tests).",
+        "updateCreated": "2026-12-03"
+      }
+    ]
+  },
+  {
+    "chapter": "review/index.rst",
+    "author": "Telua AI & Team",
+    "updateCreated": "2026-12-03",
+    "dataList": [
+      {
+        "filePath": "review/cl_sample.rst",
+        "title": "CL #123456: Sample Deep Code Review Report",
+        "description": "Reference template for Gerrit CL review reports with Mermaid sequence/impact diagrams and findings table.",
+        "updateCreated": "2026-12-03"
+      }
+    ]
+  }
+]

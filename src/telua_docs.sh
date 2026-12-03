@@ -329,12 +329,14 @@ docs_cmd_init() {
         echo -e "  \033[1;33m[2]\033[0m \033[1;37marchitecture\033[0m  System Design, Mermaid Diagrams, AAOS flows"
         echo -e "  \033[1;33m[3]\033[0m \033[1;37mminimal\033[0m       Clean & lightweight starter, single chapter"
         echo -e "  \033[1;33m[4]\033[0m \033[1;37mapi\033[0m           API & SDK reference, parameter tables, status codes"
+        echo -e "  \033[1;33m[5]\033[0m \033[1;37mreview\033[0m        Code Review & Gerrit Audit (5-Layer protocol, Mermaid diagrams, findings)"
         echo ""
-        read -r -p "Select template [1-4] (default 1): " t_choice
+        read -r -p "Select template [1-5] (default 1): " t_choice
         case "$t_choice" in
             2) chosen_template="architecture" ;;
             3) chosen_template="minimal" ;;
             4) chosen_template="api" ;;
+            5) chosen_template="review" ;;
             *) chosen_template="basic" ;;
         esac
     fi
@@ -353,9 +355,12 @@ docs_cmd_init() {
         api|sdk|rest)
             chosen_template="api"
             ;;
+        rev|review|gerrit|code-review)
+            chosen_template="review"
+            ;;
         *)
             log_error "Unknown documentation template '$chosen_template'!"
-            echo -e "  Available templates: \033[1;33mbasic\033[0m, \033[1;33marchitecture\033[0m (or \033[1;33march\033[0m), \033[1;33mminimal\033[0m (or \033[1;33mmin\033[0m), \033[1;33mapi\033[0m"
+            echo -e "  Available templates: \033[1;33mbasic\033[0m, \033[1;33marchitecture\033[0m (or \033[1;33march\033[0m), \033[1;33mminimal\033[0m (or \033[1;33mmin\033[0m), \033[1;33mapi\033[0m, \033[1;33mreview\033[0m (or \033[1;33mrev\033[0m)"
             return 1
             ;;
     esac
