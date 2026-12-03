@@ -953,7 +953,11 @@ async function askAIReviewToRst(task) {
     : `review_${(task.id || "ticket").replace(/[^a-zA-Z0-9_-]/g, "_")}.rst`;
   const defaultDocPath = activeDocsDir ? `${activeDocsDir}/review/${safeFile}` : `review/${safeFile}`;
   const reviewIndexPath = activeDocsDir ? `${activeDocsDir}/review/index.rst` : `review/index.rst`;
-  const suggestedDoc = (task.review_doc_path || "").trim() || defaultDocPath;
+  const existingDoc = (task.review_doc_path || "").trim().replace(/\\/g, "/");
+  // Only reuse task.review_doc_path if it already resides inside the currently active Docs dir
+  // (prevents stale/legacy paths like 'docs/source/reviews/cl_..._review.rst' from overriding Active_Docs_Dir).
+  const existingMatchesActive = existingDoc && (!activeDocsDir || existingDoc.startsWith(`${activeDocsDir}/`));
+  const suggestedDoc = existingMatchesActive ? existingDoc : defaultDocPath;
 
   const gerritStep = clId
     ? `1. **Full File Context (Before & After)**: Dùng \`gerrit_get_change_detail\`, \`gerrit_get_change_diff\` và \`gerrit_get_file_content\` (cả patchset hiện tại lẫn \`parent=true\`) cho CL #${clId}${task.project ? ` (project: ${task.project})` : ""} để đọc trọn ngữ cảnh class/hàm bao quanh (lock, lifecycle, state machine) — KHÔNG chỉ đánh giá qua vài dòng diff.\n`
@@ -963,7 +967,7 @@ async function askAIReviewToRst(task) {
     `Hãy thực hiện **5-Layer Deep Review** cho Review Ticket [${task.id}] "${task.title}" và xuất báo cáo Sphinx \`.rst\` vào đúng thư mục Docs hiện tại (\`${activeDocsDir || "Active_Docs_Dir"}\`):\n` +
     gerritStep +
     `2. **Cross-File Impact & Callers**: Dùng \`grep_search\` (hoặc \`gerrit_get_file_content\` theo project/branch) để truy vết các caller/callee/AIDL chịu ảnh hưởng ngoài phạm vi diff.\n` +
-    `3. **Spec, Docs & Skill Baseline**: Gọi \`search_knowledge\` (Vector DB) và \`get_telua_skill\` để đối chiếu với tài liệu kiến trúc Sphinx Docs và chuẩn Java/Android/C++ skill.\n` +
+    `3. **Spec, Docs & Skill Baseline**: Gọi \`search_knowledge\` (Vector DB), \`get_telua_skill\` và \`get_sphinx_templates(kind="uml")\` để đối chiếu với tài liệu kiến trúc Sphinx Docs, chuẩn Java/Android/C++ skill và mẫu PlantUML/Mermaid đang hỗ trợ.\n` +
     `4. **Git History / Regression Check**: Nếu có source local, dùng \`get_file_git_history\` / \`get_commit_diff\` kiểm tra xem CL có vô tình làm hỏng hoặc xóa nhầm bugfix/workaround cũ không.\n` +
     `5. **Xuất tài liệu Sphinx \`.rst\`** bằng \`write_file\` tại \`${suggestedDoc}\` (và đăng ký vào \`${reviewIndexPath}\` nếu chưa có) gồm đầy đủ: Thông tin CL, Tóm tắt luồng Before -> After (kèm sơ đồ PlantUML \`.. uml::\` nếu phù hợp), Impact Analysis, Bảng nhận xét chi tiết (Severity / File:Line / Vấn đề / Đề xuất), Kiểm tra Unit Test, **Các điểm chưa chứng minh được / Câu hỏi cần tác giả CL làm rõ**, và Kết luận đề xuất (CR+1/+2 hoặc CR-1).\n` +
     `6. **Cập nhật Review Task**: Gọi \`update_task(task_id="${task.id}", review_doc_path="${suggestedDoc}", review_status="reviewing" hoặc "changes_requested"/"approved", progress=80, comment="<tóm tắt ngắn gọn kết quả review bằng tiếng Việt>")\`.`;

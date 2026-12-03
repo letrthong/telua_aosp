@@ -2052,7 +2052,7 @@ TOOL_SCHEMAS = [
                     "due_date": {"type": "string", "description": "Due date (YYYY-MM-DD)"},
                     "notes": {"type": "string", "description": "Updated notes"},
                     "review_status": {"type": "string", "description": "For review tickets: 'pending', 'reviewing', 'changes_requested', or 'approved'"},
-                    "review_doc_path": {"type": "string", "description": "Path to generated .rst review doc (e.g. 'docs/source/reviews/cl_123456_review.rst')"},
+                    "review_doc_path": {"type": "string", "description": "Path to generated .rst review doc inside Active_Docs_Dir (e.g. '<Active_Docs_Dir>/review/cl_123456.rst')"},
                     "gerrit_url": {"type": "string", "description": "Updated Gerrit CL URL"},
                     "comment": {"type": "string", "description": "Optional progress/review summary comment to log on this task (recorded as author='ai')"}
                 },
