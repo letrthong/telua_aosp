@@ -303,6 +303,18 @@ def _resolve_workspace_or_docs_path(
     target = _normalize_docs_and_workspace_path(p_str, root, active_docs_dir=active_dd_path)
 
     allowed = [root]
+    if allow_docs and active_dd_path is not None:
+        allowed.append(active_dd_path)
+    # Also allow the active Target Path chosen in AI Agent UI (if set and exists)
+    try:
+        ctx_target = str(getattr(_CHAT_CTX, "target_dir", "") or "").strip()
+        if ctx_target:
+            p_ctx = Path(ctx_target)
+            p_ctx_res = (p_ctx if p_ctx.is_absolute() else (root / ctx_target)).resolve()
+            if p_ctx_res.is_dir():
+                allowed.append(p_ctx_res)
+    except Exception:
+        pass
     if allow_aosp_root:
         try:
             aosp_info = _get_aosp_build_info()
@@ -316,8 +328,6 @@ def _resolve_workspace_or_docs_path(
         try:
             from .telua_mcp_skill import get_mcp_skill_config, get_all_configured_sources
             if allow_docs:
-                if active_dd_path is not None:
-                    allowed.append(active_dd_path)
                 cfg = get_mcp_skill_config()
                 for proj in (cfg.get("projects") or []):
                     dp = str((proj or {}).get("docs_path") or "").strip()
@@ -332,17 +342,12 @@ def _resolve_workspace_or_docs_path(
         except Exception:
             pass
 
-    # Also check if target is a subpath of any allowed path or vice versa (parents/child check)
     for base in allowed:
         try:
             target.relative_to(base)
             return target, ""
         except ValueError:
-            try:
-                base.relative_to(target)
-                return target, ""
-            except ValueError:
-                continue
+            continue
     return None, "[ERROR] path outside toolkit root, Active_Docs_Dir, and configured AOSP_ROOT_DIR is not allowed"
 
 
@@ -651,7 +656,7 @@ def _tool_edit_file(args: dict) -> str:
     replacement = args.get("replacement", "")
     if not target:
         return "[ERROR] missing 'target' snippet to replace"
-    path, err = _resolve_workspace_or_docs_path(rel, allow_sources=False, allow_docs=True)
+    path, err = _resolve_workspace_or_docs_path(rel, allow_sources=True, allow_docs=True, allow_aosp_root=True)
     if err or path is None:
         return err
     if not path.is_file():
@@ -703,7 +708,7 @@ def _build_write_preview(rel: str, old_text: Optional[str], new_text: str) -> st
 def _stage_pending_write(tool_name: str, args: dict) -> Tuple[str, Optional[dict]]:
     """Validate a write_file / edit_file call and stage it for user confirmation without touching disk."""
     rel = str(args.get("path", "")).strip()
-    path, err = _resolve_workspace_or_docs_path(rel, allow_sources=False, allow_docs=True)
+    path, err = _resolve_workspace_or_docs_path(rel, allow_sources=True, allow_docs=True, allow_aosp_root=True)
     if err or path is None:
         return err, None
 
