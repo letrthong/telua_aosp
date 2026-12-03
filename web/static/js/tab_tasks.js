@@ -287,7 +287,7 @@ function renderTasksList() {
       ? `<span class="chip mono" style="font-size:10px;padding:1px 6px;">CR:${esc(t.gerrit_cr || "0")}${t.gerrit_verified ? ` V:${esc(t.gerrit_verified)}` : ""}</span>`
       : "";
     const docChip = isReview && t.review_doc_path
-      ? `<span class="chip mono" style="font-size:10px;padding:1px 6px;background:rgba(63,185,80,0.16);color:#3fb950;" title="Review RST Doc: ${esc(t.review_doc_path)}">📄 ${esc(t.review_doc_path.split("/").pop())}</span>`
+      ? `<button type="button" class="chip mono task-btn-open-rst" data-doc-path="${esc(t.review_doc_path)}" style="font-size:10px;padding:1px 6px;background:rgba(63,185,80,0.16);color:#3fb950;border:1px solid rgba(63,185,80,0.4);cursor:pointer;" title="Mở file Review RST trong tab Docs: ${esc(t.review_doc_path)}">📄 ${esc(t.review_doc_path.split("/").pop())} ↗</button>`
       : "";
     const dueChip = t.due_date
       ? `<span class="chip mono" style="font-size:10px;padding:1px 6px;" title="Due: ${esc(t.due_date)}">📅 ${esc(fmtDateTimeDM(t.due_date))}</span>`
@@ -409,6 +409,12 @@ function renderTasksList() {
     btn.addEventListener("click", () => {
       const t = _tasksList.find(x => x.id === btn.dataset.id);
       if (t) askAIReviewToRst(t);
+    });
+  });
+
+  container.querySelectorAll(".task-btn-open-rst").forEach(btn => {
+    btn.addEventListener("click", () => {
+      openReviewDocInDocsTab(btn.dataset.docPath || "");
     });
   });
 
@@ -937,6 +943,19 @@ async function syncGerritReviewTasks() {
   }
 }
 
+function openReviewDocInDocsTab(docPath) {
+  const p = String(docPath || "").trim();
+  if (!p) return;
+  if (typeof switchTab === "function") switchTab("docs");
+  setTimeout(() => {
+    if (typeof refreshDocsFiles === "function") {
+      refreshDocsFiles(p);
+    } else if (typeof openDocFile === "function") {
+      openDocFile(p);
+    }
+  }, 120);
+}
+
 async function askAIReviewToRst(task) {
   if (!task) return;
   // Ensure Active_Docs_Dir from the Docs tab is resolved before composing the .rst target path
@@ -969,8 +988,8 @@ async function askAIReviewToRst(task) {
     `2. **Cross-File Impact & Callers**: Dùng \`grep_search\` (hoặc \`gerrit_get_file_content\` theo project/branch) để truy vết các caller/callee/AIDL chịu ảnh hưởng ngoài phạm vi diff.\n` +
     `3. **Spec, Docs & Skill Baseline**: Gọi \`search_knowledge\` (Vector DB), \`get_telua_skill\` và \`get_sphinx_templates(kind="uml")\` để đối chiếu với tài liệu kiến trúc Sphinx Docs, chuẩn Java/Android/C++ skill và mẫu PlantUML/Mermaid đang hỗ trợ.\n` +
     `4. **Git History / Regression Check**: Nếu có source local, dùng \`get_file_git_history\` / \`get_commit_diff\` kiểm tra xem CL có vô tình làm hỏng hoặc xóa nhầm bugfix/workaround cũ không.\n` +
-    `5. **Xuất tài liệu Sphinx \`.rst\`** bằng \`write_file\` tại \`${suggestedDoc}\` (nếu file \`.rst\` đã tồn tại thì cho phép ghi đè cập nhật trực tiếp, và đăng ký vào \`${reviewIndexPath}\` nếu chưa có) gồm đầy đủ: Thông tin CL, Tóm tắt luồng Before -> After (dùng chuẩn \`.. mermaid::\` với \`sequenceDiagram\` / \`graph TD\` / \`classDiagram\` theo template trong \`sphinx/templates/\`, KHÔNG dùng \`.. uml::\`), Impact Analysis, Bảng nhận xét chi tiết (Severity / File:Line / Vấn đề / Đề xuất), Kiểm tra Unit Test, **Các điểm chưa chứng minh được / Câu hỏi cần tác giả CL làm rõ**, và Kết luận đề xuất (CR+1/+2 hoặc CR-1).\n` +
-    `6. **Cập nhật Review Task**: Gọi \`update_task(task_id="${task.id}", review_doc_path="${suggestedDoc}", review_status="reviewing" hoặc "changes_requested"/"approved", progress=80, comment="<tóm tắt ngắn gọn kết quả review bằng tiếng Việt>")\`.`;
+    `5. **Xuất tài liệu Sphinx \`.rst\`** bằng \`write_file\` tại \`${suggestedDoc}\` (nếu file \`.rst\` đã tồn tại thì cho phép ghi đè cập nhật trực tiếp, và đăng ký vào \`${reviewIndexPath}\` nếu chưa có) gồm đầy đủ: **Thông tin & Link kiểm tra nhanh** (link HTTPS trực tiếp tới Gerrit CL${task.gerrit_url ? ` \`${task.gerrit_url}\`` : ""}, Project/Branch, danh sách đường dẫn file thay đổi kèm \`file:line\`), Tóm tắt luồng Before -> After (dùng chuẩn \`.. mermaid::\` với \`sequenceDiagram\` / \`graph TD\` / \`classDiagram\` theo template trong \`sphinx/templates/\`, KHÔNG dùng \`.. uml::\`), Impact Analysis, Bảng nhận xét chi tiết (Severity / File:Line / Vấn đề / Đề xuất), Kiểm tra Unit Test, **Các điểm chưa chứng minh được / Câu hỏi cần tác giả CL làm rõ**, và Kết luận đề xuất (CR+1/+2 hoặc CR-1).\n` +
+    `6. **Cập nhật Review Task & Trả về link kiểm tra**: Gọi \`update_task(task_id="${task.id}", review_doc_path="${suggestedDoc}", review_status="reviewing" hoặc "changes_requested"/"approved", progress=80, comment="<tóm tắt ngắn gọn kết quả review bằng tiếng Việt>")\`, đồng thời ghi rõ trong câu trả lời chat **đường dẫn file \`.rst\` vừa tạo** và **link Gerrit CL** để người dùng mở kiểm tra lại ngay.`;
 
   askAIAboutTasks(prompt);
 }

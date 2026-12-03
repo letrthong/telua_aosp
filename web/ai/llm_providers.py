@@ -49,10 +49,13 @@ def _build_system_prompt() -> str:
         "(e.g., `review/cl_<number>.rst` and register it in `review/index.rst`), while keeping all other "
         "architecture/documentation chapters strictly READ-ONLY. For all diagrams (sequenceDiagram, graph TD/LR, "
         "classDiagram, pie, xychart-beta), ALWAYS use `.. mermaid::` (matching the templates in `sphinx/templates/`, "
-        "NOT `.. uml::` / PlantUML unless the user explicitly asks for PlantUML)."
+        "NOT `.. uml::` / PlantUML unless the user explicitly asks for PlantUML). "
+        "ALWAYS include a **Quick Verification / References** section in the `.rst` with: the direct Gerrit CL HTTPS link "
+        "(`CL #<num> <url>`_ ), repository/branch, exact changed file paths with `file:line` references, and in your chat reply "
+        "ALWAYS print both the exact saved `.rst` path and the Gerrit CL URL so the user can open and verify immediately."
         if allow_review_docs else
         "Gerrit Review Docs (DISABLED): Do NOT create or modify `.rst` files during Gerrit CL reviews; "
-        "output the review summary and Mermaid diagram only in chat."
+        "output the review summary, Gerrit CL link, exact `file:line` paths, and Mermaid diagram only in chat."
     )
     return (
         f"{SYSTEM_PROMPT}\n\n"
