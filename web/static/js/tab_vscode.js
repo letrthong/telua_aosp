@@ -1758,7 +1758,7 @@ function vscodeWireEvents() {
     const sel = vscodeState.edCtxSel || { start: 0, end: 0 };
     const sym = vscodeState.edCtxSymbol || "";
     vscodeHideEditorContextMenu();
-    vscodeGenerateGetterSetter(sel.start, sel.end, sym);
+    vscodeOpenGenerateModal(sel.start, sel.end, sym);
   });
   $("#btn-vscode-ed-preview")?.addEventListener("click", () => {
     vscodeHideEditorContextMenu();
@@ -1940,7 +1940,7 @@ function vscodeWireEvents() {
     }
     if (e.altKey && !e.ctrlKey && !e.metaKey && e.key === "Insert") {
       e.preventDefault();
-      vscodeGenerateGetterSetter(ta.selectionStart, ta.selectionEnd);
+      vscodeOpenGenerateModal(ta.selectionStart, ta.selectionEnd);
       return;
     }
     if (e.altKey && !e.ctrlKey && !e.metaKey && (e.key === "\\" || e.code === "Backslash")) {
@@ -3186,14 +3186,13 @@ function vscodeShowEditorContextMenu(x, y, symbol) {
   const genGsBtn = $("#btn-vscode-ed-gen-getset");
   if (genGsBtn) {
     const lang = String(tab?.lang || "").toLowerCase();
-    const fields = (tab && !tab.readonly && (lang === "java" || lang === "cpp" || lang === "c"))
-      ? vscodeExtractSelectedFields(tab.content || "", sel.start, sel.end, symbol)
-      : [];
-    genGsBtn.classList.toggle("hidden", fields.length === 0);
-    if (fields.length > 0) {
+    const isSupported = Boolean(tab && !tab.readonly && (lang === "java" || lang === "cpp" || lang === "c"));
+    genGsBtn.classList.toggle("hidden", !isSupported);
+    if (isSupported) {
+      const fields = vscodeExtractSelectedFields(tab.content || "", sel.start, sel.end, symbol);
       const lbl = fields.length === 1
-        ? `⚡ Auto-create get/set cho '${esc(fields[0].varName)}'`
-        : `⚡ Auto-create get/set (${fields.length} biến)`;
+        ? `⚡ Generate… ('${esc(fields[0].varName)}' / Constructor / toString)`
+        : `⚡ Generate… (Get/Set, Constructor, toString…)`;
       genGsBtn.innerHTML = `${lbl} <span class="vscode-kbd">Alt+Ins</span>`;
     }
   }
@@ -3750,25 +3749,40 @@ function vscodeTriggerAutocomplete(forceShow = false) {
       }
     };
     pushAll(builtins);
+    // Include lowercase language keywords (e.g. Java: private, public, protected, static, final, return...)
+    const langKws = VSCODE_KEYWORDS[tab.lang];
+    if (langKws) {
+      pushAll(Array.from(langKws).map((kw) => ({
+        label: kw,
+        kind: "keyword",
+        detail: `${tab.lang} keyword`,
+        insertText: kw,
+      })));
+    }
     pushAll(wsSyms);
     pushAll(localSyms);
   }
 
+  const typedPrefix = memberCtx ? (memberCtx.prefix || "") : shortPrefix;
   const matches = pool.filter((it) => {
     const lbl = (it.label || "").toLowerCase();
     if (!lbl) return false;
     if (!q) return true;
-    if (!triggeredByOp && lbl === q) return false; // already typed exact match
+    if (!triggeredByOp && lbl === q && it.label === typedPrefix) return false; // already typed exact match
     return lbl.startsWith(q) || lbl.includes(q);
   });
 
   matches.sort((a, b) => {
     const al = a.label.toLowerCase();
     const bl = b.label.toLowerCase();
+    // Prioritize exact case-sensitive prefix (e.g. typing "pri" -> "private" before "PrivateKey")
+    const aExactStart = typedPrefix && a.label.startsWith(typedPrefix) ? 0 : 1;
+    const bExactStart = typedPrefix && b.label.startsWith(typedPrefix) ? 0 : 1;
+    if (aExactStart !== bExactStart) return aExactStart - bExactStart;
     const aStarts = q && al.startsWith(q) ? 0 : 1;
     const bStarts = q && bl.startsWith(q) ? 0 : 1;
     if (aStarts !== bStarts) return aStarts - bStarts;
-    const kindRank = (k) => (k === "method" || k === "function" ? 0 : k === "field" ? 1 : k === "class" ? 2 : k === "macro" || k === "snippet" ? 3 : 4);
+    const kindRank = (k) => (k === "keyword" ? 0 : k === "method" || k === "function" ? 1 : k === "field" ? 2 : k === "class" ? 3 : k === "macro" || k === "snippet" ? 4 : 5);
     return kindRank(a.kind) - kindRank(b.kind) || al.localeCompare(bl);
   });
 
