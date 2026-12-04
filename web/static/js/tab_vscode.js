@@ -1496,6 +1496,8 @@ async function initVscodeTab() {
     vscodeLoadEditorConfig();
     vscodeWireEvents();
     await vscodeLoadInfo();
+  } else {
+    vscodeRefreshAIAvailability();
   }
 }
 
@@ -1508,18 +1510,27 @@ function vscodeWireEvents() {
     const sEl = $("#vscode-search");
     if (sEl) sEl.value = "";
     vscodeUpdateRootPathLabel();
+    vscodeSaveSession();
     await vscodeLoadDir("");
   });
 
   $("#btn-vscode-refresh")?.addEventListener("click", async () => {
+    const keepExpanded = Array.from(vscodeState.expandedDirs);
     vscodeState.dirCache.clear();
     await vscodeLoadInfo(vscodeState.activeRoot);
+    const sorted = keepExpanded.filter(Boolean).sort((a, b) => a.split("/").length - b.split("/").length);
+    for (const d of sorted.slice(0, 20)) {
+      vscodeState.expandedDirs.add(d);
+      await vscodeLoadDir(d);
+    }
+    vscodeRenderTree();
     toast("Visual Code", "Đã tải lại cấu trúc thư mục.", "info", 1800);
   });
 
   $("#btn-vscode-collapse-all")?.addEventListener("click", () => {
     vscodeState.expandedDirs.clear();
     vscodeState.selectedDir = "";
+    vscodeSaveSession();
     vscodeRenderTree();
   });
 
@@ -1588,6 +1599,14 @@ function vscodeWireEvents() {
     const rel = vscodeState.ctxPath || "";
     vscodeHideContextMenu();
     vscodeCopyText(rel || "/", "Relative Path");
+  });
+
+  $("#btn-vscode-ctx-preview")?.addEventListener("click", async () => {
+    const rel = vscodeState.ctxPath || "";
+    vscodeHideContextMenu();
+    if (!rel) return;
+    await vscodeOpenFile(vscodeState.activeRoot, rel);
+    vscodeToggleDocPreview(true);
   });
 
   $("#btn-vscode-ctx-git-diff")?.addEventListener("click", () => {
@@ -1703,7 +1722,7 @@ function vscodeWireEvents() {
   });
   $("#btn-vscode-find")?.addEventListener("click", () => vscodeOpenFindBar(false));
   $("#btn-vscode-outline")?.addEventListener("click", () => vscodeOpenQuickPalette("outline"));
-  $("#btn-vscode-structure")?.addEventListener("click", () => vscodeToggleStructurePanel());
+  $("#chk-vscode-structure")?.addEventListener("change", (e) => vscodeToggleStructurePanel(Boolean(e.target.checked)));
   $("#btn-vscode-grep")?.addEventListener("click", () => vscodeOpenQuickPalette("grep"));
   $("#btn-vscode-preview")?.addEventListener("click", () => vscodeToggleDocPreview());
   vscodeWireFindAndPaletteEvents();
@@ -1734,6 +1753,15 @@ function vscodeWireEvents() {
     const sel = vscodeState.edCtxSel || { start: 0, end: 0 };
     vscodeHideEditorContextMenu();
     vscodeToggleLineComment(sel.start, sel.end);
+  });
+  $("#btn-vscode-ed-gen-getset")?.addEventListener("click", () => {
+    const sel = vscodeState.edCtxSel || { start: 0, end: 0 };
+    vscodeHideEditorContextMenu();
+    vscodeGenerateGetterSetter(sel.start, sel.end);
+  });
+  $("#btn-vscode-ed-preview")?.addEventListener("click", () => {
+    vscodeHideEditorContextMenu();
+    vscodeToggleDocPreview();
   });
   $("#btn-vscode-ed-go-back")?.addEventListener("click", () => {
     vscodeHideEditorContextMenu();
@@ -1909,14 +1937,41 @@ function vscodeWireEvents() {
       vscodeTriggerAutocomplete(true);
       return;
     }
+    if (e.altKey && !e.ctrlKey && !e.metaKey && e.key === "Insert") {
+      e.preventDefault();
+      vscodeGenerateGetterSetter(ta.selectionStart, ta.selectionEnd);
+      return;
+    }
+    if (e.altKey && !e.ctrlKey && !e.metaKey && (e.key === "\\" || e.code === "Backslash")) {
+      e.preventDefault();
+      vscodeTriggerAIInlineSuggest();
+      return;
+    }
+    if (e.key === "Escape" && _vscodeInlineState.active) {
+      e.preventDefault();
+      vscodeDismissAIInlineSuggest();
+      return;
+    }
     const tabSize = vscodeState.editorCfg.tabSize || 4;
     const indentUnit = " ".repeat(tabSize);
 
     if (e.key === "Tab") {
       e.preventDefault();
+      // 1. Accept pending AI Inline Suggestion on Tab
+      if (!e.shiftKey && _vscodeInlineState.active && _vscodeInlineState.text) {
+        vscodeAcceptAIInlineSuggest();
+        return;
+      }
       const start = ta.selectionStart;
       const end = ta.selectionEnd;
       const val = ta.value;
+      // 2. Try zero-token Code Snippet expansion (logd, fori, tryc, testm, ...)
+      if (!e.shiftKey && start === end) {
+        const tab = vscodeGetActiveTab();
+        if (tab && !tab.readonly && vscodeTryExpandSnippet(ta, tab)) {
+          return;
+        }
+      }
       const hasMultiLineSel = end > start && val.slice(start, end).includes("\n");
       if (hasMultiLineSel || e.shiftKey) {
         const lineStart = val.lastIndexOf("\n", start - 1) + 1;
@@ -2079,9 +2134,35 @@ function vscodeSetFontSize(sz, persist = true) {
   }
 }
 
+const VSCODE_SESSION_KEY = "telua_vscode_session_v1";
+
+function vscodeSaveSession() {
+  try {
+    const activeTab = vscodeGetActiveTab();
+    const payload = {
+      activeRoot: vscodeState.activeRoot || "",
+      activeFile: activeTab ? { root: activeTab.root, path: activeTab.path } : null,
+      expandedDirs: Array.from(vscodeState.expandedDirs).slice(0, 20),
+    };
+    localStorage.setItem(VSCODE_SESSION_KEY, JSON.stringify(payload));
+  } catch { /* ignore */ }
+}
+
+function vscodeLoadSavedSession() {
+  try {
+    const raw = localStorage.getItem(VSCODE_SESSION_KEY);
+    if (!raw) return null;
+    const parsed = JSON.parse(raw);
+    return parsed && typeof parsed === "object" ? parsed : null;
+  } catch {
+    return null;
+  }
+}
+
 /* ---------------- Explorer API & Tree Rendering ---------------- */
 async function vscodeLoadInfo(keepRoot = "") {
   try {
+    const saved = vscodeLoadSavedSession();
     const data = await api("/api/code/info");
     vscodeState.roots = data.roots || [];
     const sel = $("#vscode-root-select");
@@ -2091,13 +2172,40 @@ async function vscodeLoadInfo(keepRoot = "") {
         return `<option value="${r.id}">${vscodeEscapeHtml(r.label + badge)}</option>`;
       }).join("");
     }
-    const targetRoot = (keepRoot && vscodeState.roots.some((r) => r.id === keepRoot))
-      ? keepRoot
+    const preferredRoot = keepRoot || (saved?.activeRoot || "");
+    const targetRoot = (preferredRoot && vscodeState.roots.some((r) => r.id === preferredRoot))
+      ? preferredRoot
       : (data.default_root || vscodeState.roots[0]?.id || "toolkit");
     vscodeState.activeRoot = targetRoot;
     if (sel) sel.value = targetRoot;
     vscodeUpdateRootPathLabel();
     await vscodeLoadDir("");
+
+    // Restore expanded folders & previously active file on initial page load / F5
+    if (saved && saved.activeRoot === targetRoot && vscodeState.openTabs.length === 0) {
+      const dirsToExpand = new Set(Array.isArray(saved.expandedDirs) ? saved.expandedDirs.slice(0, 15) : []);
+      if (saved.activeFile && saved.activeFile.root === targetRoot && saved.activeFile.path) {
+        const parts = String(saved.activeFile.path).replace(/\\/g, "/").split("/");
+        let acc = "";
+        for (let i = 0; i < parts.length - 1; i++) {
+          acc = acc ? `${acc}/${parts[i]}` : parts[i];
+          dirsToExpand.add(acc);
+        }
+      }
+      // Sort shallowest first so parent dirs load before children
+      const sortedDirs = Array.from(dirsToExpand).filter(Boolean).sort((a, b) => a.split("/").length - b.split("/").length);
+      for (const d of sortedDirs) {
+        vscodeState.expandedDirs.add(d);
+        await vscodeLoadDir(d);
+      }
+      if (saved.activeFile && saved.activeFile.root === targetRoot && saved.activeFile.path) {
+        await vscodeOpenFile(targetRoot, saved.activeFile.path);
+        const activeRow = document.querySelector("#vscode-tree .vscode-tree-row.active");
+        if (activeRow && typeof activeRow.scrollIntoView === "function") {
+          activeRow.scrollIntoView({ block: "nearest" });
+        }
+      }
+    }
   } catch (err) {
     const treeEl = $("#vscode-tree");
     if (treeEl) treeEl.innerHTML = `<div class="meta" style="padding:12px;color:#f87171;">Lỗi tải workspace: ${vscodeEscapeHtml(err.message)}</div>`;
@@ -2291,6 +2399,11 @@ function vscodeShowContextMenu(x, y, targetDir, itemPath = "", isDir = true) {
     pasteBtn.textContent = canPaste
       ? `📥 Paste (${cb.action === "cut" ? "Move" : "Copy"} ${cb.name})`
       : "📥 Paste";
+  }
+  const prevBtn = $("#btn-vscode-ctx-preview");
+  if (prevBtn) {
+    const isDocFile = !isDir && /\.(md|markdown|rst)$/i.test(String(itemPath || ""));
+    prevBtn.classList.toggle("hidden", !isDocFile);
   }
   const renameBtn = $("#btn-vscode-ctx-rename");
   if (renameBtn) renameBtn.disabled = !canModifyTarget;
@@ -2830,7 +2943,6 @@ function vscodeUpdateButtonsAndStatus() {
   const btnGoto = $("#btn-vscode-goto-def");
   const btnFind = $("#btn-vscode-find");
   const btnOutline = $("#btn-vscode-outline");
-  const btnStruct = $("#btn-vscode-structure");
   const btnBack = $("#btn-vscode-back");
   const btnAskAi = $("#btn-vscode-ask-ai");
   const sbStatus = $("#vscode-sb-status");
@@ -2846,7 +2958,6 @@ function vscodeUpdateButtonsAndStatus() {
     if (btnGoto) btnGoto.disabled = true;
     if (btnFind) btnFind.disabled = true;
     if (btnOutline) btnOutline.disabled = true;
-    if (btnStruct) btnStruct.disabled = true;
     if (btnAskAi) btnAskAi.disabled = true;
     vscodeSyncDocPreviewUI(null);
     vscodeRenderStructurePanel();
@@ -2868,10 +2979,10 @@ function vscodeUpdateButtonsAndStatus() {
   if (btnGoto) btnGoto.disabled = false;
   if (btnFind) btnFind.disabled = false;
   if (btnOutline) btnOutline.disabled = false;
-  if (btnStruct) btnStruct.disabled = false;
   if (btnAskAi) btnAskAi.disabled = false;
   vscodeSyncDocPreviewUI(tab);
   vscodeRenderStructurePanel();
+  vscodeSaveSession();
   if (sbStatus) sbStatus.textContent = tab.readonly ? "Read-only" : (isDirty ? "Editing" : "Saved ✓");
   sbDirty?.classList.toggle("hidden", !isDirty);
   if (sbStats) sbStats.textContent = `${lines} lines · ${sizeStr}`;
@@ -3058,6 +3169,32 @@ function vscodeShowEditorContextMenu(x, y, symbol) {
     cmtBtn.innerHTML = isCommented
       ? `💬 Uncomment ${scopeTxt} (bỏ ${esc(pfx)}) <span class="vscode-kbd">Ctrl+/</span>`
       : `💬 Comment out ${scopeTxt} (${esc(pfx)}) <span class="vscode-kbd">Ctrl+/</span>`;
+  }
+  const edPrevBtn = $("#btn-vscode-ed-preview");
+  if (edPrevBtn) {
+    const isDoc = vscodeIsPreviewableDoc(tab);
+    edPrevBtn.classList.toggle("hidden", !isDoc);
+    if (isDoc) {
+      edPrevBtn.textContent = vscodeState.docPreviewOpen ? "✎ Back to Edit Code" : "👁 View Preview (MD / RST)";
+    }
+  }
+  const edAiInlineBtn = $("#btn-vscode-ed-ai-inline");
+  if (edAiInlineBtn) {
+    edAiInlineBtn.classList.toggle("hidden", !(_vscodeInlineState.aiAvailable && _vscodeInlineState.enabled));
+  }
+  const genGsBtn = $("#btn-vscode-ed-gen-getset");
+  if (genGsBtn) {
+    const lang = String(tab?.lang || "").toLowerCase();
+    const fields = (tab && !tab.readonly && (lang === "java" || lang === "cpp" || lang === "c"))
+      ? vscodeExtractSelectedFields(tab.content || "", sel.start, sel.end)
+      : [];
+    genGsBtn.classList.toggle("hidden", fields.length === 0);
+    if (fields.length > 0) {
+      const lbl = fields.length === 1
+        ? `⚡ Generate get/set cho '${esc(fields[0].varName)}'`
+        : `⚡ Generate get/set (${fields.length} biến)`;
+      genGsBtn.innerHTML = `${lbl} <span class="vscode-kbd">Alt+Ins</span>`;
+    }
   }
   const backBtn = $("#btn-vscode-ed-go-back");
   if (backBtn) backBtn.disabled = vscodeState.navHistory.length === 0;
@@ -4349,8 +4486,34 @@ function vscodeWireFindAndPaletteEvents() {
     }
   });
 
-  // Right-side Class Structure panel events
+  // Right-side Class Structure panel events (apply default/saved open state immediately)
+  vscodeToggleStructurePanel(_vscodeStructState.open, false);
   $("#btn-vscode-structure-close")?.addEventListener("click", () => vscodeToggleStructurePanel(false));
+  // AI Inline Suggest events
+  const chkAiInline = $("#chk-vscode-ai-inline");
+  if (chkAiInline) {
+    chkAiInline.checked = Boolean(_vscodeInlineState.enabled);
+    chkAiInline.addEventListener("change", () => {
+      _vscodeInlineState.enabled = Boolean(chkAiInline.checked);
+      try { localStorage.setItem("telua_vscode_ai_inline", _vscodeInlineState.enabled ? "1" : "0"); } catch { /* ignore */ }
+      if (!_vscodeInlineState.enabled) vscodeDismissAIInlineSuggest();
+      toast(
+        _vscodeInlineState.enabled ? "✨ AI Inline Suggest: ON" : "AI Inline Suggest: OFF",
+        _vscodeInlineState.enabled
+          ? "Đặt con trỏ rồi nhấn Alt+\\ để gọi AI gợi ý code (Tab = nhận, Esc = hủy)."
+          : "Đã tắt AI Inline Suggest.",
+        "info",
+        2600
+      );
+    });
+  }
+  vscodeRefreshAIAvailability();
+  $("#btn-vscode-ed-ai-inline")?.addEventListener("click", () => {
+    vscodeHideEditorContextMenu();
+    vscodeTriggerAIInlineSuggest();
+  });
+  $("#btn-vscode-inline-accept")?.addEventListener("click", () => vscodeAcceptAIInlineSuggest());
+  $("#btn-vscode-inline-dismiss")?.addEventListener("click", () => vscodeDismissAIInlineSuggest());
   $("#vscode-structure-filter")?.addEventListener("input", () => vscodeRenderStructurePanel());
   document.querySelectorAll(".vscode-struct-vis").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -4588,23 +4751,34 @@ function vscodeRenderDocPreview(tab) {
 /* ==============================================================================
    Right-Side Class Structure Panel (Public / All Methods)
    ============================================================================== */
+const VSCODE_STRUCT_OPEN_KEY = "telua_vscode_structure_open";
 const _vscodeStructState = {
-  open: false,
+  open: (() => {
+    try {
+      const v = localStorage.getItem(VSCODE_STRUCT_OPEN_KEY);
+      return v === null ? true : v === "1"; // Default: ENABLED
+    } catch {
+      return true;
+    }
+  })(),
   collapsedClasses: new Set(),
   vis: (() => {
     try { return localStorage.getItem("telua_vscode_struct_vis") === "all" ? "all" : "public"; } catch { return "public"; }
   })(),
 };
 
-function vscodeToggleStructurePanel(forceState = null) {
+function vscodeToggleStructurePanel(forceState = null, persist = true) {
   const panel = $("#vscode-structure-panel");
-  const btn = $("#btn-vscode-structure");
+  const chk = $("#chk-vscode-structure");
   const wb = document.querySelector("#view-vscode .vscode-workbench");
   if (!panel) return;
   _vscodeStructState.open = forceState === null ? !_vscodeStructState.open : Boolean(forceState);
+  if (persist) {
+    try { localStorage.setItem(VSCODE_STRUCT_OPEN_KEY, _vscodeStructState.open ? "1" : "0"); } catch { /* ignore */ }
+  }
   panel.classList.toggle("hidden", !_vscodeStructState.open);
   wb?.classList.toggle("has-structure", _vscodeStructState.open);
-  if (btn) btn.classList.toggle("active", _vscodeStructState.open);
+  if (chk) chk.checked = _vscodeStructState.open;
   document.querySelectorAll(".vscode-struct-vis").forEach((b) =>
     b.classList.toggle("active", b.dataset.vis === _vscodeStructState.vis)
   );
@@ -4851,4 +5025,361 @@ function vscodeRenderStructurePanel() {
       await vscodeJumpToLocation(tab.root, tab.path, it.line, it.col || 1, true);
     });
   });
+}
+
+/* ==============================================================================
+   Code Snippets (Zero-Token Instant Expansion on Tab)
+   ============================================================================== */
+const VSCODE_SNIPPETS = {
+  java: {
+    logd: 'Log.d(TAG, "$0");',
+    loge: 'Log.e(TAG, "$0", e);',
+    logw: 'Log.w(TAG, "$0");',
+    logi: 'Log.i(TAG, "$0");',
+    fori: 'for (int i = 0; i < $0; i++) {\n    \n}',
+    fore: 'for (var item : $0) {\n    \n}',
+    tryc: 'try {\n    $0\n} catch (Exception e) {\n    Log.e(TAG, "Error", e);\n}',
+    testm: '@Test\npublic void test$0() {\n    \n}',
+    sync: 'synchronized (mLock) {\n    $0\n}',
+    ifn: 'if ($0 == null) {\n    return;\n}',
+    ifnn: 'if ($0 != null) {\n    \n}',
+    sout: 'System.out.println("$0");',
+  },
+  kotlin: {
+    logd: 'Log.d(TAG, "$0")',
+    loge: 'Log.e(TAG, "$0", e)',
+    logw: 'Log.w(TAG, "$0")',
+    fori: 'for (i in 0 until $0) {\n    \n}',
+    tryc: 'try {\n    $0\n} catch (e: Exception) {\n    Log.e(TAG, "Error", e)\n}',
+    testm: '@Test\nfun test$0() {\n    \n}',
+    ifn: 'if ($0 == null) return',
+  },
+  cpp: {
+    logd: 'ALOGD("$0");',
+    loge: 'ALOGE("$0");',
+    logw: 'ALOGW("$0");',
+    logi: 'ALOGI("$0");',
+    fori: 'for (size_t i = 0; i < $0; ++i) {\n    \n}',
+    lockg: 'std::lock_guard<std::mutex> lock(mMutex);\n$0',
+    testf: 'TEST_F($0, TestCase) {\n    \n}',
+    ifn: 'if ($0 == nullptr) {\n    return;\n}',
+    tryc: 'try {\n    $0\n} catch (const std::exception& e) {\n    ALOGE("Exception: %s", e.what());\n}',
+  },
+  python: {
+    defm: 'def $0(self):\n    pass',
+    testm: 'def test_$0(self):\n    assert True',
+    tryc: 'try:\n    $0\nexcept Exception as exc:\n    pass',
+    ifmain: 'if __name__ == "__main__":\n    $0',
+    logd: 'logger.debug("$0")',
+  },
+  javascript: {
+    clg: 'console.log("$0");',
+    tryc: 'try {\n    $0\n} catch (err) {\n    console.error(err);\n}',
+    afn: 'async function $0() {\n    \n}',
+    fori: 'for (let i = 0; i < $0; i++) {\n    \n}',
+  },
+};
+VSCODE_SNIPPETS.c = VSCODE_SNIPPETS.cpp;
+VSCODE_SNIPPETS.typescript = VSCODE_SNIPPETS.javascript;
+
+function vscodeTryExpandSnippet(ta, tab) {
+  const pos = ta.selectionStart || 0;
+  const val = ta.value || "";
+  const lineStart = val.lastIndexOf("\n", pos - 1) + 1;
+  const beforeCursor = val.slice(lineStart, pos);
+  const m = beforeCursor.match(/^([ \t]*)([A-Za-z_]\w*)$/);
+  if (!m) return false;
+  const indent = m[1];
+  const trigger = m[2];
+  const lang = String(tab.lang || "").toLowerCase();
+  const table = VSCODE_SNIPPETS[lang];
+  if (!table || !table[trigger]) return false;
+
+  const tpl = table[trigger];
+  const eol = val.includes("\r\n") ? "\r\n" : "\n";
+  const indented = tpl
+    .split("\n")
+    .map((ln, idx) => (idx === 0 ? ln : (ln.length ? indent + ln : "")))
+    .join(eol);
+  const cursorIdx = indented.indexOf("$0");
+  const finalChunk = cursorIdx >= 0 ? indented.replace("$0", "") : indented;
+  const wordStart = pos - trigger.length;
+
+  ta.value = val.slice(0, wordStart) + finalChunk + val.slice(pos);
+  const nextCursor = cursorIdx >= 0 ? (wordStart + cursorIdx) : (wordStart + finalChunk.length);
+  ta.selectionStart = ta.selectionEnd = nextCursor;
+  ta.dispatchEvent(new Event("input"));
+  return true;
+}
+
+/* ==============================================================================
+   AI Inline Suggest (Alt+\ -> Tab to Accept, Esc to Dismiss)
+   ============================================================================== */
+const _vscodeInlineState = {
+  active: false,
+  text: "",
+  anchorPos: 0,
+  ctrl: null,
+  aiAvailable: false,
+  enabled: (() => {
+    try { return localStorage.getItem("telua_vscode_ai_inline") === "1"; } catch { return false; }
+  })(),
+};
+
+function vscodeApplyAIInlineFlagUI() {
+  const wrap = $("#vscode-ai-inline-wrap");
+  const chk = $("#chk-vscode-ai-inline");
+  if (wrap) wrap.classList.toggle("hidden", !_vscodeInlineState.aiAvailable);
+  if (chk) chk.checked = Boolean(_vscodeInlineState.enabled);
+  if (!_vscodeInlineState.aiAvailable || !_vscodeInlineState.enabled) {
+    vscodeDismissAIInlineSuggest();
+  }
+}
+
+async function vscodeRefreshAIAvailability() {
+  try {
+    const st = await api("/api/ai/status");
+    const activeProv = String(st?.active_provider || st?.provider || "");
+    const provObj = (st?.providers || []).find((p) => p.name === activeProv);
+    const activeModelId = String(st?.active_model || st?.model || "");
+    const modelObj = (provObj?.models || []).find((m) => m.id === activeModelId) || (provObj?.models || [])[0];
+    const url = String(modelObj?.url || st?.base_url || "");
+    const isLocalNoKey = /ollama/i.test(activeProv) || /localhost|127\.0\.0\.1/i.test(url);
+    _vscodeInlineState.aiAvailable = Boolean(st?.ok && (st?.has_api_key || isLocalNoKey));
+  } catch {
+    _vscodeInlineState.aiAvailable = false;
+  }
+  vscodeApplyAIInlineFlagUI();
+}
+
+function vscodeDismissAIInlineSuggest() {
+  if (_vscodeInlineState.ctrl) {
+    try { _vscodeInlineState.ctrl.abort(); } catch { /* ignore */ }
+    _vscodeInlineState.ctrl = null;
+  }
+  _vscodeInlineState.active = false;
+  _vscodeInlineState.text = "";
+  $("#vscode-inline-suggest")?.classList.add("hidden");
+}
+
+function vscodeAcceptAIInlineSuggest() {
+  const ta = $("#vscode-textarea");
+  const tab = vscodeGetActiveTab();
+  const suggestion = _vscodeInlineState.text;
+  if (!ta || !tab || tab.readonly || !suggestion) {
+    vscodeDismissAIInlineSuggest();
+    return;
+  }
+  const pos = ta.selectionStart ?? _vscodeInlineState.anchorPos ?? 0;
+  const end = ta.selectionEnd ?? pos;
+  const val = ta.value || "";
+  ta.value = val.slice(0, pos) + suggestion + val.slice(end);
+  ta.selectionStart = ta.selectionEnd = pos + suggestion.length;
+  vscodeDismissAIInlineSuggest();
+  ta.dispatchEvent(new Event("input"));
+  ta.focus();
+}
+
+async function vscodeTriggerAIInlineSuggest() {
+  if (!_vscodeInlineState.aiAvailable) {
+    toast("AI chưa kết nối", "Hãy cấu hình AI Provider (API Key hoặc Ollama) trước khi dùng AI Inline Suggest.", "warn", 3200);
+    return;
+  }
+  if (!_vscodeInlineState.enabled) {
+    toast("AI Inline Suggest đang tắt", "Tích cờ '✨ AI Suggest' trên thanh công cụ Visual Code để bật.", "info", 2800);
+    return;
+  }
+  const tab = vscodeGetActiveTab();
+  const ta = $("#vscode-textarea");
+  const box = $("#vscode-inline-suggest");
+  const titleEl = $("#vscode-inline-title");
+  const codeEl = $("#vscode-inline-code");
+  if (!tab || !ta || !box || !codeEl) return;
+  if (tab.readonly) {
+    toast("Read-only File", `'${tab.name}' đang ở chế độ chỉ đọc.`, "warn", 2400);
+    return;
+  }
+  if (vscodeState.docPreviewOpen) vscodeToggleDocPreview(false);
+
+  // Cancel any in-flight inline request
+  vscodeDismissAIInlineSuggest();
+
+  const pos = ta.selectionStart || 0;
+  const val = ta.value || "";
+  const prefix = val.slice(Math.max(0, pos - 2600), pos);
+  const suffix = val.slice(pos, Math.min(val.length, pos + 800));
+
+  _vscodeInlineState.active = true;
+  _vscodeInlineState.anchorPos = pos;
+  _vscodeInlineState.text = "";
+  const ctrl = new AbortController();
+  _vscodeInlineState.ctrl = ctrl;
+  const timer = setTimeout(() => ctrl.abort(), 22000);
+
+  if (titleEl) titleEl.textContent = "✨ AI Inline Suggest — đang gợi ý…";
+  codeEl.textContent = "⏳ Calling active AI model…";
+  box.classList.remove("hidden");
+
+  try {
+    const res = await api("/api/ai/inline-complete", {
+      method: "POST",
+      body: JSON.stringify({
+        path: tab.path || tab.name,
+        lang: tab.lang || "plaintext",
+        prefix,
+        suffix,
+      }),
+      signal: ctrl.signal,
+    });
+    if (!_vscodeInlineState.active) return;
+    const comp = String(res?.completion || "");
+    if (!comp.trim()) {
+      vscodeDismissAIInlineSuggest();
+      toast("AI Inline Suggest", "Model không có gợi ý mới tại vị trí này.", "info", 2200);
+      return;
+    }
+    _vscodeInlineState.text = comp;
+    if (titleEl) titleEl.textContent = `✨ AI Inline Suggest (${res?.model || "AI"}) · Tab = Accept`;
+    codeEl.innerHTML = vscodeHighlightCode(comp, tab.lang || "plaintext");
+  } catch (err) {
+    if (err?.name === "AbortError" && !_vscodeInlineState.active) return;
+    vscodeDismissAIInlineSuggest();
+    const msg = err?.name === "AbortError" ? "Timeout sau 20s." : (err?.message || "Inline suggest failed");
+    toast("AI Inline Suggest lỗi", msg, "err", 3500);
+  } finally {
+    clearTimeout(timer);
+    if (_vscodeInlineState.ctrl === ctrl) _vscodeInlineState.ctrl = null;
+  }
+}
+
+/* ==============================================================================
+   Auto-Generate Public Getter & Setter for Java / C++ Fields (Alt+Insert / Right-Click)
+   ============================================================================== */
+function _vscodeFieldToPropName(varName) {
+  let clean = String(varName || "").trim();
+  // Strip AOSP 'm' prefix (mVolume -> volume) or Google C++ trailing '_' (volume_ -> volume)
+  if (/^m[A-Z]/.test(clean)) {
+    clean = clean[1].toLowerCase() + clean.slice(2);
+  } else if (clean.endsWith("_") && clean.length > 1) {
+    clean = clean.slice(0, -1);
+  } else if (clean.startsWith("_") && clean.length > 1) {
+    clean = clean.slice(1);
+  }
+  const pascal = clean ? (clean[0].toUpperCase() + clean.slice(1)) : clean;
+  return { paramName: clean || varName, pascalName: pascal || varName };
+}
+
+function vscodeExtractSelectedFields(fullText, selStart, selEnd) {
+  const val = String(fullText || "");
+  const start = Math.max(0, Math.min(selStart || 0, val.length));
+  const end = Math.max(start, Math.min(selEnd || start, val.length));
+  const lineStart = val.lastIndexOf("\n", start - 1) + 1;
+  const effEnd = (end > lineStart && val[end - 1] === "\n") ? end - 1 : end;
+  const nextNl = val.indexOf("\n", effEnd);
+  const lineEnd = nextNl === -1 ? val.length : nextNl;
+  const lines = val.slice(lineStart, lineEnd).split(/\r?\n/);
+
+  const fields = [];
+  const fieldRe = /^([ \t]*)(?:(?:private|protected|public|static|final|volatile|transient|mutable|constexpr|const)\s+)*([\w:<>,\[\]\s\*&]+?)\s+([A-Za-z_]\w*)\s*(?:=[^;]+)?;\s*(?:\/\/.*)?$/;
+  const badTypes = new Set(["return", "throw", "delete", "break", "continue", "package", "import", "using", "typedef", "goto"]);
+
+  for (const ln of lines) {
+    const trimmed = ln.trim();
+    if (!trimmed || trimmed.startsWith("//") || trimmed.startsWith("*") || trimmed.includes("(")) continue;
+    const m = ln.match(fieldRe);
+    if (!m) continue;
+    const indent = m[1];
+    const typeName = m[2].trim().replace(/\s+/g, " ");
+    const varName = m[3].trim();
+    const firstWord = typeName.split(/\s+/)[0];
+    if (!typeName || badTypes.has(firstWord)) continue;
+    const isFinal = /\b(?:final|const|constexpr)\b/.test(trimmed.split("=")[0]);
+    fields.push({ indent, typeName, varName, isFinal });
+  }
+  return fields;
+}
+
+function vscodeGenerateGetterSetter(selStart, selEnd) {
+  const tab = vscodeGetActiveTab();
+  const ta = $("#vscode-textarea");
+  if (!tab || tab.readonly || !ta) return;
+  const lang = String(tab.lang || "").toLowerCase();
+  if (lang !== "java" && lang !== "cpp" && lang !== "c") {
+    toast("Getter / Setter", "Tính năng này hỗ trợ cho file Java và C/C++.", "info", 2400);
+    return;
+  }
+  const fullText = ta.value || "";
+  const start = Math.max(0, Math.min(selStart ?? ta.selectionStart ?? 0, fullText.length));
+  const end = Math.max(start, Math.min(selEnd ?? ta.selectionEnd ?? start, fullText.length));
+  const fields = vscodeExtractSelectedFields(fullText, start, end);
+  if (!fields.length) {
+    toast("Getter / Setter", "Đặt con trỏ hoặc bôi đen dòng khai báo biến (vd: private String mName; hoặc int mVolume;).", "info", 3200);
+    return;
+  }
+
+  const eol = fullText.includes("\r\n") ? "\r\n" : "\n";
+  const tabUnit = " ".repeat(vscodeState.editorCfg.tabSize || 4);
+  const cppPrims = new Set(["int", "bool", "float", "double", "char", "short", "long", "size_t", "ssize_t", "int8_t", "int16_t", "int32_t", "int64_t", "uint8_t", "uint16_t", "uint32_t", "uint64_t"]);
+  const blocks = [];
+
+  for (const f of fields) {
+    const ind = f.indent || tabUnit;
+    const { paramName, pascalName } = _vscodeFieldToPropName(f.varName);
+    const isBool = f.typeName === "boolean" || f.typeName === "bool";
+    const getterName = `${isBool ? "is" : "get"}${pascalName}`;
+    const setterName = `set${pascalName}`;
+
+    if (lang === "java") {
+      blocks.push(
+        `${ind}public ${f.typeName} ${getterName}() {${eol}` +
+        `${ind}${tabUnit}return ${f.varName};${eol}` +
+        `${ind}}`
+      );
+      if (!f.isFinal) {
+        const assignLhs = paramName === f.varName ? `this.${f.varName}` : f.varName;
+        blocks.push(
+          `${ind}public void ${setterName}(${f.typeName} ${paramName}) {${eol}` +
+          `${ind}${tabUnit}${assignLhs} = ${paramName};${eol}` +
+          `${ind}}`
+        );
+      }
+    } else {
+      // C++: const T& for objects (std::string, vector...), by-value for primitives/pointers
+      const isByVal = cppPrims.has(f.typeName) || f.typeName.endsWith("*");
+      const retType = isByVal ? f.typeName : `const ${f.typeName}&`;
+      const argType = isByVal ? f.typeName : `const ${f.typeName}&`;
+      blocks.push(
+        `${ind}${retType} ${getterName}() const {${eol}` +
+        `${ind}${tabUnit}return ${f.varName};${eol}` +
+        `${ind}}`
+      );
+      if (!f.isFinal) {
+        const assignLhs = paramName === f.varName ? `this->${f.varName}` : f.varName;
+        blocks.push(
+          `${ind}void ${setterName}(${argType} ${paramName}) {${eol}` +
+          `${ind}${tabUnit}${assignLhs} = ${paramName};${eol}` +
+          `${ind}}`
+        );
+      }
+    }
+  }
+
+  // Insert right below the selected field line(s)
+  const lineStart = fullText.lastIndexOf("\n", start - 1) + 1;
+  const effEnd = (end > lineStart && fullText[end - 1] === "\n") ? end - 1 : end;
+  const nextNl = fullText.indexOf("\n", effEnd);
+  const insertAt = nextNl === -1 ? fullText.length : nextNl;
+  const generated = `${eol}${eol}${blocks.join(`${eol}${eol}`)}`;
+
+  ta.value = fullText.slice(0, insertAt) + generated + fullText.slice(insertAt);
+  ta.selectionStart = insertAt + eol.length * 2;
+  ta.selectionEnd = insertAt + generated.length;
+  ta.dispatchEvent(new Event("input"));
+  ta.focus();
+  toast(
+    "Đã tạo Getter & Setter ⚡",
+    `Đã sinh ${blocks.length} hàm cho ${fields.map((x) => x.varName).join(", ")}.`,
+    "ok",
+    2800
+  );
 }

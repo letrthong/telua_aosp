@@ -6449,3 +6449,43 @@ code,
   background: rgba(88, 166, 255, .22);
   color: #58a6ff;
 }
+
+/* Visual Code: Floating AI Inline Suggest Overlay (Alt+\) */
+.vscode-inline-suggest {
+  position: absolute;
+  bottom: 14px;
+  right: 16px;
+  z-index: 44;
+  width: min(560px, calc(100% - 32px));
+  max-height: 260px;
+  background: var(--surface2, #161b22);
+  border: 1px solid #a371f7;
+  border-radius: 10px;
+  box-shadow: 0 12px 34px rgba(0, 0, 0, .58);
+  display: flex;
+  flex-direction: column;
+  overflow: hidden;
+}
+.vscode-inline-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 10px;
+  background: rgba(163, 113, 247, .14);
+  border-bottom: 1px solid var(--border);
+  font-size: 11.5px;
+  font-weight: 700;
+  color: #d2a8ff;
+}
+.vscode-inline-code {
+  margin: 0;
+  padding: 10px 12px;
+  font-size: 12px;
+  line-height: 1.5;
+  overflow: auto;
+  max-height: 200px;
+  color: #e6edf3;
+  background: rgba(13, 17, 23, .75);
+  white-space: pre;
+}

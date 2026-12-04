@@ -764,3 +764,108 @@ def _call_chat_completions(messages, provider_entry, model_entry):
 
 
 # ------------------------------------------------------------------------------
+
+
+def complete_inline_code(path: str, lang: str, prefix: str, suffix: str = "", timeout: int = 20) -> Tuple[bool, dict, str]:
+    """Fast single-turn inline code completion using the active configured LLM provider (no tools)."""
+    import urllib.request
+
+    providers = _read_providers_json()
+    cfg = _read_ai_config()
+    entry = _active_provider_entry(providers, cfg.get("active_provider", "")) if providers else None
+    model_entry = _active_model_entry(entry or {}, cfg.get("active_model", "")) if entry else None
+    if not entry or not model_entry:
+        return False, {}, "No active AI provider/model configured (open AI Agent → ⚙ Config)."
+
+    urls = [model_entry.get(k) for k in ("url", "url1", "url2") if model_entry.get(k)]
+    if not urls:
+        return False, {}, "Active AI model has no endpoint URL configured."
+
+    api_key = str(entry.get("apiKey") or "").strip()
+    m_env = re.fullmatch(r"\$\{(\w+)\}", api_key)
+    if m_env:
+        api_key = os.environ.get(m_env.group(1), "").strip()
+    if not api_key and any("integrate.api.nvidia.com" in u for u in urls):
+        api_key = os.environ.get("NVIDIA_API_KEY", "").strip()
+
+    model_id = model_entry.get("id") or model_entry.get("name") or ""
+    api_type = str(entry.get("apiType") or "").strip().lower()
+    is_anthropic = (api_type == "anthropic" or urls[0].lower().endswith("/v1/messages"))
+
+    # Keep prompt compact for low latency & minimal token cost
+    pre = str(prefix or "")[-2600:]
+    suf = str(suffix or "")[:800]
+    sys_msg = (
+        "You are an ultra-fast inline code completion engine (like GitHub Copilot). "
+        "Return ONLY the raw code to insert at <CURSOR> (1 to 12 lines max). "
+        "Do NOT repeat code already before <CURSOR>, do NOT add explanations, and do NOT wrap in markdown code fences."
+    )
+    user_msg = (
+        f"File: {path or 'untitled'} (language: {lang or 'plaintext'})\n"
+        f"Complete the code at <CURSOR>:\n\n"
+        f"{pre}<CURSOR>{suf}"
+    )
+
+    if is_anthropic:
+        payload = {
+            "model": model_id,
+            "max_tokens": 256,
+            "temperature": 0.15,
+            "system": sys_msg,
+            "messages": [{"role": "user", "content": user_msg}],
+        }
+        headers = {
+            "Content-Type": "application/json",
+            "anthropic-version": "2023-06-01",
+        }
+        if api_key:
+            headers["x-api-key"] = api_key
+    else:
+        payload = {
+            "model": model_id,
+            "max_tokens": 256,
+            "temperature": 0.15,
+            "messages": [
+                {"role": "system", "content": sys_msg},
+                {"role": "user", "content": user_msg},
+            ],
+        }
+        headers = {"Content-Type": "application/json"}
+        if api_key:
+            headers["Authorization"] = f"Bearer {api_key}"
+
+    last_err = ""
+    data = None
+    for url in urls:
+        req = urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"), headers=headers)
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                data = json.loads(resp.read().decode("utf-8", errors="replace"))
+            break
+        except Exception as exc:
+            last_err = str(exc)
+            continue
+
+    if not isinstance(data, dict):
+        return False, {}, f"Inline completion failed ({model_id}): {last_err or 'no response'}"
+
+    raw_text = ""
+    if is_anthropic:
+        blocks = data.get("content") or []
+        raw_text = "".join(str(b.get("text") or "") for b in blocks if isinstance(b, dict) and b.get("type") == "text")
+    else:
+        msg = (data.get("choices") or [{}])[0].get("message") or {}
+        raw_text = str(msg.get("content") or "")
+
+    # Strip accidental markdown fences if the model included them
+    cleaned = raw_text.strip("\r\n")
+    fence_m = re.match(r"^```[a-zA-Z0-9_-]*\r?\n([\s\S]*?)\r?\n```$", cleaned)
+    if fence_m:
+        cleaned = fence_m.group(1)
+    cleaned = cleaned.replace("<CURSOR>", "")
+
+    return True, {
+        "completion": cleaned,
+        "model": model_id,
+        "provider": entry.get("name") or "",
+    }, ""

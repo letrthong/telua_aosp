@@ -1564,6 +1564,23 @@ def api_ai_rtc_preview():
     return jsonify({"ok": True, "items": items, "count": len(items)})
 
 
+@ai_bp.post("/api/ai/inline-complete")
+def api_ai_inline_complete():
+    """Fast single-turn AI inline code completion for Visual Code (Alt+\\)."""
+    from .llm_providers import complete_inline_code
+    data = request.get_json(silent=True) or {}
+    path = str(data.get("path") or "").strip()
+    lang = str(data.get("lang") or "").strip()
+    prefix = str(data.get("prefix") or "")
+    suffix = str(data.get("suffix") or "")
+    if not prefix.strip() and not suffix.strip():
+        return jsonify({"ok": False, "error": "Empty editor context."}), 400
+    ok, info, err = complete_inline_code(path=path, lang=lang, prefix=prefix, suffix=suffix, timeout=20)
+    if not ok:
+        return jsonify({"ok": False, "error": err}), 400
+    return jsonify({"ok": True, **info})
+
+
 @ai_bp.get("/api/ai/trello")
 def api_ai_trello_get():
     """Get Trello integration config (API Key & Token masked)."""

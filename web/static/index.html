@@ -1156,11 +1156,22 @@
           <button class="btn btn-xs btn-3d-subtle hidden" id="btn-vscode-tel-b" title="Chạy ngầm 'tel b' (Build &amp; Deploy AOSP) — log tự in bên tab AOSP, không rời Visual Code">🔨 tel b</button>
           <button class="btn btn-xs btn-3d-subtle hidden" id="btn-vscode-tel-t" title="Chạy ngầm 'tel t' (Unit Test AOSP) — log tự in bên tab AOSP, không rời Visual Code">🧪 tel t</button>
           <button class="btn btn-xs btn-3d btn-3d-violet" id="btn-vscode-ask-ai" disabled title="Gửi ngữ cảnh file/đoạn code đang mở sang tab AI Agent để hỏi hoặc nhờ sửa code">🤖 Ask AI</button>
+          <label id="vscode-ai-inline-wrap" class="btn btn-xs ghost hidden"
+            style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;user-select:none;padding:2px 7px;"
+            title="Bật/tắt AI Inline Suggest (mặc định: TẮT).&#10;• Khi bật: đặt con trỏ tại chỗ cần viết tiếp → nhấn Alt+\ (hoặc chuột phải → ✨ AI Inline Suggest).&#10;• Nhấn Tab để nhận đoạn code gợi ý, hoặc Esc để bỏ qua.&#10;• Trạng thái bật/tắt tự lưu lại sau khi refresh (F5).">
+            <input type="checkbox" id="chk-vscode-ai-inline" style="margin:0;cursor:pointer;">
+            <span>✨ AI Suggest</span>
+          </label>
           <button class="btn btn-xs ghost" id="btn-vscode-back" disabled title="Quay lại vị trí trước khi nhảy Definition (Alt+Left)">◀ Back</button>
           <button class="btn btn-xs ghost" id="btn-vscode-goto-def" disabled title="Nhảy tới nơi định nghĩa hàm/class đang chọn (F12 hoặc Chuột phải)">🎯 Go to Def</button>
           <button class="btn btn-xs ghost" id="btn-vscode-find" disabled title="Tìm &amp; Thay thế trong file (Ctrl+F / Ctrl+H)">🔍 Find</button>
           <button class="btn btn-xs ghost" id="btn-vscode-outline" disabled title="Danh sách hàm/class trong file (Ctrl+Shift+O) hoặc nhảy dòng (Ctrl+G)">📑 Outline</button>
-          <button class="btn btn-xs ghost" id="btn-vscode-structure" disabled title="Bật/tắt bảng Structure bên phải (xem nhanh các hàm Public / All của class)">📐 Structure</button>
+          <label id="vscode-structure-wrap" class="btn btn-xs ghost"
+            style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;user-select:none;padding:2px 7px;"
+            title="Bật/tắt bảng Structure bên phải (chiếm 1/5 màn hình, mặc định BẬT, tự lưu sau khi F5)">
+            <input type="checkbox" id="chk-vscode-structure" checked style="margin:0;cursor:pointer;">
+            <span>📐 Structure</span>
+          </label>
           <button class="btn btn-xs ghost" id="btn-vscode-grep" title="Tìm kiếm nội dung code/hàm toàn project (Ctrl+Shift+F)">🌐 Grep</button>
           <button class="btn btn-xs btn-3d-subtle hidden" id="btn-vscode-preview" title="Xem trước file Markdown (.md) / Sphinx (.rst) trực tiếp">👁 Preview</button>
           <button class="btn btn-xs ghost" id="btn-vscode-refresh" title="Tải lại cây thư mục">⟳ Refresh</button>
@@ -1190,6 +1201,7 @@
           <!-- Right-click Context Menu for Explorer -->
           <div id="vscode-ctx-menu" class="vscode-ctx-menu hidden">
             <div id="vscode-ctx-target" class="vscode-ctx-header mono">/</div>
+            <button type="button" class="vscode-ctx-item hidden" id="btn-vscode-ctx-preview" style="color:var(--accent);font-weight:600;">👁 View Preview (MD / RST)</button>
             <button type="button" class="vscode-ctx-item" id="btn-vscode-ctx-new-file">📄 New File…</button>
             <button type="button" class="vscode-ctx-item" id="btn-vscode-ctx-new-folder">📁 New Folder…</button>
             <div class="vscode-ctx-sep"></div>
@@ -1238,6 +1250,18 @@
             <!-- Live Rendered Preview for Markdown (.md) & reStructuredText (.rst) -->
             <div id="vscode-doc-preview" class="vscode-doc-preview hidden"></div>
 
+            <!-- Floating AI Inline Suggest Overlay (Alt+\ -> Tab to Accept, Esc to Dismiss) -->
+            <div id="vscode-inline-suggest" class="vscode-inline-suggest hidden">
+              <div class="vscode-inline-head">
+                <span id="vscode-inline-title" class="mono">✨ AI Inline Suggest</span>
+                <div style="display:flex;align-items:center;gap:5px;">
+                  <button type="button" class="btn btn-xs primary" id="btn-vscode-inline-accept" title="Chèn đoạn gợi ý vào vị trí con trỏ (Tab)">✓ Accept (Tab)</button>
+                  <button type="button" class="btn btn-xs ghost" id="btn-vscode-inline-dismiss" title="Bỏ qua (Esc)">✕ Esc</button>
+                </div>
+              </div>
+              <pre id="vscode-inline-code" class="vscode-inline-code mono"></pre>
+            </div>
+
             <!-- Floating Find & Replace Bar (Ctrl+F / Ctrl+H) -->
             <div id="vscode-find-bar" class="vscode-find-bar hidden">
               <div class="vscode-find-row">
@@ -1279,10 +1303,13 @@
               <button type="button" class="vscode-ctx-item" id="btn-vscode-ed-goto-def">🎯 Go to Definition <span class="vscode-kbd">F12</span></button>
               <button type="button" class="vscode-ctx-item" id="btn-vscode-ed-find-refs">🔎 Find All References <span class="vscode-kbd">Shift+F12</span></button>
               <button type="button" class="vscode-ctx-item" id="btn-vscode-ed-suggest">💡 Trigger Suggest (Gợi ý hàm) <span class="vscode-kbd">Ctrl+Space</span></button>
+              <button type="button" class="vscode-ctx-item" id="btn-vscode-ed-ai-inline" style="color:#d2a8ff;">✨ AI Inline Suggest <span class="vscode-kbd">Alt+\</span></button>
               <button type="button" class="vscode-ctx-item" id="btn-vscode-ed-ask-ai">🤖 Ask AI about this code</button>
               <button type="button" class="vscode-ctx-item" id="btn-vscode-ed-git-diff">🔀 Git Diff (Working / HEAD~1)</button>
               <button type="button" class="vscode-ctx-item" id="btn-vscode-ed-format">✨ Format this file &amp; Save <span class="vscode-kbd">Shift+Alt+F</span></button>
               <button type="button" class="vscode-ctx-item" id="btn-vscode-ed-toggle-comment">💬 Toggle Comment (//) <span class="vscode-kbd">Ctrl+/</span></button>
+              <button type="button" class="vscode-ctx-item hidden" id="btn-vscode-ed-gen-getset" style="color:#3fb950;">⚡ Generate Getter &amp; Setter <span class="vscode-kbd">Alt+Ins</span></button>
+              <button type="button" class="vscode-ctx-item hidden" id="btn-vscode-ed-preview" style="color:var(--accent);">👁 View Preview (MD / RST)</button>
               <div class="vscode-ctx-sep"></div>
               <button type="button" class="vscode-ctx-item" id="btn-vscode-ed-go-back">◀ Go Back <span class="vscode-kbd">Alt+←</span></button>
             </div>
