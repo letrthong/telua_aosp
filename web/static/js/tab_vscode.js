@@ -1756,8 +1756,9 @@ function vscodeWireEvents() {
   });
   $("#btn-vscode-ed-gen-getset")?.addEventListener("click", () => {
     const sel = vscodeState.edCtxSel || { start: 0, end: 0 };
+    const sym = vscodeState.edCtxSymbol || "";
     vscodeHideEditorContextMenu();
-    vscodeGenerateGetterSetter(sel.start, sel.end);
+    vscodeGenerateGetterSetter(sel.start, sel.end, sym);
   });
   $("#btn-vscode-ed-preview")?.addEventListener("click", () => {
     vscodeHideEditorContextMenu();
@@ -3186,13 +3187,13 @@ function vscodeShowEditorContextMenu(x, y, symbol) {
   if (genGsBtn) {
     const lang = String(tab?.lang || "").toLowerCase();
     const fields = (tab && !tab.readonly && (lang === "java" || lang === "cpp" || lang === "c"))
-      ? vscodeExtractSelectedFields(tab.content || "", sel.start, sel.end)
+      ? vscodeExtractSelectedFields(tab.content || "", sel.start, sel.end, symbol)
       : [];
     genGsBtn.classList.toggle("hidden", fields.length === 0);
     if (fields.length > 0) {
       const lbl = fields.length === 1
-        ? `⚡ Generate get/set cho '${esc(fields[0].varName)}'`
-        : `⚡ Generate get/set (${fields.length} biến)`;
+        ? `⚡ Auto-create get/set cho '${esc(fields[0].varName)}'`
+        : `⚡ Auto-create get/set (${fields.length} biến)`;
       genGsBtn.innerHTML = `${lbl} <span class="vscode-kbd">Alt+Ins</span>`;
     }
   }
@@ -5269,7 +5270,7 @@ function _vscodeFieldToPropName(varName) {
   return { paramName: clean || varName, pascalName: pascal || varName };
 }
 
-function vscodeExtractSelectedFields(fullText, selStart, selEnd) {
+function vscodeExtractSelectedFields(fullText, selStart, selEnd, fallbackSymbol = "") {
   const val = String(fullText || "");
   const start = Math.max(0, Math.min(selStart || 0, val.length));
   const end = Math.max(start, Math.min(selEnd || start, val.length));
@@ -5279,27 +5280,51 @@ function vscodeExtractSelectedFields(fullText, selStart, selEnd) {
   const lineEnd = nextNl === -1 ? val.length : nextNl;
   const lines = val.slice(lineStart, lineEnd).split(/\r?\n/);
 
-  const fields = [];
   const fieldRe = /^([ \t]*)(?:(?:private|protected|public|static|final|volatile|transient|mutable|constexpr|const)\s+)*([\w:<>,\[\]\s\*&]+?)\s+([A-Za-z_]\w*)\s*(?:=[^;]+)?;\s*(?:\/\/.*)?$/;
   const badTypes = new Set(["return", "throw", "delete", "break", "continue", "package", "import", "using", "typedef", "goto"]);
 
-  for (const ln of lines) {
+  const parseLine = (ln, declLineEndOffset) => {
     const trimmed = ln.trim();
-    if (!trimmed || trimmed.startsWith("//") || trimmed.startsWith("*") || trimmed.includes("(")) continue;
+    if (!trimmed || trimmed.startsWith("//") || trimmed.startsWith("*") || trimmed.includes("(")) return null;
     const m = ln.match(fieldRe);
-    if (!m) continue;
+    if (!m) return null;
     const indent = m[1];
     const typeName = m[2].trim().replace(/\s+/g, " ");
     const varName = m[3].trim();
     const firstWord = typeName.split(/\s+/)[0];
-    if (!typeName || badTypes.has(firstWord)) continue;
+    if (!typeName || badTypes.has(firstWord)) return null;
     const isFinal = /\b(?:final|const|constexpr)\b/.test(trimmed.split("=")[0]);
-    fields.push({ indent, typeName, varName, isFinal });
+    return { indent, typeName, varName, isFinal, declLineEndOffset };
+  };
+
+  const fields = [];
+  for (const ln of lines) {
+    const parsed = parseLine(ln, lineEnd);
+    if (parsed) fields.push(parsed);
   }
-  return fields;
+  if (fields.length > 0) return fields;
+
+  // Fallback: user right-clicked on a field name anywhere in the file -> find its declaration in this file
+  const sym = String(fallbackSymbol || "").trim();
+  if (sym && /^[A-Za-z_]\w*$/.test(sym)) {
+    let offset = 0;
+    const allLines = val.split(/\r?\n/);
+    const eolLen = val.includes("\r\n") ? 2 : 1;
+    for (const ln of allLines) {
+      const lnEnd = offset + ln.length;
+      if (ln.includes(sym)) {
+        const parsed = parseLine(ln, lnEnd);
+        if (parsed && parsed.varName === sym) {
+          return [parsed];
+        }
+      }
+      offset = lnEnd + eolLen;
+    }
+  }
+  return [];
 }
 
-function vscodeGenerateGetterSetter(selStart, selEnd) {
+function vscodeGenerateGetterSetter(selStart, selEnd, fallbackSymbol = "") {
   const tab = vscodeGetActiveTab();
   const ta = $("#vscode-textarea");
   if (!tab || tab.readonly || !ta) return;
@@ -5311,9 +5336,10 @@ function vscodeGenerateGetterSetter(selStart, selEnd) {
   const fullText = ta.value || "";
   const start = Math.max(0, Math.min(selStart ?? ta.selectionStart ?? 0, fullText.length));
   const end = Math.max(start, Math.min(selEnd ?? ta.selectionEnd ?? start, fullText.length));
-  const fields = vscodeExtractSelectedFields(fullText, start, end);
+  const sym = fallbackSymbol || (typeof vscodeGetWordAtOffset === "function" ? vscodeGetWordAtOffset(fullText, start) : "");
+  const fields = vscodeExtractSelectedFields(fullText, start, end, sym);
   if (!fields.length) {
-    toast("Getter / Setter", "Đặt con trỏ hoặc bôi đen dòng khai báo biến (vd: private String mName; hoặc int mVolume;).", "info", 3200);
+    toast("Getter / Setter", "Đặt con trỏ lên tên biến thành viên (vd: mName, mVolume) hoặc bôi đen dòng khai báo biến.", "info", 3200);
     return;
   }
 
@@ -5364,11 +5390,8 @@ function vscodeGenerateGetterSetter(selStart, selEnd) {
     }
   }
 
-  // Insert right below the selected field line(s)
-  const lineStart = fullText.lastIndexOf("\n", start - 1) + 1;
-  const effEnd = (end > lineStart && fullText[end - 1] === "\n") ? end - 1 : end;
-  const nextNl = fullText.indexOf("\n", effEnd);
-  const insertAt = nextNl === -1 ? fullText.length : nextNl;
+  // Insert right below the field's declaration line (even if user right-clicked the variable elsewhere in the file)
+  const insertAt = fields[fields.length - 1].declLineEndOffset ?? fullText.length;
   const generated = `${eol}${eol}${blocks.join(`${eol}${eol}`)}`;
 
   ta.value = fullText.slice(0, insertAt) + generated + fullText.slice(insertAt);
