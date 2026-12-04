@@ -186,16 +186,17 @@ class TestTasksAndExternalSync(unittest.TestCase):
             self.assertEqual(err2, "")
             self.assertEqual(upd["progress"], 50)
 
-            c_task, err3 = telua_web_tasks.add_task_comment(t["id"], "Verified lock order", author="user")
+            cmt, c_task, err3 = telua_web_tasks.add_task_comment(t["id"], "Verified lock order", author="user")
             self.assertEqual(err3, "")
+            self.assertIsNotNone(cmt)
             self.assertEqual(len(c_task["comments"]), 1)
 
             tasks, stats = telua_web_tasks.list_tasks(horizon="current", category="current")
             self.assertEqual(len(tasks), 1)
             self.assertEqual(stats["in_progress_count"], 1)
 
-            ok_del, _ = telua_web_tasks.delete_task(t["id"])
-            self.assertTrue(ok_del)
+            del_res = telua_web_tasks.delete_task(t["id"])
+            self.assertTrue(del_res[0])
 
     def test_sync_trello_and_rtc_dedup_and_sync_all(self):
         fake_trello = [
