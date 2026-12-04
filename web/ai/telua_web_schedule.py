@@ -245,7 +245,7 @@ def _run_direct_sync_action(action: str) -> Tuple[bool, str]:
     """Execute a zero-LLM direct sync action for scheduled background jobs."""
     from .telua_web_tasks import (
         sync_all_external_tasks,
-        sync_gerrit_changes_to_tasks,
+        sync_gerrit_review_tasks,
         sync_rtc_work_items_to_tasks,
         sync_trello_cards_to_tasks,
     )
@@ -260,7 +260,7 @@ def _run_direct_sync_action(action: str) -> Tuple[bool, str]:
             return False, f"Trello sync failed: {err}"
         return True, f"Trello synced {res.get('total_fetched', 0)} card(s) (+{res.get('created', 0)} new, {res.get('updated', 0)} updated)"
     if action == "sync_gerrit":
-        ok, res, err = sync_gerrit_changes_to_tasks(limit=25)
+        ok, res, err = sync_gerrit_review_tasks(limit=25)
         if not ok:
             return False, f"Gerrit sync failed: {err}"
         return True, f"Gerrit synced {res.get('total_fetched', 0)} CL(s) (+{res.get('created', 0)} new, {res.get('updated', 0)} updated)"

@@ -1112,7 +1112,7 @@ def sync_all_external_tasks(sources: Optional[List[str]] = None, limit: int = 25
             from .ai_gerrit import get_ai_gerrit_public_config
             gcfg = get_ai_gerrit_public_config()
             if gcfg.get("enabled") and gcfg.get("base_url") and gcfg.get("has_password"):
-                ok, res, err = sync_gerrit_changes_to_tasks(limit=limit)
+                ok, res, err = sync_gerrit_review_tasks(limit=limit)
                 results["gerrit"] = {"ok": ok, **res} if ok else {"ok": False, "error": err}
             else:
                 results["gerrit"] = {"ok": False, "skipped": True, "reason": "Not enabled/configured"}

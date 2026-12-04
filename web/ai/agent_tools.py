@@ -1722,6 +1722,138 @@ def _tool_create_task(args: dict) -> str:
     )
 
 
+def _tool_sync_rtc_tasks(args: dict) -> str:
+    """Pull work items from IBM RTC and upsert them into Tasks -> Current Tasks."""
+    from .telua_web_tasks import sync_rtc_work_items_to_tasks
+    query = str((args or {}).get("query") or "").strip()
+    project_area = str((args or {}).get("project_area") or "").strip()
+    limit = max(1, min(int((args or {}).get("limit") or 25), 50))
+    ok, res, err = sync_rtc_work_items_to_tasks(query=query, limit=limit, project_area=project_area)
+    if not ok:
+        return f"[ERROR] IBM RTC sync failed: {err}"
+    return (
+        f"[SUCCESS] IBM RTC synced into Current Tasks: fetched={res.get('total_fetched', 0)}, "
+        f"created={res.get('created', 0)}, updated={res.get('updated', 0)}."
+    )
+
+
+def _tool_sync_trello_tasks(args: dict) -> str:
+    """Pull open cards from Trello and upsert them into Tasks -> Current Tasks."""
+    from .telua_web_tasks import sync_trello_cards_to_tasks
+    board_id = str((args or {}).get("board_id") or "").strip()
+    list_id = str((args or {}).get("list_id") or "").strip()
+    limit = max(1, min(int((args or {}).get("limit") or 25), 60))
+    ok, res, err = sync_trello_cards_to_tasks(board_id=board_id, list_id=list_id, limit=limit)
+    if not ok:
+        return f"[ERROR] Trello sync failed: {err}"
+    return (
+        f"[SUCCESS] Trello synced into Current Tasks: fetched={res.get('total_fetched', 0)}, "
+        f"created={res.get('created', 0)}, updated={res.get('updated', 0)}."
+    )
+
+
+def _tool_sync_gerrit_tasks(args: dict) -> str:
+    """Pull open Gerrit CLs and upsert them into Tasks -> Review Tasks."""
+    from .telua_web_tasks import sync_gerrit_review_tasks
+    query = str((args or {}).get("query") or "reviewer:self status:open").strip()
+    limit = max(1, min(int((args or {}).get("limit") or 20), 50))
+    ok, res, err = sync_gerrit_review_tasks(query=query, limit=limit)
+    if not ok:
+        return f"[ERROR] Gerrit sync failed: {err}"
+    return (
+        f"[SUCCESS] Gerrit synced into Review Tasks: fetched={res.get('total_fetched', 0)}, "
+        f"created={res.get('created', 0)}, updated={res.get('updated', 0)}."
+    )
+
+
+def _tool_sync_all_tasks(args: dict) -> str:
+    """Sync all enabled external task sources (IBM RTC, Trello, Gerrit) in one call."""
+    from .telua_web_tasks import sync_all_external_tasks
+    sources = (args or {}).get("sources") if isinstance((args or {}).get("sources"), list) else None
+    limit = max(1, min(int((args or {}).get("limit") or 25), 50))
+    results = sync_all_external_tasks(sources=sources, limit=limit)
+    lines = ["=== EXTERNAL TASKS SYNC RESULTS ==="]
+    for src, info in results.items():
+        if info.get("ok"):
+            lines.append(
+                f"- {src.upper()}: OK (fetched={info.get('total_fetched', 0)}, "
+                f"+{info.get('created', 0)} new, {info.get('updated', 0)} updated)"
+            )
+        elif info.get("skipped"):
+            lines.append(f"- {src.upper()}: SKIPPED ({info.get('reason', 'not configured')})")
+        else:
+            lines.append(f"- {src.upper()}: ERROR ({info.get('error', 'unknown')})")
+    return "\n".join(lines)
+
+
+def _tool_list_schedules(args: dict) -> str:
+    """List all scheduled AI / sync jobs."""
+    from .telua_web_schedule import list_schedules as _list_schedules
+    items = _list_schedules()
+    if not items:
+        return "=== AI SCHEDULES (0) ===\n(No schedules configured yet.)"
+    lines = [f"=== AI SCHEDULES ({len(items)}) ==="]
+    for s in items:
+        state = "ON" if s.get("enabled") else "OFF"
+        mode = s.get("mode", "daily")
+        timing = f"every {s.get('interval_minutes', 60)}m" if mode == "interval" else f"{mode} @ {s.get('time_of_day', '08:30')}"
+        action = s.get("action") or "ai_prompt"
+        last = f" last={s['last_status']}({s['last_run_at']})" if s.get("last_run_at") else ""
+        lines.append(
+            f"- [{s['id']}] ({state} | {timing} | action={action}){last}: {s.get('name', '')} — {str(s.get('prompt', ''))[:100]}"
+        )
+    return "\n".join(lines)
+
+
+def _tool_create_schedule(args: dict) -> str:
+    """Create a recurring scheduled job (AI prompt or zero-token direct sync)."""
+    from .telua_web_schedule import create_schedule as _create_schedule
+    item, err = _create_schedule(dict(args or {}))
+    if err or not item:
+        return f"[ERROR] {err}"
+    mode = item.get("mode", "daily")
+    timing = f"every {item.get('interval_minutes', 60)}m" if mode == "interval" else f"{mode} @ {item.get('time_of_day', '08:30')}"
+    return (
+        f"[SUCCESS] Created schedule {item['id']}: '{item['name']}' "
+        f"(action={item.get('action', 'ai_prompt')}, timing={timing}, enabled={item.get('enabled')}, "
+        f"notify_telegram={item.get('notify_telegram')})"
+    )
+
+
+def _tool_update_schedule(args: dict) -> str:
+    """Update or enable/disable an existing scheduled job."""
+    from .telua_web_schedule import update_schedule as _update_schedule
+    sid = str((args or {}).get("schedule_id") or (args or {}).get("id") or "").strip()
+    item, err = _update_schedule(sid, dict(args or {}))
+    if err or not item:
+        return f"[ERROR] {err}"
+    return (
+        f"[SUCCESS] Updated schedule {item['id']}: '{item['name']}' "
+        f"(action={item.get('action', 'ai_prompt')}, mode={item.get('mode')}, "
+        f"time={item.get('time_of_day')}, interval={item.get('interval_minutes')}m, enabled={item.get('enabled')})"
+    )
+
+
+def _tool_delete_schedule(args: dict) -> str:
+    """Delete a scheduled job by ID."""
+    from .telua_web_schedule import delete_schedule as _delete_schedule
+    sid = str((args or {}).get("schedule_id") or (args or {}).get("id") or "").strip()
+    ok, err = _delete_schedule(sid)
+    if not ok:
+        return f"[ERROR] {err}"
+    return f"[SUCCESS] Deleted schedule {sid}."
+
+
+def _tool_run_schedule_now(args: dict) -> str:
+    """Trigger an existing scheduled job immediately in the background."""
+    from .telua_web_schedule import trigger_schedule_async
+    sid = str((args or {}).get("schedule_id") or (args or {}).get("id") or "").strip()
+    ok, msg = trigger_schedule_async(sid)
+    if not ok:
+        return f"[ERROR] {msg}"
+    return f"[SUCCESS] Triggered schedule {sid} immediately ({msg})."
+
+
 def _tool_update_task(args: dict) -> str:
     """Update an existing task's status, progress (0-100%), is_today pin, horizon, notes, or optional comment."""
     from .telua_web_tasks import add_task_comment as _add_task_comment, update_task as _update_task
@@ -2431,6 +2563,154 @@ TOOL_SCHEMAS = [
                     "due": {"type": "string", "description": "Optional due date (YYYY-MM-DD)"}
                 },
                 "required": ["name"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "sync_rtc_tasks",
+            "description": "Pull IBM RTC work items and upsert them directly into Tasks -> Current Tasks (deduplicated by RTC ID).",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "description": "Optional OSLC query (defaults to configured default_query)"},
+                    "project_area": {"type": "string", "description": "Optional RTC Project Area UUID"},
+                    "limit": {"type": "integer", "description": "Max work items to sync (default 25, max 50)"}
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "sync_trello_tasks",
+            "description": "Pull open Trello cards from the configured Board/List and upsert them directly into Tasks -> Current Tasks (deduplicated by Trello ID).",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "board_id": {"type": "string", "description": "Optional Trello Board ID or shortLink"},
+                    "list_id": {"type": "string", "description": "Optional Trello List ID"},
+                    "limit": {"type": "integer", "description": "Max cards to sync (default 25, max 60)"}
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "sync_gerrit_tasks",
+            "description": "Pull open Gerrit CLs and upsert them directly into Tasks -> Review Tasks (deduplicated by Change ID).",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "description": "Gerrit query (default: 'reviewer:self status:open')"},
+                    "limit": {"type": "integer", "description": "Max CLs to sync (default 20, max 50)"}
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "sync_all_tasks",
+            "description": "Sync all currently enabled external task sources (IBM RTC, Trello, Gerrit) into the Tasks tab in one call.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "sources": {
+                        "type": "array",
+                        "items": {"type": "string", "enum": ["rtc", "trello", "gerrit"]},
+                        "description": "Optional subset of sources to sync (defaults to all enabled)"
+                    },
+                    "limit": {"type": "integer", "description": "Max items per source (default 25)"}
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "list_schedules",
+            "description": "List all configured recurring AI / task-sync schedules in Telua Web.",
+            "parameters": {"type": "object", "properties": {}},
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "create_schedule",
+            "description": (
+                "Create a recurring scheduled job in Telua Web. Supports zero-token direct sync actions "
+                "('sync_rtc', 'sync_trello', 'sync_gerrit', 'sync_all') OR full AI Agent headless runs ('ai_prompt')."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string", "description": "Short human-readable schedule name (e.g. 'Morning RTC & Trello Sync')"},
+                    "action": {
+                        "type": "string",
+                        "enum": ["ai_prompt", "sync_rtc", "sync_trello", "sync_gerrit", "sync_all"],
+                        "description": "Job type: 'ai_prompt' (default, runs AI Agent with prompt) or direct zero-token sync action"
+                    },
+                    "prompt": {"type": "string", "description": "Instruction for the AI Agent (required when action='ai_prompt', optional for direct sync actions)"},
+                    "mode": {"type": "string", "enum": ["daily", "weekdays", "interval"], "description": "Recurrence mode (default 'daily')"},
+                    "time_of_day": {"type": "string", "description": "HH:MM (24h, e.g. '08:30') for daily/weekdays mode"},
+                    "interval_minutes": {"type": "integer", "description": "Repeat every N minutes (5..1440) for interval mode"},
+                    "enabled": {"type": "boolean", "description": "Whether schedule is active (default true)"},
+                    "notify_telegram": {"type": "boolean", "description": "Send completion summary to Telegram (default true)"}
+                },
+                "required": ["name"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "update_schedule",
+            "description": "Update an existing schedule (enable/disable, change time/interval, action, or prompt).",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "schedule_id": {"type": "string", "description": "Schedule ID (e.g. sch_1234abcd)"},
+                    "name": {"type": "string"},
+                    "action": {"type": "string", "enum": ["ai_prompt", "sync_rtc", "sync_trello", "sync_gerrit", "sync_all"]},
+                    "prompt": {"type": "string"},
+                    "mode": {"type": "string", "enum": ["daily", "weekdays", "interval"]},
+                    "time_of_day": {"type": "string"},
+                    "interval_minutes": {"type": "integer"},
+                    "enabled": {"type": "boolean"},
+                    "notify_telegram": {"type": "boolean"}
+                },
+                "required": ["schedule_id"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "delete_schedule",
+            "description": "Delete a scheduled job by its schedule_id.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "schedule_id": {"type": "string", "description": "Schedule ID to delete"}
+                },
+                "required": ["schedule_id"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "run_schedule_now",
+            "description": "Trigger an existing scheduled job immediately in the background.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "schedule_id": {"type": "string", "description": "Schedule ID to trigger now"}
+                },
+                "required": ["schedule_id"],
             },
         },
     },
