@@ -637,6 +637,47 @@ def _validate_rst_sphinx_build(path: Path, new_text: str) -> Optional[str]:
         return f"[ERROR] Sphinx build validation failed for '{path.name}': {exc}"
 
 
+_CODE_EXTS_FOR_TEST_GUARD = {".java", ".kt", ".py", ".cpp", ".cc", ".cxx", ".c", ".h", ".hpp", ".js", ".ts"}
+_TEST_CODE_RE = re.compile(
+    r"(@Test\b|org\.junit\b|org\.mockito\b|androidx\.test\b|\bTEST_F?\s*\(|\bunittest\.TestCase\b|\bimport\s+pytest\b|\bdef\s+test_[a-zA-Z0-9_]*\s*\()"
+)
+_CLASS_DEF_RE = re.compile(r"\b(?:public\s+|final\s+|abstract\s+)?class\s+([A-Za-z_][A-Za-z0-9_]*)")
+
+
+def _is_test_file_path(path: Path) -> bool:
+    name = path.name
+    posix = path.as_posix().lower()
+    if re.search(r"(?:^test_|_test\.|tests?\.|spec\.)", name, re.IGNORECASE):
+        return True
+    return any(seg in posix for seg in ("/test/", "/tests/", "/androidtest/", "/unittest/", "/unittests/", "/gtest/"))
+
+
+def _validate_test_vs_source_target(path: Path, content: str) -> str:
+    """Prevent accidentally overwriting a production source file with Unit Test code (or vice versa)."""
+    if path.suffix.lower() not in _CODE_EXTS_FOR_TEST_GUARD:
+        return ""
+    if not path.is_file():
+        return ""
+    target_is_test = _is_test_file_path(path)
+    has_test_markers = bool(_TEST_CODE_RE.search(content))
+    cls_m = _CLASS_DEF_RE.search(content)
+    cls_name = cls_m.group(1) if cls_m else ""
+    content_is_test = has_test_markers or bool(cls_name and re.search(r"Tests?$", cls_name))
+
+    if content_is_test and not target_is_test:
+        return (
+            f"[ERROR] Target file mismatch: refusing to overwrite production source file '{path.as_posix()}' "
+            f"with Unit Test code{f' ({cls_name})' if cls_name else ''}. "
+            f"Write unit tests into the dedicated test file (e.g. *Test.java / test_*.py / *_test.cpp) instead."
+        )
+    if target_is_test and cls_name and not content_is_test:
+        return (
+            f"[ERROR] Target file mismatch: refusing to overwrite Unit Test file '{path.as_posix()}' "
+            f"with non-test production class '{cls_name}'. Check the target file path."
+        )
+    return ""
+
+
 def _tool_write_file(args: dict) -> str:
     """Create a new file or overwrite an existing file in the workspace or Active_Docs_Dir."""
     rel = str(args.get("path", "")).strip()
@@ -646,6 +687,9 @@ def _tool_write_file(args: dict) -> str:
     path, err = _resolve_workspace_or_docs_path(rel, allow_sources=True, allow_docs=True, allow_aosp_root=True)
     if err or path is None:
         return err
+    target_err = _validate_test_vs_source_target(path, str(content))
+    if target_err:
+        return target_err
     build_err = _validate_rst_sphinx_build(path, str(content))
     if build_err:
         return build_err

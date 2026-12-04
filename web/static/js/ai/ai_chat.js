@@ -312,6 +312,30 @@ function aiRenderMarkdown(mdText) {
   return parts.join("");
 }
 
+function _aiDetectCodeKindAndTarget(code) {
+  const src = String(code || "");
+  const firstLine = (src.split(/\r?\n/, 3).join("\n") || "");
+  const fileHintMatch = firstLine.match(/(?:\/\/|#|\/\*)\s*(?:File|Path)\s*:\s*([^\s*]+)/i);
+  const hintedFile = fileHintMatch ? fileHintMatch[1].split(/[\\/]/).pop() : "";
+  const classMatch = src.match(/\b(?:public\s+|final\s+|abstract\s+)?class\s+([A-Za-z_][A-Za-z0-9_]*)/);
+  const className = classMatch ? classMatch[1] : "";
+  const isTestCode = (
+    /@Test\b|org\.junit\b|org\.mockito\b|androidx\.test\b|\bTEST_F?\s*\(|\bunittest\.TestCase\b|\bimport\s+pytest\b|\bdef\s+test_[a-zA-Z0-9_]*\s*\(/.test(src) ||
+    /Test(s)?$/.test(className) ||
+    /(?:^test_|_test\.|Test(s)?\.)/i.test(hintedFile)
+  );
+  return { isTestCode, className, hintedFile };
+}
+
+function _aiIsTestFilePath(tab) {
+  const name = String(tab?.name || "");
+  const full = String(tab?.path || tab?.name || "").replace(/\\/g, "/");
+  return (
+    /(?:^test_|_test\.|Test(s)?\.|Spec\.)/i.test(name) ||
+    /\/(?:tests?|androidTest|unitTests?|unittests?|gtest)\//i.test(full)
+  );
+}
+
 async function aiApplyCodeToVscode(rawCode) {
   const code = String(rawCode ?? "");
   if (!code) return;
@@ -327,12 +351,45 @@ async function aiApplyCodeToVscode(rawCode) {
     return;
   }
 
+  // Guard against pasting Unit Test code into Production source file (or vice versa / wrong class file)
+  const info = _aiDetectCodeKindAndTarget(code);
+  const tabIsTest = _aiIsTestFilePath(tab);
+  const tabStem = String(tab.name || "").replace(/\.[^.]+$/, "");
+  const warnings = [];
+  if (info.isTestCode && !tabIsTest) {
+    warnings.push(`• Đoạn code có vẻ là **Unit Test**${info.className ? ` (${info.className})` : ""}, nhưng tab đang mở là file **Source Code** ('${tab.name}').`);
+  } else if (!info.isTestCode && info.className && tabIsTest) {
+    warnings.push(`• Đoạn code là class **Source Code** (${info.className}), nhưng tab đang mở là file **Unit Test** ('${tab.name}').`);
+  }
+  if (info.hintedFile && info.hintedFile.toLowerCase() !== String(tab.name || "").toLowerCase()) {
+    warnings.push(`• File đích gợi ý là '${info.hintedFile}', khác với tab đang mở '${tab.name}'.`);
+  } else if (info.className && tabStem && info.className !== tabStem && code.split("\n").length > 8) {
+    warnings.push(`• Tên class trong code là '${info.className}', khác với tên file đang mở '${tab.name}'.`);
+  }
+
+  if (warnings.length > 0) {
+    const proceedMismatch = typeof confirmDialog === "function"
+      ? await confirmDialog({
+          title: "⚠️ Cảnh báo có thể Apply nhầm file!",
+          message:
+            `${warnings.join("\n")}\n\n` +
+            `Hãy chuyển sang đúng tab trong Visual Code trước khi Apply. Bạn vẫn chắc chắn muốn chèn vào '${tab.name}'?`,
+          confirmText: "Vẫn chèn vào file này",
+          icon: "⚠️",
+        })
+      : false;
+    if (!proceedMismatch) {
+      if (typeof switchTab === "function") switchTab("vscode");
+      return;
+    }
+  }
+
   const start = ta.selectionStart || 0;
   const end = ta.selectionEnd || 0;
   const hasSel = end > start;
   const fullVal = ta.value || "";
 
-  if (!hasSel && fullVal.trim().length > 0) {
+  if (!hasSel && fullVal.trim().length > 0 && warnings.length === 0) {
     const ok = typeof confirmDialog === "function"
       ? await confirmDialog({
           title: "⚡ Apply Code vào Visual Code",
