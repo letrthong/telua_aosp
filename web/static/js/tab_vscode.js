@@ -4529,6 +4529,25 @@ function vscodeWireFindAndPaletteEvents() {
   });
   $("#btn-vscode-inline-accept")?.addEventListener("click", () => vscodeAcceptAIInlineSuggest());
   $("#btn-vscode-inline-dismiss")?.addEventListener("click", () => vscodeDismissAIInlineSuggest());
+  // IntelliJ-style Generate Modal events
+  $("#btn-vscode-gen-cancel")?.addEventListener("click", () => $("#modal-vscode-generate")?.classList.add("hidden"));
+  $("#btn-vscode-gen-apply")?.addEventListener("click", vscodeApplyGenerateModal);
+  $("#btn-vscode-gen-sel-all")?.addEventListener("click", () => {
+    document.querySelectorAll("#vscode-gen-fields-list input[type=checkbox]").forEach((cb) => { cb.checked = true; });
+  });
+  $("#btn-vscode-gen-sel-none")?.addEventListener("click", () => {
+    document.querySelectorAll("#vscode-gen-fields-list input[type=checkbox]").forEach((cb) => { cb.checked = false; });
+  });
+  document.querySelectorAll(".vscode-gen-kind").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      _vscodeGenState.kind = btn.dataset.genKind || "getset";
+      document.querySelectorAll(".vscode-gen-kind").forEach((b) => {
+        const active = b.dataset.genKind === _vscodeGenState.kind;
+        b.classList.toggle("active", active);
+        b.classList.toggle("primary", active);
+      });
+    });
+  });
   $("#vscode-structure-filter")?.addEventListener("input", () => vscodeRenderStructurePanel());
   document.querySelectorAll(".vscode-struct-vis").forEach((btn) => {
     btn.addEventListener("click", () => {
@@ -5419,4 +5438,279 @@ function vscodeGenerateGetterSetter(selStart, selEnd, fallbackSymbol = "") {
     "ok",
     2800
   );
+}
+
+/* ==============================================================================
+   IntelliJ-Style Generate Dialog (Getter/Setter, Constructor, toString, equals/hashCode)
+   ============================================================================== */
+const _vscodeGenState = {
+  kind: "getset", // "getset" | "getter" | "setter" | "constructor" | "tostring" | "equals"
+  className: "",
+  lang: "java",
+  fields: [],
+  insertAt: 0,
+};
+
+function vscodeScanClassFields(fullText, cursorOffset) {
+  const val = String(fullText || "");
+  const eolLen = val.includes("\r\n") ? 2 : 1;
+  const lines = val.split(/\r?\n/);
+  const fieldRe = /^([ \t]*)(?:(?:private|protected|public|static|final|volatile|transient|mutable|constexpr|const)\s+)*([\w:<>,\[\]\s\*&]+?)\s+([A-Za-z_]\w*)\s*(?:=[^;]+)?;\s*(?:\/\/.*)?$/;
+  const badTypes = new Set(["return", "throw", "delete", "break", "continue", "package", "import", "using", "typedef", "goto"]);
+  const fields = [];
+  let offset = 0;
+  let depth = 0;
+  let classDepth = -1;
+  let className = "";
+
+  for (let i = 0; i < lines.length; i++) {
+    const ln = lines[i];
+    const lnEnd = offset + ln.length;
+    const trimmed = ln.trim();
+    const cm = trimmed.match(/\b(?:class|struct)\s+([A-Za-z_]\w*)/);
+    const stripped = trimmed.replace(/\/\/.*$/, "").replace(/"(?:\\.|[^"\\])*"/g, '""');
+    const opens = (stripped.match(/\{/g) || []).length;
+    const closes = (stripped.match(/\}/g) || []).length;
+
+    if (cm && (!className || offset <= cursorOffset)) {
+      className = cm[1];
+      classDepth = depth + (opens > 0 ? 1 : 0);
+    }
+
+    // Only collect member fields at class body level (not local vars inside methods)
+    if (classDepth > 0 && depth === classDepth && trimmed && !trimmed.startsWith("//") && !trimmed.startsWith("*") && !trimmed.includes("(")) {
+      const m = ln.match(fieldRe);
+      if (m) {
+        const typeName = m[2].trim().replace(/\s+/g, " ");
+        const varName = m[3].trim();
+        const firstWord = typeName.split(/\s+/)[0];
+        const isStatic = /\bstatic\b/.test(trimmed.split("=")[0]);
+        if (typeName && !badTypes.has(firstWord) && !isStatic) {
+          const isFinal = /\b(?:final|const|constexpr)\b/.test(trimmed.split("=")[0]);
+          fields.push({ indent: m[1], typeName, varName, isFinal, line: i + 1, declLineEndOffset: lnEnd });
+        }
+      }
+    }
+    depth = Math.max(0, depth + opens - closes);
+    offset = lnEnd + eolLen;
+  }
+  return { className, fields };
+}
+
+function vscodeOpenGenerateModal(selStart, selEnd, fallbackSymbol = "") {
+  const tab = vscodeGetActiveTab();
+  const ta = $("#vscode-textarea");
+  const modal = $("#modal-vscode-generate");
+  const listEl = $("#vscode-gen-fields-list");
+  if (!tab || tab.readonly || !ta || !modal || !listEl) return;
+
+  const lang = String(tab.lang || "").toLowerCase();
+  if (lang !== "java" && lang !== "cpp" && lang !== "c") {
+    toast("Generate Code", "Tính năng Generate (Alt+Insert) hỗ trợ cho file Java và C/C++.", "info", 2600);
+    return;
+  }
+
+  const fullText = ta.value || "";
+  const start = Math.max(0, Math.min(selStart ?? ta.selectionStart ?? 0, fullText.length));
+  const end = Math.max(start, Math.min(selEnd ?? ta.selectionEnd ?? start, fullText.length));
+  const sym = fallbackSymbol || (typeof vscodeGetWordAtOffset === "function" ? vscodeGetWordAtOffset(fullText, start) : "");
+
+  const { className, fields } = vscodeScanClassFields(fullText, start);
+  const preSelected = new Set(
+    vscodeExtractSelectedFields(fullText, start, end, sym).map((f) => f.varName)
+  );
+  const effectiveClass = className || String(tab.name || "MyClass").replace(/\.[^.]+$/, "");
+
+  _vscodeGenState.className = effectiveClass;
+  _vscodeGenState.lang = lang;
+  _vscodeGenState.fields = fields;
+  const lineStart = fullText.lastIndexOf("\n", start - 1) + 1;
+  const effEnd = (end > lineStart && fullText[end - 1] === "\n") ? end - 1 : end;
+  const nextNl = fullText.indexOf("\n", effEnd);
+  _vscodeGenState.insertAt = nextNl === -1 ? fullText.length : nextNl;
+
+  const sub = $("#vscode-gen-subtitle");
+  if (sub) sub.textContent = `${lang.toUpperCase()} · class ${effectiveClass} (${fields.length} field${fields.length !== 1 ? "s" : ""})`;
+
+  if (!fields.length) {
+    listEl.innerHTML = `<div class="meta" style="padding:8px;font-size:11.5px;">Không tìm thấy biến thành viên (non-static field) nào trong class — bạn vẫn có thể tạo Constructor rỗng / toString().</div>`;
+  } else {
+    listEl.innerHTML = fields.map((f, idx) => {
+      const checked = preSelected.size > 0 ? preSelected.has(f.varName) : true;
+      return `
+        <label style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 6px;border-radius:4px;cursor:pointer;font-size:11.5px;" class="mono">
+          <span style="display:inline-flex;align-items:center;gap:6px;min-width:0;">
+            <input type="checkbox" data-fidx="${idx}" ${checked ? "checked" : ""}>
+            <span style="color:#79c0ff;">${vscodeEscapeHtml(f.typeName)}</span>
+            <b>${vscodeEscapeHtml(f.varName)}</b>
+            ${f.isFinal ? '<span class="chip" style="font-size:9px;padding:0 4px;">final</span>' : ""}
+          </span>
+          <span class="meta" style="font-size:10px;">:${f.line}</span>
+        </label>`;
+    }).join("");
+  }
+
+  modal.classList.remove("hidden");
+}
+
+function vscodeBuildGeneratedCode(kind, lang, className, fields, eol, tabUnit) {
+  const ind = (fields[0]?.indent) || tabUnit;
+  const cppPrims = new Set(["int", "bool", "float", "double", "char", "short", "long", "size_t", "ssize_t", "int8_t", "int16_t", "int32_t", "int64_t", "uint8_t", "uint16_t", "uint32_t", "uint64_t"]);
+  const blocks = [];
+
+  if (kind === "getset" || kind === "getter" || kind === "setter") {
+    for (const f of fields) {
+      const { paramName, pascalName } = _vscodeFieldToPropName(f.varName);
+      const isBool = f.typeName === "boolean" || f.typeName === "bool";
+      const getterName = `${isBool ? "is" : "get"}${pascalName}`;
+      const setterName = `set${pascalName}`;
+      if (lang === "java") {
+        if (kind === "getset" || kind === "getter") {
+          blocks.push(`${ind}public ${f.typeName} ${getterName}() {${eol}${ind}${tabUnit}return ${f.varName};${eol}${ind}}`);
+        }
+        if ((kind === "getset" || kind === "setter") && !f.isFinal) {
+          const lhs = paramName === f.varName ? `this.${f.varName}` : f.varName;
+          blocks.push(`${ind}public void ${setterName}(${f.typeName} ${paramName}) {${eol}${ind}${tabUnit}${lhs} = ${paramName};${eol}${ind}}`);
+        }
+      } else {
+        const isByVal = cppPrims.has(f.typeName) || f.typeName.endsWith("*");
+        const retType = isByVal ? f.typeName : `const ${f.typeName}&`;
+        const argType = isByVal ? f.typeName : `const ${f.typeName}&`;
+        if (kind === "getset" || kind === "getter") {
+          blocks.push(`${ind}${retType} ${getterName}() const {${eol}${ind}${tabUnit}return ${f.varName};${eol}${ind}}`);
+        }
+        if ((kind === "getset" || kind === "setter") && !f.isFinal) {
+          const lhs = paramName === f.varName ? `this->${f.varName}` : f.varName;
+          blocks.push(`${ind}void ${setterName}(${argType} ${paramName}) {${eol}${ind}${tabUnit}${lhs} = ${paramName};${eol}${ind}}`);
+        }
+      }
+    }
+  } else if (kind === "constructor") {
+    if (lang === "java") {
+      const params = fields.map((f) => `${f.typeName} ${_vscodeFieldToPropName(f.varName).paramName}`).join(", ");
+      const assigns = fields.map((f) => {
+        const p = _vscodeFieldToPropName(f.varName).paramName;
+        const lhs = p === f.varName ? `this.${f.varName}` : f.varName;
+        return `${ind}${tabUnit}${lhs} = ${p};`;
+      }).join(eol);
+      blocks.push(`${ind}public ${className}(${params}) {${assigns ? eol + assigns : ""}${eol}${ind}}`);
+    } else {
+      const params = fields.map((f) => {
+        const isByVal = cppPrims.has(f.typeName) || f.typeName.endsWith("*");
+        const argType = isByVal ? f.typeName : `const ${f.typeName}&`;
+        return `${argType} ${_vscodeFieldToPropName(f.varName).paramName}`;
+      }).join(", ");
+      const inits = fields.map((f) => `${f.varName}(${_vscodeFieldToPropName(f.varName).paramName})`).join(", ");
+      const initClause = inits ? `${eol}${ind}${tabUnit}: ${inits}` : "";
+      blocks.push(`${ind}${className}(${params})${initClause} {}`);
+    }
+  } else if (kind === "tostring") {
+    if (lang === "java") {
+      const parts = fields.map((f, idx) => {
+        const prefix = idx === 0 ? `${f.varName}=` : `, ${f.varName}=`;
+        return f.typeName === "String"
+          ? `"${prefix}'" + ${f.varName} + '\\''`
+          : `"${prefix}" + ${f.varName}`;
+      });
+      const expr = parts.length
+        ? `"${className}{" +${eol}${ind}${tabUnit}${tabUnit}${parts.join(` +${eol}${ind}${tabUnit}${tabUnit}`)} +${eol}${ind}${tabUnit}${tabUnit}"}"`
+        : `"${className}{}"`;
+      blocks.push(
+        `${ind}@Override${eol}` +
+        `${ind}public String toString() {${eol}` +
+        `${ind}${tabUnit}return ${expr};${eol}` +
+        `${ind}}`
+      );
+    } else {
+      const streamParts = fields.map((f, idx) =>
+        `${ind}${tabUnit}oss << "${idx === 0 ? "" : ", "}${f.varName}=" << ${f.varName};`
+      ).join(eol);
+      blocks.push(
+        `${ind}std::string toString() const {${eol}` +
+        `${ind}${tabUnit}std::ostringstream oss;${eol}` +
+        `${ind}${tabUnit}oss << "${className}{";${eol}` +
+        (streamParts ? streamParts + eol : "") +
+        `${ind}${tabUnit}oss << "}";${eol}` +
+        `${ind}${tabUnit}return oss.str();${eol}` +
+        `${ind}}`
+      );
+    }
+  } else if (kind === "equals") {
+    if (lang === "java") {
+      const cmp = fields.length
+        ? fields.map((f) => `java.util.Objects.equals(${f.varName}, that.${f.varName})`).join(` &&${eol}${ind}${tabUnit}${tabUnit}`)
+        : "true";
+      const hashArgs = fields.map((f) => f.varName).join(", ");
+      blocks.push(
+        `${ind}@Override${eol}` +
+        `${ind}public boolean equals(Object o) {${eol}` +
+        `${ind}${tabUnit}if (this == o) return true;${eol}` +
+        `${ind}${tabUnit}if (!(o instanceof ${className})) return false;${eol}` +
+        `${ind}${tabUnit}${className} that = (${className}) o;${eol}` +
+        `${ind}${tabUnit}return ${cmp};${eol}` +
+        `${ind}}`
+      );
+      blocks.push(
+        `${ind}@Override${eol}` +
+        `${ind}public int hashCode() {${eol}` +
+        `${ind}${tabUnit}return java.util.Objects.hash(${hashArgs});${eol}` +
+        `${ind}}`
+      );
+    } else {
+      const cmp = fields.length
+        ? fields.map((f) => `${f.varName} == other.${f.varName}`).join(" && ")
+        : "true";
+      blocks.push(
+        `${ind}bool operator==(const ${className}& other) const {${eol}` +
+        `${ind}${tabUnit}return ${cmp};${eol}` +
+        `${ind}}`
+      );
+      blocks.push(
+        `${ind}bool operator!=(const ${className}& other) const {${eol}` +
+        `${ind}${tabUnit}return !(*this == other);${eol}` +
+        `${ind}}`
+      );
+    }
+  }
+  return blocks.join(`${eol}${eol}`);
+}
+
+function vscodeApplyGenerateModal() {
+  const ta = $("#vscode-textarea");
+  const tab = vscodeGetActiveTab();
+  if (!ta || !tab || tab.readonly) return;
+
+  const picked = [];
+  document.querySelectorAll("#vscode-gen-fields-list input[type=checkbox]:checked").forEach((cb) => {
+    const f = _vscodeGenState.fields[Number(cb.dataset.fidx)];
+    if (f) picked.push(f);
+  });
+
+  if (!picked.length && (_vscodeGenState.kind === "getset" || _vscodeGenState.kind === "getter" || _vscodeGenState.kind === "setter")) {
+    toast("Generate Code", "Hãy tích chọn ít nhất 1 biến để sinh Getter/Setter.", "warn", 2500);
+    return;
+  }
+
+  const fullText = ta.value || "";
+  const eol = fullText.includes("\r\n") ? "\r\n" : "\n";
+  const tabUnit = " ".repeat(vscodeState.editorCfg.tabSize || 4);
+  const code = vscodeBuildGeneratedCode(_vscodeGenState.kind, _vscodeGenState.lang, _vscodeGenState.className, picked, eol, tabUnit);
+  if (!code) {
+    toast("Generate Code", "Không có hàm nào được sinh (các biến đã chọn đều là final/const?).", "info", 2600);
+    return;
+  }
+
+  const insertAt = picked.length
+    ? Math.max(_vscodeGenState.insertAt, picked[picked.length - 1].declLineEndOffset || 0)
+    : _vscodeGenState.insertAt;
+  const clampedAt = Math.max(0, Math.min(insertAt, fullText.length));
+  const generated = `${eol}${eol}${code}`;
+
+  ta.value = fullText.slice(0, clampedAt) + generated + fullText.slice(clampedAt);
+  ta.selectionStart = clampedAt + eol.length * 2;
+  ta.selectionEnd = clampedAt + generated.length;
+  $("#modal-vscode-generate")?.classList.add("hidden");
+  ta.dispatchEvent(new Event("input"));
+  ta.focus();
+  toast("Đã Generate Code ⚡", `Đã chèn ${_vscodeGenState.kind} cho class ${_vscodeGenState.className}.`, "ok", 2600);
 }
