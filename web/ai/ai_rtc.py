@@ -27,6 +27,7 @@ import os
 import re
 import ssl
 import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
@@ -90,6 +91,24 @@ def get_ai_rtc_public_config() -> dict:
     }
 
 
+def _normalize_rtc_base_url(raw_url: str) -> str:
+    """Normalize a pasted IBM RTC/ELM URL down to the application root (e.g. https://host/ccm)."""
+    s = str(raw_url or "").strip()
+    if not s:
+        return ""
+    parsed = urllib.parse.urlsplit(s)
+    if not parsed.scheme or not parsed.netloc:
+        return s.rstrip("/")
+    path = parsed.path or ""
+    for marker in ("/web/", "/oslc/", "/resource/", "/authenticated/", "/rpt/", "/service/"):
+        idx = path.lower().find(marker)
+        if idx >= 0:
+            path = path[:idx]
+            break
+    path = path.rstrip("/")
+    return f"{parsed.scheme}://{parsed.netloc}{path}"
+
+
 def save_ai_rtc_config(updates: dict) -> dict:
     """Persist IBM RTC configuration into config/overlay/ai_agent/ai_rtc.json."""
     if not isinstance(updates, dict):
@@ -107,7 +126,7 @@ def save_ai_rtc_config(updates: dict) -> dict:
         if "enabled" in updates:
             cfg["enabled"] = bool(updates["enabled"])
         if "base_url" in updates and updates["base_url"] is not None:
-            cfg["base_url"] = str(updates["base_url"]).strip().rstrip("/")
+            cfg["base_url"] = _normalize_rtc_base_url(updates["base_url"])
         if "project_area" in updates and updates["project_area"] is not None:
             cfg["project_area"] = str(updates["project_area"]).strip()
         if "auth_mode" in updates and str(updates["auth_mode"]).strip() in VALID_RTC_AUTH_MODES:
@@ -142,7 +161,7 @@ def _resolve_rtc_creds(override: Optional[dict] = None) -> Tuple[Optional[dict],
         if "enabled" in override:
             cfg["enabled"] = bool(override["enabled"])
 
-    base_url = str(cfg.get("base_url") or "").strip().rstrip("/")
+    base_url = _normalize_rtc_base_url(cfg.get("base_url") or "")
     auth_mode = str(cfg.get("auth_mode") or "jazz_form").strip()
     username = str(cfg.get("username") or "").strip()
     password = str(cfg.get("password") or "").strip()
@@ -189,53 +208,126 @@ def _apply_auth_headers(headers: dict, creds: dict) -> None:
         headers["Authorization"] = tok if tok.lower().startswith("bearer ") else f"Bearer {tok}"
 
 
-def _jazz_form_login(opener: urllib.request.OpenerDirector, creds: dict, timeout: int = 15) -> Tuple[bool, str]:
-    """Perform IBM Jazz form-based login (authenticated/identity -> j_security_check)."""
+def _remaining_timeout(deadline: float, cap: float = 12.0) -> float:
+    rem = deadline - time.monotonic()
+    if rem <= 0.5:
+        raise TimeoutError("IBM RTC connection timed out (exceeded 30s limit).")
+    return min(cap, rem)
+
+
+def _jazz_form_login(
+    opener: urllib.request.OpenerDirector,
+    creds: dict,
+    timeout: int = 30,
+    deadline: Optional[float] = None,
+) -> Tuple[bool, str, bool]:
+    """Perform IBM Jazz form-based login (authenticated/identity -> j_security_check).
+    Returns (ok, error_message, use_basic_fallback).
+    """
+    dl = deadline if deadline is not None else (time.monotonic() + float(timeout))
     base = creds["base_url"].rstrip("/")
     id_url = f"{base}/authenticated/identity"
+    www_auth = ""
+    redirected_host = ""
     try:
         req = urllib.request.Request(id_url, headers={"Accept": "application/json", "OSLC-Core-Version": "2.0"})
-        with opener.open(req, timeout=timeout) as resp:
+        with opener.open(req, timeout=_remaining_timeout(dl, 10.0)) as resp:
+            final_url = str(resp.geturl() or "")
+            if final_url and urllib.parse.urlsplit(final_url).netloc != urllib.parse.urlsplit(base).netloc:
+                redirected_host = urllib.parse.urlsplit(final_url).netloc
             auth_hdr = str(resp.headers.get("X-com-ibm-team-repository-web-auth-msg") or "")
-            if auth_hdr != "authrequired":
-                return True, ""
+            ctype = str(resp.headers.get("Content-Type") or "").lower()
+            if auth_hdr != "authrequired" and "json" in ctype and not redirected_host:
+                return True, "", False
     except urllib.error.HTTPError as exc:
+        www_auth = str(exc.headers.get("WWW-Authenticate") or "") if exc.headers else ""
         if exc.code not in (401, 302):
-            return False, f"RTC identity probe failed (HTTP {exc.code}): {exc.reason}"
+            return False, f"RTC identity probe failed (HTTP {exc.code}): {exc.reason}", False
+    except TimeoutError as exc:
+        return False, str(exc), False
     except Exception as exc:
-        return False, f"Cannot reach IBM RTC server ({base}): {exc}"
+        return False, f"Cannot reach IBM RTC server ({base}): {exc}", False
 
-    # Submit j_security_check
-    login_url = f"{base}/authenticated/j_security_check"
+    # Try Jazz Form Login endpoints (/authenticated/j_security_check, then /j_security_check)
     form_data = urllib.parse.urlencode({
         "j_username": creds["username"],
         "j_password": creds["password"],
     }).encode("utf-8")
+    last_err = ""
+    for login_path in ("/authenticated/j_security_check", "/j_security_check"):
+        login_url = f"{base}{login_path}"
+        try:
+            login_req = urllib.request.Request(
+                login_url,
+                data=form_data,
+                headers={
+                    "Content-Type": "application/x-www-form-urlencoded",
+                    "Accept": "application/json",
+                    "Referer": id_url,
+                },
+                method="POST",
+            )
+            with opener.open(login_req, timeout=_remaining_timeout(dl, 10.0)) as resp:
+                auth_msg = str(resp.headers.get("X-com-ibm-team-repository-web-auth-msg") or "")
+                if "authfailed" in auth_msg.lower():
+                    last_err = "IBM RTC Form Auth failed (invalid username or password)."
+                    continue
+                return True, "", False
+        except urllib.error.HTTPError as exc:
+            if exc.headers and not www_auth:
+                www_auth = str(exc.headers.get("WWW-Authenticate") or "")
+            last_err = f"HTTP {exc.code}: {exc.reason}"
+        except TimeoutError as exc:
+            return False, str(exc), False
+        except Exception as exc:
+            last_err = str(exc)
+
+    # Enterprise IBM ELM / JAS (e.g. Bosch ALM) often disables j_security_check in favor of
+    # HTTP Basic Auth (with NT creds or Jazz Application Password) or OIDC/SSO Cookie.
+    # Try Basic Auth fallback automatically before failing.
+    basic_headers = {
+        "Accept": "application/json",
+        "OSLC-Core-Version": "2.0",
+        "Authorization": "Basic " + base64.b64encode(
+            f"{creds['username']}:{creds['password']}".encode("utf-8")
+        ).decode("ascii"),
+    }
     try:
-        login_req = urllib.request.Request(
-            login_url,
-            data=form_data,
-            headers={"Content-Type": "application/x-www-form-urlencoded", "Accept": "application/json"},
-            method="POST",
-        )
-        with opener.open(login_req, timeout=timeout) as resp:
-            auth_msg = str(resp.headers.get("X-com-ibm-team-repository-web-auth-msg") or "")
-            if "authfailed" in auth_msg.lower():
-                return False, "IBM RTC authentication failed (invalid username or password)."
-            return True, ""
+        probe_req = urllib.request.Request(f"{base}/oslc/workitems/catalog", headers=basic_headers)
+        with opener.open(probe_req, timeout=_remaining_timeout(dl, 10.0)) as resp:
+            ctype = str(resp.headers.get("Content-Type") or "").lower()
+            if resp.status == 200 and ("json" in ctype or "xml" in ctype or "rdf" in ctype):
+                return True, "", True
     except urllib.error.HTTPError as exc:
-        if exc.code == 401:
-            return False, "IBM RTC authentication failed (HTTP 401)."
-        return False, f"IBM RTC login failed (HTTP {exc.code}): {exc.reason}"
-    except Exception as exc:
-        return False, f"IBM RTC login error: {exc}"
+        if exc.headers and not www_auth:
+            www_auth = str(exc.headers.get("WWW-Authenticate") or "")
+    except TimeoutError as exc:
+        return False, str(exc), False
+    except Exception:
+        pass
+
+    hint_parts = []
+    if redirected_host:
+        hint_parts.append(f"server redirected to SSO ({redirected_host})")
+    if www_auth:
+        hint_parts.append(f"WWW-Authenticate: {www_auth[:80]}")
+    hint_extra = f" [{'; '.join(hint_parts)}]" if hint_parts else ""
+    return (
+        False,
+        f"IBM RTC authentication failed ({last_err or 'HTTP 401'}){hint_extra}. "
+        f"Với server dùng SSO/OIDC (như Bosch ALM/ELM): hãy thử (1) dùng Application Password thay cho mật khẩu thường, "
+        f"hoặc (2) đổi Auth Mode sang '🍪 Browser Session Cookie' và dán Cookie từ trình duyệt đang đăng nhập RTC.",
+        False,
+    )
 
 
-def _rtc_request_json(path_or_url: str, creds: dict, timeout: int = 20) -> Tuple[bool, object, str]:
+def _rtc_request_json(path_or_url: str, creds: dict, timeout: int = 30) -> Tuple[bool, object, str]:
+    deadline = time.monotonic() + float(timeout)
     opener = _build_rtc_opener(creds)
     mode = creds.get("auth_mode") or "jazz_form"
+    use_basic_fallback = False
     if mode == "jazz_form":
-        ok_login, login_err = _jazz_form_login(opener, creds, timeout=timeout)
+        ok_login, login_err, use_basic_fallback = _jazz_form_login(opener, creds, timeout=timeout, deadline=deadline)
         if not ok_login:
             return False, {}, login_err
 
@@ -244,11 +336,14 @@ def _rtc_request_json(path_or_url: str, creds: dict, timeout: int = 20) -> Tuple
         "Accept": "application/json",
         "OSLC-Core-Version": "2.0",
     }
-    _apply_auth_headers(headers, creds)
+    if use_basic_fallback:
+        _apply_auth_headers(headers, {**creds, "auth_mode": "basic"})
+    else:
+        _apply_auth_headers(headers, creds)
 
     try:
         req = urllib.request.Request(url, headers=headers)
-        with opener.open(req, timeout=timeout) as resp:
+        with opener.open(req, timeout=_remaining_timeout(deadline, float(timeout))) as resp:
             raw = resp.read().decode("utf-8", errors="replace").strip()
             if not raw:
                 return True, {}, ""
@@ -318,11 +413,11 @@ def _normalize_work_item(raw: dict, base_url: str) -> dict:
 
 
 def test_rtc_connection(override: Optional[dict] = None) -> Tuple[bool, dict, str]:
-    """Verify IBM RTC connectivity & credentials via /oslc/workitems/catalog."""
+    """Verify IBM RTC connectivity & credentials via /oslc/workitems/catalog (30s hard cap)."""
     creds, err = _resolve_rtc_creds(override)
     if err or not creds:
         return False, {}, err
-    ok, data, req_err = _rtc_request_json("/oslc/workitems/catalog", creds, timeout=15)
+    ok, data, req_err = _rtc_request_json("/oslc/workitems/catalog", creds, timeout=30)
     if not ok:
         return False, {}, req_err
     providers = []

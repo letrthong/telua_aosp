@@ -1099,20 +1099,27 @@
     const btn = $("#btn-ai-mcp-rtc-test");
     const resEl = $("#ai-mcp-rtc-result");
     if (btn) { btn.disabled = true; btn.textContent = "⏳ Testing…"; }
-    if (resEl) resEl.textContent = "Connecting to IBM RTC…";
+    if (resEl) resEl.textContent = "Connecting to IBM RTC (timeout 30s)…";
+    const ctrl = new AbortController();
+    const timer = setTimeout(() => ctrl.abort(), 32000);
     try {
       const res = await api("/api/ai/rtc/test", {
         method: "POST",
         body: JSON.stringify(_collectAIRtcFormPayload()),
+        signal: ctrl.signal,
       });
       const info = res?.info || {};
       const msg = `✓ Connected (${info.auth_mode || "ok"} · ${info.project_areas_count || 0} project areas)`;
       if (resEl) resEl.innerHTML = `<span style="color:#3fb950;">${esc(msg)}</span>`;
       toast("IBM RTC Connected 🎫", msg, "ok", 3200);
     } catch (err) {
-      if (resEl) resEl.innerHTML = `<span style="color:#f85149;">✕ ${esc(err.message)}</span>`;
-      toast("IBM RTC Test Failed", err.message, "err", 4500);
+      const msg = err?.name === "AbortError"
+        ? "Timeout sau 30s — không nhận được phản hồi từ server IBM RTC (kiểm tra VPN/URL/Proxy)."
+        : (err?.message || "Connection failed");
+      if (resEl) resEl.innerHTML = `<span style="color:#f85149;">✕ ${esc(msg)}</span>`;
+      toast("IBM RTC Test Failed", msg, "err", 4500);
     } finally {
+      clearTimeout(timer);
       if (btn) { btn.disabled = false; btn.textContent = "🔌 Test Connection"; }
     }
   }

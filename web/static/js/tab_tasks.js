@@ -525,33 +525,19 @@ function updateTasksGerritStatusUI(connected) {
   if (syncBtn) syncBtn.disabled = !_tasksGerritConnected;
 }
 
+function _syncCurrentExternalToolbarVisibility() {
+  const isCurrent = _tasksSubtab === "current";
+  const hasAny = _tasksRtcConnected || _tasksTrelloConnected;
+  $("#tasks-rtc-sync-group")?.classList.toggle("hidden", !_tasksRtcConnected);
+  $("#tasks-trello-sync-group")?.classList.toggle("hidden", !_tasksTrelloConnected);
+  $("#tasks-ext-sep")?.classList.toggle("hidden", !(_tasksRtcConnected && _tasksTrelloConnected));
+  $("#tasks-current-toolbar")?.classList.toggle("hidden", !(isCurrent && hasAny));
+}
+
 function updateTasksExternalSyncStatusUI(rtcConnected, trelloConnected) {
   _tasksRtcConnected = Boolean(rtcConnected);
   _tasksTrelloConnected = Boolean(trelloConnected);
-  const rtcEl = $("#tasks-rtc-status");
-  if (rtcEl) {
-    if (_tasksRtcConnected) {
-      rtcEl.textContent = "🟢 RTC: Connected";
-      rtcEl.style.color = "#3fb950";
-      rtcEl.style.borderColor = "rgba(63,185,80,0.4)";
-    } else {
-      rtcEl.textContent = "○ RTC";
-      rtcEl.style.color = "";
-      rtcEl.style.borderColor = "";
-    }
-  }
-  const trelloEl = $("#tasks-trello-status");
-  if (trelloEl) {
-    if (_tasksTrelloConnected) {
-      trelloEl.textContent = "🟢 Trello: Connected";
-      trelloEl.style.color = "#3fb950";
-      trelloEl.style.borderColor = "rgba(63,185,80,0.4)";
-    } else {
-      trelloEl.textContent = "○ Trello";
-      trelloEl.style.color = "";
-      trelloEl.style.borderColor = "";
-    }
-  }
+  _syncCurrentExternalToolbarVisibility();
 }
 
 function applyTasksSubtabUI() {
@@ -563,7 +549,7 @@ function applyTasksSubtabUI() {
     b.classList.toggle("active", active);
     b.setAttribute("aria-selected", active ? "true" : "false");
   });
-  $("#tasks-current-toolbar")?.classList.toggle("hidden", !isCurrent);
+  _syncCurrentExternalToolbarVisibility();
   $("#tasks-review-toolbar")?.classList.toggle("hidden", !isReview);
   $("#tasks-digest-toolbar")?.classList.toggle("hidden", !isDigest);
   $("#tasks-scope-bar")?.classList.toggle("hidden", !isCurrent);
@@ -1088,11 +1074,16 @@ async function askAIReviewToRst(task) {
   const activeDocsDir = String(rawDocsDir || "").replace(/\\/g, "/").replace(/\/+$/, "");
 
   const clId = (task.gerrit_change_id || "").trim();
-  const safeFile = clId
-    ? `cl_${clId.replace(/[^a-zA-Z0-9_-]/g, "_")}.rst`
-    : `review_${(task.id || "ticket").replace(/[^a-zA-Z0-9_-]/g, "_")}.rst`;
-  const defaultDocPath = activeDocsDir ? `${activeDocsDir}/review/${safeFile}` : `review/${safeFile}`;
+  const safeStem = clId
+    ? `cl_${clId.replace(/[^a-zA-Z0-9_-]/g, "_")}`
+    : `review_${(task.id || "ticket").replace(/[^a-zA-Z0-9_-]/g, "_")}`;
+  const safeFile = `${safeStem}.rst`;
+  const _now = new Date();
+  const mmYY = `${String(_now.getMonth() + 1).padStart(2, "0")}-${String(_now.getFullYear()).slice(-2)}`;
+  const defaultDocPath = activeDocsDir ? `${activeDocsDir}/review/${mmYY}/${safeFile}` : `review/${mmYY}/${safeFile}`;
   const reviewIndexPath = activeDocsDir ? `${activeDocsDir}/review/index.rst` : `review/index.rst`;
+  const rootIndexPath = activeDocsDir ? `${activeDocsDir}/index.rst` : `index.rst`;
+  const toctreeEntry = `${mmYY}/${safeStem}`;
   const existingDoc = (task.review_doc_path || "").trim().replace(/\\/g, "/");
   // Only reuse task.review_doc_path if it already resides inside the currently active Docs dir
   // (prevents stale/legacy paths like 'docs/source/reviews/cl_..._review.rst' from overriding Active_Docs_Dir).
@@ -1109,7 +1100,7 @@ async function askAIReviewToRst(task) {
     `2. **Cross-File Impact & Callers**: Dùng \`grep_search\` (hoặc \`gerrit_get_file_content\` theo project/branch) để truy vết các caller/callee/AIDL chịu ảnh hưởng ngoài phạm vi diff.\n` +
     `3. **Spec, Docs & Skill Baseline**: Gọi \`search_knowledge\` (Vector DB), \`get_telua_skill\` và \`get_sphinx_templates(kind="uml")\` để đối chiếu với tài liệu kiến trúc Sphinx Docs, chuẩn Java/Android/C++ skill và mẫu PlantUML/Mermaid đang hỗ trợ.\n` +
     `4. **Git History / Regression Check**: Nếu có source local, dùng \`get_file_git_history\` / \`get_commit_diff\` kiểm tra xem CL có vô tình làm hỏng hoặc xóa nhầm bugfix/workaround cũ không.\n` +
-    `5. **Xuất tài liệu Sphinx \`.rst\` theo đúng mẫu \`sphinx/templates/review/review/cl_sample.rst\`** bằng \`write_file\` tại \`${suggestedDoc}\` (lưu vào \`Active_Docs_Dir\` của tab Docs — không sửa file mẫu trong \`sphinx/templates/review/\`; nếu file đích \`.rst\` đã tồn tại thì cho phép ghi đè cập nhật trực tiếp, và đăng ký vào \`${reviewIndexPath}\` nếu chưa có). Gồm đầy đủ các mục của mẫu: **Quick Verification & References** (link HTTPS Gerrit CL${task.gerrit_url ? ` \`${task.gerrit_url}\`` : ""}, Project/Branch, danh sách \`file:line\`, Verdict), **Executive Summary (Before -> After)**, sơ đồ \`.. mermaid::\` (\`sequenceDiagram\` + \`graph LR\` Impact Analysis + \`pie showData\`, KHÔNG dùng \`.. uml::\`), bảng **Detailed Review Findings**, **Git History & Regression Check**, **Unit Test Coverage**, và **Unverified Assumptions & Questions for Author**.\n` +
+    `5. **Xuất tài liệu Sphinx \`.rst\` theo thư mục tháng \`${mmYY}\` & liên kết vào \`index.rst\`**: Dùng mẫu \`sphinx/templates/review/review/cl_sample.rst\` và gọi \`write_file\` tạo file tại \`${suggestedDoc}\` (lưu vào \`Active_Docs_Dir/review/${mmYY}/\` — không sửa file mẫu trong \`sphinx/templates/review/\`; nếu file đích đã tồn tại thì ghi đè cập nhật). Sau đó **BẮT BUỘC liên kết vào toctree để tab Docs hiển thị được**: (a) mở/tạo \`${reviewIndexPath}\` và thêm dòng \`${toctreeEntry}\` vào block \`.. toctree::\` (nếu chưa có), và (b) kiểm tra \`${rootIndexPath}\` đã có \`review/index\` trong \`.. toctree::\` chưa — nếu chưa thì bổ sung vào. Báo cáo gồm đầy đủ các mục: **Quick Verification & References** (link HTTPS Gerrit CL${task.gerrit_url ? ` \`${task.gerrit_url}\`` : ""}, Project/Branch, danh sách \`file:line\`, Verdict), **Executive Summary (Before -> After)**, sơ đồ \`.. mermaid::\` (\`sequenceDiagram\` + \`graph LR\` Impact Analysis + \`pie showData\`, KHÔNG dùng \`.. uml::\`), bảng **Detailed Review Findings**, **Git History & Regression Check**, **Unit Test Coverage**, và **Unverified Assumptions & Questions for Author**.\n` +
     `6. **Cập nhật Review Task & Trả về link kiểm tra**: Gọi \`update_task(task_id="${task.id}", review_doc_path="${suggestedDoc}", review_status="reviewing" hoặc "changes_requested"/"approved", progress=80, comment="<tóm tắt ngắn gọn kết quả review bằng tiếng Việt>")\`, đồng thời ghi rõ trong câu trả lời chat **đường dẫn file \`.rst\` vừa tạo** và **link Gerrit CL** để người dùng mở kiểm tra lại ngay.`;
 
   askAIAboutTasks(prompt);

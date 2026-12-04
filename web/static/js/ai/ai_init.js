@@ -380,10 +380,22 @@ async function initAI() {
     $("#btn-ai-mcp-rtc-test")?.addEventListener("click", testAIMcpRtcConnection);
     $("#btn-ai-mcp-rtc-preview")?.addEventListener("click", previewAIMcpRtcWorkItems);
     $("#btn-ai-mcp-rtc-sync-tasks")?.addEventListener("click", syncAIMcpRtcToTasks);
+    $("#btn-ai-mcp-rtc-guide")?.addEventListener("click", () => {
+      $("#ai-mcp-rtc-guide-box")?.classList.toggle("hidden");
+    });
+    $("#btn-ai-mcp-rtc-guide-close")?.addEventListener("click", () => {
+      $("#ai-mcp-rtc-guide-box")?.classList.add("hidden");
+    });
     $("#btn-ai-mcp-trello-save")?.addEventListener("click", saveAIMcpTrelloConfig);
     $("#btn-ai-mcp-trello-test")?.addEventListener("click", testAIMcpTrelloConnection);
     $("#btn-ai-mcp-trello-preview")?.addEventListener("click", previewAIMcpTrelloCards);
     $("#btn-ai-mcp-trello-sync-tasks")?.addEventListener("click", syncAIMcpTrelloToTasks);
+    $("#btn-ai-mcp-trello-guide")?.addEventListener("click", () => {
+      $("#ai-mcp-trello-guide-box")?.classList.toggle("hidden");
+    });
+    $("#btn-ai-mcp-trello-guide-close")?.addEventListener("click", () => {
+      $("#ai-mcp-trello-guide-box")?.classList.add("hidden");
+    });
     $("#btn-ai-mcp-confluence-search")?.addEventListener("click", searchAIMcpConfluence);
     $("#ai-mcp-confluence-search-q")?.addEventListener("keydown", (e) => {
       if (e.key === "Enter") searchAIMcpConfluence();

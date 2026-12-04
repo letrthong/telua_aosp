@@ -1376,22 +1376,26 @@
 
       <!-- Sub-Tab Body Container -->
       <div class="tasks-subtab-body" id="tasks-subtab-body">
-      <!-- Current Tasks External Sync Bar: IBM RTC & Trello (shown only in Current Tasks sub-tab) -->
-      <div id="tasks-current-toolbar"
+      <!-- Current Tasks External Sync Bar: IBM RTC & Trello (auto-shown only when connected) -->
+      <div id="tasks-current-toolbar" class="hidden"
         style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 14px;background:rgba(88,166,255,0.05);border-bottom:1px solid var(--border);flex-wrap:wrap;">
         <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
           <span class="meta" style="font-size:11px;font-weight:600;">External Sources:</span>
-          <span id="tasks-rtc-status" class="chip" style="font-size:10.5px;padding:2px 8px;">○ RTC</span>
-          <button type="button" class="btn btn-3d-subtle" id="btn-tasks-sync-rtc" style="font-size:11.5px;padding:3px 9px;"
-            title="Kéo Work Items từ IBM RTC về Current Tasks (tự chống trùng theo RTC ID)">🎫 Sync RTC</button>
-          <button type="button" class="btn ghost" id="btn-tasks-rtc-config" style="font-size:11px;padding:3px 6px;"
-            title="Cấu hình kết nối IBM RTC trong AI Config → MCP">⚙</button>
-          <span style="width:1px;height:16px;background:var(--border);margin:0 2px;"></span>
-          <span id="tasks-trello-status" class="chip" style="font-size:10.5px;padding:2px 8px;">○ Trello</span>
-          <button type="button" class="btn btn-3d-subtle" id="btn-tasks-sync-trello" style="font-size:11.5px;padding:3px 9px;"
-            title="Kéo Cards từ Trello Board về Current Tasks (tự chống trùng theo Trello ID)">📌 Sync Trello</button>
-          <button type="button" class="btn ghost" id="btn-tasks-trello-config" style="font-size:11px;padding:3px 6px;"
-            title="Cấu hình kết nối Trello trong AI Config → MCP">⚙</button>
+          <span id="tasks-rtc-sync-group" class="hidden" style="display:inline-flex;align-items:center;gap:6px;">
+            <span id="tasks-rtc-status" class="chip" style="font-size:10.5px;padding:2px 8px;color:#3fb950;border-color:rgba(63,185,80,0.4);">🟢 RTC: Connected</span>
+            <button type="button" class="btn btn-3d-subtle" id="btn-tasks-sync-rtc" style="font-size:11.5px;padding:3px 9px;"
+              title="Kéo Work Items từ IBM RTC về Current Tasks (tự chống trùng theo RTC ID)">🎫 Sync RTC</button>
+            <button type="button" class="btn ghost" id="btn-tasks-rtc-config" style="font-size:11px;padding:3px 6px;"
+              title="Cấu hình kết nối IBM RTC trong AI Config → MCP">⚙</button>
+          </span>
+          <span id="tasks-ext-sep" class="hidden" style="width:1px;height:16px;background:var(--border);margin:0 2px;"></span>
+          <span id="tasks-trello-sync-group" class="hidden" style="display:inline-flex;align-items:center;gap:6px;">
+            <span id="tasks-trello-status" class="chip" style="font-size:10.5px;padding:2px 8px;color:#3fb950;border-color:rgba(63,185,80,0.4);">🟢 Trello: Connected</span>
+            <button type="button" class="btn btn-3d-subtle" id="btn-tasks-sync-trello" style="font-size:11.5px;padding:3px 9px;"
+              title="Kéo Cards từ Trello Board về Current Tasks (tự chống trùng theo Trello ID)">📌 Sync Trello</button>
+            <button type="button" class="btn ghost" id="btn-tasks-trello-config" style="font-size:11px;padding:3px 6px;"
+              title="Cấu hình kết nối Trello trong AI Config → MCP">⚙</button>
+          </span>
         </div>
       </div>
 
@@ -2684,7 +2688,10 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
             <div style="border:1px solid var(--border);border-radius:8px;padding:12px 14px;background:rgba(255,255,255,0.02);margin-bottom:10px;">
               <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
                 <h4 style="margin:0;font-size:13px;">🎫 IBM RTC (Rational Team Concert / EWM)</h4>
-                <span class="chip" id="ai-mcp-rtc-badge" style="font-size:10.5px;">○ Disabled</span>
+                <div style="display:flex;align-items:center;gap:6px;">
+                  <button type="button" class="btn btn-xs ghost" id="btn-ai-mcp-rtc-guide" title="Hướng dẫn cấu hình IBM RTC & xử lý lỗi 401 SSO">📘 Hướng dẫn</button>
+                  <span class="chip" id="ai-mcp-rtc-badge" style="font-size:10.5px;">○ Disabled</span>
+                </div>
               </div>
               <p class="meta" style="font-size:11px;margin:0 0 10px 0;">
                 Kết nối IBM RTC qua <b>OSLC-CM REST API</b> để AI Agent lấy danh sách Work Items (<code>rtc_list_work_items</code>, <code>rtc_get_work_item</code>) và đồng bộ thẳng vào tab <b>Tasks</b>.
@@ -2749,6 +2756,29 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
                 </div>
               </div>
 
+              <div id="ai-mcp-rtc-guide-box" class="hidden"
+                style="margin-bottom:8px;background:var(--bg);border:1px solid var(--accent);border-radius:6px;padding:10px 12px;font-size:11px;line-height:1.5;">
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+                  <b style="color:var(--accent);">📘 Hướng dẫn kết nối IBM RTC / Bosch ALM (ELM / Jazz)</b>
+                  <button type="button" class="btn btn-xs ghost" id="btn-ai-mcp-rtc-guide-close">✕</button>
+                </div>
+                <ol style="margin:0 0 6px 18px;padding:0;">
+                  <li><b>Base URL:</b> Nhập gốc ứng dụng <code>/ccm</code> (vd <code>https://rb-alm-20-p.de.bosch.com/ccm</code>). Nếu bạn dán nguyên link Work Item (<code>.../ccm/web/projects/...#id=123</code>), Telua sẽ tự cắt gọn về <code>/ccm</code>.</li>
+                  <li><b>Server dùng User/Password thường:</b> Chọn <code>🔑 Jazz Form</code> (mặc định) hoặc <code>🔐 HTTP Basic</code>, nhập NT ID + Password (hoặc <b>Application Password</b>) → bấm <b>🔌 Test Connection</b>.</li>
+                  <li><b>Server công ty tự login bằng SSO / Jazz (gặp lỗi 401):</b>
+                    <ul style="margin:3px 0 3px 16px;padding:0;">
+                      <li>Đổi <b>Auth Mode</b> sang <code>🍪 Session Cookie (SSO / LtpaToken2)</code>.</li>
+                      <li>Mở tab trình duyệt đã tự đăng nhập vào RTC → nhấn <code>F12</code> → tab <b>Network</b> → bấm 1 request bất kỳ tới host RTC → trong <b>Request Headers</b>, copy toàn bộ giá trị dòng <code>Cookie:</code> (chứa <code>JSESSIONID</code>, <code>LtpaToken2</code> / <code>JazzFormSSO</code>).</li>
+                      <li>Dán vào ô Cookie trên → bấm <b>💾 Save RTC</b> → <b>🔌 Test Connection</b>.</li>
+                    </ul>
+                  </li>
+                  <li><b>SSL nội bộ:</b> Nếu gặp lỗi chứng chỉ CA nội bộ, giữ <b>Verify SSL Certificate</b> ở trạng thái bỏ tích.</li>
+                  <li><b>OSLC Query mẫu:</b> Mặc định <code>oslc_cm:closed=false</code> (lấy các Work Item đang mở). Có thể lọc thêm bằng <code>dcterms:title="Audio"</code>.</li>
+                </ol>
+                <div class="meta" style="font-size:10px;">✨ Sau khi kết nối: nút <b>🎫 Sync RTC</b> sẽ tự hiện trên <b>Tasks → Current Tasks</b>, đồng thời AI Agent dùng được <code>rtc_list_work_items</code>, <code>rtc_get_work_item</code>, <code>sync_rtc_tasks</code> và lập lịch tự động (<code>action="sync_rtc"</code>).
+                </div>
+              </div>
+
               <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
                 <button type="button" class="btn btn-xs primary" id="btn-ai-mcp-rtc-save">💾 Save RTC</button>
                 <button type="button" class="btn btn-xs" id="btn-ai-mcp-rtc-test">🔌 Test Connection</button>
@@ -2769,7 +2799,10 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
             <div style="background:var(--surface2);border:1px solid var(--border);border-radius:8px;padding:12px;">
               <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;flex-wrap:wrap;gap:6px;">
                 <span style="font-size:12px;font-weight:700;">📌 Trello Integration (REST API)</span>
-                <span class="chip" id="ai-mcp-trello-badge" style="font-size:10.5px;">Not configured</span>
+                <div style="display:flex;align-items:center;gap:6px;">
+                  <button type="button" class="btn btn-xs ghost" id="btn-ai-mcp-trello-guide" title="Hướng dẫn lấy Trello API Key & Token">📘 Hướng dẫn</button>
+                  <span class="chip" id="ai-mcp-trello-badge" style="font-size:10.5px;">Not configured</span>
+                </div>
               </div>
               <p class="meta" style="font-size:11px;margin:0 0 10px;line-height:1.45;">
                 Kết nối <b>Trello</b> để kéo Cards về tab <b>Tasks → Current Tasks</b> (tự động map cột Doing/Blocked/To Do và chống trùng theo Trello ID)
@@ -2817,6 +2850,23 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
                   <label class="meta" style="font-size:10.5px;display:block;margin-bottom:3px;">Optional List ID (Filter / Default Create List)</label>
                   <input type="text" id="ai-mcp-trello-list" class="term-input mono" style="width:100%;box-sizing:border-box;font-size:11.5px;"
                     placeholder="Leave empty for all open lists in Board" autocomplete="off">
+                </div>
+              </div>
+
+              <div id="ai-mcp-trello-guide-box" class="hidden"
+                style="margin-bottom:8px;background:var(--bg);border:1px solid var(--accent);border-radius:6px;padding:10px 12px;font-size:11px;line-height:1.5;">
+                <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+                  <b style="color:var(--accent);">📘 Cách lấy Trello API Key &amp; API Token</b>
+                  <button type="button" class="btn btn-xs ghost" id="btn-ai-mcp-trello-guide-close">✕</button>
+                </div>
+                <ol style="margin:0 0 6px 18px;padding:0;">
+                  <li>Mở <code>https://trello.com/power-ups/admin</code> (đăng nhập tài khoản Trello) → bấm <b>New</b> tạo 1 Power-Up cá nhân (tên bất kỳ, vd <code>Telua Sync</code>).</li>
+                  <li>Vào mục <b>API Key</b> → bấm <b>Generate a new API Key</b> → copy chuỗi <b>API Key</b> (32 ký tự).</li>
+                  <li>Ngay bên cạnh ô API Key, bấm link chữ <b>Token</b> (<i>manually generate a Token</i>) → bấm <b>Allow</b> → copy chuỗi <b>API Token</b> (bắt đầu bằng <code>ATTA...</code>).</li>
+                  <li>Dán Key &amp; Token vào 2 ô trên → bấm <b>🔌 Test &amp; List Boards</b> → click trực tiếp vào tên Board bạn muốn sync để tự điền <b>Board ID</b> → bấm <b>💾 Save Trello</b>.</li>
+                  <li>Mặc định chạy <b>Read-Only</b> (an toàn). Chỉ tích <b>Allow AI to create cards</b> nếu muốn AI Agent có quyền tạo Card mới trên Trello.</li>
+                </ol>
+                <div class="meta" style="font-size:10px;">✨ Sau khi lưu: nút <b>📌 Sync Trello</b> sẽ tự hiện trên <b>Tasks → Current Tasks</b>, đồng thời AI Agent dùng được <code>trello_list_cards</code>, <code>trello_create_card</code>, <code>sync_trello_tasks</code> và lập lịch tự động (<code>action="sync_trello"</code>).
                 </div>
               </div>
 
