@@ -730,10 +730,20 @@ async function boot() {
     switchTab("bi");
   } else if (savedTab === "ai") {
     switchTab("ai");
+  } else if (savedTab === "vscode") {
+    switchTab("vscode");
   } else if (savedTab === "tasks") {
     switchTab("tasks");
   } else if (savedTab === "flow") {
     switchTab("flow");
+  } else if (savedTab === "mirror") {
+    switchTab("mirror");
+  } else if (savedTab === "power") {
+    switchTab("power");
+  } else if (savedTab === "system") {
+    switchPipelineSource("system");
+  } else if (savedTab === "pipelines") {
+    switchPipelineSource(state.plSource === "system" ? (_lastNonSystemPlSource || "my") : state.plSource);
   } else if (savedTab === "files") {
     if (savedFile && state.files.some(f => f.name === savedFile)) {
       const fileDraft = draftLoadFile();
@@ -744,6 +754,7 @@ async function boot() {
     }
   } else {
     syncTopTabs();
+    renderFiles($("#search")?.value || "");
   }
 
   // Auto-resume logcat streaming if it was running before the page refresh.

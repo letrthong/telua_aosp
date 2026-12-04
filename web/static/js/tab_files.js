@@ -43,43 +43,62 @@ const PIPELINE_GUI_FILES = {
   "config/overlay/const_dumpsys.config": "dump",
 };
 
+function getPipelineGuiSource(name) {
+  const norm = String(name || "").replace(/\\/g, "/");
+  if (PIPELINE_GUI_FILES[norm]) return PIPELINE_GUI_FILES[norm];
+  const base = norm.split("/").pop() || "";
+  if (base === "const_my_cli.config" || base === "const_my_cli.config.example") return "my";
+  if (base === "const_multi_cli.config" || base === "const_multi_cli.config.example") return "multi";
+  if (base === "const_system_cli.config" || base === "const_system_cli.config.example") return "system";
+  if (base === "const_car.config" || base === "const_car.config.example") return "car";
+  if (base === "const_dumpsys.config" || base === "const_dumpsys.config.example") return "dump";
+  return "";
+}
+
 function renderFiles(filter = "") {
   const list = $("#file-list");
+  if (!list) return;
   list.innerHTML = "";
   const q = filter.trim().toLowerCase();
   const pipelinesActive = !$("#view-pipelines").classList.contains("hidden");
-  const activePlFile = $("#pl-file")?.textContent || "";
+  const activePlFile = ($("#pl-file")?.textContent || "").trim().replace(/\\/g, "/");
 
   const sideTitle = document.querySelector(".side-head h2");
   if (sideTitle) {
     sideTitle.textContent = pipelinesActive ? "Pipeline Configs" : "Config Files";
   }
 
-  const allNames = new Set(state.files.map(f => f.name));
+  const allNames = new Set(state.files.map(f => String(f.name || "").replace(/\\/g, "/")));
   const files = state.files.filter(f => {
-    if (q && !f.name.toLowerCase().includes(q)) return false;
+    const normName = String(f.name || "").replace(/\\/g, "/");
+    if (q && !normName.toLowerCase().includes(q)) return false;
     if (pipelinesActive) {
-      if (!PIPELINE_GUI_FILES[f.name]) return false;
+      if (!getPipelineGuiSource(normName)) return false;
       // Hide .example in Pipelines tab if the active .config file already exists
-      if (f.name.endsWith(".example") && allNames.has(f.name.slice(0, -".example".length))) {
+      if (normName.endsWith(".example") && allNames.has(normName.slice(0, -".example".length))) {
         return false;
       }
     }
     return true;
   });
 
+  let activeLi = null;
   for (const f of files) {
     const li = document.createElement("li");
+    const normName = String(f.name || "").replace(/\\/g, "/");
     li.dataset.name = f.name;
-    const guiSource = PIPELINE_GUI_FILES[f.name];
-    const isOverlay = f.name.startsWith("config/overlay/") || f.name.includes("apk_overlays");
-    const isDec = f.name.includes("/dec_") || f.name.startsWith("dec_");
-    const isCore = f.name === "config/apk.config" || f.name === "apk.config";
+    const guiSource = getPipelineGuiSource(normName);
+    const isOverlay = normName.startsWith("config/overlay/") || normName.includes("apk_overlays");
+    const isDec = normName.includes("/dec_") || normName.startsWith("dec_");
+    const isCore = normName === "config/apk.config" || normName === "apk.config";
     const isActive = pipelinesActive
-      ? (f.name === activePlFile || guiSource === state.plSource)
-      : !!(state.current && state.current.name === f.name);
+      ? (normName === activePlFile || (guiSource && guiSource === state.plSource))
+      : !!(state.current && String(state.current.name || "").replace(/\\/g, "/") === normName);
 
-    if (isActive) li.classList.add("active");
+    if (isActive) {
+      li.classList.add("active");
+      activeLi = li;
+    }
     if (f.readonly) li.classList.add("kind-ro");
     else if (isDec) li.classList.add("kind-dec");
     else if (isOverlay) li.classList.add("kind-overlay");
@@ -100,7 +119,7 @@ function renderFiles(filter = "") {
     }
     const baseSpan = document.createElement("span");
     baseSpan.className = "fname";
-    baseSpan.textContent = basePart;
+    baseSpan.textContent = isOverlay ? `🔐 ${basePart}` : basePart;
     nameWrap.appendChild(baseSpan);
 
     li.title = `${f.name} · ${f.size} bytes · ${f.mtime_str}` +
@@ -136,6 +155,8 @@ function renderFiles(filter = "") {
     const li = document.createElement("li");
     li.innerHTML = `<span class="meta">No matching files</span>`;
     list.appendChild(li);
+  } else if (activeLi && typeof activeLi.scrollIntoView === "function") {
+    activeLi.scrollIntoView({ block: "nearest" });
   }
 }
 
@@ -144,10 +165,10 @@ function renderFiles(filter = "") {
 //   - Files tab active     -> load the clicked file into the text editor.
 function handleFileClick(name) {
   const pipelinesActive = !$("#view-pipelines").classList.contains("hidden");
-  const guiSource = PIPELINE_GUI_FILES[name];
+  const guiSource = getPipelineGuiSource(name);
   if (pipelinesActive && guiSource) {
     switchPipelineSource(guiSource);
-    renderFiles($("#search").value);
+    renderFiles($("#search")?.value || "");
     return;
   }
   openFile(name);

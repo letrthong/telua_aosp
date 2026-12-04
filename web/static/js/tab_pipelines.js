@@ -46,7 +46,15 @@ async function loadPipelines(draft = null) {
   }
 }
 
-let _lastNonSystemPlSource = "my";
+const LAST_NON_SYS_PL_KEY = "telua_web_last_non_sys_source";
+let _lastNonSystemPlSource = (() => {
+  try {
+    const v = localStorage.getItem(LAST_NON_SYS_PL_KEY);
+    return ["my", "multi", "car", "dump"].includes(v) ? v : "my";
+  } catch {
+    return "my";
+  }
+})();
 
 function syncTopTabs() {
   const isFiles = !$("#view-files").classList.contains("hidden");
@@ -86,7 +94,7 @@ function syncTopTabs() {
   $("#tab-tasks")?.classList.toggle("active", isTasks);
   $("#tab-flow")?.classList.toggle("active", isFlow);
   try {
-    const activeTabName = isFiles ? "files" : (isAosp ? "aosp" : (isTerminal ? "terminal" : (isLogcat ? "logcat" : (isDocs ? "docs" : (isBi ? "bi" : (isAi ? "ai" : (isTasks ? "tasks" : (isFlow ? "flow" : (isMirror ? "mirror" : (isPower ? "power" : (isSystem ? "system" : "pipelines")))))))))));
+    const activeTabName = isFiles ? "files" : (isAosp ? "aosp" : (isTerminal ? "terminal" : (isLogcat ? "logcat" : (isDocs ? "docs" : (isBi ? "bi" : (isAi ? "ai" : (isVscode ? "vscode" : (isTasks ? "tasks" : (isFlow ? "flow" : (isMirror ? "mirror" : (isPower ? "power" : (isSystem ? "system" : "pipelines"))))))))))));
     localStorage.setItem(LAST_TAB_KEY, activeTabName);
     localStorage.setItem(LAST_SOURCE_KEY, state.plSource);
   } catch { /* ignore */ }
@@ -94,26 +102,36 @@ function syncTopTabs() {
 
 function switchPipelineSource(source) {
   if (source === "docker") source = "system";
-  if (source !== "system") _lastNonSystemPlSource = source;
-  // Ensure Pipelines view is visible if user clicks a source while in Terminal, Files, Docs, Logcat, AOSP, Mirror or Power
+  if (source !== "system") {
+    _lastNonSystemPlSource = source;
+    try { localStorage.setItem(LAST_NON_SYS_PL_KEY, source); } catch { /* ignore */ }
+  }
+  // Ensure Pipelines view is visible if user clicks a source while in another tab
   $("#view-files")?.classList.add("hidden");
   $("#view-aosp")?.classList.add("hidden");
   $("#view-terminal")?.classList.add("hidden");
   $("#view-docs")?.classList.add("hidden");
   $("#view-logcat")?.classList.add("hidden");
+  $("#view-bi")?.classList.add("hidden");
+  $("#view-ai")?.classList.add("hidden");
+  $("#view-vscode")?.classList.add("hidden");
+  $("#view-flow")?.classList.add("hidden");
   $("#view-mirror")?.classList.add("hidden");
   $("#view-power")?.classList.add("hidden");
   $("#view-tasks")?.classList.add("hidden");
   $("#view-pipelines")?.classList.remove("hidden");
+  $(".layout")?.classList.remove("no-sidebar");
+  document.querySelectorAll("#pl-source-switch .src-btn").forEach(b =>
+    b.classList.toggle("active", b.dataset.source === source));
   if (state.plSource === source) {
     syncTopTabs();
+    renderFiles($("#search")?.value || "");
     return;
   }
   if (state.plDirty && !confirm("Switch source with unsaved pipeline edits?\n\nThe current draft is kept in browser storage and will be restored when you switch back.")) return;
   state.plSource = source;
-  document.querySelectorAll("#pl-source-switch .src-btn").forEach(b =>
-    b.classList.toggle("active", b.dataset.source === source));
   syncTopTabs();
+  renderFiles($("#search")?.value || "");
   loadPipelines(draftLoadPipelines());
 }
 

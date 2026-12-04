@@ -582,7 +582,7 @@ code,
 }
 
 .file-list li.kind-overlay {
-  border-left-color: #bc8cff;
+  border-left-color: #484f58;
 }
 
 .file-list li.kind-dec {
@@ -604,10 +604,16 @@ code,
 }
 
 .file-list li.active {
-  background: rgba(56, 139, 253, .16);
+  background: rgba(56, 139, 253, .22);
   border-color: var(--accent);
   border-left-width: 4px;
-  box-shadow: 0 0 0 1px rgba(88, 166, 255, .28);
+  border-left-color: var(--accent);
+  box-shadow: 0 0 0 1px rgba(88, 166, 255, .42), inset 0 0 12px rgba(88, 166, 255, .08);
+}
+
+.file-list li.active .fname {
+  color: #ffffff;
+  font-weight: 700;
 }
 
 .file-list .fname-wrap {
@@ -641,7 +647,7 @@ code,
 }
 
 .file-list li.kind-overlay .fname {
-  color: #d2a8ff;
+  color: #c9d1d9;
 }
 
 .file-list li.kind-dec .fname {
