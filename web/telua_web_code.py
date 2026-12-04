@@ -1018,6 +1018,130 @@ def api_code_symbols():
     return jsonify({"ok": True, "lang": lang, "symbols": symbols})
 
 
+@code_bp.route("/api/code/references", methods=["GET"])
+def api_code_references():
+    """Find all references/usages of a symbol across the active workspace root."""
+    root_id = request.args.get("root", "")
+    symbol = (request.args.get("symbol") or "").strip()
+    current_path = (request.args.get("current_path") or "").strip()
+    lang = (request.args.get("lang") or "").strip().lower()
+    limit = max(1, min(int(request.args.get("limit") or 80), 200))
+
+    if not symbol or not re.match(r"^[A-Za-z_]\w*$", symbol):
+        return jsonify({"ok": False, "error": "Invalid or empty symbol.", "matches": []}), 400
+
+    base, _, err = _resolve_safe_path(root_id, "")
+    if err or not base:
+        return jsonify({"ok": False, "error": err or "Invalid root.", "matches": []}), 400
+
+    cur_fp = None
+    if current_path:
+        _, target, terr = _resolve_safe_path(root_id, current_path)
+        if not terr and target and target.is_file():
+            cur_fp = target
+
+    allowed_exts = _SOURCE_EXTS_BY_LANG.get(lang, _ALL_CODE_EXTS) | {".aidl", ".xml", ".bp", ".mk"}
+    sym_re = re.compile(rf"\b{re.escape(symbol)}\b")
+    matches: List[dict] = []
+
+    for fp in _iter_candidate_files(base, cur_fp, allowed_exts, max_files=320):
+        try:
+            if fp.stat().st_size > 768 * 1024:
+                continue
+            raw = fp.read_bytes()
+            if _is_probably_binary(raw):
+                continue
+            text = raw.decode("utf-8", errors="replace")
+            if symbol not in text:
+                continue
+            rel = fp.relative_to(base).as_posix()
+            is_cur = bool(cur_fp and fp == cur_fp.resolve())
+            for lineno, line in enumerate(text.splitlines(), 1):
+                m = sym_re.search(line)
+                if m:
+                    matches.append({
+                        "path": rel,
+                        "line": lineno,
+                        "col": m.start() + 1,
+                        "kind": "ref",
+                        "preview": line.strip()[:160],
+                        "is_current": is_cur,
+                    })
+                    if len(matches) >= limit:
+                        break
+        except Exception:
+            continue
+        if len(matches) >= limit:
+            break
+
+    matches.sort(key=lambda m: (0 if m["is_current"] else 1, m["path"], m["line"]))
+    return jsonify({"ok": True, "symbol": symbol, "matches": matches[:limit]})
+
+
+@code_bp.route("/api/code/grep", methods=["GET"])
+def api_code_grep():
+    """Search text/code content across files in the active workspace root."""
+    root_id = request.args.get("root", "")
+    query = (request.args.get("q") or "").strip()
+    case_sensitive = request.args.get("case", "0") in ("1", "true", "True")
+    current_path = (request.args.get("current_path") or "").strip()
+    limit = max(1, min(int(request.args.get("limit") or 100), 200))
+
+    if len(query) < 2:
+        return jsonify({"ok": False, "error": "Nhập ít nhất 2 ký tự để tìm kiếm nội dung.", "matches": []}), 400
+
+    base, _, err = _resolve_safe_path(root_id, "")
+    if err or not base:
+        return jsonify({"ok": False, "error": err or "Invalid root.", "matches": []}), 400
+
+    cur_fp = None
+    if current_path:
+        _, target, terr = _resolve_safe_path(root_id, current_path)
+        if not terr and target and target.is_file():
+            cur_fp = target
+
+    grep_exts = _ALL_CODE_EXTS | {
+        ".md", ".rst", ".txt", ".json", ".yaml", ".yml", ".xml", ".aidl",
+        ".bp", ".mk", ".sh", ".css", ".html", ".config", ".conf", ".ini",
+    }
+    needle = query if case_sensitive else query.lower()
+    matches: List[dict] = []
+
+    for fp in _iter_candidate_files(base, cur_fp, grep_exts, max_files=360):
+        try:
+            if fp.stat().st_size > 768 * 1024:
+                continue
+            raw = fp.read_bytes()
+            if _is_probably_binary(raw):
+                continue
+            text = raw.decode("utf-8", errors="replace")
+            hay_all = text if case_sensitive else text.lower()
+            if needle not in hay_all:
+                continue
+            rel = fp.relative_to(base).as_posix()
+            is_cur = bool(cur_fp and fp == cur_fp.resolve())
+            for lineno, line in enumerate(text.splitlines(), 1):
+                hay = line if case_sensitive else line.lower()
+                idx = hay.find(needle)
+                if idx >= 0:
+                    matches.append({
+                        "path": rel,
+                        "line": lineno,
+                        "col": idx + 1,
+                        "preview": line.strip()[:160],
+                        "is_current": is_cur,
+                    })
+                    if len(matches) >= limit:
+                        break
+        except Exception:
+            continue
+        if len(matches) >= limit:
+            break
+
+    matches.sort(key=lambda m: (0 if m["is_current"] else 1, m["path"], m["line"]))
+    return jsonify({"ok": True, "query": query, "matches": matches[:limit]})
+
+
 # ==============================================================================
 # Visual Code <-> AI Agent Live Context Bridge
 # ==============================================================================

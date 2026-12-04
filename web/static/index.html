@@ -1158,6 +1158,11 @@
           <button class="btn btn-xs btn-3d btn-3d-violet" id="btn-vscode-ask-ai" disabled title="Gửi ngữ cảnh file/đoạn code đang mở sang tab AI Agent để hỏi hoặc nhờ sửa code">🤖 Ask AI</button>
           <button class="btn btn-xs ghost" id="btn-vscode-back" disabled title="Quay lại vị trí trước khi nhảy Definition (Alt+Left)">◀ Back</button>
           <button class="btn btn-xs ghost" id="btn-vscode-goto-def" disabled title="Nhảy tới nơi định nghĩa hàm/class đang chọn (F12 hoặc Chuột phải)">🎯 Go to Def</button>
+          <button class="btn btn-xs ghost" id="btn-vscode-find" disabled title="Tìm &amp; Thay thế trong file (Ctrl+F / Ctrl+H)">🔍 Find</button>
+          <button class="btn btn-xs ghost" id="btn-vscode-outline" disabled title="Danh sách hàm/class trong file (Ctrl+Shift+O) hoặc nhảy dòng (Ctrl+G)">📑 Outline</button>
+          <button class="btn btn-xs ghost" id="btn-vscode-structure" disabled title="Bật/tắt bảng Structure bên phải (xem nhanh các hàm Public / All của class)">📐 Structure</button>
+          <button class="btn btn-xs ghost" id="btn-vscode-grep" title="Tìm kiếm nội dung code/hàm toàn project (Ctrl+Shift+F)">🌐 Grep</button>
+          <button class="btn btn-xs btn-3d-subtle hidden" id="btn-vscode-preview" title="Xem trước file Markdown (.md) / Sphinx (.rst) trực tiếp">👁 Preview</button>
           <button class="btn btn-xs ghost" id="btn-vscode-refresh" title="Tải lại cây thư mục">⟳ Refresh</button>
           <button class="btn btn-xs ghost" id="btn-vscode-reload" disabled title="Tải lại file từ ổ đĩa (bỏ thay đổi chưa lưu)">↺ Reload</button>
           <button class="btn btn-xs ghost" id="btn-vscode-config" title="Cấu hình trình soạn thảo Visual Code (format theo ngôn ngữ, khoảng trắng cuối dòng, Tab size, EOL...)">⚙ Config</button>
@@ -1230,10 +1235,49 @@
                 <div id="vscode-ac-popup" class="vscode-ac-popup hidden"></div>
               </div>
             </div>
+            <!-- Live Rendered Preview for Markdown (.md) & reStructuredText (.rst) -->
+            <div id="vscode-doc-preview" class="vscode-doc-preview hidden"></div>
+
+            <!-- Floating Find & Replace Bar (Ctrl+F / Ctrl+H) -->
+            <div id="vscode-find-bar" class="vscode-find-bar hidden">
+              <div class="vscode-find-row">
+                <button type="button" class="btn btn-xs ghost" id="btn-vscode-find-toggle-rep" title="Mở/ẩn ô Replace (Ctrl+H)">▸</button>
+                <input type="text" id="vscode-find-input" class="term-input mono" placeholder="Find in file…" autocomplete="off">
+                <button type="button" class="btn btn-xs ghost" id="btn-vscode-find-case" title="Match Case (Aa)">Aa</button>
+                <span id="vscode-find-count" class="meta mono" style="font-size:10.5px;min-width:44px;text-align:center;">0/0</span>
+                <button type="button" class="btn btn-xs ghost" id="btn-vscode-find-prev" title="Previous match (Shift+Enter)">↑</button>
+                <button type="button" class="btn btn-xs ghost" id="btn-vscode-find-next" title="Next match (Enter)">↓</button>
+                <button type="button" class="btn btn-xs ghost" id="btn-vscode-find-close" title="Close (Esc)">✕</button>
+              </div>
+              <div id="vscode-replace-row" class="vscode-find-row hidden" style="margin-top:5px;">
+                <span style="width:22px;display:inline-block;"></span>
+                <input type="text" id="vscode-replace-input" class="term-input mono" placeholder="Replace with…" autocomplete="off">
+                <button type="button" class="btn btn-xs" id="btn-vscode-replace-one" title="Replace current match">Replace</button>
+                <button type="button" class="btn btn-xs primary" id="btn-vscode-replace-all" title="Replace all matches in file">All</button>
+              </div>
+            </div>
+
+            <!-- Unified Quick Palette: Outline (Ctrl+Shift+O) | Go to Line (Ctrl+G) | Global Grep (Ctrl+Shift+F) -->
+            <div id="vscode-quick-palette" class="vscode-quick-palette hidden">
+              <div class="vscode-qp-head">
+                <span id="vscode-qp-title" class="mono">📑 Outline</span>
+                <div style="display:flex;align-items:center;gap:4px;">
+                  <button type="button" class="btn btn-xs ghost vscode-qp-mode" data-qp-mode="outline" title="Symbols in file (Ctrl+Shift+O)">📑 Outline</button>
+                  <button type="button" class="btn btn-xs ghost vscode-qp-mode" data-qp-mode="line" title="Go to Line (Ctrl+G)"># Line</button>
+                  <button type="button" class="btn btn-xs ghost vscode-qp-mode" data-qp-mode="grep" title="Search in Files (Ctrl+Shift+F)">🌐 Grep</button>
+                  <button type="button" class="vscode-tab-close" id="btn-vscode-qp-close">×</button>
+                </div>
+              </div>
+              <div class="vscode-qp-input-wrap">
+                <input type="text" id="vscode-qp-input" class="term-input mono" placeholder="Gõ để lọc hàm/class…" autocomplete="off">
+              </div>
+              <div id="vscode-qp-list" class="vscode-qp-list"></div>
+            </div>
             <!-- Editor Right-Click Context Menu (Go to Definition / Suggest) -->
             <div id="vscode-editor-ctx-menu" class="vscode-ctx-menu hidden">
               <div id="vscode-ed-ctx-sym" class="vscode-ctx-header mono">Symbol</div>
               <button type="button" class="vscode-ctx-item" id="btn-vscode-ed-goto-def">🎯 Go to Definition <span class="vscode-kbd">F12</span></button>
+              <button type="button" class="vscode-ctx-item" id="btn-vscode-ed-find-refs">🔎 Find All References <span class="vscode-kbd">Shift+F12</span></button>
               <button type="button" class="vscode-ctx-item" id="btn-vscode-ed-suggest">💡 Trigger Suggest (Gợi ý hàm) <span class="vscode-kbd">Ctrl+Space</span></button>
               <button type="button" class="vscode-ctx-item" id="btn-vscode-ed-ask-ai">🤖 Ask AI about this code</button>
               <button type="button" class="vscode-ctx-item" id="btn-vscode-ed-git-diff">🔀 Git Diff (Working / HEAD~1)</button>
@@ -1285,6 +1329,25 @@
             </div>
           </div>
         </div>
+
+        <!-- Right Sidebar: Class Structure / Public Methods Outline -->
+        <aside id="vscode-structure-panel" class="vscode-structure-panel hidden">
+          <div class="vscode-structure-head">
+            <span class="vscode-sidebar-title">📐 STRUCTURE</span>
+            <button type="button" class="vscode-tab-close" id="btn-vscode-structure-close" title="Đóng bảng Structure">×</button>
+          </div>
+          <div class="vscode-structure-controls">
+            <div class="vscode-structure-vis-tabs">
+              <button type="button" class="btn btn-xs vscode-struct-vis active" data-vis="public" title="Chỉ hiện các hàm Public &amp; Class">🟢 Public</button>
+              <button type="button" class="btn btn-xs vscode-struct-vis" data-vis="all" title="Hiện tất cả (Public / Protected / Private)">📋 All</button>
+            </div>
+            <input type="search" id="vscode-structure-filter" class="term-input mono"
+              placeholder="Lọc tên hàm…" autocomplete="off" style="width:100%;box-sizing:border-box;font-size:11px;padding:4px 7px;">
+          </div>
+          <div id="vscode-structure-list" class="vscode-structure-list">
+            <div class="meta" style="padding:10px;font-size:11.5px;">Mở file code để xem cấu trúc class.</div>
+          </div>
+        </aside>
       </div>
     </section>
 

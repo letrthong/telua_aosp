@@ -1696,6 +1696,17 @@ function vscodeWireEvents() {
     vscodeHideEditorContextMenu();
     vscodeGoToDefinition(sym);
   });
+  $("#btn-vscode-ed-find-refs")?.addEventListener("click", () => {
+    const sym = vscodeState.edCtxSymbol;
+    vscodeHideEditorContextMenu();
+    vscodeFindAllReferences(sym);
+  });
+  $("#btn-vscode-find")?.addEventListener("click", () => vscodeOpenFindBar(false));
+  $("#btn-vscode-outline")?.addEventListener("click", () => vscodeOpenQuickPalette("outline"));
+  $("#btn-vscode-structure")?.addEventListener("click", () => vscodeToggleStructurePanel());
+  $("#btn-vscode-grep")?.addEventListener("click", () => vscodeOpenQuickPalette("grep"));
+  $("#btn-vscode-preview")?.addEventListener("click", () => vscodeToggleDocPreview());
+  vscodeWireFindAndPaletteEvents();
   $("#btn-vscode-ed-suggest")?.addEventListener("click", () => {
     vscodeHideEditorContextMenu();
     vscodeTriggerAutocomplete(true);
@@ -1843,9 +1854,49 @@ function vscodeWireEvents() {
       }
       return;
     }
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "f") {
+      e.preventDefault();
+      vscodeOpenFindBar(false);
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "h") {
+      e.preventDefault();
+      vscodeOpenFindBar(true);
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === "f") {
+      e.preventDefault();
+      vscodeOpenQuickPalette("grep");
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.shiftKey && !e.altKey && e.key.toLowerCase() === "o") {
+      e.preventDefault();
+      vscodeOpenQuickPalette("outline");
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "g") {
+      e.preventDefault();
+      vscodeOpenQuickPalette("line");
+      return;
+    }
+    if (e.shiftKey && e.key === "F12") {
+      e.preventDefault();
+      vscodeFindAllReferences();
+      return;
+    }
     if (e.key === "F12") {
       e.preventDefault();
       vscodeGoToDefinition();
+      return;
+    }
+    if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && (e.key === "ArrowUp" || e.key === "ArrowDown")) {
+      e.preventDefault();
+      vscodeMoveSelectedLines(e.key === "ArrowUp" ? -1 : 1);
+      return;
+    }
+    if (e.altKey && e.shiftKey && !e.ctrlKey && !e.metaKey && e.key === "ArrowDown") {
+      e.preventDefault();
+      vscodeDuplicateSelectedLines();
       return;
     }
     if (e.altKey && e.key === "ArrowLeft") {
@@ -1866,17 +1917,36 @@ function vscodeWireEvents() {
       const start = ta.selectionStart;
       const end = ta.selectionEnd;
       const val = ta.value;
-      if (e.shiftKey && start === end) {
+      const hasMultiLineSel = end > start && val.slice(start, end).includes("\n");
+      if (hasMultiLineSel || e.shiftKey) {
         const lineStart = val.lastIndexOf("\n", start - 1) + 1;
-        const linePrefix = val.slice(lineStart, start);
-        const removeLen = linePrefix.startsWith(indentUnit)
-          ? tabSize
-          : (linePrefix.startsWith("\t") ? 1 : Math.min(tabSize, (linePrefix.match(/^ +/) || [""])[0].length));
-        if (removeLen > 0) {
-          ta.value = val.slice(0, lineStart) + val.slice(lineStart + removeLen);
-          ta.selectionStart = ta.selectionEnd = Math.max(lineStart, start - removeLen);
-          ta.dispatchEvent(new Event("input"));
+        const effEnd = (end > lineStart && val[end - 1] === "\n") ? end - 1 : end;
+        const nextNl = val.indexOf("\n", effEnd);
+        const lineEnd = nextNl === -1 ? val.length : nextNl;
+        const block = val.slice(lineStart, lineEnd);
+        const eol = block.includes("\r\n") ? "\r\n" : "\n";
+        const lines = block.split(/\r?\n/);
+        let nextLines;
+        if (e.shiftKey) {
+          nextLines = lines.map((ln) => {
+            if (ln.startsWith(indentUnit)) return ln.slice(tabSize);
+            if (ln.startsWith("\t")) return ln.slice(1);
+            const sp = (ln.match(/^ +/) || [""])[0].length;
+            return sp > 0 ? ln.slice(Math.min(tabSize, sp)) : ln;
+          });
+        } else {
+          nextLines = lines.map((ln) => (ln.length > 0 ? indentUnit + ln : ln));
         }
+        const nextBlock = nextLines.join(eol);
+        ta.value = val.slice(0, lineStart) + nextBlock + val.slice(lineEnd);
+        if (end > start) {
+          ta.selectionStart = lineStart;
+          ta.selectionEnd = lineStart + nextBlock.length;
+        } else {
+          const delta = nextBlock.length - block.length;
+          ta.selectionStart = ta.selectionEnd = Math.max(lineStart, start + delta);
+        }
+        ta.dispatchEvent(new Event("input"));
         return;
       }
       ta.value = val.substring(0, start) + indentUnit + val.substring(end);
@@ -2758,6 +2828,9 @@ function vscodeUpdateButtonsAndStatus() {
   const btnSave = $("#btn-vscode-save");
   const btnReload = $("#btn-vscode-reload");
   const btnGoto = $("#btn-vscode-goto-def");
+  const btnFind = $("#btn-vscode-find");
+  const btnOutline = $("#btn-vscode-outline");
+  const btnStruct = $("#btn-vscode-structure");
   const btnBack = $("#btn-vscode-back");
   const btnAskAi = $("#btn-vscode-ask-ai");
   const sbStatus = $("#vscode-sb-status");
@@ -2771,7 +2844,12 @@ function vscodeUpdateButtonsAndStatus() {
     if (btnSave) btnSave.disabled = true;
     if (btnReload) btnReload.disabled = true;
     if (btnGoto) btnGoto.disabled = true;
+    if (btnFind) btnFind.disabled = true;
+    if (btnOutline) btnOutline.disabled = true;
+    if (btnStruct) btnStruct.disabled = true;
     if (btnAskAi) btnAskAi.disabled = true;
+    vscodeSyncDocPreviewUI(null);
+    vscodeRenderStructurePanel();
     if (sbStatus) sbStatus.textContent = "Ready";
     sbDirty?.classList.add("hidden");
     if (sbStats) sbStats.textContent = "0 lines · 0 B";
@@ -2788,7 +2866,12 @@ function vscodeUpdateButtonsAndStatus() {
   if (btnSave) btnSave.disabled = tab.readonly || !isDirty;
   if (btnReload) btnReload.disabled = false;
   if (btnGoto) btnGoto.disabled = false;
+  if (btnFind) btnFind.disabled = false;
+  if (btnOutline) btnOutline.disabled = false;
+  if (btnStruct) btnStruct.disabled = false;
   if (btnAskAi) btnAskAi.disabled = false;
+  vscodeSyncDocPreviewUI(tab);
+  vscodeRenderStructurePanel();
   if (sbStatus) sbStatus.textContent = tab.readonly ? "Read-only" : (isDirty ? "Editing" : "Saved ✓");
   sbDirty?.classList.toggle("hidden", !isDirty);
   if (sbStats) sbStats.textContent = `${lines} lines · ${sizeStr}`;
@@ -2950,6 +3033,8 @@ function vscodeShowEditorContextMenu(x, y, symbol) {
   }
   const gotoBtn = $("#btn-vscode-ed-goto-def");
   if (gotoBtn) gotoBtn.disabled = !symbol;
+  const refsBtn = $("#btn-vscode-ed-find-refs");
+  if (refsBtn) refsBtn.disabled = !symbol;
   const fmtBtn = $("#btn-vscode-ed-format");
   if (fmtBtn) {
     fmtBtn.disabled = !tab || tab.readonly;
@@ -3721,3 +3806,967 @@ function vscodeAskAI() {
   toast("🤖 Đã liên kết Visual Code → AI Agent", `AI đã nhận ngữ cảnh file '${tab.name}'.`, "ok", 2800);
 }
 
+
+/* ==============================================================================
+   Line Editing Shortcuts (Move Lines Up/Down, Duplicate Lines)
+   ============================================================================== */
+function vscodeMoveSelectedLines(dir) {
+  const tab = vscodeGetActiveTab();
+  const ta = $("#vscode-textarea");
+  if (!tab || tab.readonly || !ta) return;
+  const val = ta.value || "";
+  const eol = val.includes("\r\n") ? "\r\n" : "\n";
+  const lines = val.split(/\r?\n/);
+  const start = ta.selectionStart || 0;
+  const end = ta.selectionEnd || 0;
+  const startLine = val.slice(0, start).split(/\r?\n/).length - 1;
+  const effEnd = (end > start && val[end - 1] === "\n") ? end - 1 : end;
+  const endLine = val.slice(0, effEnd).split(/\r?\n/).length - 1;
+
+  if (dir < 0 && startLine <= 0) return;
+  if (dir > 0 && endLine >= lines.length - 1) return;
+
+  const block = lines.slice(startLine, endLine + 1);
+  if (dir < 0) {
+    const swap = lines[startLine - 1];
+    lines.splice(startLine - 1, block.length + 1, ...block, swap);
+  } else {
+    const swap = lines[endLine + 1];
+    lines.splice(startLine, block.length + 1, swap, ...block);
+  }
+  const nextVal = lines.join(eol);
+  const newStartLine = startLine + dir;
+  const newEndLine = endLine + dir;
+  let newStart = 0;
+  for (let i = 0; i < newStartLine; i++) newStart += lines[i].length + eol.length;
+  let newEnd = newStart;
+  for (let i = newStartLine; i <= newEndLine; i++) newEnd += lines[i].length + (i < newEndLine ? eol.length : 0);
+
+  ta.value = nextVal;
+  ta.selectionStart = newStart;
+  ta.selectionEnd = end > start ? newEnd : newStart;
+  ta.dispatchEvent(new Event("input"));
+}
+
+function vscodeDuplicateSelectedLines() {
+  const tab = vscodeGetActiveTab();
+  const ta = $("#vscode-textarea");
+  if (!tab || tab.readonly || !ta) return;
+  const val = ta.value || "";
+  const eol = val.includes("\r\n") ? "\r\n" : "\n";
+  const start = ta.selectionStart || 0;
+  const end = ta.selectionEnd || 0;
+  const lineStart = val.lastIndexOf("\n", start - 1) + 1;
+  const effEnd = (end > lineStart && val[end - 1] === "\n") ? end - 1 : end;
+  const nextNl = val.indexOf("\n", effEnd);
+  const lineEnd = nextNl === -1 ? val.length : nextNl;
+  const block = val.slice(lineStart, lineEnd);
+  const insertPos = lineEnd;
+  ta.value = val.slice(0, insertPos) + eol + block + val.slice(insertPos);
+  ta.selectionStart = insertPos + eol.length;
+  ta.selectionEnd = insertPos + eol.length + block.length;
+  ta.dispatchEvent(new Event("input"));
+}
+
+/* ==============================================================================
+   Find All References (Shift+F12 / Right-Click)
+   ============================================================================== */
+async function vscodeFindAllReferences(explicitSymbol = "") {
+  const tab = vscodeGetActiveTab();
+  const ta = $("#vscode-textarea");
+  if (!tab || !ta) return;
+  let symbol = (explicitSymbol || "").trim();
+  if (!symbol) {
+    const sel = ta.value.slice(ta.selectionStart || 0, ta.selectionEnd || 0).trim();
+    if (/^[A-Za-z_]\w*$/.test(sel)) {
+      symbol = sel;
+    } else {
+      symbol = typeof vscodeGetWordAtOffset === "function"
+        ? vscodeGetWordAtOffset(ta.value, ta.selectionStart || 0)
+        : "";
+    }
+  }
+  if (!symbol) {
+    toast("Find References", "Đặt con trỏ hoặc bôi đen tên hàm/biến để tìm tất cả nơi tham chiếu.", "info", 2800);
+    return;
+  }
+  try {
+    const qs = new URLSearchParams({
+      root: tab.root,
+      symbol,
+      current_path: tab.path,
+      lang: tab.lang || "",
+      limit: "100",
+    });
+    const data = await api(`/api/code/references?${qs.toString()}`);
+    const matches = data.matches || [];
+    if (!matches.length) {
+      toast("Find References", `Không tìm thấy tham chiếu nào cho '${symbol}'.`, "warn", 2800);
+      return;
+    }
+    const picker = $("#vscode-def-picker");
+    const titleEl = $("#vscode-def-picker-title");
+    const listEl = $("#vscode-def-picker-list");
+    if (!picker || !listEl) return;
+    if (titleEl) titleEl.textContent = `🔎 References of '${symbol}' (${matches.length})`;
+    listEl.innerHTML = matches.map((m, idx) => `
+      <div class="vscode-def-item" data-idx="${idx}">
+        <div class="vscode-def-item-loc">${vscodeEscapeHtml(m.path)}:${m.line}</div>
+        <div class="vscode-def-item-sig mono">${vscodeEscapeHtml(m.preview || "")}</div>
+      </div>
+    `).join("");
+    listEl.querySelectorAll(".vscode-def-item").forEach((el) => {
+      el.addEventListener("click", async () => {
+        const m = matches[Number(el.dataset.idx)];
+        picker.classList.add("hidden");
+        if (m) await vscodeJumpToLocation(tab.root, m.path, m.line, m.col || 1, true);
+      });
+    });
+    picker.classList.remove("hidden");
+  } catch (err) {
+    toast("Find References lỗi", err.message, "err", 3500);
+  }
+}
+
+/* ==============================================================================
+   Find & Replace in Active File (Ctrl+F / Ctrl+H)
+   ============================================================================== */
+const _vscodeFindState = {
+  matches: [],
+  idx: -1,
+  caseSensitive: false,
+};
+
+function vscodeOpenFindBar(showReplace = false) {
+  const tab = vscodeGetActiveTab();
+  const ta = $("#vscode-textarea");
+  const bar = $("#vscode-find-bar");
+  const inp = $("#vscode-find-input");
+  const repRow = $("#vscode-replace-row");
+  const togBtn = $("#btn-vscode-find-toggle-rep");
+  if (!tab || !ta || !bar || !inp) return;
+
+  // Exit preview if currently previewing so find works in editor
+  if (vscodeState.docPreviewOpen) vscodeToggleDocPreview(false);
+
+  bar.classList.remove("hidden");
+  if (repRow) repRow.classList.toggle("hidden", !showReplace);
+  if (togBtn) togBtn.textContent = showReplace ? "▾" : "▸";
+
+  const sel = ta.value.slice(ta.selectionStart || 0, ta.selectionEnd || 0);
+  if (sel && !sel.includes("\n") && sel.length <= 120) {
+    inp.value = sel;
+  }
+  vscodeFindComputeMatches(true);
+  inp.focus();
+  inp.select();
+}
+
+function vscodeCloseFindBar() {
+  $("#vscode-find-bar")?.classList.add("hidden");
+  $("#vscode-textarea")?.focus();
+}
+
+function vscodeFindComputeMatches(jumpNearest = false) {
+  const ta = $("#vscode-textarea");
+  const inp = $("#vscode-find-input");
+  const cntEl = $("#vscode-find-count");
+  if (!ta || !inp) return;
+  const q = inp.value || "";
+  _vscodeFindState.matches = [];
+  _vscodeFindState.idx = -1;
+  if (!q) {
+    if (cntEl) cntEl.textContent = "0/0";
+    return;
+  }
+  const text = ta.value || "";
+  const hay = _vscodeFindState.caseSensitive ? text : text.toLowerCase();
+  const needle = _vscodeFindState.caseSensitive ? q : q.toLowerCase();
+  let pos = 0;
+  while (pos <= hay.length) {
+    const hit = hay.indexOf(needle, pos);
+    if (hit === -1) break;
+    _vscodeFindState.matches.push({ start: hit, end: hit + q.length });
+    pos = hit + Math.max(1, needle.length);
+    if (_vscodeFindState.matches.length >= 2000) break;
+  }
+  if (!_vscodeFindState.matches.length) {
+    if (cntEl) cntEl.textContent = "0/0";
+    return;
+  }
+  if (jumpNearest) {
+    const cur = ta.selectionStart || 0;
+    const foundIdx = _vscodeFindState.matches.findIndex((m) => m.start >= cur);
+    _vscodeFindState.idx = foundIdx >= 0 ? foundIdx : 0;
+    vscodeFindSelectCurrent(false);
+  } else if (cntEl) {
+    cntEl.textContent = `${Math.max(1, _vscodeFindState.idx + 1)}/${_vscodeFindState.matches.length}`;
+  }
+}
+
+function vscodeFindSelectCurrent(focusEditor = false) {
+  const ta = $("#vscode-textarea");
+  const cntEl = $("#vscode-find-count");
+  const total = _vscodeFindState.matches.length;
+  if (!ta || !total) {
+    if (cntEl) cntEl.textContent = "0/0";
+    return;
+  }
+  const idx = ((_vscodeFindState.idx % total) + total) % total;
+  _vscodeFindState.idx = idx;
+  const m = _vscodeFindState.matches[idx];
+  if (cntEl) cntEl.textContent = `${idx + 1}/${total}`;
+  ta.setSelectionRange(m.start, m.end);
+  // Scroll editor to match line
+  const lineIdx = (ta.value.slice(0, m.start).match(/\n/g) || []).length;
+  const lh = Math.round((vscodeState.fontSize || 13) * 1.55);
+  ta.scrollTop = Math.max(0, lineIdx * lh - Math.floor(ta.clientHeight * 0.35));
+  if (typeof vscodeSyncScroll === "function") vscodeSyncScroll();
+  if (focusEditor) ta.focus();
+}
+
+function vscodeFindStep(delta) {
+  if (!_vscodeFindState.matches.length) {
+    vscodeFindComputeMatches(true);
+    return;
+  }
+  _vscodeFindState.idx += delta;
+  vscodeFindSelectCurrent(false);
+}
+
+function vscodeReplaceOne() {
+  const tab = vscodeGetActiveTab();
+  const ta = $("#vscode-textarea");
+  const rep = $("#vscode-replace-input")?.value ?? "";
+  if (!tab || tab.readonly || !ta) return;
+  if (!_vscodeFindState.matches.length || _vscodeFindState.idx < 0) {
+    vscodeFindComputeMatches(true);
+    return;
+  }
+  const m = _vscodeFindState.matches[_vscodeFindState.idx];
+  const val = ta.value || "";
+  ta.value = val.slice(0, m.start) + rep + val.slice(m.end);
+  ta.selectionStart = ta.selectionEnd = m.start + rep.length;
+  ta.dispatchEvent(new Event("input"));
+  vscodeFindComputeMatches(true);
+}
+
+function vscodeReplaceAll() {
+  const tab = vscodeGetActiveTab();
+  const ta = $("#vscode-textarea");
+  const q = $("#vscode-find-input")?.value || "";
+  const rep = $("#vscode-replace-input")?.value ?? "";
+  if (!tab || tab.readonly || !ta || !q) return;
+  vscodeFindComputeMatches(false);
+  const count = _vscodeFindState.matches.length;
+  if (!count) return;
+  const escRe = q.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const re = new RegExp(escRe, _vscodeFindState.caseSensitive ? "g" : "gi");
+  ta.value = (ta.value || "").replace(re, () => rep);
+  ta.dispatchEvent(new Event("input"));
+  vscodeFindComputeMatches(false);
+  toast("Replace All ✓", `Đã thay thế ${count} vị trí trong '${tab.name}'.`, "ok", 2500);
+}
+
+/* ==============================================================================
+   Quick Palette: Outline (Ctrl+Shift+O) | Go to Line (Ctrl+G) | Global Grep (Ctrl+Shift+F)
+   ============================================================================== */
+const _vscodeQpState = {
+  mode: "outline", // "outline" | "line" | "grep"
+  items: [],
+  activeIdx: 0,
+  grepTimer: null,
+};
+
+function vscodeExtractFileOutline(text, lang) {
+  const lines = String(text || "").split(/\r?\n/);
+  const items = [];
+  const l = String(lang || "").toLowerCase();
+
+  if (l === "markdown" || l === "md") {
+    lines.forEach((ln, i) => {
+      const m = ln.match(/^(#{1,4})\s+(.+?)\s*$/);
+      if (m) items.push({ kind: `H${m[1].length}`, label: m[2], line: i + 1, col: 1 });
+    });
+    return items;
+  }
+  if (l === "rst") {
+    for (let i = 0; i < lines.length - 1; i++) {
+      const cur = lines[i].trim();
+      const nxt = lines[i + 1].trim();
+      if (cur && /^[=\-~^#*+]{3,}$/.test(nxt) && nxt.length >= Math.min(3, cur.length)) {
+        items.push({ kind: "sec", label: cur, line: i + 1, col: 1 });
+      }
+    }
+    return items;
+  }
+  if (l === "python") {
+    lines.forEach((ln, i) => {
+      const m = ln.match(/^(\s*)(async\s+def|def|class)\s+([A-Za-z_]\w*)/);
+      if (m) items.push({ kind: m[2] === "class" ? "class" : "def", label: m[3], line: i + 1, col: m[1].length + 1 });
+    });
+    return items;
+  }
+
+  // Java / Kotlin / C++ / JS / TS / Go / Rust
+  const clsRe = /\b(?:class|interface|enum|struct|namespace|object)\s+([A-Za-z_]\w*)/;
+  const fnJsRe = /^\s*(?:export\s+)?(?:async\s+)?function\s+([A-Za-z_$]\w*)\s*\(/;
+  const fnKtRe = /^\s*(?:override\s+|private\s+|public\s+|internal\s+|protected\s+|suspend\s+)*fun\s+([A-Za-z_]\w*)\s*\(/;
+  const fnJavaCppRe = /^\s*(?:(?:public|private|protected|static|final|synchronized|abstract|native|virtual|inline|override|const|constexpr|explicit|friend|extern)\s+)*[\w:<>,\[\]\*&?]+\s+([A-Za-z_~]\w*(?:::[A-Za-z_~]\w*)?)\s*\([^;]*$/;
+  const skipKw = new Set(["if", "for", "while", "switch", "catch", "return", "new", "throw", "else", "sizeof"]);
+
+  lines.forEach((ln, i) => {
+    const trimmed = ln.trim();
+    if (!trimmed || trimmed.startsWith("//") || trimmed.startsWith("*") || trimmed.startsWith("/*")) return;
+    let m = trimmed.match(clsRe);
+    if (m) {
+      items.push({ kind: "class", label: m[1], line: i + 1, col: ln.indexOf(m[1]) + 1 });
+      return;
+    }
+    m = ln.match(fnJsRe) || ln.match(fnKtRe);
+    if (m) {
+      items.push({ kind: "fn", label: m[1], line: i + 1, col: ln.indexOf(m[1]) + 1 });
+      return;
+    }
+    m = ln.match(fnJavaCppRe);
+    if (m && !skipKw.has(m[1]) && (trimmed.includes("{") || trimmed.endsWith(")"))) {
+      items.push({ kind: "method", label: m[1], line: i + 1, col: ln.indexOf(m[1]) + 1 });
+    }
+  });
+  return items;
+}
+
+function vscodeOpenQuickPalette(mode = "outline") {
+  const pal = $("#vscode-quick-palette");
+  const inp = $("#vscode-qp-input");
+  const titleEl = $("#vscode-qp-title");
+  if (!pal || !inp) return;
+  _vscodeQpState.mode = mode;
+  _vscodeQpState.activeIdx = 0;
+  pal.classList.remove("hidden");
+
+  document.querySelectorAll(".vscode-qp-mode").forEach((b) => {
+    b.classList.toggle("active", b.dataset.qpMode === mode);
+  });
+
+  if (mode === "outline") {
+    if (titleEl) titleEl.textContent = "📑 Outline — Hàm & Class trong file";
+    inp.placeholder = "Gõ tên hàm / class để nhảy nhanh…";
+    inp.value = "";
+    vscodeRenderQuickPalette();
+  } else if (mode === "line") {
+    const tab = vscodeGetActiveTab();
+    const total = tab ? (tab.content || "").split("\n").length : 0;
+    if (titleEl) titleEl.textContent = `# Go to Line (1 – ${total})`;
+    inp.placeholder = `Nhập số dòng (1..${total}) rồi nhấn Enter…`;
+    inp.value = "";
+    vscodeRenderQuickPalette();
+  } else {
+    if (titleEl) titleEl.textContent = "🌐 Search in Files (Global Grep)";
+    inp.placeholder = "Gõ tên hàm / chuỗi code cần tìm toàn project (≥ 2 ký tự)…";
+    const ta = $("#vscode-textarea");
+    const sel = ta ? ta.value.slice(ta.selectionStart || 0, ta.selectionEnd || 0).trim() : "";
+    inp.value = (sel && !sel.includes("\n") && sel.length >= 2 && sel.length <= 80) ? sel : "";
+    vscodeRenderQuickPalette();
+    if (inp.value.length >= 2) vscodeRunGlobalGrep(inp.value);
+  }
+  inp.focus();
+  inp.select();
+}
+
+function vscodeCloseQuickPalette() {
+  $("#vscode-quick-palette")?.classList.add("hidden");
+  $("#vscode-textarea")?.focus();
+}
+
+async function vscodeRunGlobalGrep(query) {
+  const listEl = $("#vscode-qp-list");
+  if (!listEl) return;
+  const q = String(query || "").trim();
+  if (q.length < 2) {
+    _vscodeQpState.items = [];
+    listEl.innerHTML = `<div class="meta" style="padding:12px;">Nhập ít nhất 2 ký tự để tìm nội dung toàn project…</div>`;
+    return;
+  }
+  listEl.innerHTML = `<div class="meta" style="padding:12px;">⏳ Đang tìm '${vscodeEscapeHtml(q)}'…</div>`;
+  try {
+    const tab = vscodeGetActiveTab();
+    const rootId = tab?.root || vscodeState.rootId || "";
+    const qs = new URLSearchParams({
+      root: rootId,
+      q,
+      current_path: tab?.path || "",
+      limit: "100",
+    });
+    const data = await api(`/api/code/grep?${qs.toString()}`);
+    if (_vscodeQpState.mode !== "grep") return;
+    _vscodeQpState.items = (data.matches || []).map((m) => ({
+      kind: "grep",
+      label: m.preview || "",
+      path: m.path,
+      line: m.line,
+      col: m.col || 1,
+      root: rootId,
+    }));
+    _vscodeQpState.activeIdx = 0;
+    vscodeRenderQuickPaletteList();
+  } catch (err) {
+    listEl.innerHTML = `<div class="meta" style="padding:12px;color:#f85149;">✕ ${vscodeEscapeHtml(err.message)}</div>`;
+  }
+}
+
+function vscodeRenderQuickPalette() {
+  const inp = $("#vscode-qp-input");
+  const listEl = $("#vscode-qp-list");
+  if (!inp || !listEl) return;
+  const q = (inp.value || "").trim();
+
+  if (_vscodeQpState.mode === "line") {
+    const tab = vscodeGetActiveTab();
+    const total = tab ? (tab.content || "").split("\n").length : 0;
+    const n = parseInt(q.replace(/^:/, ""), 10);
+    if (Number.isFinite(n) && n >= 1 && n <= Math.max(1, total)) {
+      _vscodeQpState.items = [{ kind: "line", label: `Nhảy tới dòng ${n} / ${total}`, line: n, col: 1 }];
+    } else {
+      _vscodeQpState.items = [];
+    }
+    _vscodeQpState.activeIdx = 0;
+    vscodeRenderQuickPaletteList();
+    return;
+  }
+
+  if (_vscodeQpState.mode === "outline") {
+    const tab = vscodeGetActiveTab();
+    if (!tab) {
+      _vscodeQpState.items = [];
+      listEl.innerHTML = `<div class="meta" style="padding:12px;">Chưa mở file nào.</div>`;
+      return;
+    }
+    const all = vscodeExtractFileOutline(tab.content || "", tab.lang);
+    const ql = q.toLowerCase();
+    _vscodeQpState.items = ql ? all.filter((it) => it.label.toLowerCase().includes(ql)) : all;
+    _vscodeQpState.activeIdx = 0;
+    vscodeRenderQuickPaletteList();
+    return;
+  }
+
+  // grep mode debounced
+  if (_vscodeQpState.grepTimer) clearTimeout(_vscodeQpState.grepTimer);
+  _vscodeQpState.grepTimer = setTimeout(() => vscodeRunGlobalGrep(q), 220);
+}
+
+function vscodeRenderQuickPaletteList() {
+  const listEl = $("#vscode-qp-list");
+  if (!listEl) return;
+  const items = _vscodeQpState.items;
+  if (!items.length) {
+    listEl.innerHTML = `<div class="meta" style="padding:12px;">Không có kết quả phù hợp.</div>`;
+    return;
+  }
+  listEl.innerHTML = items.map((it, idx) => {
+    const activeCls = idx === _vscodeQpState.activeIdx ? " active" : "";
+    const meta = it.path ? `${it.path}:${it.line}` : `Ln ${it.line}`;
+    const badge = it.kind === "grep" ? "🔍" : (it.kind === "class" ? "🔷" : (it.kind === "line" ? "↳" : "ƒ"));
+    return `
+      <div class="vscode-qp-item${activeCls}" data-idx="${idx}">
+        <div class="vscode-qp-item-main mono">${badge} ${vscodeEscapeHtml(it.label)}</div>
+        <div class="vscode-qp-item-meta mono">${vscodeEscapeHtml(meta)}</div>
+      </div>`;
+  }).join("");
+  listEl.querySelectorAll(".vscode-qp-item").forEach((el) => {
+    el.addEventListener("click", () => vscodeAcceptQuickPaletteItem(Number(el.dataset.idx)));
+  });
+}
+
+async function vscodeAcceptQuickPaletteItem(idx) {
+  const it = _vscodeQpState.items[idx];
+  if (!it) return;
+  vscodeCloseQuickPalette();
+  const tab = vscodeGetActiveTab();
+  if (it.path) {
+    await vscodeJumpToLocation(it.root || tab?.root || vscodeState.rootId, it.path, it.line, it.col || 1, true);
+  } else if (tab) {
+    if (vscodeState.docPreviewOpen) vscodeToggleDocPreview(false);
+    await vscodeJumpToLocation(tab.root, tab.path, it.line, it.col || 1, true);
+  }
+}
+
+function vscodeWireFindAndPaletteEvents() {
+  const findInp = $("#vscode-find-input");
+  findInp?.addEventListener("input", () => vscodeFindComputeMatches(true));
+  findInp?.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); vscodeFindStep(e.shiftKey ? -1 : 1); }
+    else if (e.key === "Escape") { e.preventDefault(); vscodeCloseFindBar(); }
+  });
+  $("#vscode-replace-input")?.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); vscodeReplaceOne(); }
+    else if (e.key === "Escape") { e.preventDefault(); vscodeCloseFindBar(); }
+  });
+  $("#btn-vscode-find-next")?.addEventListener("click", () => vscodeFindStep(1));
+  $("#btn-vscode-find-prev")?.addEventListener("click", () => vscodeFindStep(-1));
+  $("#btn-vscode-find-close")?.addEventListener("click", vscodeCloseFindBar);
+  $("#btn-vscode-find-toggle-rep")?.addEventListener("click", () => {
+    const row = $("#vscode-replace-row");
+    const btn = $("#btn-vscode-find-toggle-rep");
+    if (!row) return;
+    const willShow = row.classList.contains("hidden");
+    row.classList.toggle("hidden", !willShow);
+    if (btn) btn.textContent = willShow ? "▾" : "▸";
+    if (willShow) $("#vscode-replace-input")?.focus();
+  });
+  $("#btn-vscode-find-case")?.addEventListener("click", (e) => {
+    _vscodeFindState.caseSensitive = !_vscodeFindState.caseSensitive;
+    e.currentTarget.classList.toggle("active", _vscodeFindState.caseSensitive);
+    vscodeFindComputeMatches(true);
+  });
+  $("#btn-vscode-replace-one")?.addEventListener("click", vscodeReplaceOne);
+  $("#btn-vscode-replace-all")?.addEventListener("click", vscodeReplaceAll);
+
+  // Quick Palette events
+  $("#btn-vscode-qp-close")?.addEventListener("click", vscodeCloseQuickPalette);
+  document.querySelectorAll(".vscode-qp-mode").forEach((btn) => {
+    btn.addEventListener("click", () => vscodeOpenQuickPalette(btn.dataset.qpMode || "outline"));
+  });
+  const qpInp = $("#vscode-qp-input");
+  qpInp?.addEventListener("input", () => vscodeRenderQuickPalette());
+  qpInp?.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") { e.preventDefault(); vscodeCloseQuickPalette(); return; }
+    if (e.key === "ArrowDown" && _vscodeQpState.items.length) {
+      e.preventDefault();
+      _vscodeQpState.activeIdx = (_vscodeQpState.activeIdx + 1) % _vscodeQpState.items.length;
+      vscodeRenderQuickPaletteList();
+      return;
+    }
+    if (e.key === "ArrowUp" && _vscodeQpState.items.length) {
+      e.preventDefault();
+      _vscodeQpState.activeIdx = (_vscodeQpState.activeIdx - 1 + _vscodeQpState.items.length) % _vscodeQpState.items.length;
+      vscodeRenderQuickPaletteList();
+      return;
+    }
+    if (e.key === "Enter" && _vscodeQpState.items.length) {
+      e.preventDefault();
+      vscodeAcceptQuickPaletteItem(_vscodeQpState.activeIdx);
+    }
+  });
+
+  // Right-side Class Structure panel events
+  $("#btn-vscode-structure-close")?.addEventListener("click", () => vscodeToggleStructurePanel(false));
+  $("#vscode-structure-filter")?.addEventListener("input", () => vscodeRenderStructurePanel());
+  document.querySelectorAll(".vscode-struct-vis").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      _vscodeStructState.vis = btn.dataset.vis === "all" ? "all" : "public";
+      try { localStorage.setItem("telua_vscode_struct_vis", _vscodeStructState.vis); } catch { /* ignore */ }
+      document.querySelectorAll(".vscode-struct-vis").forEach((b) =>
+        b.classList.toggle("active", b.dataset.vis === _vscodeStructState.vis)
+      );
+      vscodeRenderStructurePanel();
+    });
+  });
+}
+
+/* ==============================================================================
+   Live Rendered Preview for Markdown (.md) & reStructuredText (.rst)
+   ============================================================================== */
+function vscodeIsPreviewableDoc(tab) {
+  if (!tab) return false;
+  const n = String(tab.name || "").toLowerCase();
+  const l = String(tab.lang || "").toLowerCase();
+  return n.endsWith(".md") || n.endsWith(".markdown") || n.endsWith(".rst") || l === "markdown" || l === "rst";
+}
+
+function vscodeSyncDocPreviewUI(tab) {
+  const btn = $("#btn-vscode-preview");
+  const pane = $("#vscode-doc-preview");
+  const isDoc = vscodeIsPreviewableDoc(tab);
+  if (btn) btn.classList.toggle("hidden", !isDoc);
+  if (!isDoc) {
+    vscodeState.docPreviewOpen = false;
+    pane?.classList.add("hidden");
+    if (btn) btn.textContent = "👁 Preview";
+    return;
+  }
+  if (vscodeState.docPreviewOpen) {
+    if (btn) btn.textContent = "✎ Edit Code";
+    vscodeRenderDocPreview(tab);
+    pane?.classList.remove("hidden");
+  } else {
+    if (btn) btn.textContent = "👁 Preview";
+    pane?.classList.add("hidden");
+  }
+}
+
+function vscodeToggleDocPreview(forceState = null) {
+  const tab = vscodeGetActiveTab();
+  if (!vscodeIsPreviewableDoc(tab)) return;
+  vscodeState.docPreviewOpen = forceState === null ? !vscodeState.docPreviewOpen : Boolean(forceState);
+  vscodeSyncDocPreviewUI(tab);
+}
+
+function _vscodeInlineMd(text) {
+  let s = vscodeEscapeHtml(text);
+  s = s.replace(/`([^`]+)`/g, "<code>$1</code>");
+  s = s.replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>");
+  s = s.replace(/\*([^*]+)\*/g, "<i>$1</i>");
+  s = s.replace(/\[([^\]]+)\]\((https?:\/\/[^\s)]+)\)/g, '<a href="$2" target="_blank" rel="noopener" style="color:var(--accent);">$1</a>');
+  return s;
+}
+
+function vscodeRenderMarkdownHtml(src) {
+  const lines = String(src || "").replace(/\r\n/g, "\n").split("\n");
+  const out = [];
+  let inCode = false;
+  let codeLang = "";
+  let codeBuf = [];
+  let inList = false;
+  let inTable = false;
+
+  const closeList = () => { if (inList) { out.push("</ul>"); inList = false; } };
+  const closeTable = () => { if (inTable) { out.push("</tbody></table>"); inTable = false; } };
+
+  for (let i = 0; i < lines.length; i++) {
+    const ln = lines[i];
+    const fence = ln.match(/^```(\w*)\s*$/);
+    if (fence) {
+      closeList(); closeTable();
+      if (!inCode) {
+        inCode = true;
+        codeLang = fence[1] || "";
+        codeBuf = [];
+      } else {
+        const body = codeBuf.join("\n");
+        if (codeLang.toLowerCase() === "mermaid") {
+          out.push(`<div class="mermaid">${vscodeEscapeHtml(body)}</div>`);
+        } else {
+          out.push(`<pre><code>${vscodeHighlightCode(body, codeLang || "plaintext")}</code></pre>`);
+        }
+        inCode = false;
+      }
+      continue;
+    }
+    if (inCode) { codeBuf.push(ln); continue; }
+
+    if (!ln.trim()) { closeList(); closeTable(); continue; }
+
+    // Markdown table
+    if (ln.trim().startsWith("|") && ln.trim().endsWith("|")) {
+      closeList();
+      const cells = ln.trim().slice(1, -1).split("|").map((c) => c.trim());
+      if (cells.every((c) => /^:?-{2,}:?$/.test(c))) continue;
+      if (!inTable) {
+        inTable = true;
+        out.push(`<table><thead><tr>${cells.map((c) => `<th>${_vscodeInlineMd(c)}</th>`).join("")}</tr></thead><tbody>`);
+      } else {
+        out.push(`<tr>${cells.map((c) => `<td>${_vscodeInlineMd(c)}</td>`).join("")}</tr>`);
+      }
+      continue;
+    } else {
+      closeTable();
+    }
+
+    const h = ln.match(/^(#{1,4})\s+(.+)$/);
+    if (h) { closeList(); out.push(`<h${h[1].length}>${_vscodeInlineMd(h[2])}</h${h[1].length}>`); continue; }
+    if (/^---+$/.test(ln.trim())) { closeList(); out.push("<hr>"); continue; }
+    if (ln.startsWith("> ")) { closeList(); out.push(`<blockquote>${_vscodeInlineMd(ln.slice(2))}</blockquote>`); continue; }
+
+    const li = ln.match(/^\s*[-*+]\s+(.+)$/);
+    if (li) {
+      if (!inList) { out.push("<ul>"); inList = true; }
+      const itemTxt = li[1].replace(/^\[x\]\s*/i, "✅ ").replace(/^\[ \]\s*/, "☐ ");
+      out.push(`<li>${_vscodeInlineMd(itemTxt)}</li>`);
+      continue;
+    }
+    closeList();
+    out.push(`<p>${_vscodeInlineMd(ln)}</p>`);
+  }
+  closeList(); closeTable();
+  if (inCode) out.push(`<pre><code>${vscodeEscapeHtml(codeBuf.join("\n"))}</code></pre>`);
+  return out.join("\n");
+}
+
+function _vscodeInlineRst(text) {
+  let s = vscodeEscapeHtml(text);
+  s = s.replace(/``([^`]+)``/g, "<code>$1</code>");
+  s = s.replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>");
+  s = s.replace(/\*([^*]+)\*/g, "<i>$1</i>");
+  s = s.replace(/`([^`<]+?)\s*&lt;(https?:\/\/[^&]+)&gt;`_/g, '<a href="$2" target="_blank" rel="noopener" style="color:var(--accent);">$1</a>');
+  return s;
+}
+
+function vscodeRenderRstHtml(src) {
+  const lines = String(src || "").replace(/\r\n/g, "\n").split("\n");
+  const out = [];
+  const headingChars = [];
+  let i = 0;
+
+  const collectIndentedBlock = (startIdx) => {
+    const buf = [];
+    let j = startIdx;
+    while (j < lines.length) {
+      const ln = lines[j];
+      if (!ln.trim()) { buf.push(""); j++; continue; }
+      if (/^[ \t]+/.test(ln)) { buf.push(ln); j++; continue; }
+      break;
+    }
+    // Strip common indent
+    const nonEmpty = buf.filter((b) => b.trim());
+    const minInd = nonEmpty.reduce((m, b) => Math.min(m, (b.match(/^[ \t]*/) || [""])[0].length), Infinity);
+    const cleaned = buf.map((b) => (Number.isFinite(minInd) ? b.slice(minInd) : b)).join("\n").trim();
+    return { text: cleaned, nextIdx: j };
+  };
+
+  while (i < lines.length) {
+    const ln = lines[i];
+    const trimmed = ln.trim();
+    if (!trimmed) { i++; continue; }
+
+    // RST overline+underline or underline heading
+    if (i + 1 < lines.length) {
+      const nxt = lines[i + 1].trim();
+      if (/^[=\-~^#*+]{3,}$/.test(nxt) && nxt.length >= Math.min(3, trimmed.length) && !trimmed.startsWith(".. ")) {
+        const ch = nxt[0];
+        if (!headingChars.includes(ch)) headingChars.push(ch);
+        const lvl = Math.min(4, headingChars.indexOf(ch) + 1);
+        out.push(`<h${lvl}>${_vscodeInlineRst(trimmed)}</h${lvl}>`);
+        i += 2;
+        continue;
+      }
+    }
+
+    // Directives: .. code-block:: / .. mermaid:: / .. note:: / .. warning:: / .. toctree::
+    const dirM = trimmed.match(/^\.\.\s+([a-zA-Z0-9_-]+)::\s*(.*)$/);
+    if (dirM) {
+      const dType = dirM[1].toLowerCase();
+      const dArg = (dirM[2] || "").trim();
+      const blk = collectIndentedBlock(i + 1);
+      i = blk.nextIdx;
+      const bodyLines = blk.text.split("\n").filter((x) => !/^:[a-zA-Z0-9_-]+:/.test(x.trim()));
+      const body = bodyLines.join("\n").trim();
+
+      if (dType === "code-block" || dType === "sourcecode") {
+        out.push(`<pre><code>${vscodeHighlightCode(body, dArg || "plaintext")}</code></pre>`);
+      } else if (dType === "mermaid") {
+        out.push(`<div class="mermaid">${vscodeEscapeHtml(body)}</div>`);
+      } else if (["note", "tip", "important", "warning", "caution", "danger", "error"].includes(dType)) {
+        out.push(`<div class="rst-admonition ${dType}"><div class="rst-admonition-title">${dType}</div><div>${_vscodeInlineRst(body).replace(/\n/g, "<br>")}</div></div>`);
+      } else if (dType === "toctree") {
+        const entries = bodyLines.map((x) => x.trim()).filter(Boolean);
+        out.push(`<div class="rst-admonition"><div class="rst-admonition-title">📑 Toctree</div><ul>${entries.map((e) => `<li class="mono">${vscodeEscapeHtml(e)}</li>`).join("")}</ul></div>`);
+      } else if (body) {
+        out.push(`<pre><code>${vscodeEscapeHtml(body)}</code></pre>`);
+      }
+      continue;
+    }
+
+    // Bullet list
+    if (/^\s*[-*]\s+/.test(ln)) {
+      const items = [];
+      while (i < lines.length && /^\s*[-*]\s+/.test(lines[i])) {
+        items.push(`<li>${_vscodeInlineRst(lines[i].replace(/^\s*[-*]\s+/, ""))}</li>`);
+        i++;
+      }
+      out.push(`<ul>${items.join("")}</ul>`);
+      continue;
+    }
+
+    out.push(`<p>${_vscodeInlineRst(trimmed)}</p>`);
+    i++;
+  }
+  return out.join("\n");
+}
+
+function vscodeRenderDocPreview(tab) {
+  const pane = $("#vscode-doc-preview");
+  if (!pane || !tab) return;
+  const isRst = String(tab.name || "").toLowerCase().endsWith(".rst") || String(tab.lang || "").toLowerCase() === "rst";
+  const html = isRst ? vscodeRenderRstHtml(tab.content || "") : vscodeRenderMarkdownHtml(tab.content || "");
+  pane.innerHTML = html || `<div class="meta">(Empty document)</div>`;
+  if (typeof mermaid !== "undefined" && typeof mermaid.run === "function") {
+    try { mermaid.run({ nodes: pane.querySelectorAll(".mermaid") }); } catch { /* ignore */ }
+  }
+}
+
+/* ==============================================================================
+   Right-Side Class Structure Panel (Public / All Methods)
+   ============================================================================== */
+const _vscodeStructState = {
+  open: false,
+  vis: (() => {
+    try { return localStorage.getItem("telua_vscode_struct_vis") === "all" ? "all" : "public"; } catch { return "public"; }
+  })(),
+};
+
+function vscodeToggleStructurePanel(forceState = null) {
+  const panel = $("#vscode-structure-panel");
+  const btn = $("#btn-vscode-structure");
+  const wb = document.querySelector("#view-vscode .vscode-workbench");
+  if (!panel) return;
+  _vscodeStructState.open = forceState === null ? !_vscodeStructState.open : Boolean(forceState);
+  panel.classList.toggle("hidden", !_vscodeStructState.open);
+  wb?.classList.toggle("has-structure", _vscodeStructState.open);
+  if (btn) btn.classList.toggle("active", _vscodeStructState.open);
+  document.querySelectorAll(".vscode-struct-vis").forEach((b) =>
+    b.classList.toggle("active", b.dataset.vis === _vscodeStructState.vis)
+  );
+  if (_vscodeStructState.open) vscodeRenderStructurePanel();
+}
+
+function vscodeExtractClassStructure(text, lang) {
+  const lines = String(text || "").split(/\r?\n/);
+  const l = String(lang || "").toLowerCase();
+  const items = [];
+
+  if (l === "markdown" || l === "md" || l === "rst") {
+    return vscodeExtractFileOutline(text, lang).map((x) => ({
+      ...x,
+      vis: "public",
+      isClass: x.kind === "H1" || x.kind === "sec",
+    }));
+  }
+
+  if (l === "python") {
+    lines.forEach((ln, i) => {
+      const m = ln.match(/^(\s*)(async\s+def|def|class)\s+([A-Za-z_]\w*)\s*(\([^)]*\))?/);
+      if (!m) return;
+      const isCls = m[2] === "class";
+      const name = m[3];
+      const vis = isCls || !name.startsWith("_") ? "public" : "private";
+      items.push({
+        kind: isCls ? "class" : "method",
+        isClass: isCls,
+        vis,
+        label: isCls ? name : `${name}${m[4] || "()"}`,
+        line: i + 1,
+        col: m[1].length + 1,
+      });
+    });
+    return items;
+  }
+
+  // Java / Kotlin / C++ / JS / TS
+  const clsRe = /\b(public|private|protected|internal)?\s*(?:abstract\s+|final\s+|static\s+|data\s+|sealed\s+|open\s+)*(?:class|interface|enum|struct|object)\s+([A-Za-z_]\w*)/;
+  const fnKtRe = /^\s*(public|private|protected|internal)?\s*(?:override\s+|suspend\s+|inline\s+|open\s+|final\s+)*fun\s+([A-Za-z_]\w*\s*\([^)]*\))/;
+  const fnJsRe = /^\s*(?:export\s+)?(public|private|protected)?\s*(?:static\s+)?(?:async\s+)?(?:function\s+)?([#A-Za-z_$]\w*\s*\([^)]*\))\s*\{/;
+  const fnJavaCppRe = /^\s*((?:public|private|protected)\s+)?(?:(?:static|final|synchronized|abstract|native|virtual|inline|override|const|constexpr|explicit|friend|extern)\s+)*([\w:<>,\[\]\*&?]+\s+)?([A-Za-z_~]\w*(?:::[A-Za-z_~]\w*)?)\s*(\([^;]*\))/;
+  const skipKw = new Set(["if", "for", "while", "switch", "catch", "return", "new", "throw", "else", "sizeof", "synchronized"]);
+
+  let cppAccess = "public"; // Tracks C++ class/struct access specifier sections
+  let inInterface = false;
+
+  lines.forEach((ln, i) => {
+    const trimmed = ln.trim();
+    if (!trimmed || trimmed.startsWith("//") || trimmed.startsWith("*") || trimmed.startsWith("/*") || trimmed.startsWith("@")) return;
+
+    if (l === "cpp" || l === "c") {
+      const acc = trimmed.match(/^(public|protected|private)\s*:/);
+      if (acc) { cppAccess = acc[1]; return; }
+    }
+
+    const cm = trimmed.match(clsRe);
+    if (cm) {
+      inInterface = /\binterface\b/.test(trimmed);
+      if (l === "cpp") cppAccess = /\bstruct\b/.test(trimmed) ? "public" : "private";
+      items.push({
+        kind: "class",
+        isClass: true,
+        vis: (cm[1] || "public").trim(),
+        label: cm[2],
+        line: i + 1,
+        col: ln.indexOf(cm[2]) + 1,
+      });
+      return;
+    }
+
+    if (l === "kotlin") {
+      const km = ln.match(fnKtRe);
+      if (km) {
+        const vis = (km[1] || "public").trim();
+        items.push({ kind: "method", isClass: false, vis, label: km[2].trim(), line: i + 1, col: ln.indexOf(km[2]) + 1 });
+      }
+      return;
+    }
+
+    if (l === "javascript" || l === "typescript") {
+      const jm = ln.match(fnJsRe);
+      if (jm) {
+        const sig = jm[2].trim();
+        const fnName = sig.split("(")[0].trim();
+        if (!skipKw.has(fnName)) {
+          const vis = jm[1] ? jm[1].trim() : (fnName.startsWith("#") || fnName.startsWith("_") ? "private" : "public");
+          items.push({ kind: "method", isClass: false, vis, label: sig, line: i + 1, col: ln.indexOf(fnName) + 1 });
+        }
+      }
+      return;
+    }
+
+    // Java / C++
+    const jm = ln.match(fnJavaCppRe);
+    if (jm && !skipKw.has(jm[3]) && (trimmed.includes("{") || trimmed.endsWith(")") || trimmed.endsWith(";"))) {
+      // Avoid matching plain variable calls like foo(a, b);
+      if (!jm[1] && !jm[2] && !trimmed.includes("{")) return;
+      let vis = (jm[1] || "").trim();
+      if (!vis) {
+        if (l === "cpp" || l === "c") vis = cppAccess;
+        else if (inInterface) vis = "public";
+        else vis = "package";
+      }
+      const shortParams = jm[4].length > 28 ? "(…)" : jm[4];
+      items.push({
+        kind: "method",
+        isClass: false,
+        vis,
+        label: `${jm[3]}${shortParams}`,
+        line: i + 1,
+        col: ln.indexOf(jm[3]) + 1,
+      });
+    }
+  });
+  return items;
+}
+
+function vscodeRenderStructurePanel() {
+  if (!_vscodeStructState.open) return;
+  const listEl = $("#vscode-structure-list");
+  if (!listEl) return;
+  const tab = vscodeGetActiveTab();
+  if (!tab) {
+    listEl.innerHTML = `<div class="meta" style="padding:10px;font-size:11.5px;">Mở file code để xem cấu trúc class.</div>`;
+    return;
+  }
+  const all = vscodeExtractClassStructure(tab.content || "", tab.lang);
+  const q = ($("#vscode-structure-filter")?.value || "").trim().toLowerCase();
+  const filtered = all.filter((it) => {
+    if (_vscodeStructState.vis === "public" && !it.isClass && it.vis !== "public") return false;
+    if (q && !it.label.toLowerCase().includes(q)) return false;
+    return true;
+  });
+
+  if (!filtered.length) {
+    listEl.innerHTML = `<div class="meta" style="padding:10px;font-size:11.5px;">${
+      _vscodeStructState.vis === "public"
+        ? "Không có method public nào khớp bộ lọc (thử chuyển sang 📋 All)."
+        : "Không tìm thấy class/hàm nào trong file."
+    }</div>`;
+    return;
+  }
+
+  listEl.innerHTML = filtered.map((it, idx) => {
+    const icon = it.isClass
+      ? "🔷"
+      : (it.vis === "public" ? "🟢" : (it.vis === "protected" ? "🟡" : "🔒"));
+    const cls = it.isClass ? "is-class" : "is-member";
+    return `
+      <div class="vscode-struct-item ${cls}" data-idx="${idx}" title="${vscodeEscapeHtml(it.vis)} · Line ${it.line}: ${vscodeEscapeHtml(it.label)}">
+        <span class="vscode-struct-name mono">${icon} ${vscodeEscapeHtml(it.label)}</span>
+        <span class="vscode-struct-ln mono">:${it.line}</span>
+      </div>`;
+  }).join("");
+
+  listEl.querySelectorAll(".vscode-struct-item").forEach((el) => {
+    el.addEventListener("click", async () => {
+      const it = filtered[Number(el.dataset.idx)];
+      if (!it) return;
+      if (vscodeState.docPreviewOpen) vscodeToggleDocPreview(false);
+      await vscodeJumpToLocation(tab.root, tab.path, it.line, it.col || 1, true);
+    });
+  });
+}
