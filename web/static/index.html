@@ -1238,6 +1238,7 @@
               <button type="button" class="vscode-ctx-item" id="btn-vscode-ed-ask-ai">🤖 Ask AI about this code</button>
               <button type="button" class="vscode-ctx-item" id="btn-vscode-ed-git-diff">🔀 Git Diff (Working / HEAD~1)</button>
               <button type="button" class="vscode-ctx-item" id="btn-vscode-ed-format">✨ Format this file &amp; Save <span class="vscode-kbd">Shift+Alt+F</span></button>
+              <button type="button" class="vscode-ctx-item" id="btn-vscode-ed-toggle-comment">💬 Toggle Comment (//) <span class="vscode-kbd">Ctrl+/</span></button>
               <div class="vscode-ctx-sep"></div>
               <button type="button" class="vscode-ctx-item" id="btn-vscode-ed-go-back">◀ Go Back <span class="vscode-kbd">Alt+←</span></button>
             </div>
@@ -1581,8 +1582,8 @@
           </label>
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
             <select id="vscode-cfg-auto-format" class="theme-select" style="width:100%;font-size:12px;">
-              <option value="manual" selected>🖐 Right-click / Shift+Alt+F (Không tự format khi Save)</option>
-              <option value="off">○ Disabled</option>
+              <option value="off" selected>○ Disabled (Default — không format khi Save)</option>
+              <option value="manual">🖐 Right-click / Shift+Alt+F (Chỉ format thủ công)</option>
             </select>
             <select id="vscode-cfg-format-scope" class="theme-select" style="width:100%;font-size:12px;"
               title="Chọn phạm vi format: Toàn diện (thụt lề, xuống dòng, ngoặc nhọn, khoảng trắng) hoặc chỉ khoảng trắng">
@@ -1621,8 +1622,8 @@
             ✂ Trailing Whitespace (Khoảng trắng cuối dòng):
           </label>
           <select id="vscode-cfg-trim-ws" class="theme-select" style="width:100%;font-size:12px;">
-            <option value="on_save" selected>✂ Auto-remove trailing whitespace on Save (Recommended for AOSP / Gerrit)</option>
-            <option value="off">○ Disabled (Keep trailing spaces as-is)</option>
+            <option value="off" selected>○ Disabled (Default — Keep trailing spaces as-is)</option>
+            <option value="on_save">✂ Auto-remove trailing whitespace on Save</option>
           </select>
         </div>
 
@@ -1631,8 +1632,8 @@
             ↵ Final Newline (Dòng trống cuối file):
           </label>
           <select id="vscode-cfg-final-newline" class="theme-select" style="width:100%;font-size:12px;">
-            <option value="on_save" selected>✓ Ensure single trailing newline on Save</option>
-            <option value="off">○ Disabled</option>
+            <option value="off" selected>○ Disabled (Default)</option>
+            <option value="on_save">✓ Ensure single trailing newline on Save</option>
           </select>
         </div>
 

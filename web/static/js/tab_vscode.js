@@ -50,13 +50,13 @@ const vscodeState = {
   diagTimer: null,
   problemsOpen: false,
   editorCfg: {
-    trimTrailingWhitespace: "on_save", // "on_save" | "off"
-    insertFinalNewline: "on_save",     // "on_save" | "off"
+    trimTrailingWhitespace: "off", // "off" (default) | "on_save"
+    insertFinalNewline: "off",     // "off" (default) | "on_save"
     tabSize: 4,
     fontSize: 13,
-    eol: "auto",                       // "auto" | "lf" | "crlf"
-    autoFormatCode: "manual",          // "manual" | "off" (never auto-formats on normal Ctrl+S)
-    formatScope: "full",               // "full" (indent + braces + newlines + spacing) | "spacing"
+    eol: "auto",                   // "auto" | "lf" | "crlf"
+    autoFormatCode: "off",         // "off" (default) | "manual" (never auto-formats on normal Ctrl+S)
+    formatScope: "full",           // "full" (indent + braces + newlines + spacing) | "spacing"
     formatLangs: {
       java: true,
       kotlin: true,
@@ -77,11 +77,17 @@ function vscodeLoadEditorConfig() {
     if (raw) {
       const parsed = JSON.parse(raw);
       if (parsed && typeof parsed === "object") {
-        if (parsed.trimTrailingWhitespace === "on_save" || parsed.trimTrailingWhitespace === "off") {
-          vscodeState.editorCfg.trimTrailingWhitespace = parsed.trimTrailingWhitespace;
-        }
-        if (parsed.insertFinalNewline === "on_save" || parsed.insertFinalNewline === "off") {
-          vscodeState.editorCfg.insertFinalNewline = parsed.insertFinalNewline;
+        // Only restore save-cleanup / auto-format flags if explicitly saved under v2 defaults
+        if (parsed.cfgVersion >= 2) {
+          if (parsed.trimTrailingWhitespace === "on_save" || parsed.trimTrailingWhitespace === "off") {
+            vscodeState.editorCfg.trimTrailingWhitespace = parsed.trimTrailingWhitespace;
+          }
+          if (parsed.insertFinalNewline === "on_save" || parsed.insertFinalNewline === "off") {
+            vscodeState.editorCfg.insertFinalNewline = parsed.insertFinalNewline;
+          }
+          if (parsed.autoFormatCode === "manual" || parsed.autoFormatCode === "off") {
+            vscodeState.editorCfg.autoFormatCode = parsed.autoFormatCode;
+          }
         }
         if ([2, 4, 8].includes(Number(parsed.tabSize))) {
           vscodeState.editorCfg.tabSize = Number(parsed.tabSize);
@@ -93,11 +99,6 @@ function vscodeLoadEditorConfig() {
         }
         if (["auto", "lf", "crlf"].includes(parsed.eol)) {
           vscodeState.editorCfg.eol = parsed.eol;
-        }
-        if (parsed.autoFormatCode === "off") {
-          vscodeState.editorCfg.autoFormatCode = "off";
-        } else {
-          vscodeState.editorCfg.autoFormatCode = "manual";
         }
         if (["full", "spacing"].includes(parsed.formatScope)) {
           vscodeState.editorCfg.formatScope = parsed.formatScope;
@@ -619,10 +620,26 @@ function vscodeFormatCodeStyle(text, lang, cfg = vscodeState.editorCfg, forceLan
     out = out.replace(/([^\s,])[ \t]+,/g, "$1,");
     out = out.replace(/,([^\s\r\n,)\]}])/g, ", $1");
 
+    // Remove stray spaces before semicolon: int a = 4   ; -> int a = 4;
+    out = out.replace(/([^\s;(])[ \t]+;/g, "$1;");
+
     if (fullMode) {
       out = vscodeFormatCStyleLayout(out, lang, cfg.tabSize || 4);
     }
   }
+
+  // Collapse 2+ consecutive inline spaces/tabs to a single space while preserving leading indentation
+  // (strings & comments are already masked, so literals like "a   b" stay untouched)
+  const outEol = out.includes("\r\n") ? "\r\n" : "\n";
+  out = out
+    .split(/\r?\n/)
+    .map((line) => {
+      const m = line.match(/^([ \t]*)(.*)$/);
+      if (!m || !m[2]) return line;
+      const collapsed = m[2].replace(/([^\s])[ \t]{2,}(?=[^\s])/g, "$1 ");
+      return m[1] + collapsed;
+    })
+    .join(outEol);
 
   return vscodeRestoreProtectedTokens(out, tokens);
 }
@@ -678,12 +695,13 @@ function vscodeSaveConfigModal() {
   const autoFmtVal = $("#vscode-cfg-auto-format")?.value;
   const fmtScopeVal = $("#vscode-cfg-format-scope")?.value;
   vscodeState.editorCfg = {
-    trimTrailingWhitespace: $("#vscode-cfg-trim-ws")?.value === "off" ? "off" : "on_save",
-    insertFinalNewline: $("#vscode-cfg-final-newline")?.value === "off" ? "off" : "on_save",
+    cfgVersion: 2,
+    trimTrailingWhitespace: $("#vscode-cfg-trim-ws")?.value === "on_save" ? "on_save" : "off",
+    insertFinalNewline: $("#vscode-cfg-final-newline")?.value === "on_save" ? "on_save" : "off",
     tabSize: parseInt($("#vscode-cfg-tab-size")?.value || "4", 10) || 4,
     fontSize: vscodeState.fontSize || 13,
     eol: $("#vscode-cfg-eol")?.value || "auto",
-    autoFormatCode: autoFmtVal === "off" ? "off" : "manual",
+    autoFormatCode: autoFmtVal === "manual" ? "manual" : "off",
     formatScope: ["full", "spacing"].includes(fmtScopeVal) ? fmtScopeVal : "full",
     formatLangs,
   };
@@ -710,6 +728,7 @@ async function vscodeFormatActiveFileNow(closeModal = false, alsoSave = false) {
   const formatted = vscodeFormatContent(before, {
     ...vscodeState.editorCfg,
     autoFormatCode: "manual",
+    trimTrailingWhitespace: "on_save",
   }, lang, true);
   if (closeModal) $("#modal-vscode-config")?.classList.add("hidden");
   if (formatted !== before) {
@@ -773,6 +792,11 @@ async function vscodeFormatSelectionAndSave(selStart, selEnd) {
       .join(eol);
   }
 
+  // Always clean trailing whitespace & whitespace-only lines inside the selected block
+  formattedChunk = formattedChunk
+    .replace(/[ \t]+(\r?\n)/g, "$1")
+    .replace(/[ \t]+$/, "");
+
   const nextText = fullText.slice(0, start) + formattedChunk + fullText.slice(end);
   if (nextText !== fullText) {
     tab.content = nextText;
@@ -785,6 +809,77 @@ async function vscodeFormatSelectionAndSave(selStart, selEnd) {
     vscodeScheduleDiagnostics(true);
   }
   await vscodeSaveActiveFile();
+}
+
+function vscodeLineCommentPrefix(lang) {
+  const l = String(lang || "").toLowerCase();
+  if (["python", "py", "bash", "sh", "shell", "yaml", "yml", "makefile", "mk", "toml", "ini", "dockerfile", "cmake"].includes(l)) {
+    return "#";
+  }
+  if (l === "rst") return "..";
+  return "//";
+}
+
+function vscodeToggleLineComment(selStart, selEnd) {
+  const tab = vscodeGetActiveTab();
+  const ta = $("#vscode-textarea");
+  if (!tab || tab.readonly || !ta) return;
+  const fullText = tab.content || "";
+  const rawStart = Math.max(0, Math.min(selStart ?? ta.selectionStart ?? 0, fullText.length));
+  const rawEnd = Math.max(rawStart, Math.min(selEnd ?? ta.selectionEnd ?? rawStart, fullText.length));
+  const hadSelection = rawEnd > rawStart;
+
+  const lineStart = fullText.lastIndexOf("\n", rawStart - 1) + 1;
+  // If selection ends exactly at start of next line (right after \n), don't include that trailing line
+  const effectiveEnd = (hadSelection && rawEnd > lineStart && fullText[rawEnd - 1] === "\n") ? rawEnd - 1 : rawEnd;
+  const nextNl = fullText.indexOf("\n", effectiveEnd);
+  const lineEnd = nextNl === -1 ? fullText.length : nextNl;
+
+  const block = fullText.slice(lineStart, lineEnd);
+  const eol = block.includes("\r\n") ? "\r\n" : "\n";
+  const lines = block.split(/\r?\n/);
+  const prefix = vscodeLineCommentPrefix(tab.lang);
+  const escaped = prefix.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const commentedRe = new RegExp(`^([ \\t]*)${escaped}[ \\t]?`);
+
+  const nonEmpty = lines.filter((ln) => ln.trim().length > 0);
+  const allCommented = nonEmpty.length > 0 && nonEmpty.every((ln) => commentedRe.test(ln));
+
+  let nextLines;
+  if (allCommented) {
+    // Uncomment every non-empty line
+    nextLines = lines.map((ln) => (ln.trim().length > 0 ? ln.replace(commentedRe, "$1") : ln));
+  } else {
+    // Comment every non-empty line at the minimum common indentation
+    let minIndent = Infinity;
+    for (const ln of nonEmpty) {
+      const m = ln.match(/^[ \t]*/);
+      if (m && m[0].length < minIndent) minIndent = m[0].length;
+    }
+    if (!Number.isFinite(minIndent)) minIndent = 0;
+    nextLines = lines.map((ln) => {
+      if (ln.trim().length === 0) return ln;
+      return ln.slice(0, minIndent) + prefix + " " + ln.slice(minIndent);
+    });
+  }
+
+  const nextBlock = nextLines.join(eol);
+  const nextText = fullText.slice(0, lineStart) + nextBlock + fullText.slice(lineEnd);
+  tab.content = nextText;
+  ta.value = nextText;
+  if (hadSelection) {
+    ta.selectionStart = lineStart;
+    ta.selectionEnd = lineStart + nextBlock.length;
+  } else {
+    const delta = nextBlock.length - block.length;
+    const pos = Math.max(lineStart, Math.min(rawStart + delta, lineStart + nextBlock.length));
+    ta.selectionStart = ta.selectionEnd = pos;
+  }
+  vscodeSyncEditorRender();
+  vscodeRenderOpenTabs();
+  vscodeUpdateButtonsAndStatus();
+  vscodeScheduleDiagnostics(true);
+  ta.focus();
 }
 
 function vscodeCleanActiveTrailingSpaces() {
@@ -1624,6 +1719,11 @@ function vscodeWireEvents() {
       vscodeFormatActiveFileNow(false, true);
     }
   });
+  $("#btn-vscode-ed-toggle-comment")?.addEventListener("click", () => {
+    const sel = vscodeState.edCtxSel || { start: 0, end: 0 };
+    vscodeHideEditorContextMenu();
+    vscodeToggleLineComment(sel.start, sel.end);
+  });
   $("#btn-vscode-ed-go-back")?.addEventListener("click", () => {
     vscodeHideEditorContextMenu();
     vscodeGoBack();
@@ -1727,6 +1827,11 @@ function vscodeWireEvents() {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
       e.preventDefault();
       vscodeSaveActiveFile();
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key === "/") {
+      e.preventDefault();
+      vscodeToggleLineComment(ta.selectionStart, ta.selectionEnd);
       return;
     }
     if (e.shiftKey && e.altKey && e.key.toLowerCase() === "f") {
@@ -2849,8 +2954,25 @@ function vscodeShowEditorContextMenu(x, y, symbol) {
   if (fmtBtn) {
     fmtBtn.disabled = !tab || tab.readonly;
     fmtBtn.innerHTML = hasSelection
-      ? `✨ Format đoạn đã chọn &amp; Save <span class="vscode-kbd">Shift+Alt+F</span>`
-      : `✨ Format this file &amp; Save <span class="vscode-kbd">Shift+Alt+F</span>`;
+      ? `✨ Format đoạn đã chọn (Style + Trim WS) &amp; Save <span class="vscode-kbd">Shift+Alt+F</span>`
+      : `✨ Format this file (Style + Trim WS) &amp; Save <span class="vscode-kbd">Shift+Alt+F</span>`;
+  }
+  const cmtBtn = $("#btn-vscode-ed-toggle-comment");
+  if (cmtBtn) {
+    cmtBtn.disabled = !tab || tab.readonly;
+    const pfx = vscodeLineCommentPrefix(tab?.lang);
+    const full = tab?.content || "";
+    const lStart = full.lastIndexOf("\n", Math.max(0, sel.start) - 1) + 1;
+    const effEnd = (hasSelection && sel.end > lStart && full[sel.end - 1] === "\n") ? sel.end - 1 : sel.end;
+    const nNl = full.indexOf("\n", effEnd);
+    const lEnd = nNl === -1 ? full.length : nNl;
+    const nonEmpty = full.slice(lStart, lEnd).split(/\r?\n/).filter((ln) => ln.trim().length > 0);
+    const escPfx = pfx.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    const isCommented = nonEmpty.length > 0 && nonEmpty.every((ln) => new RegExp(`^[ \\t]*${escPfx}[ \\t]?`).test(ln));
+    const scopeTxt = hasSelection ? "đoạn đã chọn" : "dòng hiện tại";
+    cmtBtn.innerHTML = isCommented
+      ? `💬 Uncomment ${scopeTxt} (bỏ ${esc(pfx)}) <span class="vscode-kbd">Ctrl+/</span>`
+      : `💬 Comment out ${scopeTxt} (${esc(pfx)}) <span class="vscode-kbd">Ctrl+/</span>`;
   }
   const backBtn = $("#btn-vscode-ed-go-back");
   if (backBtn) backBtn.disabled = vscodeState.navHistory.length === 0;
