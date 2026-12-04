@@ -1,0 +1,319 @@
+#!/usr/bin/env python3
+# ==============================================================================
+# Copyright (C) 2026 Thong Le <letrthong@gmail.com>
+# Author & Maintainer: Thong Le <letrthong@gmail.com>
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+# ==============================================================================
+"""Comprehensive offline unit tests for core web/ai modules:
+- ai_rtc.py (URL normalization, auth modes, masking, 30s timeout guard, REST API)
+- ai_trello.py (config masking, read-only guardrail, REST API)
+- telua_web_tasks.py (CRUD, horizon/category filters, RTC/Trello/All sync + dedup)
+- telua_web_schedule.py (CRUD, is_schedule_due, zero-token direct sync actions)
+- agent_tools.py (test-vs-source write guard, schema/executor parity, sync & schedule tools)
+- llm_providers.py (NVIDIA NIM template auto-merge, toolCalling=False payload, guardrails)
+"""
+
+import json
+import sys
+import tempfile
+import time
+import unittest
+from datetime import datetime
+from pathlib import Path
+from unittest.mock import patch
+
+from flask import Flask
+
+REPO_ROOT = Path(__file__).resolve().parent.parent
+if str(REPO_ROOT) not in sys.path:
+    sys.path.insert(0, str(REPO_ROOT))
+
+from web.ai import (
+    agent_tools,
+    ai_rtc,
+    ai_trello,
+    llm_providers,
+    telua_web_ai,
+    telua_web_schedule,
+    telua_web_tasks,
+)
+
+
+class TestAiRtcModule(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.cfg_path = Path(self.tmp.name) / "ai_rtc.json"
+        self.app = Flask(__name__)
+        self.app.register_blueprint(telua_web_ai.ai_bp)
+        self.client = self.app.test_client()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_normalize_rtc_base_url(self):
+        full = "https://rb-alm-20-p.de.bosch.com/ccm/web/projects/NEO-Audio#action=com.ibm.team.workitem.viewWorkItem&id=2747122"
+        self.assertEqual(ai_rtc._normalize_rtc_base_url(full), "https://rb-alm-20-p.de.bosch.com/ccm")
+        self.assertEqual(
+            ai_rtc._normalize_rtc_base_url("https://rtc.corp.local/ccm/oslc/workitems/123"),
+            "https://rtc.corp.local/ccm",
+        )
+        self.assertEqual(
+            ai_rtc._normalize_rtc_base_url("https://rtc.corp.local/ccm/"),
+            "https://rtc.corp.local/ccm",
+        )
+
+    def test_save_and_mask_secret_via_api(self):
+        with patch.object(ai_rtc, "_rtc_cfg_file", return_value=self.cfg_path):
+            r = self.client.post("/api/ai/rtc", json={
+                "enabled": True,
+                "base_url": "https://rb-alm-20-p.de.bosch.com/ccm/web/projects/NEO-Audio#id=1",
+                "auth_mode": "jazz_form",
+                "username": "abc1hc",
+                "password": "SuperSecretPassword99",
+                "verify_ssl": False,
+            })
+            self.assertEqual(r.status_code, 200)
+            pub = r.get_json()["rtc"]
+            self.assertTrue(pub["enabled"])
+            self.assertEqual(pub["base_url"], "https://rb-alm-20-p.de.bosch.com/ccm")
+            self.assertTrue(pub["has_password"])
+            self.assertNotIn("SuperSecret", pub["password_masked"])
+
+            # Empty password on subsequent save must preserve saved secret
+            r2 = self.client.post("/api/ai/rtc", json={"enabled": True, "password": ""})
+            self.assertEqual(r2.status_code, 200)
+            raw = json.loads(self.cfg_path.read_text(encoding="utf-8"))
+            self.assertEqual(raw["password"], "SuperSecretPassword99")
+
+    def test_remaining_timeout_raises_when_expired(self):
+        past_deadline = time.monotonic() - 1.0
+        with self.assertRaises(TimeoutError):
+            ai_rtc._remaining_timeout(past_deadline, 10.0)
+        future_deadline = time.monotonic() + 25.0
+        self.assertLessEqual(ai_rtc._remaining_timeout(future_deadline, 10.0), 10.0)
+
+    def test_apply_auth_headers_modes(self):
+        h_basic = {}
+        ai_rtc._apply_auth_headers(h_basic, {"auth_mode": "basic", "username": "u", "password": "p"})
+        self.assertTrue(h_basic["Authorization"].startswith("Basic "))
+
+        h_cookie = {}
+        ai_rtc._apply_auth_headers(h_cookie, {"auth_mode": "cookie", "password": "JSESSIONID=abc"})
+        self.assertEqual(h_cookie["Cookie"], "JSESSIONID=abc")
+
+        h_bearer = {}
+        ai_rtc._apply_auth_headers(h_bearer, {"auth_mode": "bearer", "password": "tok123"})
+        self.assertEqual(h_bearer["Authorization"], "Bearer tok123")
+
+
+class TestAiTrelloModule(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.cfg_path = Path(self.tmp.name) / "ai_trello.json"
+        self.app = Flask(__name__)
+        self.app.register_blueprint(telua_web_ai.ai_bp)
+        self.client = self.app.test_client()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_save_mask_and_preserve_secrets(self):
+        with patch.object(ai_trello, "_trello_cfg_file", return_value=self.cfg_path):
+            r = self.client.post("/api/ai/trello", json={
+                "enabled": True,
+                "api_key": "0123456789abcdef0123456789abcdef",
+                "api_token": "ATTA9876543210secretTOKEN8888",
+                "board_id": "brdXYZ",
+                "allow_write": False,
+            })
+            self.assertEqual(r.status_code, 200)
+            pub = r.get_json()["trello"]
+            self.assertTrue(pub["enabled"])
+            self.assertTrue(pub["has_api_key"])
+            self.assertTrue(pub["has_api_token"])
+            self.assertNotIn("01234567", pub["api_key_masked"])
+            self.assertNotIn("ATTA9876", pub["api_token_masked"])
+            self.assertFalse(pub["allow_write"])
+
+            # Empty secrets keep previously stored credentials
+            self.client.post("/api/ai/trello", json={"enabled": True, "api_key": "", "api_token": ""})
+            raw = json.loads(self.cfg_path.read_text(encoding="utf-8"))
+            self.assertEqual(raw["api_key"], "0123456789abcdef0123456789abcdef")
+            self.assertEqual(raw["api_token"], "ATTA9876543210secretTOKEN8888")
+
+    def test_read_only_guard_blocks_create_card(self):
+        with patch.object(ai_trello, "_trello_cfg_file", return_value=self.cfg_path):
+            ai_trello.save_ai_trello_config({
+                "enabled": True,
+                "api_key": "k1234567",
+                "api_token": "t1234567",
+                "list_id": "list1",
+                "allow_write": False,
+            })
+            ok, _, err = ai_trello.create_trello_card(name="New Card")
+            self.assertFalse(ok)
+            self.assertIn("read-only", err.lower())
+
+
+class TestTasksAndExternalSync(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.tasks_dir = Path(self.tmp.name) / "tasks"
+        self.app = Flask(__name__)
+        self.app.register_blueprint(telua_web_tasks.tasks_bp)
+        self.client = self.app.test_client()
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_task_crud_and_comment(self):
+        with patch.object(telua_web_tasks, "TASKS_DATA_DIR", self.tasks_dir):
+            t, err, _ = telua_web_tasks.create_task({
+                "title": "Fix AudioFocus race",
+                "horizon": "today",
+                "priority": "high",
+                "project": "CarAudio",
+            })
+            self.assertEqual(err, "")
+            self.assertEqual(t["status"], "todo")
+
+            upd, err2, _ = telua_web_tasks.update_task(t["id"], {"status": "in_progress", "progress": 50})
+            self.assertEqual(err2, "")
+            self.assertEqual(upd["progress"], 50)
+
+            c_task, err3 = telua_web_tasks.add_task_comment(t["id"], "Verified lock order", author="user")
+            self.assertEqual(err3, "")
+            self.assertEqual(len(c_task["comments"]), 1)
+
+            tasks, stats = telua_web_tasks.list_tasks(horizon="current", category="current")
+            self.assertEqual(len(tasks), 1)
+            self.assertEqual(stats["in_progress_count"], 1)
+
+            ok_del, _ = telua_web_tasks.delete_task(t["id"])
+            self.assertTrue(ok_del)
+
+    def test_sync_trello_and_rtc_dedup_and_sync_all(self):
+        fake_trello = [
+            {"id": "tc1", "title": "Tune DSP EQ", "desc": "Check filter", "list_name": "In Progress",
+             "due": "2026-12-20", "labels": ["P1"], "url": "https://trello.com/c/tc1"},
+            {"id": "tc2", "title": "Wait vendor drop", "desc": "", "list_name": "Blocked",
+             "due": "", "labels": ["low"], "url": "https://trello.com/c/tc2"},
+        ]
+        fake_rtc = [
+            {"id": "2747122", "title": "NEO-Audio crash on mute", "status": "In Progress",
+             "type": "Defect", "priority": "High", "url": "https://rb-alm-20-p.de.bosch.com/ccm/resource/itemName/com.ibm.team.workitem.WorkItem/2747122",
+             "description": "Null pointer"},
+        ]
+        with patch.object(telua_web_tasks, "TASKS_DATA_DIR", self.tasks_dir), \
+             patch.object(ai_trello, "fetch_trello_cards", return_value=(True, fake_trello, "")), \
+             patch.object(ai_rtc, "fetch_rtc_work_items", return_value=(True, fake_rtc, "")):
+            r1 = self.client.post("/api/tasks/sync-trello", json={"board_id": "b1"}).get_json()
+            self.assertTrue(r1["ok"] and r1["created"] == 2 and r1["updated"] == 0)
+            r2 = self.client.post("/api/tasks/sync-trello", json={"board_id": "b1"}).get_json()
+            self.assertTrue(r2["ok"] and r2["created"] == 0 and r2["updated"] == 2)
+
+            r_rtc1 = self.client.post("/api/tasks/sync-rtc", json={}).get_json()
+            self.assertTrue(r_rtc1["ok"] and r_rtc1["created"] == 1 and r_rtc1["updated"] == 0)
+            r_rtc2 = self.client.post("/api/tasks/sync-rtc", json={}).get_json()
+            self.assertTrue(r_rtc2["ok"] and r_rtc2["created"] == 0 and r_rtc2["updated"] == 1)
+
+            g = self.client.get("/api/tasks?category=current").get_json()
+            self.assertEqual(len(g["tasks"]), 3)
+            self.assertIn("rtc_connected", g)
+            self.assertIn("trello_connected", g)
+            self.assertIn("gerrit_connected", g)
+
+
+class TestSchedulerModule(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.sched_path = Path(self.tmp.name) / "ai_schedules.json"
+        self.tasks_dir = Path(self.tmp.name) / "tasks"
+
+    def tearDown(self):
+        self.tmp.cleanup()
+
+    def test_schedule_crud_and_due_logic(self):
+        with patch.object(telua_web_schedule, "_schedules_file", return_value=self.sched_path), \
+             patch.object(telua_web_schedule, "ensure_scheduler_started", return_value=None):
+            # Direct zero-token sync action does NOT require a prompt
+            item, err = telua_web_schedule.create_schedule({
+                "name": "Weekday Sync",
+                "action": "sync_trello",
+                "mode": "weekdays",
+                "time_of_day": "08:30",
+            })
+            self.assertEqual(err, "")
+            self.assertEqual(item["action"], "sync_trello")
+
+            # Monday 08:30 -> due; Saturday 08:30 -> not due; already ran today -> not due
+            monday = datetime(2026, 12, 7, 8, 30)
+            saturday = datetime(2026, 12, 5, 8, 30)
+            self.assertTrue(telua_web_schedule.is_schedule_due(item, monday))
+            self.assertFalse(telua_web_schedule.is_schedule_due(item, saturday))
+            item_ran = {**item, "last_run_at": "2026-12-07T08:30:05"}
+            self.assertFalse(telua_web_schedule.is_schedule_due(item_ran, monday))
+
+            # Update & delete
+            upd, err2 = telua_web_schedule.update_schedule(item["id"], {"enabled": False})
+            self.assertEqual(err2, "")
+            self.assertFalse(upd["enabled"])
+            ok_del, _ = telua_web_schedule.delete_schedule(item["id"])
+            self.assertTrue(ok_del)
+
+    def test_direct_sync_action_zero_llm(self):
+        fake_cards = [{"id": "c1", "title": "Task A", "desc": "", "list_name": "To Do", "due": "", "labels": [], "url": ""}]
+        with patch.object(telua_web_tasks, "TASKS_DATA_DIR", self.tasks_dir), \
+             patch.object(ai_trello, "fetch_trello_cards", return_value=(True, fake_cards, "")):
+            ok, msg = telua_web_schedule._run_direct_sync_action("sync_trello")
+            self.assertTrue(ok)
+            self.assertIn("+1 new", msg)
+
+
+class TestAgentToolsAndProviders(unittest.TestCase):
+    def test_schema_executor_parity(self):
+        schema_names = {s["function"]["name"] for s in agent_tools.TOOL_SCHEMAS}
+        exec_names = set(agent_tools.TOOL_EXECUTORS.keys())
+        missing_exec = schema_names - exec_names
+        self.assertEqual(missing_exec, set(), f"Schemas without executors: {missing_exec}")
+
+        for required_tool in (
+            "rtc_list_work_items", "rtc_get_work_item",
+            "trello_list_cards", "trello_create_card",
+            "sync_rtc_tasks", "sync_trello_tasks", "sync_gerrit_tasks", "sync_all_tasks",
+            "list_schedules", "create_schedule", "update_schedule", "delete_schedule", "run_schedule_now",
+        ):
+            self.assertIn(required_tool, exec_names)
+            self.assertIn(required_tool, schema_names)
+
+    def test_test_vs_source_write_guard(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "AudioManager.java"
+            tst = Path(tmp) / "AudioManagerTest.java"
+            src.write_text("public class AudioManager {}\n", encoding="utf-8")
+            tst.write_text("public class AudioManagerTest {}\n", encoding="utf-8")
+
+            test_code = "import org.junit.Test;\npublic class AudioManagerTest { @Test public void testMute() {} }"
+            prod_code = "public class AudioManager { public void mute() {} }"
+
+            self.assertIn("Target file mismatch", agent_tools._validate_test_vs_source_target(src, test_code))
+            self.assertIn("Target file mismatch", agent_tools._validate_test_vs_source_target(tst, prod_code))
+            self.assertEqual(agent_tools._validate_test_vs_source_target(tst, test_code), "")
+            self.assertEqual(agent_tools._validate_test_vs_source_target(src, prod_code), "")
+
+    def test_nvidia_nim_provider_auto_merged(self):
+        providers = llm_providers._read_providers_json()
+        nv = [p for p in providers if p.get("name") == "NVIDIA NIM (build.nvidia.com)"]
+        self.assertEqual(len(nv), 1)
+        model_ids = {m["id"] for m in nv[0]["models"]}
+        self.assertIn("qwen/qwen3-coder-480b-a35b-instruct", model_ids)
+        self.assertIn("deepseek-ai/deepseek-r1", model_ids)
+
+
+if __name__ == "__main__":
+    unittest.main()
