@@ -4590,6 +4590,7 @@ function vscodeRenderDocPreview(tab) {
    ============================================================================== */
 const _vscodeStructState = {
   open: false,
+  collapsedClasses: new Set(),
   vis: (() => {
     try { return localStorage.getItem("telua_vscode_struct_vis") === "all" ? "all" : "public"; } catch { return "public"; }
   })(),
@@ -4620,104 +4621,146 @@ function vscodeExtractClassStructure(text, lang) {
       ...x,
       vis: "public",
       isClass: x.kind === "H1" || x.kind === "sec",
+      depth: 0,
+      ownerKey: "",
     }));
   }
 
   if (l === "python") {
+    const classStack = []; // [{ key, indent }]
     lines.forEach((ln, i) => {
       const m = ln.match(/^(\s*)(async\s+def|def|class)\s+([A-Za-z_]\w*)\s*(\([^)]*\))?/);
       if (!m) return;
+      const indent = m[1].length;
+      while (classStack.length && indent <= classStack[classStack.length - 1].indent) {
+        classStack.pop();
+      }
       const isCls = m[2] === "class";
       const name = m[3];
       const vis = isCls || !name.startsWith("_") ? "public" : "private";
+      const ownerKey = classStack.length ? classStack[classStack.length - 1].key : "";
+      const key = isCls ? `${name}@${i + 1}` : "";
       items.push({
         kind: isCls ? "class" : "method",
         isClass: isCls,
         vis,
         label: isCls ? name : `${name}${m[4] || "()"}`,
         line: i + 1,
-        col: m[1].length + 1,
+        col: indent + 1,
+        depth: classStack.length,
+        classKey: key,
+        ownerKey,
       });
+      if (isCls) classStack.push({ key, indent });
     });
     return items;
   }
 
-  // Java / Kotlin / C++ / JS / TS
+  // Java / Kotlin / C++ / JS / TS — track brace depth so multiple & nested classes stay grouped accurately
   const clsRe = /\b(public|private|protected|internal)?\s*(?:abstract\s+|final\s+|static\s+|data\s+|sealed\s+|open\s+)*(?:class|interface|enum|struct|object)\s+([A-Za-z_]\w*)/;
   const fnKtRe = /^\s*(public|private|protected|internal)?\s*(?:override\s+|suspend\s+|inline\s+|open\s+|final\s+)*fun\s+([A-Za-z_]\w*\s*\([^)]*\))/;
   const fnJsRe = /^\s*(?:export\s+)?(public|private|protected)?\s*(?:static\s+)?(?:async\s+)?(?:function\s+)?([#A-Za-z_$]\w*\s*\([^)]*\))\s*\{/;
   const fnJavaCppRe = /^\s*((?:public|private|protected)\s+)?(?:(?:static|final|synchronized|abstract|native|virtual|inline|override|const|constexpr|explicit|friend|extern)\s+)*([\w:<>,\[\]\*&?]+\s+)?([A-Za-z_~]\w*(?:::[A-Za-z_~]\w*)?)\s*(\([^;]*\))/;
   const skipKw = new Set(["if", "for", "while", "switch", "catch", "return", "new", "throw", "else", "sizeof", "synchronized"]);
 
-  let cppAccess = "public"; // Tracks C++ class/struct access specifier sections
-  let inInterface = false;
+  const classStack = []; // [{ key, braceDepth, inInterface, cppAccess }]
+  let braceDepth = 0;
 
   lines.forEach((ln, i) => {
     const trimmed = ln.trim();
-    if (!trimmed || trimmed.startsWith("//") || trimmed.startsWith("*") || trimmed.startsWith("/*") || trimmed.startsWith("@")) return;
+    const stripped = trimmed.replace(/\/\/.*$/, "").replace(/"(?:\\.|[^"\\])*"/g, '""').replace(/'(?:\\.|[^'\\])*'/g, "''");
+    const openBraces = (stripped.match(/\{/g) || []).length;
+    const closeBraces = (stripped.match(/\}/g) || []).length;
 
-    if (l === "cpp" || l === "c") {
-      const acc = trimmed.match(/^(public|protected|private)\s*:/);
-      if (acc) { cppAccess = acc[1]; return; }
-    }
-
-    const cm = trimmed.match(clsRe);
-    if (cm) {
-      inInterface = /\binterface\b/.test(trimmed);
-      if (l === "cpp") cppAccess = /\bstruct\b/.test(trimmed) ? "public" : "private";
-      items.push({
-        kind: "class",
-        isClass: true,
-        vis: (cm[1] || "public").trim(),
-        label: cm[2],
-        line: i + 1,
-        col: ln.indexOf(cm[2]) + 1,
-      });
-      return;
-    }
-
-    if (l === "kotlin") {
-      const km = ln.match(fnKtRe);
-      if (km) {
-        const vis = (km[1] || "public").trim();
-        items.push({ kind: "method", isClass: false, vis, label: km[2].trim(), line: i + 1, col: ln.indexOf(km[2]) + 1 });
-      }
-      return;
-    }
-
-    if (l === "javascript" || l === "typescript") {
-      const jm = ln.match(fnJsRe);
-      if (jm) {
-        const sig = jm[2].trim();
-        const fnName = sig.split("(")[0].trim();
-        if (!skipKw.has(fnName)) {
-          const vis = jm[1] ? jm[1].trim() : (fnName.startsWith("#") || fnName.startsWith("_") ? "private" : "public");
-          items.push({ kind: "method", isClass: false, vis, label: sig, line: i + 1, col: ln.indexOf(fnName) + 1 });
+    if (trimmed && !trimmed.startsWith("//") && !trimmed.startsWith("*") && !trimmed.startsWith("/*") && !trimmed.startsWith("@")) {
+      const topCls = classStack.length ? classStack[classStack.length - 1] : null;
+      if ((l === "cpp" || l === "c") && topCls) {
+        const acc = trimmed.match(/^(public|protected|private)\s*:/);
+        if (acc) {
+          topCls.cppAccess = acc[1];
+          braceDepth = Math.max(0, braceDepth + openBraces - closeBraces);
+          return;
         }
       }
-      return;
+
+      const cm = trimmed.match(clsRe);
+      if (cm) {
+        const key = `${cm[2]}@${i + 1}`;
+        const ownerKey = topCls ? topCls.key : "";
+        const isIface = /\binterface\b/.test(trimmed);
+        const defCppAcc = /\bstruct\b/.test(trimmed) ? "public" : "private";
+        items.push({
+          kind: "class",
+          isClass: true,
+          vis: (cm[1] || "public").trim(),
+          label: cm[2],
+          line: i + 1,
+          col: ln.indexOf(cm[2]) + 1,
+          depth: classStack.length,
+          classKey: key,
+          ownerKey,
+        });
+        classStack.push({
+          key,
+          braceDepth: braceDepth + (openBraces > 0 ? 1 : 0),
+          inInterface: isIface,
+          cppAccess: defCppAcc,
+        });
+        braceDepth = Math.max(0, braceDepth + openBraces - closeBraces);
+        while (classStack.length && braceDepth < classStack[classStack.length - 1].braceDepth && closeBraces > 0) {
+          classStack.pop();
+        }
+        return;
+      }
+
+      const ownerKey = topCls ? topCls.key : "";
+      const memberDepth = classStack.length;
+
+      if (l === "kotlin") {
+        const km = ln.match(fnKtRe);
+        if (km) {
+          const vis = (km[1] || "public").trim();
+          items.push({ kind: "method", isClass: false, vis, label: km[2].trim(), line: i + 1, col: ln.indexOf(km[2]) + 1, depth: memberDepth, ownerKey });
+        }
+      } else if (l === "javascript" || l === "typescript") {
+        const jm = ln.match(fnJsRe);
+        if (jm) {
+          const sig = jm[2].trim();
+          const fnName = sig.split("(")[0].trim();
+          if (!skipKw.has(fnName)) {
+            const vis = jm[1] ? jm[1].trim() : (fnName.startsWith("#") || fnName.startsWith("_") ? "private" : "public");
+            items.push({ kind: "method", isClass: false, vis, label: sig, line: i + 1, col: ln.indexOf(fnName) + 1, depth: memberDepth, ownerKey });
+          }
+        }
+      } else {
+        const jm = ln.match(fnJavaCppRe);
+        if (jm && !skipKw.has(jm[3]) && (trimmed.includes("{") || trimmed.endsWith(")") || trimmed.endsWith(";"))) {
+          if (jm[1] || jm[2] || trimmed.includes("{")) {
+            let vis = (jm[1] || "").trim();
+            if (!vis) {
+              if (l === "cpp" || l === "c") vis = topCls ? topCls.cppAccess : "public";
+              else if (topCls && topCls.inInterface) vis = "public";
+              else vis = "package";
+            }
+            const shortParams = jm[4].length > 28 ? "(…)" : jm[4];
+            items.push({
+              kind: "method",
+              isClass: false,
+              vis,
+              label: `${jm[3]}${shortParams}`,
+              line: i + 1,
+              col: ln.indexOf(jm[3]) + 1,
+              depth: memberDepth,
+              ownerKey,
+            });
+          }
+        }
+      }
     }
 
-    // Java / C++
-    const jm = ln.match(fnJavaCppRe);
-    if (jm && !skipKw.has(jm[3]) && (trimmed.includes("{") || trimmed.endsWith(")") || trimmed.endsWith(";"))) {
-      // Avoid matching plain variable calls like foo(a, b);
-      if (!jm[1] && !jm[2] && !trimmed.includes("{")) return;
-      let vis = (jm[1] || "").trim();
-      if (!vis) {
-        if (l === "cpp" || l === "c") vis = cppAccess;
-        else if (inInterface) vis = "public";
-        else vis = "package";
-      }
-      const shortParams = jm[4].length > 28 ? "(…)" : jm[4];
-      items.push({
-        kind: "method",
-        isClass: false,
-        vis,
-        label: `${jm[3]}${shortParams}`,
-        line: i + 1,
-        col: ln.indexOf(jm[3]) + 1,
-      });
+    braceDepth = Math.max(0, braceDepth + openBraces - closeBraces);
+    while (classStack.length && braceDepth < classStack[classStack.length - 1].braceDepth && closeBraces > 0) {
+      classStack.pop();
     }
   });
   return items;
@@ -4734,9 +4777,24 @@ function vscodeRenderStructurePanel() {
   }
   const all = vscodeExtractClassStructure(tab.content || "", tab.lang);
   const q = ($("#vscode-structure-filter")?.value || "").trim().toLowerCase();
+
+  // Count visible methods per class
+  const methodCountByClass = new Map();
+  for (const it of all) {
+    if (it.isClass) continue;
+    if (_vscodeStructState.vis === "public" && it.vis !== "public") continue;
+    if (q && !it.label.toLowerCase().includes(q)) continue;
+    if (it.ownerKey) methodCountByClass.set(it.ownerKey, (methodCountByClass.get(it.ownerKey) || 0) + 1);
+  }
+
   const filtered = all.filter((it) => {
-    if (_vscodeStructState.vis === "public" && !it.isClass && it.vis !== "public") return false;
+    if (it.isClass) {
+      if (!q) return true;
+      return it.label.toLowerCase().includes(q) || (methodCountByClass.get(it.classKey) || 0) > 0;
+    }
+    if (_vscodeStructState.vis === "public" && it.vis !== "public") return false;
     if (q && !it.label.toLowerCase().includes(q)) return false;
+    if (it.ownerKey && _vscodeStructState.collapsedClasses.has(it.ownerKey) && !q) return false;
     return true;
   });
 
@@ -4750,16 +4808,40 @@ function vscodeRenderStructurePanel() {
   }
 
   listEl.innerHTML = filtered.map((it, idx) => {
-    const icon = it.isClass
-      ? "🔷"
-      : (it.vis === "public" ? "🟢" : (it.vis === "protected" ? "🟡" : "🔒"));
-    const cls = it.isClass ? "is-class" : "is-member";
+    const padLeft = 10 + (it.depth || 0) * 12;
+    if (it.isClass) {
+      const collapsed = _vscodeStructState.collapsedClasses.has(it.classKey);
+      const cnt = methodCountByClass.get(it.classKey) || 0;
+      const arrow = collapsed ? "▸" : "▾";
+      return `
+        <div class="vscode-struct-item is-class" data-idx="${idx}" style="padding-left:${padLeft}px;" title="Class ${vscodeEscapeHtml(it.label)} · ${cnt} method(s) · Line ${it.line}">
+          <span class="vscode-struct-name mono">
+            <span class="vscode-struct-toggle" data-ckey="${vscodeEscapeHtml(it.classKey)}" style="display:inline-block;width:13px;cursor:pointer;" title="Thu gọn/mở rộng class">${arrow}</span>🔷 ${vscodeEscapeHtml(it.label)} <span class="meta" style="font-weight:400;font-size:10px;">(${cnt})</span>
+          </span>
+          <span class="vscode-struct-ln mono">:${it.line}</span>
+        </div>`;
+    }
+    const icon = it.vis === "public" ? "🟢" : (it.vis === "protected" ? "🟡" : "🔒");
     return `
-      <div class="vscode-struct-item ${cls}" data-idx="${idx}" title="${vscodeEscapeHtml(it.vis)} · Line ${it.line}: ${vscodeEscapeHtml(it.label)}">
+      <div class="vscode-struct-item is-member" data-idx="${idx}" style="padding-left:${padLeft + 10}px;" title="${vscodeEscapeHtml(it.vis)} · Line ${it.line}: ${vscodeEscapeHtml(it.label)}">
         <span class="vscode-struct-name mono">${icon} ${vscodeEscapeHtml(it.label)}</span>
         <span class="vscode-struct-ln mono">:${it.line}</span>
       </div>`;
   }).join("");
+
+  listEl.querySelectorAll(".vscode-struct-toggle").forEach((tog) => {
+    tog.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const key = tog.dataset.ckey || "";
+      if (!key) return;
+      if (_vscodeStructState.collapsedClasses.has(key)) {
+        _vscodeStructState.collapsedClasses.delete(key);
+      } else {
+        _vscodeStructState.collapsedClasses.add(key);
+      }
+      vscodeRenderStructurePanel();
+    });
+  });
 
   listEl.querySelectorAll(".vscode-struct-item").forEach((el) => {
     el.addEventListener("click", async () => {
