@@ -45,6 +45,7 @@ _SCHED_STARTED = False
 _RUNNING_IDS = set()
 
 VALID_MODES = ("daily", "weekdays", "interval")
+VALID_ACTIONS = ("ai_prompt", "sync_rtc", "sync_trello", "sync_gerrit", "sync_all")
 _TIME_RE = re.compile(r"^\d{2}:\d{2}$")
 
 
@@ -88,6 +89,11 @@ def _normalize_mode(val: Optional[str]) -> str:
     return s if s in VALID_MODES else "daily"
 
 
+def _normalize_action(val: Optional[str]) -> str:
+    s = str(val or "").strip().lower()
+    return s if s in VALID_ACTIONS else "ai_prompt"
+
+
 def _normalize_time(val: Optional[str]) -> str:
     s = str(val or "").strip()
     if _TIME_RE.match(s):
@@ -112,15 +118,19 @@ def list_schedules() -> List[dict]:
 
 def create_schedule(payload: dict) -> Tuple[Optional[dict], str]:
     name = str(payload.get("name") or "").strip()
+    action = _normalize_action(payload.get("action"))
     prompt = str(payload.get("prompt") or "").strip()
     if not name:
         return None, "Missing schedule 'name'."
-    if not prompt:
+    if action == "ai_prompt" and not prompt:
         return None, "Missing schedule 'prompt'."
+    if not prompt and action != "ai_prompt":
+        prompt = f"[Auto Action] {action}"
 
     item = {
         "id": "sch_" + uuid.uuid4().hex[:8],
         "name": name[:120],
+        "action": action,
         "prompt": prompt[:3000],
         "mode": _normalize_mode(payload.get("mode")),
         "time_of_day": _normalize_time(payload.get("time_of_day")),
@@ -156,6 +166,8 @@ def update_schedule(sid: str, payload: dict) -> Tuple[Optional[dict], str]:
             target["name"] = str(payload["name"]).strip()[:120]
         if "prompt" in payload and str(payload["prompt"]).strip():
             target["prompt"] = str(payload["prompt"]).strip()[:3000]
+        if "action" in payload and payload["action"] is not None:
+            target["action"] = _normalize_action(payload["action"])
         if "mode" in payload and payload["mode"] is not None:
             target["mode"] = _normalize_mode(payload["mode"])
         if "time_of_day" in payload and payload["time_of_day"] is not None:
@@ -229,16 +241,60 @@ def _set_schedule_run_state(sid: str, status: str, output: str = "", run_at: Opt
         _save_schedules_unlocked(items)
 
 
+def _run_direct_sync_action(action: str) -> Tuple[bool, str]:
+    """Execute a zero-LLM direct sync action for scheduled background jobs."""
+    from .telua_web_tasks import (
+        sync_all_external_tasks,
+        sync_gerrit_changes_to_tasks,
+        sync_rtc_work_items_to_tasks,
+        sync_trello_cards_to_tasks,
+    )
+    if action == "sync_rtc":
+        ok, res, err = sync_rtc_work_items_to_tasks(limit=25)
+        if not ok:
+            return False, f"RTC sync failed: {err}"
+        return True, f"RTC synced {res.get('total_fetched', 0)} item(s) (+{res.get('created', 0)} new, {res.get('updated', 0)} updated)"
+    if action == "sync_trello":
+        ok, res, err = sync_trello_cards_to_tasks(limit=30)
+        if not ok:
+            return False, f"Trello sync failed: {err}"
+        return True, f"Trello synced {res.get('total_fetched', 0)} card(s) (+{res.get('created', 0)} new, {res.get('updated', 0)} updated)"
+    if action == "sync_gerrit":
+        ok, res, err = sync_gerrit_changes_to_tasks(limit=25)
+        if not ok:
+            return False, f"Gerrit sync failed: {err}"
+        return True, f"Gerrit synced {res.get('total_fetched', 0)} CL(s) (+{res.get('created', 0)} new, {res.get('updated', 0)} updated)"
+    if action == "sync_all":
+        results = sync_all_external_tasks(limit=25)
+        parts = []
+        any_ok = False
+        for src, info in results.items():
+            if info.get("ok"):
+                any_ok = True
+                parts.append(f"{src.upper()}: +{info.get('created', 0)} new / {info.get('updated', 0)} upd")
+            elif info.get("skipped"):
+                parts.append(f"{src.upper()}: skipped")
+            else:
+                parts.append(f"{src.upper()}: err ({info.get('error', '?')})")
+        return any_ok or all(v.get("skipped") for v in results.values()), " | ".join(parts)
+    return False, f"Unknown action: {action}"
+
+
 def _execute_schedule_worker(item: dict) -> None:
     sid = item["id"]
     try:
         from .telua_web_ai import run_ai_agent_headless, _send_telegram_message, get_ai_notify_config
-        res = run_ai_agent_headless(
-            user_msg=item["prompt"],
-            project=item.get("project", ""),
-            aosp_version=item.get("aosp_version", ""),
-            auto_confirm=bool(item.get("auto_confirm", False)),
-        )
+        action = _normalize_action(item.get("action"))
+        if action != "ai_prompt":
+            ok_act, out_act = _run_direct_sync_action(action)
+            res = {"ok": ok_act, "answer": out_act, "error": "" if ok_act else out_act}
+        else:
+            res = run_ai_agent_headless(
+                user_msg=item["prompt"],
+                project=item.get("project", ""),
+                aosp_version=item.get("aosp_version", ""),
+                auto_confirm=bool(item.get("auto_confirm", False)),
+            )
         safe_mode = bool(get_ai_notify_config().get("safe_mode", True))
         if res.get("ok"):
             ans = str(res.get("answer") or "(empty response)")
