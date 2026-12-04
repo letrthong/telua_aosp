@@ -1142,6 +1142,123 @@ def api_code_grep():
     return jsonify({"ok": True, "query": query, "matches": matches[:limit]})
 
 
+@code_bp.route("/api/code/switch-header", methods=["GET"])
+def api_code_switch_header():
+    """Switch between C/C++ header (.h/.hpp/.hh) and source (.cpp/.cc/.cxx/.c) files."""
+    root_id = request.args.get("root", "")
+    rel_path = (request.args.get("path") or "").strip()
+    if not rel_path:
+        return jsonify({"ok": False, "error": "Missing path."}), 400
+    base, target, err = _resolve_safe_path(root_id, rel_path)
+    if err or not base or not target:
+        return jsonify({"ok": False, "error": err or "Invalid path."}), 400
+
+    ext = target.suffix.lower()
+    stem = target.stem
+    header_exts = (".h", ".hpp", ".hh", ".hxx")
+    source_exts = (".cpp", ".cc", ".cxx", ".c")
+    if ext in header_exts:
+        want_exts = source_exts
+    elif ext in source_exts:
+        want_exts = header_exts
+    else:
+        return jsonify({"ok": False, "error": "Chỉ hỗ trợ chuyển đổi cho file C/C++ (.h/.hpp <-> .cpp/.cc/.c)."}), 400
+
+    # 1. Check same directory first
+    for wext in want_exts:
+        cand = target.with_suffix(wext)
+        if cand.is_file():
+            return jsonify({"ok": True, "path": cand.relative_to(base).as_posix()})
+
+    # 2. Check common sibling include/ <-> src/ folders
+    parent_parts = list(target.parent.relative_to(base).parts)
+    for idx, part in enumerate(parent_parts):
+        swaps = ("src", "source", "jni") if part.lower() in ("include", "inc", "headers") else (
+            ("include", "inc", "headers") if part.lower() in ("src", "source", "jni") else ()
+        )
+        for sw in swaps:
+            alt_parts = list(parent_parts)
+            alt_parts[idx] = sw
+            alt_dir = base.joinpath(*alt_parts)
+            for wext in want_exts:
+                cand = alt_dir / f"{stem}{wext}"
+                if cand.is_file():
+                    return jsonify({"ok": True, "path": cand.relative_to(base).as_posix()})
+
+    # 3. Fallback: search workspace candidate files for matching stem
+    want_set = set(want_exts)
+    for fp in _iter_candidate_files(base, None, want_set, max_files=350):
+        if fp.stem == stem and fp.suffix.lower() in want_set:
+            return jsonify({"ok": True, "path": fp.relative_to(base).as_posix()})
+
+    return jsonify({"ok": False, "error": f"Không tìm thấy file tương ứng cho '{target.name}'."}), 404
+
+
+@code_bp.route("/api/code/git-blame", methods=["GET"])
+def api_code_git_blame():
+    """Run git blame around a specific line in the active file."""
+    root_id = request.args.get("root", "")
+    rel_path = (request.args.get("path") or "").strip()
+    line = max(1, int(request.args.get("line") or 1))
+    radius = max(0, min(int(request.args.get("radius") or 8), 25))
+    if not rel_path:
+        return jsonify({"ok": False, "error": "Missing path."}), 400
+    base, target, err = _resolve_safe_path(root_id, rel_path)
+    if err or not base or not target or not target.is_file():
+        return jsonify({"ok": False, "error": err or "File not found."}), 404
+
+    start_ln = max(1, line - radius)
+    end_ln = line + radius
+    try:
+        proc = subprocess.run(
+            ["git", "-C", str(target.parent), "blame", "-L", f"{start_ln},{end_ln}", "--porcelain", "--", target.name],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=10,
+        )
+        if proc.returncode != 0:
+            msg = (proc.stderr or proc.stdout or "git blame failed").strip()
+            return jsonify({"ok": False, "error": msg[:240]}), 400
+
+        commits: Dict[str, dict] = {}
+        entries: List[dict] = []
+        cur_sha = ""
+        cur_line = start_ln
+        for raw_ln in proc.stdout.splitlines():
+            m_hdr = re.match(r"^([0-9a-f]{40})\s+\d+\s+(\d+)", raw_ln)
+            if m_hdr:
+                cur_sha = m_hdr.group(1)
+                cur_line = int(m_hdr.group(2))
+                commits.setdefault(cur_sha, {"sha": cur_sha[:8], "author": "", "time": 0, "summary": ""})
+            elif raw_ln.startswith("author ") and cur_sha:
+                commits[cur_sha]["author"] = raw_ln[7:].strip()
+            elif raw_ln.startswith("author-time ") and cur_sha:
+                try:
+                    commits[cur_sha]["time"] = int(raw_ln[12:].strip())
+                except ValueError:
+                    pass
+            elif raw_ln.startswith("summary ") and cur_sha:
+                commits[cur_sha]["summary"] = raw_ln[8:].strip()
+            elif raw_ln.startswith("\t") and cur_sha:
+                meta = commits.get(cur_sha, {})
+                ts = meta.get("time") or 0
+                date_str = datetime.fromtimestamp(ts).strftime("%Y-%m-%d") if ts else ""
+                entries.append({
+                    "line": cur_line,
+                    "sha": meta.get("sha", ""),
+                    "author": meta.get("author", ""),
+                    "date": date_str,
+                    "summary": meta.get("summary", ""),
+                    "code": raw_ln[1:][:140],
+                    "is_focus": cur_line == line,
+                })
+        return jsonify({"ok": True, "path": rel_path, "focus_line": line, "entries": entries})
+    except Exception as exc:
+        return jsonify({"ok": False, "error": str(exc)}), 500
+
+
 # ==============================================================================
 # Visual Code <-> AI Agent Live Context Bridge
 # ==============================================================================

@@ -1,0 +1,147 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <title>Telua Visual Code — JS Unit Tests</title>
+  <style>
+    body { font-family: ui-monospace, Consolas, monospace; background: #0d1117; color: #e6edf3; padding: 20px; }
+    h1 { color: #58a6ff; font-size: 18px; margin-bottom: 12px; }
+    .summary { padding: 10px 14px; border-radius: 8px; margin-bottom: 14px; font-weight: 700; }
+    .summary.ok { background: rgba(63,185,80,.18); border: 1px solid #3fb950; color: #3fb950; }
+    .summary.err { background: rgba(248,81,73,.18); border: 1px solid #f85149; color: #f85149; }
+    .row { padding: 6px 10px; border-bottom: 1px solid #21262d; font-size: 13px; }
+    .pass { color: #3fb950; }
+    .fail { color: #f85149; }
+  </style>
+</head>
+<body>
+  <h1>🧪 Telua Visual Code — Pure JS Unit Tests (Zero Node Required)</h1>
+  <div id="summary" class="summary">Running…</div>
+  <div id="results"></div>
+
+  <script>
+    // Minimal globals stubbed so tab_vscode.js loads standalone in browser
+    window.$ = (sel) => document.querySelector(sel);
+    window.esc = (s) => String(s ?? "").replace(/[&<>"']/g, (c) => ({ "&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;" }[c]));
+    window.api = async () => ({});
+    window.toast = () => {};
+    window.confirmDialog = async () => true;
+  </script>
+  <script src="../web/static/js/tab_vscode.js"></script>
+  <script>
+    const results = [];
+    function test(name, fn) {
+      try {
+        fn();
+        results.push({ name, ok: true });
+      } catch (err) {
+        results.push({ name, ok: false, err: String(err && err.message || err) });
+      }
+    }
+    function assertEq(actual, expected, msg = "") {
+      if (actual !== expected) {
+        throw new Error(`${msg}\nExpected: ${JSON.stringify(expected)}\nActual:   ${JSON.stringify(actual)}`);
+      }
+    }
+    function assert(cond, msg = "Assertion failed") {
+      if (!cond) throw new Error(msg);
+    }
+
+    // 1. Code Formatter: collapses multiple spaces & space before ';' while keeping strings intact
+    test("Formatter collapses extra spaces & fixes semicolon spacing", () => {
+      const src = '    int  a  =   4   ;\n    String  s  =   "a   b   ;"  ;';
+      const out = vscodeFormatCodeStyle(src, "java", { tabSize: 4, formatScope: "spacing" }, true);
+      assertEq(out, '    int a = 4;\n    String s = "a   b   ;";');
+    });
+
+    // 2. Line comment prefixes by language
+    test("Toggle comment prefix matches Java / Python / RST", () => {
+      assertEq(vscodeLineCommentPrefix("java"), "//");
+      assertEq(vscodeLineCommentPrefix("cpp"), "//");
+      assertEq(vscodeLineCommentPrefix("python"), "#");
+      assertEq(vscodeLineCommentPrefix("rst"), "..");
+    });
+
+    // 3. Multi-class & nested inner class structure parser
+    test("Class Structure detects multiple & nested classes + public/private visibility", () => {
+      const javaSrc = [
+        "public class Outer {",
+        "    public void pubOuter() {}",
+        "    private void privOuter() {}",
+        "    static class Inner {",
+        "        public void pubInner() {}",
+        "    }",
+        "}",
+        "class Sibling {",
+        "    public int getVal() { return 1; }",
+        "}",
+      ].join("\n");
+      const items = vscodeExtractClassStructure(javaSrc, "java");
+      const classes = items.filter((x) => x.isClass).map((x) => `${x.label}@d${x.depth}`);
+      assertEq(classes.join(","), "Outer@d0,Inner@d1,Sibling@d0");
+      const pubMethods = items.filter((x) => !x.isClass && x.vis === "public").map((x) => x.label);
+      assert(pubMethods.includes("pubOuter()"), "Missing pubOuter");
+      assert(pubMethods.includes("pubInner()"), "Missing pubInner");
+      assert(pubMethods.includes("getVal()"), "Missing getVal");
+      assert(!pubMethods.includes("privOuter()"), "privOuter should not be public");
+    });
+
+    // 4. IntelliJ Generate: Getter/Setter, Constructor, toString, equals/hashCode (Java & C++)
+    test("Generate Java Getter/Setter strips AOSP 'm' prefix & uses isXxx for boolean", () => {
+      const fields = [
+        { indent: "    ", typeName: "String", varName: "mName", isFinal: false },
+        { indent: "    ", typeName: "boolean", varName: "mMuted", isFinal: false },
+        { indent: "    ", typeName: "int", varName: "mId", isFinal: true },
+      ];
+      const code = vscodeBuildGeneratedCode("getset", "java", "AudioCfg", fields, "\n", "    ");
+      assert(code.includes("public String getName()"), "Missing getName");
+      assert(code.includes("public void setName(String name)"), "Missing setName");
+      assert(code.includes("public boolean isMuted()"), "Missing isMuted");
+      assert(code.includes("public int getId()"), "Missing getId");
+      assert(!code.includes("setId("), "final field must not get setter");
+    });
+
+    test("Generate C++ Constructor, toString, operator==/!=", () => {
+      const fields = [
+        { indent: "    ", typeName: "std::string", varName: "mTag", isFinal: false },
+        { indent: "    ", typeName: "int", varName: "mGain", isFinal: false },
+      ];
+      const ctor = vscodeBuildGeneratedCode("constructor", "cpp", "DspNode", fields, "\n", "    ");
+      assert(ctor.includes("DspNode(const std::string& tag, int gain)"), ctor);
+      assert(ctor.includes(": mTag(tag), mGain(gain)"), ctor);
+      const eq = vscodeBuildGeneratedCode("equals", "cpp", "DspNode", fields, "\n", "    ");
+      assert(eq.includes("operator==(const DspNode& other) const"), eq);
+      assert(eq.includes("operator!=(const DspNode& other) const"), eq);
+    });
+
+    // 5. Markdown & RST Preview renderers
+    test("Markdown & RST preview render headings, code blocks & admonitions", () => {
+      const mdHtml = vscodeRenderMarkdownHtml("# Hello\n\n- [x] Done\n\n```java\nint x = 1;\n```");
+      assert(mdHtml.includes("<h1>Hello</h1>"), mdHtml);
+      assert(mdHtml.includes("✅ Done"), mdHtml);
+      assert(mdHtml.includes("<pre><code>"), mdHtml);
+
+      const rstHtml = vscodeRenderRstHtml("Title\n=====\n\n.. warning::\n   Watch out!\n");
+      assert(rstHtml.includes("<h1>Title</h1>"), rstHtml);
+      assert(rstHtml.includes("rst-admonition warning"), rstHtml);
+    });
+
+    // 6. Code Snippets table sanity
+    test("Snippets table includes Java/C++/Python/JS triggers", () => {
+      assert(VSCODE_SNIPPETS.java.logd.includes("Log.d"), "java.logd");
+      assert(VSCODE_SNIPPETS.java.testm.includes("@Test"), "java.testm");
+      assert(VSCODE_SNIPPETS.cpp.lockg.includes("lock_guard"), "cpp.lockg");
+      assert(VSCODE_SNIPPETS.python.ifmain.includes("__main__"), "python.ifmain");
+    });
+
+    const passed = results.filter((r) => r.ok).length;
+    const failed = results.length - passed;
+    const sumEl = document.getElementById("summary");
+    sumEl.className = "summary " + (failed === 0 ? "ok" : "err");
+    sumEl.textContent = `${passed}/${results.length} JS unit tests passed${failed ? ` (${failed} failed)` : " ✅"}`;
+    document.getElementById("results").innerHTML = results.map((r) =>
+      `<div class="row"><span class="${r.ok ? "pass" : "fail"}">${r.ok ? "✓ PASS" : "✕ FAIL"}</span> — ${esc(r.name)}${r.err ? `<pre class="fail">${esc(r.err)}</pre>` : ""}</div>`
+    ).join("");
+  </script>
+</body>
+</html>

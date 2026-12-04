@@ -690,7 +690,8 @@
           <input type="file" id="aosp-apk-file-input" class="hidden"
             accept=".apk,application/vnd.android.package-archive" />
         </div>
-        <button class="btn btn-3d btn-3d-red" id="btn-aosp-stop" disabled title="Stop running AOSP command (SIGINT/kill)">
+        <button class="btn btn-3d btn-3d-red" id="btn-aosp-stop" disabled
+          title="Stop running AOSP command (SIGINT/kill)">
           ⏹ Stop
         </button>
       </div>
@@ -731,12 +732,10 @@
             title="Select .rst documentation file">
             <option value="">Loading .rst files…</option>
           </select>
-          <button class="btn ghost" id="btn-docs-refresh"
-            title="Sync / reload .rst file list from disk"
+          <button class="btn ghost" id="btn-docs-refresh" title="Sync / reload .rst file list from disk"
             style="padding:4px 9px;font-size:12px;">⟳ Sync</button>
           <span id="docs-status-badge" class="run-badge">Ready</span>
-          <button class="btn ghost" id="btn-docs-copy-path"
-            title="Copy đường dẫn đầy đủ của file .rst đang mở"
+          <button class="btn ghost" id="btn-docs-copy-path" title="Copy đường dẫn đầy đủ của file .rst đang mở"
             style="padding:3px 8px;font-size:11.5px;">📋 Copy Path</button>
         </div>
         <div class="editor-actions">
@@ -1090,7 +1089,8 @@
             title="Click to open config &amp; view detailed token statistics">📊 This month: 0 tokens</span>
           <button type="button" id="ai-vscode-link-chip" class="chip hidden"
             style="font-size:11px;cursor:pointer;border:1px solid rgba(56,189,248,0.5);background:rgba(56,189,248,0.14);color:var(--accent);font-weight:600;"
-            title="File đang mở trong Visual Code (AI Agent đã tự nhận ngữ cảnh file này). Click để quay lại Visual Code">🧩 —</button>
+            title="File đang mở trong Visual Code (AI Agent đã tự nhận ngữ cảnh file này). Click để quay lại Visual Code">🧩
+            —</button>
         </div>
         <div class="editor-actions">
           <label id="ai-auto-confirm-pill" class="chip"
@@ -1126,7 +1126,8 @@
           style="font-size:11px;padding:4px 9px;white-space:nowrap;">📖 Read / Scan</button>
         <button type="button" id="ai-docs-path-chip" class="chip mono"
           style="font-size:11px;padding:3px 8px;cursor:pointer;max-width:260px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;border:1px solid rgba(63,185,80,0.45);background:rgba(63,185,80,0.1);color:#3fb950;"
-          title="Thư mục Docs (.rst) lấy từ tab Docs — AI Agent sẽ tạo file .rst vào đây. Click để đổi thư mục Docs.">📚 Docs: …</button>
+          title="Thư mục Docs (.rst) lấy từ tab Docs — AI Agent sẽ tạo file .rst vào đây. Click để đổi thư mục Docs.">📚
+          Docs: …</button>
       </div>
       <div id="ai-chat-log" class="ai-chat-log">
         <div class="ai-msg ai-msg-assistant">Hello! I am <b>Telua AI Agent</b> — your autonomous engineer for AOSP &amp;
@@ -1138,7 +1139,8 @@
       </div>
       <div class="ai-input-bar">
         <textarea id="ai-input" rows="2" placeholder="Ask AI agent… (Enter = Send, Shift+Enter = New line)"></textarea>
-        <button class="btn hidden" id="btn-ai-stop" title="Dừng AI Agent ngay lập tức" style="background:rgba(248,81,73,0.16);border-color:rgba(248,81,73,0.5);color:#f85149;">⏹ Stop</button>
+        <button class="btn hidden" id="btn-ai-stop" title="Dừng AI Agent ngay lập tức"
+          style="background:rgba(248,81,73,0.16);border-color:rgba(248,81,73,0.5);color:#f85149;">⏹ Stop</button>
         <button class="btn primary" id="btn-ai-send" title="Send message to AI agent">➤ Send</button>
       </div>
     </section>
@@ -1150,33 +1152,50 @@
           <span class="mono" style="color:var(--accent);font-weight:700;font-size:13.5px;">🧩 Visual Code</span>
           <select id="vscode-root-select" class="theme-select" style="font-size:12px;max-width:290px;"
             title="Chọn thư mục gốc (Project Source / AOSP Root / Telua Toolkit)"></select>
-          <span id="vscode-root-path" class="meta mono" style="font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:340px;" title=""></span>
+          <span id="vscode-root-path" class="meta mono"
+            style="font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:340px;"
+            title=""></span>
         </div>
         <div class="vscode-topbar-right">
-          <button class="btn btn-xs btn-3d-subtle hidden" id="btn-vscode-tel-b" title="Chạy ngầm 'tel b' (Build &amp; Deploy AOSP) — log tự in bên tab AOSP, không rời Visual Code">🔨 tel b</button>
-          <button class="btn btn-xs btn-3d-subtle hidden" id="btn-vscode-tel-t" title="Chạy ngầm 'tel t' (Unit Test AOSP) — log tự in bên tab AOSP, không rời Visual Code">🧪 tel t</button>
-          <button class="btn btn-xs btn-3d btn-3d-violet" id="btn-vscode-ask-ai" disabled title="Gửi ngữ cảnh file/đoạn code đang mở sang tab AI Agent để hỏi hoặc nhờ sửa code">🤖 Ask AI</button>
+          <button class="btn btn-xs btn-3d-subtle hidden" id="btn-vscode-tel-b"
+            title="Chạy ngầm 'tel b' (Build &amp; Deploy AOSP) — log tự in bên tab AOSP, không rời Visual Code">🔨 tel
+            b</button>
+          <button class="btn btn-xs btn-3d-subtle hidden" id="btn-vscode-tel-t"
+            title="Chạy ngầm 'tel t' (Unit Test AOSP) — log tự in bên tab AOSP, không rời Visual Code">🧪 tel t</button>
+          <button class="btn btn-xs btn-3d btn-3d-violet" id="btn-vscode-ask-ai" disabled
+            title="Gửi ngữ cảnh file/đoạn code đang mở sang tab AI Agent để hỏi hoặc nhờ sửa code">🤖 Ask AI</button>
           <label id="vscode-ai-inline-wrap" class="btn btn-xs ghost hidden"
             style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;user-select:none;padding:2px 7px;"
             title="Bật/tắt AI Inline Suggest (mặc định: TẮT).&#10;• Khi bật: đặt con trỏ tại chỗ cần viết tiếp → nhấn Alt+\ (hoặc chuột phải → ✨ AI Inline Suggest).&#10;• Nhấn Tab để nhận đoạn code gợi ý, hoặc Esc để bỏ qua.&#10;• Trạng thái bật/tắt tự lưu lại sau khi refresh (F5).">
             <input type="checkbox" id="chk-vscode-ai-inline" style="margin:0;cursor:pointer;">
             <span>✨ AI Suggest</span>
           </label>
-          <button class="btn btn-xs ghost" id="btn-vscode-back" disabled title="Quay lại vị trí trước khi nhảy Definition (Alt+Left)">◀ Back</button>
-          <button class="btn btn-xs ghost" id="btn-vscode-goto-def" disabled title="Nhảy tới nơi định nghĩa hàm/class đang chọn (F12 hoặc Chuột phải)">🎯 Go to Def</button>
-          <button class="btn btn-xs ghost" id="btn-vscode-find" disabled title="Tìm &amp; Thay thế trong file (Ctrl+F / Ctrl+H)">🔍 Find</button>
-          <button class="btn btn-xs ghost" id="btn-vscode-outline" disabled title="Danh sách hàm/class trong file (Ctrl+Shift+O) hoặc nhảy dòng (Ctrl+G)">📑 Outline</button>
+          <button class="btn btn-xs ghost" id="btn-vscode-back" disabled
+            title="Quay lại vị trí trước khi nhảy Definition (Alt+Left)">◀ Back</button>
+          <button class="btn btn-xs ghost" id="btn-vscode-goto-def" disabled
+            title="Nhảy tới nơi định nghĩa hàm/class đang chọn (F12 hoặc Chuột phải)">🎯 Go to Def</button>
+          <button class="btn btn-xs ghost" id="btn-vscode-find" disabled
+            title="Tìm &amp; Thay thế trong file (Ctrl+F / Ctrl+H)">🔍 Find</button>
+          <button class="btn btn-xs ghost" id="btn-vscode-outline" disabled
+            title="Danh sách hàm/class trong file (Ctrl+Shift+O) hoặc nhảy dòng (Ctrl+G)">📑 Outline</button>
           <label id="vscode-structure-wrap" class="btn btn-xs ghost"
             style="display:inline-flex;align-items:center;gap:4px;cursor:pointer;user-select:none;padding:2px 7px;"
             title="Bật/tắt bảng Structure bên phải (chiếm 1/5 màn hình, mặc định BẬT, tự lưu sau khi F5)">
             <input type="checkbox" id="chk-vscode-structure" checked style="margin:0;cursor:pointer;">
             <span>📐 Structure</span>
           </label>
-          <button class="btn btn-xs ghost" id="btn-vscode-grep" title="Tìm kiếm nội dung code/hàm toàn project (Ctrl+Shift+F)">🌐 Grep</button>
-          <button class="btn btn-xs btn-3d-subtle hidden" id="btn-vscode-preview" title="Xem trước file Markdown (.md) / Sphinx (.rst) trực tiếp">👁 Preview</button>
+          <button class="btn btn-xs ghost" id="btn-vscode-grep"
+            title="Tìm kiếm nội dung code/hàm toàn project (Ctrl+Shift+F)">🌐 Grep</button>
+          <button class="btn btn-xs btn-3d-subtle hidden" id="btn-vscode-preview"
+            title="Xem trước file Markdown (.md) / Sphinx (.rst) trực tiếp">👁 Preview</button>
           <button class="btn btn-xs ghost" id="btn-vscode-refresh" title="Tải lại cây thư mục">⟳ Refresh</button>
-          <button class="btn btn-xs ghost" id="btn-vscode-reload" disabled title="Tải lại file từ ổ đĩa (bỏ thay đổi chưa lưu)">↺ Reload</button>
-          <button class="btn btn-xs ghost" id="btn-vscode-config" title="Cấu hình trình soạn thảo Visual Code (format theo ngôn ngữ, khoảng trắng cuối dòng, Tab size, EOL...)">⚙ Config</button>
+          <button class="btn btn-xs ghost" id="btn-vscode-reload" disabled
+            title="Tải lại file từ ổ đĩa (bỏ thay đổi chưa lưu)">↺ Reload</button>
+          <button class="btn btn-xs ghost" id="btn-vscode-config"
+            title="Cấu hình trình soạn thảo Visual Code (format theo ngôn ngữ, khoảng trắng cuối dòng, Tab size, EOL...)">⚙
+            Config</button>
+          <button class="btn btn-xs ghost" id="btn-vscode-guide"
+            title="Hướng dẫn sử dụng &amp; bảng phím tắt Telua Visual Code">📘 Guide</button>
           <button class="btn btn-xs btn-3d" id="btn-vscode-save" disabled title="Lưu file (Ctrl+S)">💾 Save</button>
         </div>
       </div>
@@ -1187,13 +1206,16 @@
           <div class="vscode-sidebar-head">
             <span class="vscode-sidebar-title">EXPLORER</span>
             <div style="display:flex;align-items:center;gap:3px;">
-              <button class="btn btn-xs ghost" id="btn-vscode-new-file" title="Tạo file mới trong thư mục đang chọn (New File)">📄+</button>
-              <button class="btn btn-xs ghost" id="btn-vscode-new-folder" title="Tạo thư mục mới trong thư mục đang chọn (New Folder)">📁+</button>
+              <button class="btn btn-xs ghost" id="btn-vscode-new-file"
+                title="Tạo file mới trong thư mục đang chọn (New File)">📄+</button>
+              <button class="btn btn-xs ghost" id="btn-vscode-new-folder"
+                title="Tạo thư mục mới trong thư mục đang chọn (New Folder)">📁+</button>
               <button class="btn btn-xs ghost" id="btn-vscode-collapse-all" title="Thu gọn tất cả thư mục">⊟</button>
             </div>
           </div>
           <div class="vscode-search-wrap">
-            <input id="vscode-search" type="search" class="term-input" placeholder="🔍 Tìm tên file (vd: Audio, .java, .py)…" autocomplete="off">
+            <input id="vscode-search" type="search" class="term-input"
+              placeholder="🔍 Tìm tên file (vd: Audio, .java, .py)…" autocomplete="off">
           </div>
           <div id="vscode-tree" class="vscode-tree">
             <div class="meta" style="padding:12px;font-size:12px;">Đang tải cấu trúc thư mục…</div>
@@ -1201,7 +1223,8 @@
           <!-- Right-click Context Menu for Explorer -->
           <div id="vscode-ctx-menu" class="vscode-ctx-menu hidden">
             <div id="vscode-ctx-target" class="vscode-ctx-header mono">/</div>
-            <button type="button" class="vscode-ctx-item hidden" id="btn-vscode-ctx-preview" style="color:var(--accent);font-weight:600;">👁 View Preview (MD / RST)</button>
+            <button type="button" class="vscode-ctx-item hidden" id="btn-vscode-ctx-preview"
+              style="color:var(--accent);font-weight:600;">👁 View Preview (MD / RST)</button>
             <button type="button" class="vscode-ctx-item" id="btn-vscode-ctx-new-file">📄 New File…</button>
             <button type="button" class="vscode-ctx-item" id="btn-vscode-ctx-new-folder">📁 New Folder…</button>
             <div class="vscode-ctx-sep"></div>
@@ -1210,11 +1233,14 @@
             <button type="button" class="vscode-ctx-item" id="btn-vscode-ctx-paste" disabled>📥 Paste</button>
             <div class="vscode-ctx-sep"></div>
             <button type="button" class="vscode-ctx-item" id="btn-vscode-ctx-copy-path">📋 Copy Path</button>
-            <button type="button" class="vscode-ctx-item" id="btn-vscode-ctx-copy-rel-path">📄 Copy Relative Path</button>
-            <button type="button" class="vscode-ctx-item" id="btn-vscode-ctx-git-diff">🔀 Git Diff (Working / HEAD~1)</button>
+            <button type="button" class="vscode-ctx-item" id="btn-vscode-ctx-copy-rel-path">📄 Copy Relative
+              Path</button>
+            <button type="button" class="vscode-ctx-item" id="btn-vscode-ctx-git-diff">🔀 Git Diff (Working /
+              HEAD~1)</button>
             <div class="vscode-ctx-sep"></div>
             <button type="button" class="vscode-ctx-item" id="btn-vscode-ctx-rename">✏️ Rename…</button>
-            <button type="button" class="vscode-ctx-item" id="btn-vscode-ctx-delete" style="color:#f85149;">🗑 Delete…</button>
+            <button type="button" class="vscode-ctx-item" id="btn-vscode-ctx-delete" style="color:#f85149;">🗑
+              Delete…</button>
             <div class="vscode-ctx-sep"></div>
             <button type="button" class="vscode-ctx-item" id="btn-vscode-ctx-refresh">⟳ Refresh Folder</button>
           </div>
@@ -1223,7 +1249,8 @@
         <!-- Right Pane: Multi-tab Syntax-Highlighted Editor -->
         <div class="vscode-editor-area">
           <div id="vscode-open-tabs" class="vscode-open-tabs">
-            <span class="meta" style="padding:6px 12px;font-size:11.5px;">Chọn file bên trái để xem &amp; chỉnh sửa code</span>
+            <span class="meta" style="padding:6px 12px;font-size:11.5px;">Chọn file bên trái để xem &amp; chỉnh sửa
+              code</span>
           </div>
           <div class="vscode-breadcrumb">
             <span id="vscode-breadcrumb-path" class="mono">—</span>
@@ -1235,14 +1262,18 @@
               <div style="font-size:36px;opacity:0.6;margin-bottom:8px;">🧩</div>
               <div style="font-weight:700;font-size:14px;color:var(--text);">Telua Visual Code</div>
               <div class="meta" style="font-size:12px;margin-top:4px;max-width:420px;text-align:center;">
-                Duyệt cây thư mục từ đường dẫn <b>AOSP</b> bên trái và mở bất kỳ file <code>.java</code>, <code>.kt</code>, <code>.py</code>, <code>.cpp</code>, <code>.xml</code>, <code>.sh</code>, <code>Android.bp</code> nào để chỉnh sửa có tô màu cú pháp &amp; nhấn <code>Ctrl+S</code> để lưu.
+                Duyệt cây thư mục từ đường dẫn <b>AOSP</b> bên trái và mở bất kỳ file <code>.java</code>,
+                <code>.kt</code>, <code>.py</code>, <code>.cpp</code>, <code>.xml</code>, <code>.sh</code>,
+                <code>Android.bp</code> nào để chỉnh sửa có tô màu cú pháp &amp; nhấn <code>Ctrl+S</code> để lưu.
               </div>
             </div>
             <div class="vscode-editor-wrap hidden" id="vscode-editor-wrap">
               <div class="vscode-gutter" id="vscode-gutter" aria-hidden="true">1</div>
               <div class="vscode-code-surface">
-                <pre class="vscode-highlight" id="vscode-highlight" aria-hidden="true"><code id="vscode-highlight-code"></code></pre>
-                <textarea class="vscode-textarea" id="vscode-textarea" spellcheck="false" autocomplete="off" autocorrect="off" autocapitalize="off"></textarea>
+                <pre class="vscode-highlight" id="vscode-highlight"
+                  aria-hidden="true"><code id="vscode-highlight-code"></code></pre>
+                <textarea class="vscode-textarea" id="vscode-textarea" spellcheck="false" autocomplete="off"
+                  autocorrect="off" autocapitalize="off"></textarea>
                 <!-- IntelliSense Autocomplete Popup -->
                 <div id="vscode-ac-popup" class="vscode-ac-popup hidden"></div>
               </div>
@@ -1255,8 +1286,10 @@
               <div class="vscode-inline-head">
                 <span id="vscode-inline-title" class="mono">✨ AI Inline Suggest</span>
                 <div style="display:flex;align-items:center;gap:5px;">
-                  <button type="button" class="btn btn-xs primary" id="btn-vscode-inline-accept" title="Chèn đoạn gợi ý vào vị trí con trỏ (Tab)">✓ Accept (Tab)</button>
-                  <button type="button" class="btn btn-xs ghost" id="btn-vscode-inline-dismiss" title="Bỏ qua (Esc)">✕ Esc</button>
+                  <button type="button" class="btn btn-xs primary" id="btn-vscode-inline-accept"
+                    title="Chèn đoạn gợi ý vào vị trí con trỏ (Tab)">✓ Accept (Tab)</button>
+                  <button type="button" class="btn btn-xs ghost" id="btn-vscode-inline-dismiss" title="Bỏ qua (Esc)">✕
+                    Esc</button>
                 </div>
               </div>
               <pre id="vscode-inline-code" class="vscode-inline-code mono"></pre>
@@ -1265,19 +1298,28 @@
             <!-- Floating Find & Replace Bar (Ctrl+F / Ctrl+H) -->
             <div id="vscode-find-bar" class="vscode-find-bar hidden">
               <div class="vscode-find-row">
-                <button type="button" class="btn btn-xs ghost" id="btn-vscode-find-toggle-rep" title="Mở/ẩn ô Replace (Ctrl+H)">▸</button>
-                <input type="text" id="vscode-find-input" class="term-input mono" placeholder="Find in file…" autocomplete="off">
-                <button type="button" class="btn btn-xs ghost" id="btn-vscode-find-case" title="Match Case (Aa)">Aa</button>
-                <span id="vscode-find-count" class="meta mono" style="font-size:10.5px;min-width:44px;text-align:center;">0/0</span>
-                <button type="button" class="btn btn-xs ghost" id="btn-vscode-find-prev" title="Previous match (Shift+Enter)">↑</button>
-                <button type="button" class="btn btn-xs ghost" id="btn-vscode-find-next" title="Next match (Enter)">↓</button>
+                <button type="button" class="btn btn-xs ghost" id="btn-vscode-find-toggle-rep"
+                  title="Mở/ẩn ô Replace (Ctrl+H)">▸</button>
+                <input type="text" id="vscode-find-input" class="term-input mono" placeholder="Find in file…"
+                  autocomplete="off">
+                <button type="button" class="btn btn-xs ghost" id="btn-vscode-find-case"
+                  title="Match Case (Aa)">Aa</button>
+                <span id="vscode-find-count" class="meta mono"
+                  style="font-size:10.5px;min-width:44px;text-align:center;">0/0</span>
+                <button type="button" class="btn btn-xs ghost" id="btn-vscode-find-prev"
+                  title="Previous match (Shift+Enter)">↑</button>
+                <button type="button" class="btn btn-xs ghost" id="btn-vscode-find-next"
+                  title="Next match (Enter)">↓</button>
                 <button type="button" class="btn btn-xs ghost" id="btn-vscode-find-close" title="Close (Esc)">✕</button>
               </div>
               <div id="vscode-replace-row" class="vscode-find-row hidden" style="margin-top:5px;">
                 <span style="width:22px;display:inline-block;"></span>
-                <input type="text" id="vscode-replace-input" class="term-input mono" placeholder="Replace with…" autocomplete="off">
-                <button type="button" class="btn btn-xs" id="btn-vscode-replace-one" title="Replace current match">Replace</button>
-                <button type="button" class="btn btn-xs primary" id="btn-vscode-replace-all" title="Replace all matches in file">All</button>
+                <input type="text" id="vscode-replace-input" class="term-input mono" placeholder="Replace with…"
+                  autocomplete="off">
+                <button type="button" class="btn btn-xs" id="btn-vscode-replace-one"
+                  title="Replace current match">Replace</button>
+                <button type="button" class="btn btn-xs primary" id="btn-vscode-replace-all"
+                  title="Replace all matches in file">All</button>
               </div>
             </div>
 
@@ -1286,32 +1328,64 @@
               <div class="vscode-qp-head">
                 <span id="vscode-qp-title" class="mono">📑 Outline</span>
                 <div style="display:flex;align-items:center;gap:4px;">
-                  <button type="button" class="btn btn-xs ghost vscode-qp-mode" data-qp-mode="outline" title="Symbols in file (Ctrl+Shift+O)">📑 Outline</button>
-                  <button type="button" class="btn btn-xs ghost vscode-qp-mode" data-qp-mode="line" title="Go to Line (Ctrl+G)"># Line</button>
-                  <button type="button" class="btn btn-xs ghost vscode-qp-mode" data-qp-mode="grep" title="Search in Files (Ctrl+Shift+F)">🌐 Grep</button>
+                  <button type="button" class="btn btn-xs ghost vscode-qp-mode" data-qp-mode="outline"
+                    title="Symbols in file (Ctrl+Shift+O)">📑 Outline</button>
+                  <button type="button" class="btn btn-xs ghost vscode-qp-mode" data-qp-mode="line"
+                    title="Go to Line (Ctrl+G)"># Line</button>
+                  <button type="button" class="btn btn-xs ghost vscode-qp-mode" data-qp-mode="grep"
+                    title="Search in Files (Ctrl+Shift+F)">🌐 Grep</button>
+                  <button type="button" class="btn btn-xs ghost vscode-qp-mode" data-qp-mode="recent"
+                    title="Recent Files (Ctrl+E)">🕒 Recent</button>
+                  <button type="button" class="btn btn-xs ghost vscode-qp-mode" data-qp-mode="bookmarks"
+                    title="Bookmarks (Shift+F11)">🔖 Marks</button>
                   <button type="button" class="vscode-tab-close" id="btn-vscode-qp-close">×</button>
                 </div>
               </div>
               <div class="vscode-qp-input-wrap">
-                <input type="text" id="vscode-qp-input" class="term-input mono" placeholder="Gõ để lọc hàm/class…" autocomplete="off">
+                <input type="text" id="vscode-qp-input" class="term-input mono" placeholder="Gõ để lọc hàm/class…"
+                  autocomplete="off">
               </div>
               <div id="vscode-qp-list" class="vscode-qp-list"></div>
             </div>
             <!-- Editor Right-Click Context Menu (Go to Definition / Suggest) -->
             <div id="vscode-editor-ctx-menu" class="vscode-ctx-menu hidden">
               <div id="vscode-ed-ctx-sym" class="vscode-ctx-header mono">Symbol</div>
-              <button type="button" class="vscode-ctx-item" id="btn-vscode-ed-goto-def">🎯 Go to Definition <span class="vscode-kbd">F12</span></button>
-              <button type="button" class="vscode-ctx-item" id="btn-vscode-ed-find-refs">🔎 Find All References <span class="vscode-kbd">Shift+F12</span></button>
-              <button type="button" class="vscode-ctx-item" id="btn-vscode-ed-suggest">💡 Trigger Suggest (Gợi ý hàm) <span class="vscode-kbd">Ctrl+Space</span></button>
-              <button type="button" class="vscode-ctx-item" id="btn-vscode-ed-ai-inline" style="color:#d2a8ff;">✨ AI Inline Suggest <span class="vscode-kbd">Alt+\</span></button>
+              <button type="button" class="vscode-ctx-item" id="btn-vscode-ed-goto-def">🎯 Go to Definition <span
+                  class="vscode-kbd">F12</span></button>
+              <button type="button" class="vscode-ctx-item" id="btn-vscode-ed-find-refs">🔎 Find All References <span
+                  class="vscode-kbd">Shift+F12</span></button>
+              <button type="button" class="vscode-ctx-item" id="btn-vscode-ed-suggest">💡 Trigger Suggest (Gợi ý hàm)
+                <span class="vscode-kbd">Ctrl+Space</span></button>
+              <button type="button" class="vscode-ctx-item" id="btn-vscode-ed-ai-inline" style="color:#d2a8ff;">✨ AI
+                Inline Suggest <span class="vscode-kbd">Alt+\</span></button>
               <button type="button" class="vscode-ctx-item" id="btn-vscode-ed-ask-ai">🤖 Ask AI about this code</button>
-              <button type="button" class="vscode-ctx-item" id="btn-vscode-ed-git-diff">🔀 Git Diff (Working / HEAD~1)</button>
-              <button type="button" class="vscode-ctx-item" id="btn-vscode-ed-format">✨ Format this file &amp; Save <span class="vscode-kbd">Shift+Alt+F</span></button>
-              <button type="button" class="vscode-ctx-item" id="btn-vscode-ed-toggle-comment">💬 Toggle Comment (//) <span class="vscode-kbd">Ctrl+/</span></button>
-              <button type="button" class="vscode-ctx-item hidden" id="btn-vscode-ed-gen-getset" style="color:#3fb950;">⚡ Generate… (Get/Set, Constructor, toString…) <span class="vscode-kbd">Alt+Ins</span></button>
-              <button type="button" class="vscode-ctx-item hidden" id="btn-vscode-ed-preview" style="color:var(--accent);">👁 View Preview (MD / RST)</button>
+              <button type="button" class="vscode-ctx-item" id="btn-vscode-ed-git-diff">🔀 Git Diff (Working /
+                HEAD~1)</button>
+              <button type="button" class="vscode-ctx-item" id="btn-vscode-ed-git-blame">📌 Git Blame (dòng hiện
+                tại)</button>
+              <button type="button" class="vscode-ctx-item" id="btn-vscode-ed-bookmark">🔖 Toggle Bookmark <span
+                  class="vscode-kbd">F11</span></button>
               <div class="vscode-ctx-sep"></div>
-              <button type="button" class="vscode-ctx-item" id="btn-vscode-ed-go-back">◀ Go Back <span class="vscode-kbd">Alt+←</span></button>
+              <button type="button" class="vscode-ctx-item" id="btn-vscode-ed-rename-sym">🏷️ Rename Symbol <span
+                  class="vscode-kbd">Shift+F6</span></button>
+              <button type="button" class="vscode-ctx-item" id="btn-vscode-ed-surround">📦 Surround With… <span
+                  class="vscode-kbd">Ctrl+Alt+T</span></button>
+              <button type="button" class="vscode-ctx-item hidden" id="btn-vscode-ed-opt-imports">🧹 Optimize Imports
+                <span class="vscode-kbd">Ctrl+Alt+O</span></button>
+              <button type="button" class="vscode-ctx-item hidden" id="btn-vscode-ed-switch-hdr">🔄 Switch Header /
+                Source <span class="vscode-kbd">Alt+O</span></button>
+              <button type="button" class="vscode-ctx-item" id="btn-vscode-ed-format">✨ Format this file &amp; Save
+                <span class="vscode-kbd">Shift+Alt+F</span></button>
+              <button type="button" class="vscode-ctx-item" id="btn-vscode-ed-toggle-comment">💬 Toggle Comment (//)
+                <span class="vscode-kbd">Ctrl+/</span></button>
+              <button type="button" class="vscode-ctx-item hidden" id="btn-vscode-ed-gen-getset"
+                style="color:#3fb950;">⚡ Generate… (Get/Set, Constructor, toString…) <span
+                  class="vscode-kbd">Alt+Ins</span></button>
+              <button type="button" class="vscode-ctx-item hidden" id="btn-vscode-ed-preview"
+                style="color:var(--accent);">👁 View Preview (MD / RST)</button>
+              <div class="vscode-ctx-sep"></div>
+              <button type="button" class="vscode-ctx-item" id="btn-vscode-ed-go-back">◀ Go Back <span
+                  class="vscode-kbd">Alt+←</span></button>
             </div>
             <!-- Multi-match Definition Picker Popup -->
             <div id="vscode-def-picker" class="vscode-def-picker hidden">
@@ -1331,8 +1405,10 @@
                 <span id="vscode-problems-count" class="vscode-problems-badge">0</span>
               </div>
               <div style="display:flex;align-items:center;gap:6px;">
-                <button type="button" class="btn btn-xs ghost" id="btn-vscode-problems-format" title="Auto-Format file hiện tại (Shift+Alt+F)">✨ Auto-Format</button>
-                <button type="button" class="vscode-tab-close" id="btn-vscode-problems-close" title="Đóng bảng Problems">×</button>
+                <button type="button" class="btn btn-xs ghost" id="btn-vscode-problems-format"
+                  title="Auto-Format file hiện tại (Shift+Alt+F)">✨ Auto-Format</button>
+                <button type="button" class="vscode-tab-close" id="btn-vscode-problems-close"
+                  title="Đóng bảng Problems">×</button>
               </div>
             </div>
             <div id="vscode-problems-list" class="vscode-problems-list">
@@ -1343,7 +1419,8 @@
           <div class="vscode-statusbar">
             <div class="vscode-sb-left">
               <span id="vscode-sb-status">Ready</span>
-              <button type="button" id="vscode-sb-problems" class="vscode-sb-problems" title="Bấm để mở/đóng bảng Problems (kiểm tra lỗi cú pháp)">
+              <button type="button" id="vscode-sb-problems" class="vscode-sb-problems"
+                title="Bấm để mở/đóng bảng Problems (kiểm tra lỗi cú pháp)">
                 <span class="diag-err">✕ 0</span> <span class="diag-warn">⚠ 0</span>
               </button>
               <span id="vscode-sb-dirty" class="dirty hidden">● Unsaved changes</span>
@@ -1361,15 +1438,18 @@
         <aside id="vscode-structure-panel" class="vscode-structure-panel hidden">
           <div class="vscode-structure-head">
             <span class="vscode-sidebar-title">📐 STRUCTURE</span>
-            <button type="button" class="vscode-tab-close" id="btn-vscode-structure-close" title="Đóng bảng Structure">×</button>
+            <button type="button" class="vscode-tab-close" id="btn-vscode-structure-close"
+              title="Đóng bảng Structure">×</button>
           </div>
           <div class="vscode-structure-controls">
             <div class="vscode-structure-vis-tabs">
-              <button type="button" class="btn btn-xs vscode-struct-vis active" data-vis="public" title="Chỉ hiện các hàm Public &amp; Class">🟢 Public</button>
-              <button type="button" class="btn btn-xs vscode-struct-vis" data-vis="all" title="Hiện tất cả (Public / Protected / Private)">📋 All</button>
+              <button type="button" class="btn btn-xs vscode-struct-vis active" data-vis="public"
+                title="Chỉ hiện các hàm Public &amp; Class">🟢 Public</button>
+              <button type="button" class="btn btn-xs vscode-struct-vis" data-vis="all"
+                title="Hiện tất cả (Public / Protected / Private)">📋 All</button>
             </div>
-            <input type="search" id="vscode-structure-filter" class="term-input mono"
-              placeholder="Lọc tên hàm…" autocomplete="off" style="width:100%;box-sizing:border-box;font-size:11px;padding:4px 7px;">
+            <input type="search" id="vscode-structure-filter" class="term-input mono" placeholder="Lọc tên hàm…"
+              autocomplete="off" style="width:100%;box-sizing:border-box;font-size:11px;padding:4px 7px;">
           </div>
           <div id="vscode-structure-list" class="vscode-structure-list">
             <div class="meta" style="padding:10px;font-size:11.5px;">Mở file code để xem cấu trúc class.</div>
@@ -1467,195 +1547,298 @@
 
       <!-- Sub-Tab Body Container -->
       <div class="tasks-subtab-body" id="tasks-subtab-body">
-      <!-- Current Tasks External Sync Bar: IBM RTC & Trello (auto-shown only when connected) -->
-      <div id="tasks-current-toolbar" class="hidden"
-        style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 14px;background:rgba(88,166,255,0.05);border-bottom:1px solid var(--border);flex-wrap:wrap;">
-        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-          <span class="meta" style="font-size:11px;font-weight:600;">External Sources:</span>
-          <span id="tasks-rtc-sync-group" class="hidden" style="display:inline-flex;align-items:center;gap:6px;">
-            <span id="tasks-rtc-status" class="chip" style="font-size:10.5px;padding:2px 8px;color:#3fb950;border-color:rgba(63,185,80,0.4);">🟢 RTC: Connected</span>
-            <button type="button" class="btn btn-3d-subtle" id="btn-tasks-sync-rtc" style="font-size:11.5px;padding:3px 9px;"
-              title="Kéo Work Items từ IBM RTC về Current Tasks (tự chống trùng theo RTC ID)">🎫 Sync RTC</button>
-            <button type="button" class="btn ghost" id="btn-tasks-rtc-config" style="font-size:11px;padding:3px 6px;"
-              title="Cấu hình kết nối IBM RTC trong AI Config → MCP">⚙</button>
-          </span>
-          <span id="tasks-ext-sep" class="hidden" style="width:1px;height:16px;background:var(--border);margin:0 2px;"></span>
-          <span id="tasks-trello-sync-group" class="hidden" style="display:inline-flex;align-items:center;gap:6px;">
-            <span id="tasks-trello-status" class="chip" style="font-size:10.5px;padding:2px 8px;color:#3fb950;border-color:rgba(63,185,80,0.4);">🟢 Trello: Connected</span>
-            <button type="button" class="btn btn-3d-subtle" id="btn-tasks-sync-trello" style="font-size:11.5px;padding:3px 9px;"
-              title="Kéo Cards từ Trello Board về Current Tasks (tự chống trùng theo Trello ID)">📌 Sync Trello</button>
-            <button type="button" class="btn ghost" id="btn-tasks-trello-config" style="font-size:11px;padding:3px 6px;"
-              title="Cấu hình kết nối Trello trong AI Config → MCP">⚙</button>
-          </span>
+        <!-- Current Tasks External Sync Bar: IBM RTC & Trello (auto-shown only when connected) -->
+        <div id="tasks-current-toolbar" class="hidden"
+          style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 14px;background:rgba(88,166,255,0.05);border-bottom:1px solid var(--border);flex-wrap:wrap;">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <span class="meta" style="font-size:11px;font-weight:600;">External Sources:</span>
+            <span id="tasks-rtc-sync-group" class="hidden" style="display:inline-flex;align-items:center;gap:6px;">
+              <span id="tasks-rtc-status" class="chip"
+                style="font-size:10.5px;padding:2px 8px;color:#3fb950;border-color:rgba(63,185,80,0.4);">🟢 RTC:
+                Connected</span>
+              <button type="button" class="btn btn-3d-subtle" id="btn-tasks-sync-rtc"
+                style="font-size:11.5px;padding:3px 9px;"
+                title="Kéo Work Items từ IBM RTC về Current Tasks (tự chống trùng theo RTC ID)">🎫 Sync RTC</button>
+              <button type="button" class="btn ghost" id="btn-tasks-rtc-config" style="font-size:11px;padding:3px 6px;"
+                title="Cấu hình kết nối IBM RTC trong AI Config → MCP">⚙</button>
+            </span>
+            <span id="tasks-ext-sep" class="hidden"
+              style="width:1px;height:16px;background:var(--border);margin:0 2px;"></span>
+            <span id="tasks-trello-sync-group" class="hidden" style="display:inline-flex;align-items:center;gap:6px;">
+              <span id="tasks-trello-status" class="chip"
+                style="font-size:10.5px;padding:2px 8px;color:#3fb950;border-color:rgba(63,185,80,0.4);">🟢 Trello:
+                Connected</span>
+              <button type="button" class="btn btn-3d-subtle" id="btn-tasks-sync-trello"
+                style="font-size:11.5px;padding:3px 9px;"
+                title="Kéo Cards từ Trello Board về Current Tasks (tự chống trùng theo Trello ID)">📌 Sync
+                Trello</button>
+              <button type="button" class="btn ghost" id="btn-tasks-trello-config"
+                style="font-size:11px;padding:3px 6px;" title="Cấu hình kết nối Trello trong AI Config → MCP">⚙</button>
+            </span>
+          </div>
         </div>
-      </div>
 
-      <!-- Daily Digest Toolbar (shown only in Daily Digest sub-tab) -->
-      <div id="tasks-digest-toolbar" class="hidden"
-        style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 14px;background:rgba(56,189,248,0.06);border-bottom:1px solid var(--border);flex-wrap:wrap;">
-        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;flex:1;min-width:260px;">
-          <span id="tasks-digest-email-status" class="chip" style="font-size:10.5px;padding:2px 8px;">○ Email: —</span>
-          <span id="tasks-digest-teams-status" class="chip" style="font-size:10.5px;padding:2px 8px;">○ Teams: —</span>
-          <button type="button" class="btn primary" id="btn-tasks-digest-sync" style="font-size:11.5px;padding:4px 10px;"
-            title="Tải email &amp; tin nhắn MS Teams mới nhất">⟳ Sync Email &amp; Teams</button>
-          <button type="button" class="btn" id="btn-tasks-digest-config" style="font-size:11.5px;padding:4px 10px;"
-            title="Cấu hình bộ lọc người gửi, nhóm Teams, từ khóa &amp; chỉ dẫn cho AI Agent">⚙ Filter &amp; AI Config</button>
+        <!-- Daily Digest Toolbar (shown only in Daily Digest sub-tab) -->
+        <div id="tasks-digest-toolbar" class="hidden"
+          style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 14px;background:rgba(56,189,248,0.06);border-bottom:1px solid var(--border);flex-wrap:wrap;">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;flex:1;min-width:260px;">
+            <span id="tasks-digest-email-status" class="chip" style="font-size:10.5px;padding:2px 8px;">○ Email:
+              —</span>
+            <span id="tasks-digest-teams-status" class="chip" style="font-size:10.5px;padding:2px 8px;">○ Teams:
+              —</span>
+            <button type="button" class="btn primary" id="btn-tasks-digest-sync"
+              style="font-size:11.5px;padding:4px 10px;" title="Tải email &amp; tin nhắn MS Teams mới nhất">⟳ Sync Email
+              &amp; Teams</button>
+            <button type="button" class="btn" id="btn-tasks-digest-config" style="font-size:11.5px;padding:4px 10px;"
+              title="Cấu hình bộ lọc người gửi, nhóm Teams, từ khóa &amp; chỉ dẫn cho AI Agent">⚙ Filter &amp; AI
+              Config</button>
+          </div>
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+            <button type="button" class="btn btn-3d btn-3d-violet" id="btn-tasks-digest-ai-summary"
+              style="font-size:11.5px;padding:4px 10px;"
+              title="Nhờ AI Agent tóm tắt các Email &amp; Teams đang lọc và trích xuất việc cần làm">🤖 AI Tóm
+              tắt</button>
+          </div>
         </div>
-        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-          <button type="button" class="btn btn-3d btn-3d-violet" id="btn-tasks-digest-ai-summary" style="font-size:11.5px;padding:4px 10px;"
-            title="Nhờ AI Agent tóm tắt các Email &amp; Teams đang lọc và trích xuất việc cần làm">🤖 AI Tóm tắt</button>
-        </div>
-      </div>
 
-      <!-- Review Tasks Gerrit Sync Bar (shown only in Review Tasks sub-tab) -->
-      <div id="tasks-review-toolbar" class="hidden"
-        style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 14px;background:rgba(163,113,247,0.06);border-bottom:1px solid var(--border);flex-wrap:wrap;">
-        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;flex:1;min-width:260px;">
-          <span id="tasks-gerrit-status" class="chip" style="font-size:10.5px;padding:2px 8px;">○ Gerrit: Not connected</span>
-          <input type="text" id="tasks-gerrit-query" class="term-input mono"
-            style="flex:1;min-width:200px;max-width:380px;font-size:11.5px;padding:4px 8px;"
-            value="reviewer:self status:open"
-            placeholder="Gerrit query (vd: reviewer:self status:open, project:...)">
-          <button type="button" class="btn primary" id="btn-tasks-sync-gerrit" style="font-size:11.5px;padding:4px 10px;"
-            title="Kéo các CL mở từ Gerrit về tab Review Tasks">⟳ Sync Gerrit</button>
-          <button type="button" class="btn ghost" id="btn-tasks-gerrit-connect" style="font-size:11px;padding:4px 8px;"
-            title="Cấu hình kết nối Gerrit HTTPS trong AI Config">⚙ Gerrit Config</button>
+        <!-- Review Tasks Gerrit Sync Bar (shown only in Review Tasks sub-tab) -->
+        <div id="tasks-review-toolbar" class="hidden"
+          style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 14px;background:rgba(163,113,247,0.06);border-bottom:1px solid var(--border);flex-wrap:wrap;">
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;flex:1;min-width:260px;">
+            <span id="tasks-gerrit-status" class="chip" style="font-size:10.5px;padding:2px 8px;">○ Gerrit: Not
+              connected</span>
+            <input type="text" id="tasks-gerrit-query" class="term-input mono"
+              style="flex:1;min-width:200px;max-width:380px;font-size:11.5px;padding:4px 8px;"
+              value="reviewer:self status:open" placeholder="Gerrit query (vd: reviewer:self status:open, project:...)">
+            <button type="button" class="btn primary" id="btn-tasks-sync-gerrit"
+              style="font-size:11.5px;padding:4px 10px;" title="Kéo các CL mở từ Gerrit về tab Review Tasks">⟳ Sync
+              Gerrit</button>
+            <button type="button" class="btn ghost" id="btn-tasks-gerrit-connect"
+              style="font-size:11px;padding:4px 8px;" title="Cấu hình kết nối Gerrit HTTPS trong AI Config">⚙ Gerrit
+              Config</button>
+          </div>
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+            <button type="button" class="btn btn-3d btn-3d-violet" id="btn-tasks-ai-scan-reviews"
+              style="font-size:11.5px;padding:4px 10px;"
+              title="Nhờ AI Agent kiểm tra Gerrit CL của team và tự tạo Review Ticket để tracking">🤖 AI Quét CL
+              Team</button>
+            <button type="button" class="btn" id="btn-tasks-new-review" style="font-size:11.5px;padding:4px 10px;"
+              title="Tạo Review Ticket thủ công">➕ New Review Ticket</button>
+          </div>
         </div>
-        <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-          <button type="button" class="btn btn-3d btn-3d-violet" id="btn-tasks-ai-scan-reviews" style="font-size:11.5px;padding:4px 10px;"
-            title="Nhờ AI Agent kiểm tra Gerrit CL của team và tự tạo Review Ticket để tracking">🤖 AI Quét CL Team</button>
-          <button type="button" class="btn" id="btn-tasks-new-review" style="font-size:11.5px;padding:4px 10px;"
-            title="Tạo Review Ticket thủ công">➕ New Review Ticket</button>
-        </div>
-      </div>
 
-      <!-- Scope Filter Bar (default: Current = Today + 1-2w Sprint) -->
-      <div id="tasks-filter-row"
-        style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 14px;background:rgba(255,255,255,0.025);border-bottom:1px solid var(--border);flex-wrap:wrap;">
-        <div class="src-switch" id="tasks-scope-bar">
-          <button class="src-btn active" data-scope="current"
-            title="Default view: only show Today &amp; current 1–2 week sprint tasks">📅 Current (1–2w)</button>
-          <button class="src-btn" data-scope="today" title="Only tasks pinned for Today">☀ Today</button>
-          <button class="src-btn" data-scope="sprint_2w" title="1–2 week sprint tasks">🏃 1–2 Weeks</button>
-          <button class="src-btn" data-scope="quarter_3m" title="3-month roadmap &amp; backlog">🗓 3 Months</button>
-          <button class="src-btn" data-scope="all" title="Show all tasks across all horizons">📋 All</button>
+        <!-- Scope Filter Bar (default: Current = Today + 1-2w Sprint) -->
+        <div id="tasks-filter-row"
+          style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 14px;background:rgba(255,255,255,0.025);border-bottom:1px solid var(--border);flex-wrap:wrap;">
+          <div class="src-switch" id="tasks-scope-bar">
+            <button class="src-btn active" data-scope="current"
+              title="Default view: only show Today &amp; current 1–2 week sprint tasks">📅 Current (1–2w)</button>
+            <button class="src-btn" data-scope="today" title="Only tasks pinned for Today">☀ Today</button>
+            <button class="src-btn" data-scope="sprint_2w" title="1–2 week sprint tasks">🏃 1–2 Weeks</button>
+            <button class="src-btn" data-scope="quarter_3m" title="3-month roadmap &amp; backlog">🗓 3 Months</button>
+            <button class="src-btn" data-scope="all" title="Show all tasks across all horizons">📋 All</button>
+          </div>
+          <div class="src-switch hidden" id="tasks-review-status-bar">
+            <button class="src-btn active" data-review-status="all" title="Show all review tasks">📋 All</button>
+            <button class="src-btn" data-review-status="pending" title="Filter Pending review tasks">⏳ Pending</button>
+            <button class="src-btn" data-review-status="reviewing" title="Filter Reviewing tasks">🔎 Reviewing</button>
+            <button class="src-btn" data-review-status="changes_requested" title="Filter Changes Requested tasks">🔧
+              Changes Req</button>
+            <button class="src-btn" data-review-status="approved" title="Filter Approved review tasks">✅
+              Approved</button>
+          </div>
+          <div class="src-switch hidden" id="tasks-digest-source-bar"
+            style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+            <button class="src-btn active" data-digest-source="all" title="Hiển thị cả Email và MS Teams">📋
+              All</button>
+            <button class="src-btn" data-digest-source="email" title="Chỉ hiển thị Email">📧 Email</button>
+            <button class="src-btn" data-digest-source="teams" title="Chỉ hiển thị MS Teams">💬 MS Teams</button>
+            <select id="tasks-digest-sender" class="theme-select"
+              style="font-size:11px;padding:3px 6px;max-width:190px;" title="Lọc theo người gửi (Email / Teams)">
+              <option value="">👤 All Senders</option>
+            </select>
+            <select id="tasks-digest-group" class="theme-select" style="font-size:11px;padding:3px 6px;max-width:210px;"
+              title="Lọc theo nhóm / cuộc trò chuyện MS Teams">
+              <option value="">💬 All Teams / Groups</option>
+            </select>
+          </div>
+          <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+            <select id="tasks-filter-year" class="theme-select mono" style="font-size:11px;padding:3px 6px;"
+              title="Filter archive by Year (e.g. 2026)">
+              <option value="">📅 Active (Now)</option>
+            </select>
+            <select id="tasks-filter-month" class="theme-select mono" style="font-size:11px;padding:3px 6px;"
+              title="Filter archive by Month (YYYY-MM)">
+              <option value="">All Months</option>
+            </select>
+            <label style="font-size:11px;display:inline-flex;align-items:center;gap:5px;cursor:pointer;">
+              <input type="checkbox" id="tasks-hide-done"> Hide Done
+            </label>
+            <input type="search" id="tasks-search" class="term-input" placeholder="Filter tasks…"
+              style="font-size:11px;padding:4px 8px;width:160px;">
+          </div>
         </div>
-        <div class="src-switch hidden" id="tasks-review-status-bar">
-          <button class="src-btn active" data-review-status="all"
-            title="Show all review tasks">📋 All</button>
-          <button class="src-btn" data-review-status="pending"
-            title="Filter Pending review tasks">⏳ Pending</button>
-          <button class="src-btn" data-review-status="reviewing"
-            title="Filter Reviewing tasks">🔎 Reviewing</button>
-          <button class="src-btn" data-review-status="changes_requested"
-            title="Filter Changes Requested tasks">🔧 Changes Req</button>
-          <button class="src-btn" data-review-status="approved"
-            title="Filter Approved review tasks">✅ Approved</button>
-        </div>
-        <div class="src-switch hidden" id="tasks-digest-source-bar" style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-          <button class="src-btn active" data-digest-source="all" title="Hiển thị cả Email và MS Teams">📋 All</button>
-          <button class="src-btn" data-digest-source="email" title="Chỉ hiển thị Email">📧 Email</button>
-          <button class="src-btn" data-digest-source="teams" title="Chỉ hiển thị MS Teams">💬 MS Teams</button>
-          <select id="tasks-digest-sender" class="theme-select" style="font-size:11px;padding:3px 6px;max-width:190px;"
-            title="Lọc theo người gửi (Email / Teams)">
-            <option value="">👤 All Senders</option>
+
+        <!-- Quick Add Bar -->
+        <div id="tasks-quick-add-bar"
+          style="display:flex;align-items:center;gap:8px;padding:8px 14px;border-bottom:1px solid var(--border);flex-wrap:wrap;">
+          <input type="text" id="task-quick-title" class="term-input"
+            style="flex:1;min-width:220px;font-size:12px;padding:6px 10px;"
+            placeholder="Quick add task… (Enter to add, e.g. Fix CarAudioService mute bug)">
+          <select id="task-quick-horizon" class="theme-select" style="font-size:11px;padding:5px 8px;"
+            title="Time horizon">
+            <option value="today">☀ Today</option>
+            <option value="sprint_2w" selected>🏃 1–2 Weeks (Current)</option>
+            <option value="quarter_3m">🗓 3 Months (Roadmap)</option>
           </select>
-          <select id="tasks-digest-group" class="theme-select" style="font-size:11px;padding:3px 6px;max-width:210px;"
-            title="Lọc theo nhóm / cuộc trò chuyện MS Teams">
-            <option value="">💬 All Teams / Groups</option>
+          <select id="task-quick-priority" class="theme-select" style="font-size:11px;padding:5px 8px;"
+            title="Priority">
+            <option value="high">🔴 High</option>
+            <option value="medium" selected>🟡 Medium</option>
+            <option value="low">🔵 Low</option>
           </select>
+          <input type="date" id="task-quick-due" class="term-input" style="font-size:11px;padding:4px 6px;"
+            title="Optional due date">
+          <button class="btn primary" id="btn-task-quick-add" style="font-size:12px;padding:5px 12px;">➕ Add</button>
         </div>
-        <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-          <select id="tasks-filter-year" class="theme-select mono" style="font-size:11px;padding:3px 6px;"
-            title="Filter archive by Year (e.g. 2026)">
-            <option value="">📅 Active (Now)</option>
-          </select>
-          <select id="tasks-filter-month" class="theme-select mono" style="font-size:11px;padding:3px 6px;"
-            title="Filter archive by Month (YYYY-MM)">
-            <option value="">All Months</option>
-          </select>
-          <label style="font-size:11px;display:inline-flex;align-items:center;gap:5px;cursor:pointer;">
-            <input type="checkbox" id="tasks-hide-done"> Hide Done
-          </label>
-          <input type="search" id="tasks-search" class="term-input" placeholder="Filter tasks…"
-            style="font-size:11px;padding:4px 8px;width:160px;">
-        </div>
-      </div>
 
-      <!-- Quick Add Bar -->
-      <div id="tasks-quick-add-bar"
-        style="display:flex;align-items:center;gap:8px;padding:8px 14px;border-bottom:1px solid var(--border);flex-wrap:wrap;">
-        <input type="text" id="task-quick-title" class="term-input"
-          style="flex:1;min-width:220px;font-size:12px;padding:6px 10px;"
-          placeholder="Quick add task… (Enter to add, e.g. Fix CarAudioService mute bug)">
-        <select id="task-quick-horizon" class="theme-select" style="font-size:11px;padding:5px 8px;"
-          title="Time horizon">
-          <option value="today">☀ Today</option>
-          <option value="sprint_2w" selected>🏃 1–2 Weeks (Current)</option>
-          <option value="quarter_3m">🗓 3 Months (Roadmap)</option>
-        </select>
-        <select id="task-quick-priority" class="theme-select" style="font-size:11px;padding:5px 8px;" title="Priority">
-          <option value="high">🔴 High</option>
-          <option value="medium" selected>🟡 Medium</option>
-          <option value="low">🔵 Low</option>
-        </select>
-        <input type="date" id="task-quick-due" class="term-input" style="font-size:11px;padding:4px 6px;"
-          title="Optional due date">
-        <button class="btn primary" id="btn-task-quick-add" style="font-size:12px;padding:5px 12px;">➕ Add</button>
-      </div>
-
-      <!-- Main Scrollable Body -->
-      <div class="tasks-scroll-body">
-        <div class="tasks-centered-wrap">
-          <!-- Upcoming Meetings / Calendar Card (Teams / Outlook Calendar) -->
-        <div id="tasks-calendar-card" class="flow-card" style="padding:9px 12px;border-color:rgba(88,166,255,0.35);">
-          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
-            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-              <strong style="font-size:12px;color:var(--accent);">📅 Meetings Calendar (Teams / Outlook)</strong>
-              <span id="tasks-cal-status" class="chip" style="font-size:10px;padding:1px 6px;">○ Not connected</span>
+        <!-- Main Scrollable Body -->
+        <div class="tasks-scroll-body">
+          <div class="tasks-centered-wrap">
+            <!-- Upcoming Meetings / Calendar Card (Teams / Outlook Calendar) -->
+            <div id="tasks-calendar-card" class="flow-card"
+              style="padding:9px 12px;border-color:rgba(88,166,255,0.35);">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                  <strong style="font-size:12px;color:var(--accent);">📅 Meetings Calendar (Teams / Outlook)</strong>
+                  <span id="tasks-cal-status" class="chip" style="font-size:10px;padding:1px 6px;">○ Not
+                    connected</span>
+                </div>
+                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                  <select id="tasks-cal-days" class="theme-select" style="font-size:10.5px;padding:2px 6px;"
+                    title="Calendar range">
+                    <option value="1">Today</option>
+                    <option value="7" selected>Next 7 days</option>
+                    <option value="14">Next 14 days</option>
+                  </select>
+                  <button type="button" class="btn btn-xs" id="btn-tasks-cal-refresh"
+                    title="Reload meetings from Outlook / Teams Calendar">⟳</button>
+                  <button type="button" class="btn btn-xs" id="btn-tasks-cal-connect"
+                    title="Configure Outlook / MS Teams Calendar connection">⚙ Connect</button>
+                  <button type="button" class="btn btn-xs ghost" id="btn-tasks-cal-toggle"
+                    title="Collapse / expand calendar">▾</button>
+                </div>
+              </div>
+              <div id="tasks-cal-body" style="margin-top:6px;">
+                <div class="meta" style="font-size:11px;">Checking calendar connection…</div>
+              </div>
             </div>
-            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-              <select id="tasks-cal-days" class="theme-select" style="font-size:10.5px;padding:2px 6px;"
-                title="Calendar range">
-                <option value="1">Today</option>
-                <option value="7" selected>Next 7 days</option>
-                <option value="14">Next 14 days</option>
-              </select>
-              <button type="button" class="btn btn-xs" id="btn-tasks-cal-refresh"
-                title="Reload meetings from Outlook / Teams Calendar">⟳</button>
-              <button type="button" class="btn btn-xs" id="btn-tasks-cal-connect"
-                title="Configure Outlook / MS Teams Calendar connection">⚙ Connect</button>
-              <button type="button" class="btn btn-xs ghost" id="btn-tasks-cal-toggle"
-                title="Collapse / expand calendar">▾</button>
-            </div>
-          </div>
-          <div id="tasks-cal-body" style="margin-top:6px;">
-            <div class="meta" style="font-size:11px;">Checking calendar connection…</div>
-          </div>
-        </div>
 
-        <!-- Today Focus Progress Strip -->
-        <div id="tasks-today-strip" class="flow-card"
-          style="padding:10px 14px;border-color:rgba(227,179,65,0.4);background:rgba(227,179,65,0.06);">
-          <div
-            style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;flex-wrap:wrap;">
-            <span class="mono" style="font-size:12px;font-weight:700;color:#e3b341;">☀ Today Focus</span>
-            <span id="tasks-today-summary-text" class="meta" style="font-size:11px;">Loading…</span>
-          </div>
-          <div style="height:6px;background:rgba(255,255,255,0.08);border-radius:999px;overflow:hidden;">
-            <div id="tasks-today-bar-fill"
-              style="height:100%;width:0%;background:linear-gradient(90deg,#e3b341,#3fb950);transition:width 0.25s;">
+            <!-- Today Focus Progress Strip -->
+            <div id="tasks-today-strip" class="flow-card"
+              style="padding:10px 14px;border-color:rgba(227,179,65,0.4);background:rgba(227,179,65,0.06);">
+              <div
+                style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;flex-wrap:wrap;">
+                <span class="mono" style="font-size:12px;font-weight:700;color:#e3b341;">☀ Today Focus</span>
+                <span id="tasks-today-summary-text" class="meta" style="font-size:11px;">Loading…</span>
+              </div>
+              <div style="height:6px;background:rgba(255,255,255,0.08);border-radius:999px;overflow:hidden;">
+                <div id="tasks-today-bar-fill"
+                  style="height:100%;width:0%;background:linear-gradient(90deg,#e3b341,#3fb950);transition:width 0.25s;">
+                </div>
+              </div>
             </div>
+
+            <!-- Task Cards -->
+            <div id="tasks-list" style="display:flex;flex-direction:column;gap:8px;"></div>
           </div>
         </div>
-
-        <!-- Task Cards -->
-        <div id="tasks-list" style="display:flex;flex-direction:column;gap:8px;"></div>
-        </div>
-      </div>
       </div><!-- /.tasks-subtab-body -->
     </section>
   </main>
+
+  <!-- ============ Visual Code Quick Guide & Shortcuts Modal ============ -->
+  <div class="modal hidden" id="modal-vscode-guide">
+    <div class="modal-box" style="width:95vw;max-width:1440px;max-height:90vh;display:flex;flex-direction:column;">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+        <h3 style="margin:0;">📘 Hướng dẫn sử dụng Telua Visual Code</h3>
+        <button type="button" class="btn btn-xs ghost" id="btn-vscode-guide-close">✕</button>
+      </div>
+      <div
+        style="overflow-y:auto;padding-right:4px;font-size:12px;line-height:1.55;display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+        <div style="background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:10px 12px;">
+          <div style="font-weight:700;color:var(--accent);margin-bottom:6px;">🔍 Tìm kiếm &amp; Điều hướng</div>
+          <ul style="margin:0 0 0 16px;padding:0;">
+            <li><code>Ctrl+F</code> / <code>Ctrl+H</code> — Tìm &amp; Thay thế trong file</li>
+            <li><code>Ctrl+Shift+O</code> — Outline hàm/class trong file</li>
+            <li><code>Ctrl+G</code> — Go to Line (nhảy nhanh theo số dòng logcat)</li>
+            <li><code>Ctrl+Shift+F</code> — Global Grep (tìm code toàn project)</li>
+            <li><code>F12</code> — Go to Definition · <code>Alt+←</code> — Go Back</li>
+            <li><code>Shift+F12</code> — Find All References toàn project</li>
+            <li><code>Alt+O</code> — Switch C++ Header/Source (<code>.h</code> ↔ <code>.cpp</code>)</li>
+            <li><code>Ctrl+E</code> — Recent Files (file vừa mở)</li>
+            <li><code>F11</code> / <code>Shift+F11</code> — Ghim &amp; xem Bookmarks</li>
+          </ul>
+        </div>
+
+        <div style="background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:10px 12px;">
+          <div style="font-weight:700;color:#3fb950;margin-bottom:6px;">⚡ Sinh code &amp; Refactor (IntelliJ Style)
+          </div>
+          <ul style="margin:0 0 0 16px;padding:0;">
+            <li><code>Alt+Insert</code> (hoặc chuột phải → <b>Generate…</b>): sinh <b>Getter/Setter</b>,
+              <b>Constructor</b>, <code>toString()</code>, <code>equals/hashCode</code> (Java &amp; C++)
+            </li>
+            <li><code>Shift+F6</code> — <b>Rename Symbol</b> an toàn trong file</li>
+            <li><code>Ctrl+Alt+T</code> — <b>Surround With</b> (<code>try/catch</code>, <code>if</code>,
+              <code>synchronized</code>, <code>for</code>, <code>/* */</code>)
+            </li>
+            <li><code>Ctrl+Alt+O</code> — <b>Optimize Imports</b> (xóa import thừa &amp; sắp xếp Java/Kotlin/Python)
+            </li>
+            <li><code>Ctrl+/</code> (hoặc chuột phải) — <b>Toggle Comment</b> (<code>//</code>, <code>#</code>)</li>
+            <li><code>Shift+Alt+F</code> — <b>Format + Trim WS &amp; Save</b> (chỉ định theo đoạn đã bôi đen hoặc cả
+              file)</li>
+          </ul>
+        </div>
+
+        <div style="background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:10px 12px;">
+          <div style="font-weight:700;color:#e3b341;margin-bottom:6px;">✂️ Soạn thảo nhanh &amp; Snippets (0 token AI)
+          </div>
+          <ul style="margin:0 0 0 16px;padding:0;">
+            <li><code>Tab</code> / <code>Shift+Tab</code> — Thụt vào / lùi ra cả khối nhiều dòng</li>
+            <li><code>Alt+↑</code> / <code>Alt+↓</code> — Di chuyển dòng/khối lên xuống</li>
+            <li><code>Shift+Alt+↓</code> — Nhân đôi dòng/khối đang chọn</li>
+            <li><code>Ctrl+Space</code> — Gợi ý hàm, biến &amp; từ khóa</li>
+            <li><b>Gõ tắt + <code>Tab</code>:</b>
+              <div class="meta mono" style="font-size:10.5px;margin-top:3px;">
+                Java/Kt: <code>logd</code> <code>loge</code> <code>fori</code> <code>fore</code> <code>tryc</code>
+                <code>testm</code> <code>sync</code> <code>ifn</code> <code>sout</code><br>
+                C/C++: <code>logd</code> <code>loge</code> <code>fori</code> <code>lockg</code> <code>testf</code>
+                <code>ifn</code> <code>tryc</code><br>
+                Python/JS: <code>defm</code> <code>testm</code> <code>ifmain</code> <code>clg</code> <code>afn</code>
+              </div>
+            </li>
+          </ul>
+        </div>
+
+        <div style="background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:10px 12px;">
+          <div style="font-weight:700;color:#d2a8ff;margin-bottom:6px;">🧩 Structure · MD/RST · Git &amp; AI</div>
+          <ul style="margin:0 0 0 16px;padding:0;">
+            <li><b>☑ 📐 Structure</b> (bên phải 20%): xem nhanh các hàm <b>Public / All</b>, hỗ trợ nhiều class &amp;
+              thu gọn từng class (tự lưu sau <code>F5</code>).</li>
+            <li><b>Markdown (<code>.md</code>) &amp; Sphinx (<code>.rst</code>):</b> nhấp trái để <b>Edit</b>, chuột
+              phải trên cây thư mục → <b>👁 View Preview</b> (render bảng, code, Mermaid).</li>
+            <li><b>Git:</b> chuột phải → <b>🔀 Git Diff</b> (Working/HEAD~1/Staged) &amp; <b>📌 Git Blame</b>.</li>
+            <li><b>AI:</b> bấm <b>🤖 Ask AI</b> hoặc bật cờ <b>☐ ✨ AI Suggest</b> rồi nhấn <code>Alt+\</code> để gọi gợi
+              ý inline (<code>Tab</code> nhận · <code>Esc</code> hủy).</li>
+            <li><b>Lưu tự động phiên:</b> <code>F5</code> tự khôi phục đúng file &amp; cây thư mục đang mở.</li>
+          </ul>
+        </div>
+      </div>
+      <div class="modal-actions" style="display:flex;justify-content:flex-end;margin-top:10px;">
+        <button type="button" class="btn primary" id="btn-vscode-guide-ok">Đã hiểu ✓</button>
+      </div>
+    </div>
+  </div>
 
   <!-- ============ Visual Code Editor Config Modal ============ -->
   <div class="modal hidden" id="modal-vscode-generate">
@@ -1664,9 +1847,12 @@
       <p id="vscode-gen-subtitle" class="meta mono" style="margin-bottom:10px;font-size:11.5px;">Class —</p>
 
       <div style="margin-bottom:10px;">
-        <label class="meta" style="display:block;margin-bottom:4px;font-size:11.5px;font-weight:600;color:var(--text);">Chọn loại hàm cần sinh:</label>
+        <label class="meta"
+          style="display:block;margin-bottom:4px;font-size:11.5px;font-weight:600;color:var(--text);">Chọn loại hàm cần
+          sinh:</label>
         <div id="vscode-gen-kind-bar" style="display:grid;grid-template-columns:repeat(3, 1fr);gap:6px;">
-          <button type="button" class="btn btn-xs primary vscode-gen-kind active" data-gen-kind="getset">⚡ Getter &amp; Setter</button>
+          <button type="button" class="btn btn-xs primary vscode-gen-kind active" data-gen-kind="getset">⚡ Getter &amp;
+            Setter</button>
           <button type="button" class="btn btn-xs vscode-gen-kind" data-gen-kind="getter">📖 Getter only</button>
           <button type="button" class="btn btn-xs vscode-gen-kind" data-gen-kind="setter">✏️ Setter only</button>
           <button type="button" class="btn btn-xs vscode-gen-kind" data-gen-kind="constructor">🏗 Constructor</button>
@@ -1677,7 +1863,8 @@
 
       <div style="margin-bottom:12px;">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
-          <label class="meta" style="font-size:11.5px;font-weight:600;color:var(--text);">Chọn các biến thành viên (Fields):</label>
+          <label class="meta" style="font-size:11.5px;font-weight:600;color:var(--text);">Chọn các biến thành viên
+            (Fields):</label>
           <div style="display:flex;gap:6px;">
             <button type="button" class="btn btn-xs ghost" id="btn-vscode-gen-sel-all">Select All</button>
             <button type="button" class="btn btn-xs ghost" id="btn-vscode-gen-sel-none">None</button>
@@ -1704,7 +1891,8 @@
 
       <div class="settings-section" style="display:flex;flex-direction:column;gap:12px;">
         <div>
-          <label class="meta" style="display:block;margin-bottom:4px;font-size:11.5px;font-weight:600;color:var(--text);">
+          <label class="meta"
+            style="display:block;margin-bottom:4px;font-size:11.5px;font-weight:600;color:var(--text);">
             ✨ Auto-Format Code Style (Phân biệt Java / Kotlin / C++ / JS / Python / JSON):
           </label>
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
@@ -1718,34 +1906,44 @@
               <option value="spacing">↔ Spacing only (if () {, (a), dấu phẩy)</option>
             </select>
           </div>
-          <div style="margin-top:8px;padding:8px 10px;border-radius:8px;background:var(--surface-2, rgba(255,255,255,0.03));border:1px solid var(--border);display:grid;grid-template-columns:repeat(3, 1fr);gap:6px 10px;font-size:11.5px;">
-            <label style="display:flex;align-items:center;gap:6px;cursor:pointer;" title="if(){ -> if () {, if  ( a ) -> if (a), synchronized/try">
+          <div
+            style="margin-top:8px;padding:8px 10px;border-radius:8px;background:var(--surface-2, rgba(255,255,255,0.03));border:1px solid var(--border);display:grid;grid-template-columns:repeat(3, 1fr);gap:6px 10px;font-size:11.5px;">
+            <label style="display:flex;align-items:center;gap:6px;cursor:pointer;"
+              title="if(){ -> if () {, if  ( a ) -> if (a), synchronized/try">
               <input type="checkbox" id="vscode-cfg-fmt-lang-java" checked> ☕ Java
             </label>
-            <label style="display:flex;align-items:center;gap:6px;cursor:pointer;" title="if/for/while/when/catch spacing &amp; braces">
+            <label style="display:flex;align-items:center;gap:6px;cursor:pointer;"
+              title="if/for/while/when/catch spacing &amp; braces">
               <input type="checkbox" id="vscode-cfg-fmt-lang-kotlin" checked> 🟣 Kotlin
             </label>
-            <label style="display:flex;align-items:center;gap:6px;cursor:pointer;" title="if/for/while/switch/catch, if constexpr, giữ nguyên #include &amp; initializer list">
+            <label style="display:flex;align-items:center;gap:6px;cursor:pointer;"
+              title="if/for/while/switch/catch, if constexpr, giữ nguyên #include &amp; initializer list">
               <input type="checkbox" id="vscode-cfg-fmt-lang-cpp" checked> ⚙️ C / C++
             </label>
-            <label style="display:flex;align-items:center;gap:6px;cursor:pointer;" title="if/for/while/switch/catch, for await, ) =&gt; {, bỏ qua .catch() &amp; regex">
+            <label style="display:flex;align-items:center;gap:6px;cursor:pointer;"
+              title="if/for/while/switch/catch, for await, ) =&gt; {, bỏ qua .catch() &amp; regex">
               <input type="checkbox" id="vscode-cfg-fmt-lang-javascript" checked> 📜 JavaScript
             </label>
-            <label style="display:flex;align-items:center;gap:6px;cursor:pointer;" title="if  ( a ) : -> if (a):, def  foo( a,b ) -> def foo(a, b), giữ nguyên slice [1 : 2]">
+            <label style="display:flex;align-items:center;gap:6px;cursor:pointer;"
+              title="if  ( a ) : -> if (a):, def  foo( a,b ) -> def foo(a, b), giữ nguyên slice [1 : 2]">
               <input type="checkbox" id="vscode-cfg-fmt-lang-python" checked> 🐍 Python
             </label>
-            <label style="display:flex;align-items:center;gap:6px;cursor:pointer;" title="Pretty-print JSON theo Tab Size">
+            <label style="display:flex;align-items:center;gap:6px;cursor:pointer;"
+              title="Pretty-print JSON theo Tab Size">
               <input type="checkbox" id="vscode-cfg-fmt-lang-json"> {} JSON
             </label>
           </div>
           <div class="meta" style="font-size:10.5px;margin-top:5px;line-height:1.45;">
-            Tự động bỏ qua chuỗi (<code>"..."</code>, <code>'...'</code>, <code>"""..."""</code>) và comment (<code>//</code>, <code>/* */</code>, <code>#</code>).
-            Ví dụ: <code>if(){</code> → <code>if () {</code> · <code>if  ( a )</code> → <code>if (a)</code> · Python <code>if  ( a ) :</code> → <code>if (a):</code>.
+            Tự động bỏ qua chuỗi (<code>"..."</code>, <code>'...'</code>, <code>"""..."""</code>) và comment
+            (<code>//</code>, <code>/* */</code>, <code>#</code>).
+            Ví dụ: <code>if(){</code> → <code>if () {</code> · <code>if  ( a )</code> → <code>if (a)</code> · Python
+            <code>if  ( a ) :</code> → <code>if (a):</code>.
           </div>
         </div>
 
         <div>
-          <label class="meta" style="display:block;margin-bottom:4px;font-size:11.5px;font-weight:600;color:var(--text);">
+          <label class="meta"
+            style="display:block;margin-bottom:4px;font-size:11.5px;font-weight:600;color:var(--text);">
             ✂ Trailing Whitespace (Khoảng trắng cuối dòng):
           </label>
           <select id="vscode-cfg-trim-ws" class="theme-select" style="width:100%;font-size:12px;">
@@ -1755,7 +1953,8 @@
         </div>
 
         <div>
-          <label class="meta" style="display:block;margin-bottom:4px;font-size:11.5px;font-weight:600;color:var(--text);">
+          <label class="meta"
+            style="display:block;margin-bottom:4px;font-size:11.5px;font-weight:600;color:var(--text);">
             ↵ Final Newline (Dòng trống cuối file):
           </label>
           <select id="vscode-cfg-final-newline" class="theme-select" style="width:100%;font-size:12px;">
@@ -1766,17 +1965,22 @@
 
         <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;">
           <div>
-            <label class="meta" style="display:block;margin-bottom:4px;font-size:11.5px;font-weight:600;color:var(--text);">
+            <label class="meta"
+              style="display:block;margin-bottom:4px;font-size:11.5px;font-weight:600;color:var(--text);">
               🔠 Font Size:
             </label>
             <div style="display:flex;align-items:center;gap:6px;">
-              <button type="button" class="btn btn-xs" id="btn-vscode-font-dec" title="Giảm cỡ chữ" style="padding:4px 9px;">A-</button>
-              <span id="vscode-cfg-font-val" class="mono" style="font-size:12px;font-weight:700;min-width:38px;text-align:center;">13px</span>
-              <button type="button" class="btn btn-xs" id="btn-vscode-font-inc" title="Tăng cỡ chữ" style="padding:4px 9px;">A+</button>
+              <button type="button" class="btn btn-xs" id="btn-vscode-font-dec" title="Giảm cỡ chữ"
+                style="padding:4px 9px;">A-</button>
+              <span id="vscode-cfg-font-val" class="mono"
+                style="font-size:12px;font-weight:700;min-width:38px;text-align:center;">13px</span>
+              <button type="button" class="btn btn-xs" id="btn-vscode-font-inc" title="Tăng cỡ chữ"
+                style="padding:4px 9px;">A+</button>
             </div>
           </div>
           <div>
-            <label class="meta" style="display:block;margin-bottom:4px;font-size:11.5px;font-weight:600;color:var(--text);">
+            <label class="meta"
+              style="display:block;margin-bottom:4px;font-size:11.5px;font-weight:600;color:var(--text);">
               ↹ Tab Size:
             </label>
             <select id="vscode-cfg-tab-size" class="theme-select" style="width:100%;font-size:12px;">
@@ -1786,7 +1990,8 @@
             </select>
           </div>
           <div>
-            <label class="meta" style="display:block;margin-bottom:4px;font-size:11.5px;font-weight:600;color:var(--text);">
+            <label class="meta"
+              style="display:block;margin-bottom:4px;font-size:11.5px;font-weight:600;color:var(--text);">
               🔤 Line Endings (EOL):
             </label>
             <select id="vscode-cfg-eol" class="theme-select" style="width:100%;font-size:12px;">
@@ -1815,23 +2020,32 @@
 
   <!-- ============ Visual Code Git Diff Modal ============ -->
   <div class="modal hidden" id="modal-vscode-git-diff">
-    <div class="modal-box" style="width:96vw;max-width:96vw;height:92vh;max-height:92vh;display:flex;flex-direction:column;">
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:8px;">
+    <div class="modal-box"
+      style="width:96vw;max-width:96vw;height:92vh;max-height:92vh;display:flex;flex-direction:column;">
+      <div
+        style="display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;margin-bottom:8px;">
         <div style="display:flex;align-items:center;gap:8px;min-width:0;flex-wrap:wrap;">
           <h3 style="margin:0;">🔀 Git Diff</h3>
-          <code id="vscode-diff-path" class="mono" style="font-size:11.5px;color:var(--accent);word-break:break-all;">—</code>
+          <code id="vscode-diff-path" class="mono"
+            style="font-size:11.5px;color:var(--accent);word-break:break-all;">—</code>
           <span id="vscode-diff-stats" class="chip mono" style="font-size:10.5px;padding:1px 7px;">+0 / -0</span>
         </div>
-        <button type="button" class="btn ghost" id="btn-vscode-diff-close-x" style="padding:2px 8px;" title="Đóng">✕</button>
+        <button type="button" class="btn ghost" id="btn-vscode-diff-close-x" style="padding:2px 8px;"
+          title="Đóng">✕</button>
       </div>
 
-      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+      <div
+        style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
         <div class="src-switch" id="vscode-diff-mode-bar">
-          <button type="button" class="src-btn active" data-diff-mode="working" title="git diff (thay đổi chưa commit)">📝 Working Diff (git diff)</button>
-          <button type="button" class="src-btn" data-diff-mode="head1" title="git diff HEAD~1 HEAD (thay đổi của commit gần nhất)">📦 Last Commit (HEAD~1)</button>
-          <button type="button" class="src-btn" data-diff-mode="staged" title="git diff --cached (thay đổi đã git add)">📌 Staged (--cached)</button>
+          <button type="button" class="src-btn active" data-diff-mode="working"
+            title="git diff (thay đổi chưa commit)">📝 Working Diff (git diff)</button>
+          <button type="button" class="src-btn" data-diff-mode="head1"
+            title="git diff HEAD~1 HEAD (thay đổi của commit gần nhất)">📦 Last Commit (HEAD~1)</button>
+          <button type="button" class="src-btn" data-diff-mode="staged"
+            title="git diff --cached (thay đổi đã git add)">📌 Staged (--cached)</button>
         </div>
-        <span id="vscode-diff-commit" class="meta mono" style="font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:380px;"></span>
+        <span id="vscode-diff-commit" class="meta mono"
+          style="font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:380px;"></span>
       </div>
 
       <div id="vscode-diff-body" class="vscode-diff-view mono">Đang tải git diff…</div>
@@ -1839,7 +2053,8 @@
       <div class="modal-actions" style="justify-content:space-between;flex-wrap:wrap;gap:8px;margin-top:10px;">
         <div style="display:flex;gap:6px;flex-wrap:wrap;">
           <button type="button" class="btn" id="btn-vscode-diff-copy">📋 Copy Diff</button>
-          <button type="button" class="btn btn-3d btn-3d-violet" id="btn-vscode-diff-ask-ai">🤖 Ask AI Review Diff</button>
+          <button type="button" class="btn btn-3d btn-3d-violet" id="btn-vscode-diff-ask-ai">🤖 Ask AI Review
+            Diff</button>
         </div>
         <button type="button" class="btn primary" id="btn-vscode-diff-close">Close</button>
       </div>
@@ -1913,13 +2128,13 @@
           <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;">
             <div>
               <label class="meta" style="font-size:11px;display:block;margin-bottom:4px;">Gerrit CL #</label>
-              <input type="text" id="task-edit-gerrit-cl" class="term-input mono" style="width:100%;box-sizing:border-box;"
-                placeholder="e.g. 123456">
+              <input type="text" id="task-edit-gerrit-cl" class="term-input mono"
+                style="width:100%;box-sizing:border-box;" placeholder="e.g. 123456">
             </div>
             <div>
               <label class="meta" style="font-size:11px;display:block;margin-bottom:4px;">Review Owner</label>
-              <input type="text" id="task-edit-review-owner" class="term-input" style="width:100%;box-sizing:border-box;"
-                placeholder="Author name">
+              <input type="text" id="task-edit-review-owner" class="term-input"
+                style="width:100%;box-sizing:border-box;" placeholder="Author name">
             </div>
             <div>
               <label class="meta" style="font-size:11px;display:block;margin-bottom:4px;">Review Status</label>
@@ -1934,13 +2149,13 @@
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
             <div>
               <label class="meta" style="font-size:11px;display:block;margin-bottom:4px;">Gerrit URL</label>
-              <input type="text" id="task-edit-gerrit-url" class="term-input mono" style="width:100%;box-sizing:border-box;"
-                placeholder="https://gerrit.../c/.../+/123456">
+              <input type="text" id="task-edit-gerrit-url" class="term-input mono"
+                style="width:100%;box-sizing:border-box;" placeholder="https://gerrit.../c/.../+/123456">
             </div>
             <div>
               <label class="meta" style="font-size:11px;display:block;margin-bottom:4px;">Review Doc (.rst)</label>
-              <input type="text" id="task-edit-review-doc" class="term-input mono" style="width:100%;box-sizing:border-box;"
-                placeholder="review/cl_123456.rst">
+              <input type="text" id="task-edit-review-doc" class="term-input mono"
+                style="width:100%;box-sizing:border-box;" placeholder="review/cl_123456.rst">
             </div>
           </div>
         </div>
@@ -1995,7 +2210,8 @@
           </div>
         </div>
 
-        <div style="display:flex;gap:16px;flex-wrap:wrap;padding:6px 10px;border-radius:6px;background:rgba(255,255,255,0.03);border:1px solid var(--border);">
+        <div
+          style="display:flex;gap:16px;flex-wrap:wrap;padding:6px 10px;border-radius:6px;background:rgba(255,255,255,0.03);border:1px solid var(--border);">
           <label style="font-size:11.5px;display:inline-flex;align-items:center;gap:6px;cursor:pointer;">
             <input type="checkbox" id="digest-cfg-today-only"> 📅 Chỉ hiện tin trong ngày hôm nay (Today)
           </label>
@@ -2026,12 +2242,14 @@
 
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
           <div>
-            <label class="meta" style="font-size:11px;display:block;margin-bottom:4px;">🔍 Include Keywords (từ khóa ưu tiên)</label>
+            <label class="meta" style="font-size:11px;display:block;margin-bottom:4px;">🔍 Include Keywords (từ khóa ưu
+              tiên)</label>
             <input type="text" id="digest-cfg-keywords" class="term-input" style="width:100%;box-sizing:border-box;"
               placeholder="vd: urgent, bug, review, deadline">
           </div>
           <div>
-            <label class="meta" style="font-size:11px;display:block;margin-bottom:4px;">🚫 Exclude Keywords (từ khóa bỏ qua)</label>
+            <label class="meta" style="font-size:11px;display:block;margin-bottom:4px;">🚫 Exclude Keywords (từ khóa bỏ
+              qua)</label>
             <input type="text" id="digest-cfg-exclude" class="term-input" style="width:100%;box-sizing:border-box;"
               placeholder="vd: newsletter, no-reply, automated">
           </div>
@@ -2052,7 +2270,8 @@
         <button type="button" class="btn ghost" id="btn-digest-cfg-reset">↺ Clear Filters</button>
         <div style="display:flex;gap:8px;flex-wrap:wrap;">
           <button type="button" class="btn" id="btn-digest-cfg-cancel">Cancel</button>
-          <button type="button" class="btn btn-3d btn-3d-violet" id="btn-digest-cfg-save-ai">🤖 Save &amp; AI Tóm tắt</button>
+          <button type="button" class="btn btn-3d btn-3d-violet" id="btn-digest-cfg-save-ai">🤖 Save &amp; AI Tóm
+            tắt</button>
           <button type="button" class="btn primary" id="btn-digest-cfg-save">💾 Save Filter</button>
         </div>
       </div>
@@ -2122,7 +2341,8 @@
         style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
         <div style="display:flex;gap:6px;flex-wrap:wrap;">
           <button class="btn btn-3d btn-3d-violet hidden" id="btn-task-detail-ai-review-rst"
-            title="Nhờ AI Agent đọc diff Gerrit CL này và tạo tài liệu nhận xét review định dạng Sphinx .rst">📝 AI Review → Docs RST</button>
+            title="Nhờ AI Agent đọc diff Gerrit CL này và tạo tài liệu nhận xét review định dạng Sphinx .rst">📝 AI
+            Review → Docs RST</button>
           <button class="btn" id="btn-task-detail-ask-ai" title="Ask AI Agent to help with this task">🤖 Ask AI</button>
           <button class="btn ghost" id="btn-task-detail-delete" style="color:#f85149;">🗑 Delete</button>
         </div>
@@ -2400,7 +2620,8 @@
       <!-- Tab 2: MCP Skills & Knowledge Sources -->
       <div class="ai-cfg-pane hidden" id="ai-cfg-pane-mcp" data-ai-cfg-pane="mcp">
         <div class="settings-section">
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;flex-wrap:wrap;gap:8px;">
+          <div
+            style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;flex-wrap:wrap;gap:8px;">
             <h4 style="margin:0;">📦 MCP Skills &amp; Knowledge Sources Management</h4>
             <span id="ai-mcp-status-pill" class="chip" style="font-size:11px;">ChromaDB: —</span>
           </div>
@@ -2460,7 +2681,8 @@
             <!-- Add Source Form (adds to UI and saves immediately) -->
             <div
               style="background:rgba(255,255,255,0.02);border:1px dashed var(--border);border-radius:6px;padding:8px;margin-bottom:12px;">
-              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;flex-wrap:wrap;gap:6px;">
+              <div
+                style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;flex-wrap:wrap;gap:6px;">
                 <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
                   <span style="font-size:11px;font-weight:600;color:var(--accent);">➕ Add new source:</span>
                   <select id="ai-mcp-new-type" class="theme-select" style="font-size:11px;padding:3px 8px;"
@@ -2472,12 +2694,14 @@
                 <span class="meta" style="font-size:10px;">🔒 Private sources are stored in
                   <code>config/overlay/ai_agent</code> (git-ignored). Auto-detects AOSP versions A12-A16.</span>
               </div>
-              <div id="ai-mcp-new-row1" style="display:grid;grid-template-columns:1fr 1.8fr;gap:6px;align-items:center;margin-bottom:6px;">
+              <div id="ai-mcp-new-row1"
+                style="display:grid;grid-template-columns:1fr 1.8fr;gap:6px;align-items:center;margin-bottom:6px;">
                 <input type="text" id="ai-mcp-new-name" class="term-input" style="font-size:11px;padding:4px 6px;"
                   placeholder="Source name (e.g. AOSP A16 Car Audio)">
                 <input type="text" id="ai-mcp-new-path" class="term-input mono" style="font-size:11px;padding:4px 6px;"
                   placeholder="Local folder path (e.g. repos/private_skill or D:\aosp_a16\frameworks\opt\car)">
-                <input type="text" id="ai-mcp-new-url" class="term-input mono hidden" style="font-size:11px;padding:4px 6px;"
+                <input type="text" id="ai-mcp-new-url" class="term-input mono hidden"
+                  style="font-size:11px;padding:4px 6px;"
                   placeholder="Git URL (e.g. https://github.com/org/repo.git or Gerrit HTTPS URL)">
               </div>
               <div
@@ -2541,14 +2765,16 @@
                 </div>
                 <div id="ai-mcp-sync-progress-stats" class="meta" style="margin-top:6px;font-size:11px;"></div>
                 <div id="ai-mcp-sync-progress-file" class="meta mono"
-                  style="margin-top:2px;font-size:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;"></div>
+                  style="margin-top:2px;font-size:10px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">
+                </div>
               </div>
             </div>
 
             <div
               style="display:flex;gap:12px;align-items:center;margin-bottom:8px;flex-wrap:wrap;background:rgba(255,255,255,0.03);padding:8px 10px;border-radius:8px;border:1px solid var(--border);">
               <div style="flex:1;min-width:240px;">
-                <label class="meta" style="display:block;margin-bottom:4px;font-size:11px;color:var(--text);">⏱ Auto-Sync
+                <label class="meta" style="display:block;margin-bottom:4px;font-size:11px;color:var(--text);">⏱
+                  Auto-Sync
                   &amp; Indexing Schedule:</label>
                 <select id="ai-mcp-schedule-select" class="theme-select" style="width:100%;font-size:12px;">
                   <option value="3">⚡ Web startup + Trigger every 3 hours (Recommended)</option>
@@ -2592,7 +2818,8 @@
                 </div>
               </div>
               <p class="meta" style="margin-bottom:10px;">
-                Personal Access Token used for <code>git clone</code> / <code>git pull</code> on private GitHub repositories configured in <b>📂 Sources &amp; Sync</b>.
+                Personal Access Token used for <code>git clone</code> / <code>git pull</code> on private GitHub
+                repositories configured in <b>📂 Sources &amp; Sync</b>.
               </p>
               <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
                 <input type="password" id="ai-mcp-gh-token" class="term-input mono"
@@ -2614,14 +2841,19 @@
                       Fine-grained Personal Access Tokens</a>.</li>
                   <li>Đặt tên (ví dụ <code>Telua-MCP-Read</code>), chọn <b>Repository access → Only select
                       repositories</b> rồi tick các repo private cần sync.</li>
-                  <li>Ở mục <b>Permissions → Repository permissions</b>, chọn <b>Contents: Read-only</b> → bấm <b>Generate
-                      token</b>.</li>
+                  <li>Ở mục <b>Permissions → Repository permissions</b>, chọn <b>Contents: Read-only</b> → bấm
+                    <b>Generate
+                      token</b>.
+                  </li>
                   <li>Copy token (<code>github_pat_...</code>) dán vào ô trên → bấm <b>🔌 Test Token</b> → <b>💾 Save
                       Token</b> (lưu riêng trong <code>config/overlay/github_token.json</code>, git-ignored).</li>
-                  <li>Thêm nguồn với <code>Git URL</code> (HTTPS hoặc SSH <code>git@github.com:...</code>) trong tab <b>📂 Sources &amp; Sync</b> → bấm nút <b>⬇
-                      Clone / 🔄 Pull</b> ngay trên dòng nguồn đó!</li>
+                  <li>Thêm nguồn với <code>Git URL</code> (HTTPS hoặc SSH <code>git@github.com:...</code>) trong tab
+                    <b>📂 Sources &amp; Sync</b> → bấm nút <b>⬇
+                      Clone / 🔄 Pull</b> ngay trên dòng nguồn đó!
+                  </li>
                 </ol>
-                <div class="meta" style="font-size:10px;">🛡 Token được truyền qua <code>http.extraHeader</code> tạm thời
+                <div class="meta" style="font-size:10px;">🛡 Token được truyền qua <code>http.extraHeader</code> tạm
+                  thời
                   khi clone/pull — <b>không bao giờ lưu vào <code>.git/config</code></b> hay in ra log.</div>
               </div>
               <div id="ai-mcp-gh-result" class="meta" style="font-size:10.5px;margin-top:6px;"></div>
@@ -2651,8 +2883,7 @@
                   style="display:inline-flex;align-items:center;gap:6px;font-size:11px;font-weight:600;cursor:pointer;">
                   <input type="checkbox" id="ai-mcp-gerrit-enabled"> Enable Gerrit for AI Agent &amp; Git Sync
                 </label>
-                <label style="display:inline-flex;align-items:center;gap:6px;font-size:11px;cursor:pointer;"
-                  title="Uncheck if your internal Gerrit uses a private CA, self-signed, or expired SSL certificate.
+                <label style="display:inline-flex;align-items:center;gap:6px;font-size:11px;cursor:pointer;" title="Uncheck if your internal Gerrit uses a private CA, self-signed, or expired SSL certificate.
 Common error: SSL: CERTIFICATE_VERIFY_FAILED — certificate has expired.
 Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
 (Note: Only disable for trusted internal Gerrit servers.)">
@@ -2663,15 +2894,17 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
                   <input type="checkbox" id="ai-mcp-gerrit-review-docs" checked> 📝 Allow Review Docs (.rst + Sequence)
                 </label>
                 <span class="meta" id="ai-mcp-gerrit-ssl-hint" style="font-size:10px;color:#d29922;display:none;">
-                  ⚠ SSL error? Uncheck <b>Verify SSL</b> and test again (for internal Gerrit using a private CA or expired certificate).
+                  ⚠ SSL error? Uncheck <b>Verify SSL</b> and test again (for internal Gerrit using a private CA or
+                  expired certificate).
                 </span>
               </div>
 
               <div style="display:grid;grid-template-columns:1.5fr 1fr 1.2fr;gap:8px;margin-bottom:8px;">
-                <input type="text" id="ai-mcp-gerrit-url" class="term-input mono" style="font-size:11px;padding:6px 8px;"
-                  placeholder="Gerrit URL (e.g. https://gerrit.company.com)" autocomplete="off">
-                <input type="text" id="ai-mcp-gerrit-user" class="term-input mono" style="font-size:11px;padding:6px 8px;"
-                  placeholder="Gerrit Username" autocomplete="off">
+                <input type="text" id="ai-mcp-gerrit-url" class="term-input mono"
+                  style="font-size:11px;padding:6px 8px;" placeholder="Gerrit URL (e.g. https://gerrit.company.com)"
+                  autocomplete="off">
+                <input type="text" id="ai-mcp-gerrit-user" class="term-input mono"
+                  style="font-size:11px;padding:6px 8px;" placeholder="Gerrit Username" autocomplete="off">
                 <input type="password" id="ai-mcp-gerrit-pw" class="term-input mono"
                   style="font-size:11px;padding:6px 8px;" placeholder="HTTP Password (leave empty to keep)"
                   autocomplete="off">
@@ -2687,16 +2920,19 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
                   <li>Đăng nhập vào trang Gerrit công ty (ví dụ <code>https://gerrit.company.com</code>).</li>
                   <li>Bấm biểu tượng bánh răng <b>Settings (⚙)</b> ở góc phải trên → chọn mục <b>HTTP Credentials</b>.
                   </li>
-                  <li>Xem đúng tên <b>Username</b> và bấm <b>Generate New Password</b> → copy chuỗi mật khẩu HTTP sinh ra.
+                  <li>Xem đúng tên <b>Username</b> và bấm <b>Generate New Password</b> → copy chuỗi mật khẩu HTTP sinh
+                    ra.
                   </li>
                   <li>Dán URL, Username, HTTP Password vào các ô trên → bấm <b>🔌 Test Login</b> → <b>💾 Save Gerrit</b>
                     (lưu riêng trong <code>config/overlay/ai_agent/ai_gerrit.json</code>, git-ignored).</li>
                   <li>Nếu Gerrit nội bộ dùng chứng chỉ CA riêng bị lỗi SSL, bỏ tích <b>Verify SSL</b> rồi test lại.</li>
                   <li>Tooltip: rê chuột lên nhãn <b>Verify SSL</b> để xem hướng dẫn xử lý lỗi
-                    <code>SSL: CERTIFICATE_VERIFY_FAILED</code> (chứng chỉ hết hạn hoặc CA nội bộ).</li>
+                    <code>SSL: CERTIFICATE_VERIFY_FAILED</code> (chứng chỉ hết hạn hoặc CA nội bộ).
+                  </li>
                 </ol>
                 <div class="meta" style="font-size:10px;">✨ Sau khi lưu: vừa dùng được tool AI
-                  (<code>gerrit_list_changes</code>, <code>gerrit_get_change_detail</code>), vừa tự xác thực HTTPS khi bấm
+                  (<code>gerrit_list_changes</code>, <code>gerrit_get_change_detail</code>), vừa tự xác thực HTTPS khi
+                  bấm
                   <b>⬇ Clone / 🔄 Pull</b> nguồn repo trỏ tới Gerrit!
                 </div>
               </div>
@@ -2723,7 +2959,8 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
                 <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
                   <span style="font-size:12px;font-weight:600;color:var(--text);">📚 Confluence / Docupedia (Internal
                     Wiki)</span>
-                  <span id="ai-mcp-confluence-badge" class="chip" style="font-size:10px;padding:1px 6px;">○ Disabled</span>
+                  <span id="ai-mcp-confluence-badge" class="chip" style="font-size:10px;padding:1px 6px;">○
+                    Disabled</span>
                 </div>
                 <div style="display:flex;align-items:center;gap:8px;">
                   <button type="button" class="btn btn-xs" id="btn-ai-mcp-confluence-guide"
@@ -2742,7 +2979,8 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
                   title="Uncheck if your internal wiki uses an internal/self-signed SSL certificate">
                   <input type="checkbox" id="ai-mcp-confluence-verify-ssl" checked> Verify SSL
                 </label>
-                <span id="ai-mcp-confluence-cache-info" class="meta mono" style="font-size:10px;margin-left:auto;">📦 Cache: —</span>
+                <span id="ai-mcp-confluence-cache-info" class="meta mono" style="font-size:10px;margin-left:auto;">📦
+                  Cache: —</span>
               </div>
 
               <div style="display:grid;grid-template-columns:1.4fr 1.1fr 1fr 110px 165px;gap:8px;margin-bottom:8px;">
@@ -2787,16 +3025,19 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
                   <li>Nếu wiki nội bộ dùng chứng chỉ CA riêng bị lỗi SSL, bỏ tích <b>Verify SSL</b> rồi test lại.</li>
                 </ol>
                 <div class="meta" style="font-size:10px;">✨ Sau khi lưu: agent dùng được tool
-                  (<code>search_confluence</code>, <code>get_confluence_page</code>) tra cứu wiki trực tiếp, và kiến thức
+                  (<code>search_confluence</code>, <code>get_confluence_page</code>) tra cứu wiki trực tiếp, và kiến
+                  thức
                   wiki được index vào ChromaDB để <code>search_knowledge</code> tìm được!
                 </div>
               </div>
 
               <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
-                <button type="button" class="btn btn-xs primary" id="btn-ai-mcp-confluence-save">💾 Save Confluence</button>
+                <button type="button" class="btn btn-xs primary" id="btn-ai-mcp-confluence-save">💾 Save
+                  Confluence</button>
                 <button type="button" class="btn btn-xs" id="btn-ai-mcp-confluence-test">🔌 Test Login</button>
                 <button type="button" class="btn btn-xs" id="btn-ai-mcp-confluence-sync"
-                  title="Mirror wiki pages to local markdown cache (auto-prunes expired pages & indexes into VectorDB)">⬇ Sync Cache</button>
+                  title="Mirror wiki pages to local markdown cache (auto-prunes expired pages & indexes into VectorDB)">⬇
+                  Sync Cache</button>
                 <button type="button" class="btn btn-xs danger" id="btn-ai-mcp-confluence-clear"
                   title="Delete all locally cached Confluence markdown files">🗑 Clear Cache</button>
                 <input type="text" id="ai-mcp-confluence-search-q" class="term-input mono"
@@ -2813,16 +3054,21 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
 
           <!-- Sub-pane 5: IBM RTC (Rational Team Concert / EWM OSLC) -->
           <div class="ai-mcp-pane hidden" id="ai-mcp-pane-rtc" data-ai-mcp-pane="rtc">
-            <div style="border:1px solid var(--border);border-radius:8px;padding:12px 14px;background:rgba(255,255,255,0.02);margin-bottom:10px;">
-              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
+            <div
+              style="border:1px solid var(--border);border-radius:8px;padding:12px 14px;background:rgba(255,255,255,0.02);margin-bottom:10px;">
+              <div
+                style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
                 <h4 style="margin:0;font-size:13px;">🎫 IBM RTC (Rational Team Concert / EWM)</h4>
                 <div style="display:flex;align-items:center;gap:6px;">
-                  <button type="button" class="btn btn-xs ghost" id="btn-ai-mcp-rtc-guide" title="Hướng dẫn cấu hình IBM RTC & xử lý lỗi 401 SSO">📘 Hướng dẫn</button>
+                  <button type="button" class="btn btn-xs ghost" id="btn-ai-mcp-rtc-guide"
+                    title="Hướng dẫn cấu hình IBM RTC & xử lý lỗi 401 SSO">📘 Hướng dẫn</button>
                   <span class="chip" id="ai-mcp-rtc-badge" style="font-size:10.5px;">○ Disabled</span>
                 </div>
               </div>
               <p class="meta" style="font-size:11px;margin:0 0 10px 0;">
-                Kết nối IBM RTC qua <b>OSLC-CM REST API</b> để AI Agent lấy danh sách Work Items (<code>rtc_list_work_items</code>, <code>rtc_get_work_item</code>) và đồng bộ thẳng vào tab <b>Tasks</b>.
+                Kết nối IBM RTC qua <b>OSLC-CM REST API</b> để AI Agent lấy danh sách Work Items
+                (<code>rtc_list_work_items</code>, <code>rtc_get_work_item</code>) và đồng bộ thẳng vào tab
+                <b>Tasks</b>.
                 Lưu riêng trong <code>config/overlay/ai_agent/ai_rtc.json</code> (git-ignored).
               </p>
 
@@ -2841,11 +3087,13 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
               <div style="display:grid;grid-template-columns:1.5fr 1fr;gap:8px;margin-bottom:8px;">
                 <div>
                   <label class="meta" style="font-size:10.5px;display:block;margin-bottom:3px;">RTC Base URL *</label>
-                  <input type="text" id="ai-mcp-rtc-url" class="term-input mono" style="width:100%;box-sizing:border-box;font-size:11.5px;"
-                    placeholder="https://rtc.company.com/ccm" autocomplete="off">
+                  <input type="text" id="ai-mcp-rtc-url" class="term-input mono"
+                    style="width:100%;box-sizing:border-box;font-size:11.5px;" placeholder="https://rtc.company.com/ccm"
+                    autocomplete="off">
                 </div>
                 <div>
-                  <label class="meta" style="font-size:10.5px;display:block;margin-bottom:3px;">Auth Mode (Kiểu xác thực)</label>
+                  <label class="meta" style="font-size:10.5px;display:block;margin-bottom:3px;">Auth Mode (Kiểu xác
+                    thực)</label>
                   <select id="ai-mcp-rtc-auth-mode" class="theme-select" style="width:100%;font-size:11.5px;">
                     <option value="jazz_form" selected>🔑 Username / Password (Jazz Form — Default)</option>
                     <option value="basic">🔐 Username / Password (HTTP Basic)</option>
@@ -2858,29 +3106,35 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
               <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px;">
                 <div id="ai-mcp-rtc-user-wrap">
                   <label class="meta" style="font-size:10.5px;display:block;margin-bottom:3px;">Username</label>
-                  <input type="text" id="ai-mcp-rtc-user" class="term-input mono" style="width:100%;box-sizing:border-box;font-size:11.5px;"
-                    placeholder="e.g. abc1hc" autocomplete="off">
+                  <input type="text" id="ai-mcp-rtc-user" class="term-input mono"
+                    style="width:100%;box-sizing:border-box;font-size:11.5px;" placeholder="e.g. abc1hc"
+                    autocomplete="off">
                 </div>
                 <div>
                   <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:3px;">
                     <label id="ai-mcp-rtc-secret-label" class="meta" style="font-size:10.5px;">Password</label>
                     <span id="ai-mcp-rtc-secret-status" class="meta mono" style="font-size:10px;">Not set</span>
                   </div>
-                  <input type="password" id="ai-mcp-rtc-secret" class="term-input mono" style="width:100%;box-sizing:border-box;font-size:11.5px;"
+                  <input type="password" id="ai-mcp-rtc-secret" class="term-input mono"
+                    style="width:100%;box-sizing:border-box;font-size:11.5px;"
                     placeholder="Password (leave empty to keep saved)" autocomplete="off">
                 </div>
               </div>
 
               <div style="display:grid;grid-template-columns:1fr 1.5fr;gap:8px;margin-bottom:10px;">
                 <div>
-                  <label class="meta" style="font-size:10.5px;display:block;margin-bottom:3px;">Project Area UUID (Optional)</label>
-                  <input type="text" id="ai-mcp-rtc-project" class="term-input mono" style="width:100%;box-sizing:border-box;font-size:11.5px;"
+                  <label class="meta" style="font-size:10.5px;display:block;margin-bottom:3px;">Project Area UUID
+                    (Optional)</label>
+                  <input type="text" id="ai-mcp-rtc-project" class="term-input mono"
+                    style="width:100%;box-sizing:border-box;font-size:11.5px;"
                     placeholder="e.g. _aBcDeFgHiJkLmNoP (optional)" autocomplete="off">
                 </div>
                 <div>
-                  <label class="meta" style="font-size:10.5px;display:block;margin-bottom:3px;">Default OSLC Query</label>
-                  <input type="text" id="ai-mcp-rtc-query" class="term-input mono" style="width:100%;box-sizing:border-box;font-size:11.5px;"
-                    value="oslc_cm:closed=false" placeholder="oslc_cm:closed=false" autocomplete="off">
+                  <label class="meta" style="font-size:10.5px;display:block;margin-bottom:3px;">Default OSLC
+                    Query</label>
+                  <input type="text" id="ai-mcp-rtc-query" class="term-input mono"
+                    style="width:100%;box-sizing:border-box;font-size:11.5px;" value="oslc_cm:closed=false"
+                    placeholder="oslc_cm:closed=false" autocomplete="off">
                 </div>
               </div>
 
@@ -2891,19 +3145,34 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
                   <button type="button" class="btn btn-xs ghost" id="btn-ai-mcp-rtc-guide-close">✕</button>
                 </div>
                 <ol style="margin:0 0 6px 18px;padding:0;">
-                  <li><b>Base URL:</b> Nhập gốc ứng dụng <code>/ccm</code> (vd <code>https://rb-alm-20-p.de.bosch.com/ccm</code>). Nếu bạn dán nguyên link Work Item (<code>.../ccm/web/projects/...#id=123</code>), Telua sẽ tự cắt gọn về <code>/ccm</code>.</li>
-                  <li><b>Server dùng User/Password thường:</b> Chọn <code>🔑 Jazz Form</code> (mặc định) hoặc <code>🔐 HTTP Basic</code>, nhập NT ID + Password (hoặc <b>Application Password</b>) → bấm <b>🔌 Test Connection</b>.</li>
+                  <li><b>Base URL:</b> Nhập gốc ứng dụng <code>/ccm</code> (vd
+                    <code>https://rb-alm-20-p.de.bosch.com/ccm</code>). Nếu bạn dán nguyên link Work Item
+                    (<code>.../ccm/web/projects/...#id=123</code>), Telua sẽ tự cắt gọn về <code>/ccm</code>.
+                  </li>
+                  <li><b>Server dùng User/Password thường:</b> Chọn <code>🔑 Jazz Form</code> (mặc định) hoặc
+                    <code>🔐 HTTP Basic</code>, nhập NT ID + Password (hoặc <b>Application Password</b>) → bấm <b>🔌
+                      Test Connection</b>.
+                  </li>
                   <li><b>Server công ty tự login bằng SSO / Jazz (gặp lỗi 401):</b>
                     <ul style="margin:3px 0 3px 16px;padding:0;">
                       <li>Đổi <b>Auth Mode</b> sang <code>🍪 Session Cookie (SSO / LtpaToken2)</code>.</li>
-                      <li>Mở tab trình duyệt đã tự đăng nhập vào RTC → nhấn <code>F12</code> → tab <b>Network</b> → bấm 1 request bất kỳ tới host RTC → trong <b>Request Headers</b>, copy toàn bộ giá trị dòng <code>Cookie:</code> (chứa <code>JSESSIONID</code>, <code>LtpaToken2</code> / <code>JazzFormSSO</code>).</li>
+                      <li>Mở tab trình duyệt đã tự đăng nhập vào RTC → nhấn <code>F12</code> → tab <b>Network</b> → bấm
+                        1 request bất kỳ tới host RTC → trong <b>Request Headers</b>, copy toàn bộ giá trị dòng
+                        <code>Cookie:</code> (chứa <code>JSESSIONID</code>, <code>LtpaToken2</code> /
+                        <code>JazzFormSSO</code>).
+                      </li>
                       <li>Dán vào ô Cookie trên → bấm <b>💾 Save RTC</b> → <b>🔌 Test Connection</b>.</li>
                     </ul>
                   </li>
-                  <li><b>SSL nội bộ:</b> Nếu gặp lỗi chứng chỉ CA nội bộ, giữ <b>Verify SSL Certificate</b> ở trạng thái bỏ tích.</li>
-                  <li><b>OSLC Query mẫu:</b> Mặc định <code>oslc_cm:closed=false</code> (lấy các Work Item đang mở). Có thể lọc thêm bằng <code>dcterms:title="Audio"</code>.</li>
+                  <li><b>SSL nội bộ:</b> Nếu gặp lỗi chứng chỉ CA nội bộ, giữ <b>Verify SSL Certificate</b> ở trạng thái
+                    bỏ tích.</li>
+                  <li><b>OSLC Query mẫu:</b> Mặc định <code>oslc_cm:closed=false</code> (lấy các Work Item đang mở). Có
+                    thể lọc thêm bằng <code>dcterms:title="Audio"</code>.</li>
                 </ol>
-                <div class="meta" style="font-size:10px;">✨ Sau khi kết nối: nút <b>🎫 Sync RTC</b> sẽ tự hiện trên <b>Tasks → Current Tasks</b>, đồng thời AI Agent dùng được <code>rtc_list_work_items</code>, <code>rtc_get_work_item</code>, <code>sync_rtc_tasks</code> và lập lịch tự động (<code>action="sync_rtc"</code>).
+                <div class="meta" style="font-size:10px;">✨ Sau khi kết nối: nút <b>🎫 Sync RTC</b> sẽ tự hiện trên
+                  <b>Tasks → Current Tasks</b>, đồng thời AI Agent dùng được <code>rtc_list_work_items</code>,
+                  <code>rtc_get_work_item</code>, <code>sync_rtc_tasks</code> và lập lịch tự động
+                  (<code>action="sync_rtc"</code>).
                 </div>
               </div>
 
@@ -2912,7 +3181,8 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
                 <button type="button" class="btn btn-xs" id="btn-ai-mcp-rtc-test">🔌 Test Connection</button>
                 <button type="button" class="btn btn-xs" id="btn-ai-mcp-rtc-preview">📥 Preview Work Items</button>
                 <button type="button" class="btn btn-xs btn-3d-subtle" id="btn-ai-mcp-rtc-sync-tasks"
-                  title="Kéo Work Items từ IBM RTC về tab Tasks → Current Tasks (tự chống trùng theo RTC ID)">📋 Sync to Tasks</button>
+                  title="Kéo Work Items từ IBM RTC về tab Tasks → Current Tasks (tự chống trùng theo RTC ID)">📋 Sync to
+                  Tasks</button>
                 <span id="ai-mcp-rtc-result" class="meta" style="font-size:10.5px;"></span>
               </div>
 
@@ -2925,26 +3195,31 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
           <!-- Sub-pane 6: Trello -->
           <div class="ai-mcp-pane hidden" id="ai-mcp-pane-trello" data-ai-mcp-pane="trello">
             <div style="background:var(--surface2);border:1px solid var(--border);border-radius:8px;padding:12px;">
-              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;flex-wrap:wrap;gap:6px;">
+              <div
+                style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;flex-wrap:wrap;gap:6px;">
                 <span style="font-size:12px;font-weight:700;">📌 Trello Integration (REST API)</span>
                 <div style="display:flex;align-items:center;gap:6px;">
-                  <button type="button" class="btn btn-xs ghost" id="btn-ai-mcp-trello-guide" title="Hướng dẫn lấy Trello API Key & Token">📘 Hướng dẫn</button>
+                  <button type="button" class="btn btn-xs ghost" id="btn-ai-mcp-trello-guide"
+                    title="Hướng dẫn lấy Trello API Key & Token">📘 Hướng dẫn</button>
                   <span class="chip" id="ai-mcp-trello-badge" style="font-size:10.5px;">Not configured</span>
                 </div>
               </div>
               <p class="meta" style="font-size:11px;margin:0 0 10px;line-height:1.45;">
-                Kết nối <b>Trello</b> để kéo Cards về tab <b>Tasks → Current Tasks</b> (tự động map cột Doing/Blocked/To Do và chống trùng theo Trello ID)
+                Kết nối <b>Trello</b> để kéo Cards về tab <b>Tasks → Current Tasks</b> (tự động map cột Doing/Blocked/To
+                Do và chống trùng theo Trello ID)
                 và cấp tool <code>trello_list_cards</code> / <code>trello_create_card</code> cho AI Agent.
                 Lấy API Key &amp; Token tại <code>https://trello.com/power-ups/admin</code>.
                 Lưu riêng tại <code>config/overlay/ai_agent/ai_trello.json</code> (git-ignored).
               </p>
 
               <div style="display:flex;align-items:center;gap:14px;flex-wrap:wrap;margin-bottom:10px;">
-                <label class="meta" style="display:inline-flex;align-items:center;gap:6px;font-size:11.5px;cursor:pointer;">
+                <label class="meta"
+                  style="display:inline-flex;align-items:center;gap:6px;font-size:11.5px;cursor:pointer;">
                   <input type="checkbox" id="ai-mcp-trello-enabled">
                   <span><b>Enable Trello Integration</b></span>
                 </label>
-                <label class="meta" style="display:inline-flex;align-items:center;gap:6px;font-size:11px;cursor:pointer;"
+                <label class="meta"
+                  style="display:inline-flex;align-items:center;gap:6px;font-size:11px;cursor:pointer;"
                   title="Mặc định Read-Only. Bật tùy chọn này nếu muốn AI Agent có quyền tạo Card mới trên Trello.">
                   <input type="checkbox" id="ai-mcp-trello-allow-write">
                   <span>Allow AI to create cards (unchecked = Read-Only)</span>
@@ -2956,27 +3231,34 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
                   <label class="meta" style="font-size:10.5px;display:block;margin-bottom:3px;">
                     Trello API Key <span id="ai-mcp-trello-key-status" class="mono" style="color:var(--accent);"></span>
                   </label>
-                  <input type="password" id="ai-mcp-trello-key" class="term-input mono" style="width:100%;box-sizing:border-box;font-size:11.5px;"
+                  <input type="password" id="ai-mcp-trello-key" class="term-input mono"
+                    style="width:100%;box-sizing:border-box;font-size:11.5px;"
                     placeholder="32-char API Key (leave empty to keep saved)" autocomplete="off">
                 </div>
                 <div>
                   <label class="meta" style="font-size:10.5px;display:block;margin-bottom:3px;">
-                    Trello API Token <span id="ai-mcp-trello-token-status" class="mono" style="color:var(--accent);"></span>
+                    Trello API Token <span id="ai-mcp-trello-token-status" class="mono"
+                      style="color:var(--accent);"></span>
                   </label>
-                  <input type="password" id="ai-mcp-trello-token" class="term-input mono" style="width:100%;box-sizing:border-box;font-size:11.5px;"
+                  <input type="password" id="ai-mcp-trello-token" class="term-input mono"
+                    style="width:100%;box-sizing:border-box;font-size:11.5px;"
                     placeholder="ATTA... API Token (leave empty to keep saved)" autocomplete="off">
                 </div>
               </div>
 
               <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:10px;">
                 <div>
-                  <label class="meta" style="font-size:10.5px;display:block;margin-bottom:3px;">Default Board ID / shortLink</label>
-                  <input type="text" id="ai-mcp-trello-board" class="term-input mono" style="width:100%;box-sizing:border-box;font-size:11.5px;"
+                  <label class="meta" style="font-size:10.5px;display:block;margin-bottom:3px;">Default Board ID /
+                    shortLink</label>
+                  <input type="text" id="ai-mcp-trello-board" class="term-input mono"
+                    style="width:100%;box-sizing:border-box;font-size:11.5px;"
                     placeholder="Click 'Test &amp; List Boards' to pick" autocomplete="off">
                 </div>
                 <div>
-                  <label class="meta" style="font-size:10.5px;display:block;margin-bottom:3px;">Optional List ID (Filter / Default Create List)</label>
-                  <input type="text" id="ai-mcp-trello-list" class="term-input mono" style="width:100%;box-sizing:border-box;font-size:11.5px;"
+                  <label class="meta" style="font-size:10.5px;display:block;margin-bottom:3px;">Optional List ID (Filter
+                    / Default Create List)</label>
+                  <input type="text" id="ai-mcp-trello-list" class="term-input mono"
+                    style="width:100%;box-sizing:border-box;font-size:11.5px;"
                     placeholder="Leave empty for all open lists in Board" autocomplete="off">
                 </div>
               </div>
@@ -2988,13 +3270,22 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
                   <button type="button" class="btn btn-xs ghost" id="btn-ai-mcp-trello-guide-close">✕</button>
                 </div>
                 <ol style="margin:0 0 6px 18px;padding:0;">
-                  <li>Mở <code>https://trello.com/power-ups/admin</code> (đăng nhập tài khoản Trello) → bấm <b>New</b> tạo 1 Power-Up cá nhân (tên bất kỳ, vd <code>Telua Sync</code>).</li>
-                  <li>Vào mục <b>API Key</b> → bấm <b>Generate a new API Key</b> → copy chuỗi <b>API Key</b> (32 ký tự).</li>
-                  <li>Ngay bên cạnh ô API Key, bấm link chữ <b>Token</b> (<i>manually generate a Token</i>) → bấm <b>Allow</b> → copy chuỗi <b>API Token</b> (bắt đầu bằng <code>ATTA...</code>).</li>
-                  <li>Dán Key &amp; Token vào 2 ô trên → bấm <b>🔌 Test &amp; List Boards</b> → click trực tiếp vào tên Board bạn muốn sync để tự điền <b>Board ID</b> → bấm <b>💾 Save Trello</b>.</li>
-                  <li>Mặc định chạy <b>Read-Only</b> (an toàn). Chỉ tích <b>Allow AI to create cards</b> nếu muốn AI Agent có quyền tạo Card mới trên Trello.</li>
+                  <li>Mở <code>https://trello.com/power-ups/admin</code> (đăng nhập tài khoản Trello) → bấm <b>New</b>
+                    tạo 1 Power-Up cá nhân (tên bất kỳ, vd <code>Telua Sync</code>).</li>
+                  <li>Vào mục <b>API Key</b> → bấm <b>Generate a new API Key</b> → copy chuỗi <b>API Key</b> (32 ký tự).
+                  </li>
+                  <li>Ngay bên cạnh ô API Key, bấm link chữ <b>Token</b> (<i>manually generate a Token</i>) → bấm
+                    <b>Allow</b> → copy chuỗi <b>API Token</b> (bắt đầu bằng <code>ATTA...</code>).
+                  </li>
+                  <li>Dán Key &amp; Token vào 2 ô trên → bấm <b>🔌 Test &amp; List Boards</b> → click trực tiếp vào tên
+                    Board bạn muốn sync để tự điền <b>Board ID</b> → bấm <b>💾 Save Trello</b>.</li>
+                  <li>Mặc định chạy <b>Read-Only</b> (an toàn). Chỉ tích <b>Allow AI to create cards</b> nếu muốn AI
+                    Agent có quyền tạo Card mới trên Trello.</li>
                 </ol>
-                <div class="meta" style="font-size:10px;">✨ Sau khi lưu: nút <b>📌 Sync Trello</b> sẽ tự hiện trên <b>Tasks → Current Tasks</b>, đồng thời AI Agent dùng được <code>trello_list_cards</code>, <code>trello_create_card</code>, <code>sync_trello_tasks</code> và lập lịch tự động (<code>action="sync_trello"</code>).
+                <div class="meta" style="font-size:10px;">✨ Sau khi lưu: nút <b>📌 Sync Trello</b> sẽ tự hiện trên
+                  <b>Tasks → Current Tasks</b>, đồng thời AI Agent dùng được <code>trello_list_cards</code>,
+                  <code>trello_create_card</code>, <code>sync_trello_tasks</code> và lập lịch tự động
+                  (<code>action="sync_trello"</code>).
                 </div>
               </div>
 
@@ -3003,7 +3294,8 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
                 <button type="button" class="btn btn-xs" id="btn-ai-mcp-trello-test">🔌 Test &amp; List Boards</button>
                 <button type="button" class="btn btn-xs" id="btn-ai-mcp-trello-preview">📥 Preview Cards</button>
                 <button type="button" class="btn btn-xs btn-3d-subtle" id="btn-ai-mcp-trello-sync-tasks"
-                  title="Kéo Cards từ Trello Board về tab Tasks → Current Tasks (tự chống trùng theo Trello ID)">📋 Sync to Tasks</button>
+                  title="Kéo Cards từ Trello Board về tab Tasks → Current Tasks (tự chống trùng theo Trello ID)">📋 Sync
+                  to Tasks</button>
                 <span id="ai-mcp-trello-result" class="meta" style="font-size:10.5px;"></span>
               </div>
 
@@ -3023,7 +3315,8 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
       <!-- Tab: VectorDB Backend & Embedding Model Selection -->
       <div class="ai-cfg-pane hidden" id="ai-cfg-pane-vectordb" data-ai-cfg-pane="vectordb">
         <div class="settings-section">
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;flex-wrap:wrap;gap:6px;">
+          <div
+            style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;flex-wrap:wrap;gap:6px;">
             <h4 style="margin:0;">🗄️ VectorDB &amp; Embedding Model Configuration</h4>
             <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
               <span class="chip ok" id="ai-vdb-active-badge" style="font-size:11px;">● Active: ChromaDB</span>
@@ -3044,96 +3337,116 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
             <p class="meta" style="margin-bottom:12px;">
               Choose the VectorDB backend used for RAG &amp; MCP Knowledge search. Stored privately in
               <code>config/overlay/ai_agent/ai_vectordb.json</code> (git-ignored).
-              <b>ChromaDB</b> is the default local engine; switching to <b>Weaviate</b> requires a passing live connection check.
+              <b>ChromaDB</b> is the default local engine; switching to <b>Weaviate</b> requires a passing live
+              connection check.
             </p>
 
-          <div class="ai-vdb-split">
-            <!-- Left Column: ChromaDB -->
-            <div class="ai-vdb-col vdb-col-active" id="ai-vdb-col-chroma">
-              <label class="ai-vdb-col-header" for="ai-vdb-radio-chroma">
-                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
-                  <div style="display:flex;align-items:center;gap:8px;font-weight:600;font-size:13px;">
-                    <input type="radio" name="ai-vdb-backend" id="ai-vdb-radio-chroma" value="chroma" checked>
-                    <span>🟣 ChromaDB (Default — Local)</span>
+            <div class="ai-vdb-split">
+              <!-- Left Column: ChromaDB -->
+              <div class="ai-vdb-col vdb-col-active" id="ai-vdb-col-chroma">
+                <label class="ai-vdb-col-header" for="ai-vdb-radio-chroma">
+                  <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+                    <div style="display:flex;align-items:center;gap:8px;font-weight:600;font-size:13px;">
+                      <input type="radio" name="ai-vdb-backend" id="ai-vdb-radio-chroma" value="chroma" checked>
+                      <span>🟣 ChromaDB (Default — Local)</span>
+                    </div>
+                    <span class="meta mono" style="font-size:10px;">web/ai/db/chroma</span>
                   </div>
-                  <span class="meta mono" style="font-size:10px;">web/ai/db/chroma</span>
-                </div>
-                <div class="meta" style="font-size:11px;">Sharded local SQLite DBs under <code>ai_agent/data/shards/</code>. Zero external server required.</div>
-              </label>
+                  <div class="meta" style="font-size:11px;">Sharded local SQLite DBs under
+                    <code>ai_agent/data/shards/</code>. Zero external server required.
+                  </div>
+                </label>
 
-              <div class="ai-vdb-col-body" id="ai-vdb-chroma-box">
-                <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
-                  <b style="font-size:11.5px;color:var(--accent);">🟣 Local ChromaDB Configuration</b>
-                  <span id="ai-vdb-chroma-status" class="meta" style="font-size:10.5px;color:#3fb950;">Checking…</span>
+                <div class="ai-vdb-col-body" id="ai-vdb-chroma-box">
+                  <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
+                    <b style="font-size:11.5px;color:var(--accent);">🟣 Local ChromaDB Configuration</b>
+                    <span id="ai-vdb-chroma-status" class="meta"
+                      style="font-size:10.5px;color:#3fb950;">Checking…</span>
+                  </div>
+                  <div
+                    style="border:1px solid var(--border);border-radius:8px;padding:10px 12px;background:rgba(255,255,255,0.02);display:flex;flex-direction:column;gap:8px;flex:1;">
+                    <div>
+                      <label class="meta" style="font-size:10.5px;display:block;margin-bottom:3px;">Storage
+                        Directory</label>
+                      <input type="text" class="term-input mono"
+                        style="width:100%;box-sizing:border-box;opacity:0.72;cursor:not-allowed;"
+                        value="ai_agent/data/shards/" disabled
+                        title="Managed automatically per project / AOSP version shard (read-only)">
+                    </div>
+                    <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+                      <div>
+                        <label class="meta" style="font-size:10.5px;display:block;margin-bottom:3px;">Mode</label>
+                        <input type="text" class="term-input mono"
+                          style="width:100%;box-sizing:border-box;opacity:0.72;cursor:not-allowed;"
+                          value="Embedded (SQLite)" disabled>
+                      </div>
+                      <div>
+                        <label class="meta" style="font-size:10.5px;display:block;margin-bottom:3px;">External
+                          Server</label>
+                        <input type="text" class="term-input mono"
+                          style="width:100%;box-sizing:border-box;opacity:0.72;cursor:not-allowed;" value="Not required"
+                          disabled>
+                      </div>
+                    </div>
+                    <div class="meta" style="font-size:10.5px;line-height:1.45;margin-top:auto;">
+                      ✨ Recommended for single-workstation offline RAG. Knowledge sources are automatically sharded by
+                      project and AOSP version.
+                    </div>
+                  </div>
                 </div>
-                <div style="border:1px solid var(--border);border-radius:8px;padding:10px 12px;background:rgba(255,255,255,0.02);display:flex;flex-direction:column;gap:8px;flex:1;">
-                  <div>
-                    <label class="meta" style="font-size:10.5px;display:block;margin-bottom:3px;">Storage Directory</label>
-                    <input type="text" class="term-input mono" style="width:100%;box-sizing:border-box;opacity:0.72;cursor:not-allowed;"
-                      value="ai_agent/data/shards/" disabled title="Managed automatically per project / AOSP version shard (read-only)">
+              </div>
+
+              <!-- Right Column: Weaviate -->
+              <div class="ai-vdb-col" id="ai-vdb-col-weaviate">
+                <label class="ai-vdb-col-header" for="ai-vdb-radio-weaviate">
+                  <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
+                    <div style="display:flex;align-items:center;gap:8px;font-weight:600;font-size:13px;">
+                      <input type="radio" name="ai-vdb-backend" id="ai-vdb-radio-weaviate" value="weaviate">
+                      <span>🟢 Weaviate (Hybrid &amp; Multi-Tenant)</span>
+                    </div>
+                    <span class="meta mono" style="font-size:10px;">web/ai/db/weaviate</span>
                   </div>
-                  <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
-                    <div>
-                      <label class="meta" style="font-size:10.5px;display:block;margin-bottom:3px;">Mode</label>
-                      <input type="text" class="term-input mono" style="width:100%;box-sizing:border-box;opacity:0.72;cursor:not-allowed;"
-                        value="Embedded (SQLite)" disabled>
+                  <div class="meta" style="font-size:11px;">External Weaviate server (Docker / Cloud). Must pass
+                    connection verification before switching.</div>
+                </label>
+
+                <div class="ai-vdb-col-body" id="ai-vdb-weaviate-box">
+                  <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
+                    <b style="font-size:11.5px;color:var(--accent);">🟢 Weaviate Server Connection</b>
+                    <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                      <span id="ai-vdb-weaviate-verify-pill" class="meta" style="font-size:10px;">Not verified
+                        yet</span>
+                      <span id="ai-vdb-weaviate-key-status" class="meta mono" style="font-size:10px;">API Key: Not
+                        set</span>
+                    </div>
+                  </div>
+                  <div
+                    style="border:1px solid var(--border);border-radius:8px;padding:10px 12px;background:rgba(255,255,255,0.02);display:flex;flex-direction:column;gap:8px;flex:1;">
+                    <div style="display:grid;grid-template-columns:1.6fr 95px;gap:8px;">
+                      <div>
+                        <label class="meta" style="font-size:10.5px;display:block;margin-bottom:3px;">Weaviate
+                          URL</label>
+                        <input type="text" id="ai-vdb-weaviate-url" class="term-input mono"
+                          style="width:100%;box-sizing:border-box;" value="http://localhost:8080"
+                          placeholder="http://localhost:8080 or https://xxx.weaviate.network" autocomplete="off">
+                      </div>
+                      <div>
+                        <label class="meta" style="font-size:10.5px;display:block;margin-bottom:3px;">gRPC Port</label>
+                        <input type="number" id="ai-vdb-weaviate-grpc" class="term-input mono"
+                          style="width:100%;box-sizing:border-box;" value="50051">
+                      </div>
                     </div>
                     <div>
-                      <label class="meta" style="font-size:10.5px;display:block;margin-bottom:3px;">External Server</label>
-                      <input type="text" class="term-input mono" style="width:100%;box-sizing:border-box;opacity:0.72;cursor:not-allowed;"
-                        value="Not required" disabled>
+                      <label class="meta" style="font-size:10.5px;display:block;margin-bottom:3px;">Weaviate API Key
+                        (Optional — leave empty for local Docker without auth)</label>
+                      <input type="password" id="ai-vdb-weaviate-key" class="term-input mono"
+                        style="width:100%;box-sizing:border-box;"
+                        placeholder="Paste Weaviate API Key (leave empty to keep saved)" autocomplete="off">
                     </div>
-                  </div>
-                  <div class="meta" style="font-size:10.5px;line-height:1.45;margin-top:auto;">
-                    ✨ Recommended for single-workstation offline RAG. Knowledge sources are automatically sharded by project and AOSP version.
                   </div>
                 </div>
               </div>
             </div>
-
-            <!-- Right Column: Weaviate -->
-            <div class="ai-vdb-col" id="ai-vdb-col-weaviate">
-              <label class="ai-vdb-col-header" for="ai-vdb-radio-weaviate">
-                <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
-                  <div style="display:flex;align-items:center;gap:8px;font-weight:600;font-size:13px;">
-                    <input type="radio" name="ai-vdb-backend" id="ai-vdb-radio-weaviate" value="weaviate">
-                    <span>🟢 Weaviate (Hybrid &amp; Multi-Tenant)</span>
-                  </div>
-                  <span class="meta mono" style="font-size:10px;">web/ai/db/weaviate</span>
-                </div>
-                <div class="meta" style="font-size:11px;">External Weaviate server (Docker / Cloud). Must pass connection verification before switching.</div>
-              </label>
-
-              <div class="ai-vdb-col-body" id="ai-vdb-weaviate-box">
-                <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
-                  <b style="font-size:11.5px;color:var(--accent);">🟢 Weaviate Server Connection</b>
-                  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-                    <span id="ai-vdb-weaviate-verify-pill" class="meta" style="font-size:10px;">Not verified yet</span>
-                    <span id="ai-vdb-weaviate-key-status" class="meta mono" style="font-size:10px;">API Key: Not set</span>
-                  </div>
-                </div>
-                <div style="border:1px solid var(--border);border-radius:8px;padding:10px 12px;background:rgba(255,255,255,0.02);display:flex;flex-direction:column;gap:8px;flex:1;">
-                  <div style="display:grid;grid-template-columns:1.6fr 95px;gap:8px;">
-                    <div>
-                      <label class="meta" style="font-size:10.5px;display:block;margin-bottom:3px;">Weaviate URL</label>
-                      <input type="text" id="ai-vdb-weaviate-url" class="term-input mono" style="width:100%;box-sizing:border-box;"
-                        value="http://localhost:8080" placeholder="http://localhost:8080 or https://xxx.weaviate.network" autocomplete="off">
-                    </div>
-                    <div>
-                      <label class="meta" style="font-size:10.5px;display:block;margin-bottom:3px;">gRPC Port</label>
-                      <input type="number" id="ai-vdb-weaviate-grpc" class="term-input mono" style="width:100%;box-sizing:border-box;"
-                        value="50051">
-                    </div>
-                  </div>
-                  <div>
-                    <label class="meta" style="font-size:10.5px;display:block;margin-bottom:3px;">Weaviate API Key (Optional — leave empty for local Docker without auth)</label>
-                    <input type="password" id="ai-vdb-weaviate-key" class="term-input mono" style="width:100%;box-sizing:border-box;"
-                      placeholder="Paste Weaviate API Key (leave empty to keep saved)" autocomplete="off">
-                  </div>
-                </div>
-              </div>
-            </div>
-          </div>
 
             <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
               <button type="button" class="btn" id="btn-ai-vdb-test">🔌 Verify Connection</button>
@@ -3146,7 +3459,8 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
           <div class="ai-vdb-subpane hidden" id="ai-vdb-pane-model" data-ai-vdb-pane="model">
             <p class="meta" style="margin-bottom:12px;">
               Choose the embedding model used for indexing and querying VectorDB. Switching models or dimensions
-              (<code>384d</code> ↔ <code>1024d</code> ↔ <code>768/1536/3072d</code>) requires wiping &amp; re-syncing existing shards.
+              (<code>384d</code> ↔ <code>1024d</code> ↔ <code>768/1536/3072d</code>) requires wiping &amp; re-syncing
+              existing shards.
             </p>
 
             <div class="ai-vdb-split cols-3">
@@ -3155,12 +3469,14 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
                 <label class="ai-vdb-col-header" for="ai-emb-radio-minilm">
                   <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
                     <div style="display:flex;align-items:center;gap:8px;font-weight:600;font-size:13px;">
-                      <input type="radio" name="ai-vdb-embed-model" id="ai-emb-radio-minilm" value="all-MiniLM-L6-v2" checked>
+                      <input type="radio" name="ai-vdb-embed-model" id="ai-emb-radio-minilm" value="all-MiniLM-L6-v2"
+                        checked>
                       <span>🟣 all-MiniLM-L6-v2 (Default)</span>
                     </div>
                     <span class="meta mono" style="font-size:10px;">384 dims · 256 ctx</span>
                   </div>
-                  <div class="meta" style="font-size:11px;">Ultra-fast lightweight local ONNX model (~80 MB). Built into ChromaDB, zero extra setup.</div>
+                  <div class="meta" style="font-size:11px;">Ultra-fast lightweight local ONNX model (~80 MB). Built into
+                    ChromaDB, zero extra setup.</div>
                 </label>
 
                 <div class="ai-vdb-col-body">
@@ -3168,15 +3484,20 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
                     <b style="font-size:11.5px;color:var(--accent);">🟣 Local ONNX Info</b>
                     <span id="ai-emb-minilm-status" class="meta" style="font-size:10.5px;color:#3fb950;">Ready</span>
                   </div>
-                  <div style="border:1px solid var(--border);border-radius:8px;padding:10px 12px;background:rgba(255,255,255,0.02);display:flex;flex-direction:column;gap:8px;flex:1;">
+                  <div
+                    style="border:1px solid var(--border);border-radius:8px;padding:10px 12px;background:rgba(255,255,255,0.02);display:flex;flex-direction:column;gap:8px;flex:1;">
                     <div>
-                      <label class="meta" style="font-size:10.5px;display:block;margin-bottom:3px;">Offline Model Path</label>
-                      <input type="text" class="term-input mono" style="width:100%;box-sizing:border-box;opacity:0.72;cursor:not-allowed;"
+                      <label class="meta" style="font-size:10.5px;display:block;margin-bottom:3px;">Offline Model
+                        Path</label>
+                      <input type="text" class="term-input mono"
+                        style="width:100%;box-sizing:border-box;opacity:0.72;cursor:not-allowed;"
                         value="ai_agent/models/onnx/model.onnx" disabled>
                     </div>
                     <div>
-                      <label class="meta" style="font-size:10.5px;display:block;margin-bottom:3px;">Offline Installer</label>
-                      <input type="text" class="term-input mono" style="width:100%;box-sizing:border-box;opacity:0.72;cursor:not-allowed;"
+                      <label class="meta" style="font-size:10.5px;display:block;margin-bottom:3px;">Offline
+                        Installer</label>
+                      <input type="text" class="term-input mono"
+                        style="width:100%;box-sizing:border-box;opacity:0.72;cursor:not-allowed;"
                         value="./ai_agent/models/install_model.sh" disabled>
                     </div>
                     <div class="meta" style="font-size:10.5px;line-height:1.45;margin-top:auto;">
@@ -3196,7 +3517,8 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
                     </div>
                     <span class="meta mono" style="font-size:10px;">1024 dims · 8192 ctx</span>
                   </div>
-                  <div class="meta" style="font-size:11px;">High-accuracy Vietnamese/English + full long code chunks. Runs offline via Local ONNX or Docker/Ollama.</div>
+                  <div class="meta" style="font-size:11px;">High-accuracy Vietnamese/English + full long code chunks.
+                    Runs offline via Local ONNX or Docker/Ollama.</div>
                 </label>
 
                 <div class="ai-vdb-col-body">
@@ -3204,28 +3526,35 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
                     <b style="font-size:11.5px;color:var(--accent);">🚀 bge-m3 Runtime</b>
                     <span id="ai-emb-bgem3-status" class="meta" style="font-size:10.5px;">Checking…</span>
                   </div>
-                  <div style="border:1px solid var(--border);border-radius:8px;padding:10px 12px;background:rgba(255,255,255,0.02);display:flex;flex-direction:column;gap:8px;flex:1;">
+                  <div
+                    style="border:1px solid var(--border);border-radius:8px;padding:10px 12px;background:rgba(255,255,255,0.02);display:flex;flex-direction:column;gap:8px;flex:1;">
                     <div>
                       <label class="meta" style="font-size:10.5px;display:block;margin-bottom:3px;">Runtime Mode</label>
                       <select id="ai-emb-bge-runtime" class="theme-select" style="width:100%;font-size:11.5px;">
-                        <option value="local_onnx">⚡ Local ONNX (ai_agent/models/bge-m3/ — No Docker / No Ollama)</option>
+                        <option value="local_onnx">⚡ Local ONNX (ai_agent/models/bge-m3/ — No Docker / No Ollama)
+                        </option>
                         <option value="ollama_docker">🐳 Docker / Ollama HTTP API (http://localhost:11434)</option>
                       </select>
                     </div>
                     <div id="ai-emb-bge-onnx-hint">
-                      <label class="meta" style="font-size:10.5px;display:block;margin-bottom:3px;">1-Command Offline Download (~570 MB INT8)</label>
+                      <label class="meta" style="font-size:10.5px;display:block;margin-bottom:3px;">1-Command Offline
+                        Download (~570 MB INT8)</label>
                       <input type="text" class="term-input mono" style="width:100%;box-sizing:border-box;opacity:0.85;"
                         value="./ai_agent/models/install_bge_m3.sh" readonly>
                     </div>
                     <div id="ai-emb-bge-docker-box" class="hidden" style="display:flex;flex-direction:column;gap:6px;">
                       <div>
-                        <label class="meta" style="font-size:10.5px;display:block;margin-bottom:3px;">Ollama / Docker URL</label>
-                        <input type="text" id="ai-emb-ollama-url" class="term-input mono" style="width:100%;box-sizing:border-box;"
-                          value="http://localhost:11434" placeholder="http://localhost:11434" autocomplete="off">
+                        <label class="meta" style="font-size:10.5px;display:block;margin-bottom:3px;">Ollama / Docker
+                          URL</label>
+                        <input type="text" id="ai-emb-ollama-url" class="term-input mono"
+                          style="width:100%;box-sizing:border-box;" value="http://localhost:11434"
+                          placeholder="http://localhost:11434" autocomplete="off">
                       </div>
                       <div>
-                        <label class="meta" style="font-size:10.5px;display:block;margin-bottom:3px;">1-Command Docker Start Script</label>
-                        <input type="text" class="term-input mono" style="width:100%;box-sizing:border-box;opacity:0.85;"
+                        <label class="meta" style="font-size:10.5px;display:block;margin-bottom:3px;">1-Command Docker
+                          Start Script</label>
+                        <input type="text" class="term-input mono"
+                          style="width:100%;box-sizing:border-box;opacity:0.85;"
                           value="./ai_agent/models/start_bge_m3_docker.sh" readonly>
                       </div>
                     </div>
@@ -3243,28 +3572,35 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
                     </div>
                     <span class="meta mono" style="font-size:10px;">Google API · 8K ctx</span>
                   </div>
-                  <div class="meta" style="font-size:11px;">Google's multimodal &amp; multilingual embedding via Gemini API (zero local CPU/RAM overhead).</div>
+                  <div class="meta" style="font-size:11px;">Google's multimodal &amp; multilingual embedding via Gemini
+                    API (zero local CPU/RAM overhead).</div>
                 </label>
 
                 <div class="ai-vdb-col-body">
                   <div style="display:flex;justify-content:space-between;align-items:center;gap:6px;flex-wrap:wrap;">
                     <b style="font-size:11.5px;color:var(--accent);">✨ Google Gemini API</b>
-                    <span id="ai-emb-gemini-key-status" class="meta mono" style="font-size:10px;">API Key: Not set</span>
+                    <span id="ai-emb-gemini-key-status" class="meta mono" style="font-size:10px;">API Key: Not
+                      set</span>
                   </div>
-                  <div style="border:1px solid var(--border);border-radius:8px;padding:10px 12px;background:rgba(255,255,255,0.02);display:flex;flex-direction:column;gap:8px;flex:1;">
+                  <div
+                    style="border:1px solid var(--border);border-radius:8px;padding:10px 12px;background:rgba(255,255,255,0.02);display:flex;flex-direction:column;gap:8px;flex:1;">
                     <div>
-                      <label class="meta" style="font-size:10.5px;display:block;margin-bottom:3px;">Google API Key (or env <code>GOOGLE_API_KEY</code>)</label>
-                      <input type="password" id="ai-emb-gemini-key" class="term-input mono" style="width:100%;box-sizing:border-box;"
+                      <label class="meta" style="font-size:10.5px;display:block;margin-bottom:3px;">Google API Key (or
+                        env <code>GOOGLE_API_KEY</code>)</label>
+                      <input type="password" id="ai-emb-gemini-key" class="term-input mono"
+                        style="width:100%;box-sizing:border-box;"
                         placeholder="Paste Google API Key (AIza...) — leave empty to keep saved" autocomplete="off">
                     </div>
                     <div style="display:grid;grid-template-columns:1.2fr 1fr;gap:6px;">
                       <div>
                         <label class="meta" style="font-size:10.5px;display:block;margin-bottom:3px;">Model ID</label>
-                        <input type="text" id="ai-emb-gemini-model-id" class="term-input mono" style="width:100%;box-sizing:border-box;"
-                          value="gemini-embedding-2" placeholder="gemini-embedding-2" autocomplete="off">
+                        <input type="text" id="ai-emb-gemini-model-id" class="term-input mono"
+                          style="width:100%;box-sizing:border-box;" value="gemini-embedding-2"
+                          placeholder="gemini-embedding-2" autocomplete="off">
                       </div>
                       <div>
-                        <label class="meta" style="font-size:10.5px;display:block;margin-bottom:3px;">Dimensions (MRL)</label>
+                        <label class="meta" style="font-size:10.5px;display:block;margin-bottom:3px;">Dimensions
+                          (MRL)</label>
                         <select id="ai-emb-gemini-dims" class="theme-select" style="width:100%;font-size:11px;">
                           <option value="768">768d (Compact)</option>
                           <option value="1536" selected>1536d (Recommended)</option>
@@ -3550,7 +3886,8 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
             Stored privately in <code>config/overlay/ai_agent/ai_teams.json</code> (git-ignored).
           </p>
 
-          <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
+          <div
+            style="display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px;">
             <label
               style="display:inline-flex;align-items:center;gap:8px;font-size:12px;font-weight:600;cursor:pointer;">
               <input type="checkbox" id="ai-teams-enabled"> Enable Microsoft Teams for AI Agent
@@ -3561,7 +3898,9 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
 
           <div style="display:flex;flex-direction:column;gap:10px;">
             <div>
-              <label class="meta" style="font-size:11px;font-weight:600;color:var(--text);display:block;margin-bottom:4px;">Connection Mode</label>
+              <label class="meta"
+                style="font-size:11px;font-weight:600;color:var(--text);display:block;margin-bottom:4px;">Connection
+                Mode</label>
               <select id="ai-teams-mode" class="theme-select" style="width:100%;font-size:12px;">
                 <option value="webhook">🔗 Incoming Webhook / Workflow URL (Channel Push — Recommended)</option>
                 <option value="graph_api">🔌 Microsoft Graph API (Read &amp; Reply Chats)</option>
@@ -3596,7 +3935,8 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
                       Explorer</a> → đăng nhập tài khoản công ty → bật quyền <code>Chat.Read</code> (và
                     <code>ChatMessage.Send</code> nếu muốn gửi).
                   </li>
-                  <li>Copy <b>Access token</b> dán vào ô bên dưới — token sẽ tự đồng bộ 2 chiều với <b>Email → Outlook</b> khi bật <b>Auto-sync Graph Token</b>.</li>
+                  <li>Copy <b>Access token</b> dán vào ô bên dưới — token sẽ tự đồng bộ 2 chiều với <b>Email →
+                      Outlook</b> khi bật <b>Auto-sync Graph Token</b>.</li>
                   <li>Bấm <b>📥 Preview Chats</b> → bấm vào 1 đoạn chat để tự điền <b>Default Chat ID</b> → bấm <b>💾
                       Save Teams Settings</b>.</li>
                 </ol>
@@ -3617,8 +3957,12 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
             </div>
 
             <div id="ai-teams-graph-section" class="hidden" style="display:flex;flex-direction:column;gap:10px;">
-              <div style="background:rgba(227,179,65,0.1);border:1px solid rgba(227,179,65,0.45);border-radius:6px;padding:7px 10px;font-size:11px;line-height:1.45;color:#e3b341;">
-                ⏱ <b>Lưu ý hết session (~1 giờ):</b> Microsoft Graph Access Token chỉ tồn tại khoảng <b>60 phút</b> rồi tự hết hạn (<code>HTTP 401</code>). Khi hết phiên, hãy lấy token mới từ Graph Explorer / <code>az account get-access-token</code> và dán lại (bật Auto-sync bên dưới sẽ tự cập nhật cho cả Outlook).
+              <div
+                style="background:rgba(227,179,65,0.1);border:1px solid rgba(227,179,65,0.45);border-radius:6px;padding:7px 10px;font-size:11px;line-height:1.45;color:#e3b341;">
+                ⏱ <b>Lưu ý hết session (~1 giờ):</b> Microsoft Graph Access Token chỉ tồn tại khoảng <b>60 phút</b> rồi
+                tự hết hạn (<code>HTTP 401</code>). Khi hết phiên, hãy lấy token mới từ Graph Explorer /
+                <code>az account get-access-token</code> và dán lại (bật Auto-sync bên dưới sẽ tự cập nhật cho cả
+                Outlook).
               </div>
               <div>
                 <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
@@ -3628,7 +3972,8 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
                 </div>
                 <input type="password" id="ai-teams-token" class="term-input mono"
                   style="width:100%;box-sizing:border-box;"
-                  placeholder="Paste Microsoft Graph Bearer token (auto-synced with Email → Outlook)" autocomplete="off">
+                  placeholder="Paste Microsoft Graph Bearer token (auto-synced with Email → Outlook)"
+                  autocomplete="off">
                 <label
                   style="display:inline-flex;align-items:center;gap:6px;font-size:11px;margin-top:5px;cursor:pointer;">
                   <input type="checkbox" id="ai-teams-reuse-outlook" checked>
@@ -3638,9 +3983,11 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
 
               <div>
                 <label class="meta"
-                  style="font-size:11px;font-weight:600;color:var(--text);display:block;margin-bottom:4px;">Default Teams
+                  style="font-size:11px;font-weight:600;color:var(--text);display:block;margin-bottom:4px;">Default
+                  Teams
                   Chat ID (Optional — for Graph API)</label>
-                <input type="text" id="ai-teams-chat-id" class="term-input mono" style="width:100%;box-sizing:border-box;"
+                <input type="text" id="ai-teams-chat-id" class="term-input mono"
+                  style="width:100%;box-sizing:border-box;"
                   placeholder="Click '📥 Preview Chats' below to pick a Chat ID" autocomplete="off">
               </div>
             </div>
@@ -3877,7 +4224,9 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
                 placeholder="Paste Microsoft Graph Bearer token (leave empty to keep saved)" autocomplete="off">
               <div id="ai-email-outlook-graph-notice"
                 style="margin-top:6px;background:rgba(227,179,65,0.1);border:1px solid rgba(227,179,65,0.45);border-radius:6px;padding:7px 10px;font-size:11px;line-height:1.45;color:#e3b341;">
-                ⏱ <b>Lưu ý hết session (~1 giờ):</b> Microsoft Graph Access Token chỉ có hiệu lực khoảng <b>60 phút</b> rồi tự hết hạn (<code>HTTP 401</code>). Nếu báo hết phiên, hãy copy token mới dán lại (hoặc dùng <b>Outlook Desktop COM</b> trên Windows nếu không muốn phải gia hạn token mỗi giờ).
+                ⏱ <b>Lưu ý hết session (~1 giờ):</b> Microsoft Graph Access Token chỉ có hiệu lực khoảng <b>60 phút</b>
+                rồi tự hết hạn (<code>HTTP 401</code>). Nếu báo hết phiên, hãy copy token mới dán lại (hoặc dùng
+                <b>Outlook Desktop COM</b> trên Windows nếu không muốn phải gia hạn token mỗi giờ).
               </div>
             </div>
 
@@ -4322,7 +4671,8 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
 
         <div id="bi-visual-fields-row1" style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
           <div id="bi-visual-x-group">
-            <label for="bi-visual-x-select" id="bi-visual-x-label" class="meta" style="display:block;margin-bottom:4px;">X-Axis (Category / Dimension):</label>
+            <label for="bi-visual-x-select" id="bi-visual-x-label" class="meta"
+              style="display:block;margin-bottom:4px;">X-Axis (Category / Dimension):</label>
             <select id="bi-visual-x-select" class="theme-select" style="width:100%;"></select>
           </div>
           <div id="bi-visual-agg-group">
@@ -4340,11 +4690,13 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
 
         <div id="bi-visual-fields-row2" style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
           <div id="bi-visual-y-group">
-            <label for="bi-visual-y-select" id="bi-visual-y-label" class="meta" style="display:block;margin-bottom:4px;">Y-Axis 1 (Measure):</label>
+            <label for="bi-visual-y-select" id="bi-visual-y-label" class="meta"
+              style="display:block;margin-bottom:4px;">Y-Axis 1 (Measure):</label>
             <select id="bi-visual-y-select" class="theme-select" style="width:100%;"></select>
           </div>
           <div id="bi-visual-y2-group">
-            <label for="bi-visual-y2-select" id="bi-visual-y2-label" class="meta" style="display:block;margin-bottom:4px;">Y-Axis 2 (Line — Right Axis):</label>
+            <label for="bi-visual-y2-select" id="bi-visual-y2-label" class="meta"
+              style="display:block;margin-bottom:4px;">Y-Axis 2 (Line — Right Axis):</label>
             <select id="bi-visual-y2-select" class="theme-select" style="width:100%;">
               <option value="">(None)</option>
             </select>
@@ -4352,7 +4704,8 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
         </div>
 
         <div id="bi-visual-series-group">
-          <label for="bi-visual-series-select" id="bi-visual-series-label" class="meta" style="display:block;margin-bottom:4px;">Series / Compare By (So sánh Khu vực A vs B — tùy chọn):</label>
+          <label for="bi-visual-series-select" id="bi-visual-series-label" class="meta"
+            style="display:block;margin-bottom:4px;">Series / Compare By (So sánh Khu vực A vs B — tùy chọn):</label>
           <select id="bi-visual-series-select" class="theme-select" style="width:100%;">
             <option value="">(None — Không tách nhóm)</option>
           </select>
@@ -4462,26 +4815,31 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
             </div>
 
             <!-- Dimensions & Measures -->
-            <div id="bi-gui-fields-grid" style="display:grid;grid-template-columns:repeat(auto-fit, minmax(150px, 1fr));gap:8px;">
+            <div id="bi-gui-fields-grid"
+              style="display:grid;grid-template-columns:repeat(auto-fit, minmax(150px, 1fr));gap:8px;">
               <div id="bi-gui-x-group">
-                <label for="bi-gui-x-select" id="bi-gui-x-label" class="meta" style="display:block;margin-bottom:4px;font-size:11px;">Trục X
+                <label for="bi-gui-x-select" id="bi-gui-x-label" class="meta"
+                  style="display:block;margin-bottom:4px;font-size:11px;">Trục X
                   (Phân loại):</label>
                 <select id="bi-gui-x-select" class="theme-select" style="width:100%;font-size:12px;"></select>
               </div>
               <div id="bi-gui-y-group">
-                <label for="bi-gui-y-select" id="bi-gui-y-label" class="meta" style="display:block;margin-bottom:4px;font-size:11px;">Trục Y
+                <label for="bi-gui-y-select" id="bi-gui-y-label" class="meta"
+                  style="display:block;margin-bottom:4px;font-size:11px;">Trục Y
                   (Chỉ số):</label>
                 <select id="bi-gui-y-select" class="theme-select" style="width:100%;font-size:12px;"></select>
               </div>
               <div id="bi-gui-y2-group">
-                <label for="bi-gui-y2-select" id="bi-gui-y2-label" class="meta" style="display:block;margin-bottom:4px;font-size:11px;">Trục
+                <label for="bi-gui-y2-select" id="bi-gui-y2-label" class="meta"
+                  style="display:block;margin-bottom:4px;font-size:11px;">Trục
                   Y2 (Line — Trục phải):</label>
                 <select id="bi-gui-y2-select" class="theme-select" style="width:100%;font-size:12px;">
                   <option value="">(None)</option>
                 </select>
               </div>
               <div id="bi-gui-series-group">
-                <label for="bi-gui-series-select" id="bi-gui-series-label" class="meta" style="display:block;margin-bottom:4px;font-size:11px;">So sánh (Series A vs B):</label>
+                <label for="bi-gui-series-select" id="bi-gui-series-label" class="meta"
+                  style="display:block;margin-bottom:4px;font-size:11px;">So sánh (Series A vs B):</label>
                 <select id="bi-gui-series-select" class="theme-select" style="width:100%;font-size:12px;">
                   <option value="">(None)</option>
                 </select>

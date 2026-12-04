@@ -1938,6 +1938,37 @@ function vscodeWireEvents() {
       vscodeTriggerAutocomplete(true);
       return;
     }
+    if (e.shiftKey && !e.ctrlKey && !e.altKey && e.key === "F6") {
+      e.preventDefault();
+      vscodeRenameSymbolInFile();
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.altKey && !e.shiftKey && e.key.toLowerCase() === "t") {
+      e.preventDefault();
+      vscodeSurroundSelectionWith(ta.selectionStart, ta.selectionEnd);
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && e.altKey && !e.shiftKey && e.key.toLowerCase() === "o") {
+      e.preventDefault();
+      vscodeOptimizeImports();
+      return;
+    }
+    if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.key.toLowerCase() === "o") {
+      e.preventDefault();
+      vscodeSwitchHeaderSource();
+      return;
+    }
+    if ((e.ctrlKey || e.metaKey) && !e.altKey && !e.shiftKey && e.key.toLowerCase() === "e") {
+      e.preventDefault();
+      vscodeOpenQuickPalette("recent");
+      return;
+    }
+    if (e.key === "F11" && !e.ctrlKey && !e.altKey) {
+      e.preventDefault();
+      if (e.shiftKey) vscodeOpenQuickPalette("bookmarks");
+      else vscodeToggleBookmarkAtCursor();
+      return;
+    }
     if (e.altKey && !e.ctrlKey && !e.metaKey && e.key === "Insert") {
       e.preventDefault();
       vscodeOpenGenerateModal(ta.selectionStart, ta.selectionEnd);
@@ -2983,6 +3014,7 @@ function vscodeUpdateButtonsAndStatus() {
   if (btnAskAi) btnAskAi.disabled = false;
   vscodeSyncDocPreviewUI(tab);
   vscodeRenderStructurePanel();
+  vscodeRecordRecentFile(tab);
   vscodeSaveSession();
   if (sbStatus) sbStatus.textContent = tab.readonly ? "Read-only" : (isDirty ? "Editing" : "Saved ✓");
   sbDirty?.classList.toggle("hidden", !isDirty);
@@ -3178,6 +3210,18 @@ function vscodeShowEditorContextMenu(x, y, symbol) {
     if (isDoc) {
       edPrevBtn.textContent = vscodeState.docPreviewOpen ? "✎ Back to Edit Code" : "👁 View Preview (MD / RST)";
     }
+  }
+  const renameSymBtn = $("#btn-vscode-ed-rename-sym");
+  if (renameSymBtn) renameSymBtn.disabled = !symbol || !tab || tab.readonly;
+  const optImpBtn = $("#btn-vscode-ed-opt-imports");
+  if (optImpBtn) {
+    const l = String(tab?.lang || "").toLowerCase();
+    optImpBtn.classList.toggle("hidden", !(tab && !tab.readonly && (l === "java" || l === "kotlin" || l === "python")));
+  }
+  const swHdrBtn = $("#btn-vscode-ed-switch-hdr");
+  if (swHdrBtn) {
+    const isCpp = /\.(h|hpp|hh|hxx|cpp|cc|cxx|c)$/i.test(String(tab?.name || ""));
+    swHdrBtn.classList.toggle("hidden", !isCpp);
   }
   const edAiInlineBtn = $("#btn-vscode-ed-ai-inline");
   if (edAiInlineBtn) {
@@ -4313,6 +4357,16 @@ function vscodeOpenQuickPalette(mode = "outline") {
     inp.placeholder = `Nhập số dòng (1..${total}) rồi nhấn Enter…`;
     inp.value = "";
     vscodeRenderQuickPalette();
+  } else if (mode === "recent") {
+    if (titleEl) titleEl.textContent = "🕒 Recent Files (Ctrl+E)";
+    inp.placeholder = "Lọc các file vừa mở gần đây…";
+    inp.value = "";
+    vscodeRenderQuickPalette();
+  } else if (mode === "bookmarks") {
+    if (titleEl) titleEl.textContent = "🔖 Bookmarks (F11 để ghim/bỏ ghim dòng)";
+    inp.placeholder = "Lọc các dòng đã đánh dấu…";
+    inp.value = "";
+    vscodeRenderQuickPalette();
   } else {
     if (titleEl) titleEl.textContent = "🌐 Search in Files (Global Grep)";
     inp.placeholder = "Gõ tên hàm / chuỗi code cần tìm toàn project (≥ 2 ký tự)…";
@@ -4382,6 +4436,26 @@ function vscodeRenderQuickPalette() {
     } else {
       _vscodeQpState.items = [];
     }
+    _vscodeQpState.activeIdx = 0;
+    vscodeRenderQuickPaletteList();
+    return;
+  }
+
+  if (_vscodeQpState.mode === "recent") {
+    const ql = q.toLowerCase();
+    const all = vscodeLoadRecentFiles();
+    _vscodeQpState.items = (ql ? all.filter((r) => `${r.name} ${r.path}`.toLowerCase().includes(ql)) : all)
+      .map((r) => ({ kind: "recent", label: r.name, path: r.path, root: r.root, line: 1, col: 1 }));
+    _vscodeQpState.activeIdx = 0;
+    vscodeRenderQuickPaletteList();
+    return;
+  }
+
+  if (_vscodeQpState.mode === "bookmarks") {
+    const ql = q.toLowerCase();
+    const all = vscodeLoadBookmarks();
+    _vscodeQpState.items = (ql ? all.filter((b) => `${b.path} ${b.preview}`.toLowerCase().includes(ql)) : all)
+      .map((b) => ({ kind: "bookmark", label: b.preview || b.name, path: b.path, root: b.root, line: b.line, col: 1 }));
     _vscodeQpState.activeIdx = 0;
     vscodeRenderQuickPaletteList();
     return;
@@ -4531,6 +4605,40 @@ function vscodeWireFindAndPaletteEvents() {
   $("#btn-vscode-inline-dismiss")?.addEventListener("click", () => vscodeDismissAIInlineSuggest());
   // IntelliJ-style Generate Modal events
   $("#btn-vscode-gen-cancel")?.addEventListener("click", () => $("#modal-vscode-generate")?.classList.add("hidden"));
+  // Visual Code Quick Guide modal
+  $("#btn-vscode-guide")?.addEventListener("click", () => $("#modal-vscode-guide")?.classList.remove("hidden"));
+  $("#btn-vscode-guide-close")?.addEventListener("click", () => $("#modal-vscode-guide")?.classList.add("hidden"));
+  $("#btn-vscode-guide-ok")?.addEventListener("click", () => $("#modal-vscode-guide")?.classList.add("hidden"));
+  $("#modal-vscode-guide")?.addEventListener("click", (e) => {
+    if (e.target === e.currentTarget) e.currentTarget.classList.add("hidden");
+  });
+  // IntelliJ extra context menu actions
+  $("#btn-vscode-ed-rename-sym")?.addEventListener("click", () => {
+    const sym = vscodeState.edCtxSymbol || "";
+    vscodeHideEditorContextMenu();
+    vscodeRenameSymbolInFile(sym);
+  });
+  $("#btn-vscode-ed-surround")?.addEventListener("click", () => {
+    const sel = vscodeState.edCtxSel || { start: 0, end: 0 };
+    vscodeHideEditorContextMenu();
+    vscodeSurroundSelectionWith(sel.start, sel.end);
+  });
+  $("#btn-vscode-ed-opt-imports")?.addEventListener("click", () => {
+    vscodeHideEditorContextMenu();
+    vscodeOptimizeImports();
+  });
+  $("#btn-vscode-ed-switch-hdr")?.addEventListener("click", () => {
+    vscodeHideEditorContextMenu();
+    vscodeSwitchHeaderSource();
+  });
+  $("#btn-vscode-ed-git-blame")?.addEventListener("click", () => {
+    vscodeHideEditorContextMenu();
+    vscodeShowGitBlame();
+  });
+  $("#btn-vscode-ed-bookmark")?.addEventListener("click", () => {
+    vscodeHideEditorContextMenu();
+    vscodeToggleBookmarkAtCursor();
+  });
   $("#btn-vscode-gen-apply")?.addEventListener("click", vscodeApplyGenerateModal);
   $("#btn-vscode-gen-sel-all")?.addEventListener("click", () => {
     document.querySelectorAll("#vscode-gen-fields-list input[type=checkbox]").forEach((cb) => { cb.checked = true; });
@@ -5713,4 +5821,337 @@ function vscodeApplyGenerateModal() {
   ta.dispatchEvent(new Event("input"));
   ta.focus();
   toast("Đã Generate Code ⚡", `Đã chèn ${_vscodeGenState.kind} cho class ${_vscodeGenState.className}.`, "ok", 2600);
+}
+
+/* ==============================================================================
+   IntelliJ Power Tools:
+   1. Rename Symbol (Shift+F6)
+   2. Surround With (Ctrl+Alt+T)
+   3. Optimize Imports (Ctrl+Alt+O)
+   4. Switch Header / Source (Alt+O)
+   5. Recent Files (Ctrl+E), Bookmarks (F11 / Shift+F11), Git Blame
+   ============================================================================== */
+function vscodeRenameSymbolInFile(explicitSym = "") {
+  const tab = vscodeGetActiveTab();
+  const ta = $("#vscode-textarea");
+  if (!tab || tab.readonly || !ta) return;
+  const val = ta.value || "";
+  let oldName = String(explicitSym || "").trim();
+  if (!oldName) {
+    const sel = val.slice(ta.selectionStart || 0, ta.selectionEnd || 0).trim();
+    oldName = /^[A-Za-z_]\w*$/.test(sel)
+      ? sel
+      : (typeof vscodeGetWordAtOffset === "function" ? vscodeGetWordAtOffset(val, ta.selectionStart || 0) : "");
+  }
+  if (!oldName || !/^[A-Za-z_]\w*$/.test(oldName)) {
+    toast("Rename Symbol", "Đặt con trỏ lên tên biến/hàm cần đổi tên rồi nhấn Shift+F6.", "info", 2600);
+    return;
+  }
+  const next = window.prompt(`🏷️ Rename '${oldName}' trong file '${tab.name}' thành:`, oldName);
+  if (next === null) return;
+  const newName = next.trim();
+  if (!newName || newName === oldName) return;
+  if (!/^[A-Za-z_]\w*$/.test(newName)) {
+    toast("Rename Symbol", `Tên '${newName}' không hợp lệ.`, "err", 2800);
+    return;
+  }
+
+  // Mask strings & comments so rename only touches real code identifiers
+  const { masked, tokens } = vscodeMaskProtectedTokens(val, tab.lang || "java");
+  const re = new RegExp(`\\b${oldName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "g");
+  let count = 0;
+  const replacedMasked = masked.replace(re, () => { count++; return newName; });
+  if (!count) {
+    toast("Rename Symbol", `Không tìm thấy '${oldName}' ngoài chuỗi/comment.`, "info", 2400);
+    return;
+  }
+  const nextVal = vscodeRestoreProtectedTokens(replacedMasked, tokens);
+  const pos = ta.selectionStart || 0;
+  ta.value = nextVal;
+  ta.selectionStart = ta.selectionEnd = Math.min(pos, nextVal.length);
+  ta.dispatchEvent(new Event("input"));
+  toast("Renamed Symbol 🏷️", `'${oldName}' → '${newName}' (${count} vị trí trong '${tab.name}').`, "ok", 3000);
+}
+
+function vscodeSurroundSelectionWith(selStart, selEnd) {
+  const tab = vscodeGetActiveTab();
+  const ta = $("#vscode-textarea");
+  if (!tab || tab.readonly || !ta) return;
+  const val = ta.value || "";
+  const start = Math.max(0, Math.min(selStart ?? ta.selectionStart ?? 0, val.length));
+  const end = Math.max(start, Math.min(selEnd ?? ta.selectionEnd ?? start, val.length));
+  const lineStart = val.lastIndexOf("\n", start - 1) + 1;
+  const effEnd = (end > lineStart && val[end - 1] === "\n") ? end - 1 : end;
+  const nextNl = val.indexOf("\n", effEnd);
+  const lineEnd = nextNl === -1 ? val.length : nextNl;
+  const block = val.slice(lineStart, lineEnd);
+  const eol = val.includes("\r\n") ? "\r\n" : "\n";
+  const tabUnit = " ".repeat(vscodeState.editorCfg.tabSize || 4);
+  const firstLine = block.split(/\r?\n/).find((ln) => ln.trim()) || "";
+  const baseInd = (firstLine.match(/^[ \t]*/) || [""])[0];
+  const lang = String(tab.lang || "").toLowerCase();
+
+  const choice = window.prompt(
+    "📦 Surround With (nhập số 1–5):\n" +
+    "  1. try / catch\n" +
+    "  2. if (condition)\n" +
+    "  3. synchronized (mLock) / std::lock_guard\n" +
+    "  4. for (...)\n" +
+    "  5. /* block comment */",
+    "1"
+  );
+  if (!choice) return;
+  const c = choice.trim();
+  const indentedBody = block.split(/\r?\n/).map((ln) => (ln.length ? tabUnit + ln : ln)).join(eol);
+  let wrapped = "";
+
+  if (c === "1") {
+    if (lang === "python") {
+      wrapped = `${baseInd}try:${eol}${indentedBody}${eol}${baseInd}except Exception as exc:${eol}${baseInd}${tabUnit}raise`;
+    } else if (lang === "cpp" || lang === "c") {
+      wrapped = `${baseInd}try {${eol}${indentedBody}${eol}${baseInd}} catch (const std::exception& e) {${eol}${baseInd}${tabUnit}ALOGE("Exception: %s", e.what());${eol}${baseInd}}`;
+    } else {
+      wrapped = `${baseInd}try {${eol}${indentedBody}${eol}${baseInd}} catch (Exception e) {${eol}${baseInd}${tabUnit}Log.e(TAG, "Error", e);${eol}${baseInd}}`;
+    }
+  } else if (c === "2") {
+    wrapped = lang === "python"
+      ? `${baseInd}if condition:${eol}${indentedBody}`
+      : `${baseInd}if (condition) {${eol}${indentedBody}${eol}${baseInd}}`;
+  } else if (c === "3") {
+    if (lang === "cpp" || lang === "c") {
+      wrapped = `${baseInd}{${eol}${baseInd}${tabUnit}std::lock_guard<std::mutex> lock(mMutex);${eol}${indentedBody}${eol}${baseInd}}`;
+    } else if (lang === "python") {
+      wrapped = `${baseInd}with self._lock:${eol}${indentedBody}`;
+    } else {
+      wrapped = `${baseInd}synchronized (mLock) {${eol}${indentedBody}${eol}${baseInd}}`;
+    }
+  } else if (c === "4") {
+    wrapped = lang === "python"
+      ? `${baseInd}for item in items:${eol}${indentedBody}`
+      : `${baseInd}for (int i = 0; i < count; i++) {${eol}${indentedBody}${eol}${baseInd}}`;
+  } else if (c === "5") {
+    wrapped = lang === "python"
+      ? `${baseInd}"""${eol}${block}${eol}${baseInd}"""`
+      : `${baseInd}/*${eol}${block}${eol}${baseInd}*/`;
+  } else {
+    return;
+  }
+
+  ta.value = val.slice(0, lineStart) + wrapped + val.slice(lineEnd);
+  ta.selectionStart = lineStart;
+  ta.selectionEnd = lineStart + wrapped.length;
+  ta.dispatchEvent(new Event("input"));
+  ta.focus();
+}
+
+function vscodeOptimizeImports() {
+  const tab = vscodeGetActiveTab();
+  const ta = $("#vscode-textarea");
+  if (!tab || tab.readonly || !ta) return;
+  const lang = String(tab.lang || "").toLowerCase();
+  if (lang !== "java" && lang !== "kotlin" && lang !== "python") {
+    toast("Optimize Imports", "Hỗ trợ cho file Java, Kotlin và Python.", "info", 2400);
+    return;
+  }
+
+  const val = ta.value || "";
+  const eol = val.includes("\r\n") ? "\r\n" : "\n";
+  const lines = val.split(/\r?\n/);
+
+  if (lang === "java" || lang === "kotlin") {
+    const impIndices = [];
+    const imports = [];
+    for (let i = 0; i < lines.length; i++) {
+      const m = lines[i].match(/^\s*import\s+(static\s+)?([\w.]+(?:\.\*)?)\s*;?\s*$/);
+      if (m) {
+        impIndices.push(i);
+        imports.push({ raw: lines[i].trim(), isStatic: Boolean(m[1]), target: m[2] });
+      }
+    }
+    if (!imports.length) {
+      toast("Optimize Imports", "Không có dòng import nào trong file.", "info", 2200);
+      return;
+    }
+    const impSet = new Set(impIndices);
+    const bodyText = lines.filter((_, i) => !impSet.has(i)).join("\n");
+    const keptMap = new Map();
+    let removed = 0;
+    for (const imp of imports) {
+      if (keptMap.has(imp.raw)) { removed++; continue; }
+      if (imp.target.endsWith(".*")) {
+        keptMap.set(imp.raw, imp);
+        continue;
+      }
+      const sym = imp.target.split(".").pop() || "";
+      const used = sym && new RegExp(`\\b${sym.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`).test(bodyText);
+      if (used) keptMap.set(imp.raw, imp);
+      else removed++;
+    }
+    const kept = Array.from(keptMap.values());
+    const statics = kept.filter((x) => x.isStatic).sort((a, b) => a.target.localeCompare(b.target));
+    const normals = kept.filter((x) => !x.isStatic).sort((a, b) => a.target.localeCompare(b.target));
+    const sortedLines = [
+      ...statics.map((x) => x.raw),
+      ...(statics.length && normals.length ? [""] : []),
+      ...normals.map((x) => x.raw),
+    ];
+
+    const firstIdx = impIndices[0];
+    const lastIdx = impIndices[impIndices.length - 1];
+    const nextLines = [...lines.slice(0, firstIdx), ...sortedLines, ...lines.slice(lastIdx + 1)];
+    const nextVal = nextLines.join(eol);
+    if (nextVal === val) {
+      toast("Optimize Imports ✓", "Các dòng import đã gọn và sạch sẵn.", "info", 2200);
+      return;
+    }
+    ta.value = nextVal;
+    ta.dispatchEvent(new Event("input"));
+    toast("Optimize Imports 🧹", `Đã xóa ${removed} import thừa & sắp xếp ${kept.length} import.`, "ok", 3000);
+    return;
+  }
+
+  // Python: remove unused single-symbol `import X` / `from A import B` and sort top-level import block
+  const impIndices = [];
+  for (let i = 0; i < lines.length; i++) {
+    if (/^(?:import|from)\s+/.test(lines[i])) impIndices.push(i);
+    else if (impIndices.length && lines[i].trim() && !lines[i].trim().startsWith("#")) break;
+  }
+  if (!impIndices.length) {
+    toast("Optimize Imports", "Không tìm thấy khối import ở đầu file Python.", "info", 2200);
+    return;
+  }
+  const impSet = new Set(impIndices);
+  const bodyText = lines.filter((_, i) => !impSet.has(i)).join("\n");
+  const seen = new Set();
+  const kept = [];
+  let removed = 0;
+  for (const idx of impIndices) {
+    const raw = lines[idx].trim();
+    if (seen.has(raw)) { removed++; continue; }
+    const mImp = raw.match(/^import\s+([\w.]+)(?:\s+as\s+(\w+))?$/);
+    const mFrom = raw.match(/^from\s+[\w.]+\s+import\s+(\w+)(?:\s+as\s+(\w+))?$/);
+    let checkSym = "";
+    if (mImp) checkSym = mImp[2] || mImp[1].split(".")[0];
+    else if (mFrom) checkSym = mFrom[2] || mFrom[1];
+    if (checkSym && !new RegExp(`\\b${checkSym}\\b`).test(bodyText)) {
+      removed++;
+      continue;
+    }
+    seen.add(raw);
+    kept.push(raw);
+  }
+  kept.sort((a, b) => a.localeCompare(b));
+  const nextLines = [...lines.slice(0, impIndices[0]), ...kept, ...lines.slice(impIndices[impIndices.length - 1] + 1)];
+  const nextVal = nextLines.join(eol);
+  if (nextVal === val) {
+    toast("Optimize Imports ✓", "Các dòng import đã gọn và sạch sẵn.", "info", 2200);
+    return;
+  }
+  ta.value = nextVal;
+  ta.dispatchEvent(new Event("input"));
+  toast("Optimize Imports 🧹", `Đã xóa ${removed} import thừa & sắp xếp ${kept.length} import.`, "ok", 3000);
+}
+
+async function vscodeSwitchHeaderSource() {
+  const tab = vscodeGetActiveTab();
+  if (!tab) return;
+  try {
+    const qs = new URLSearchParams({ root: tab.root, path: tab.path });
+    const res = await api(`/api/code/switch-header?${qs.toString()}`);
+    if (res?.ok && res.path) {
+      await vscodeOpenFile(tab.root, res.path);
+      toast("🔄 Switch Header/Source", res.path, "ok", 2000);
+    }
+  } catch (err) {
+    toast("Switch Header/Source", err.message, "warn", 3000);
+  }
+}
+
+async function vscodeShowGitBlame() {
+  const tab = vscodeGetActiveTab();
+  const ta = $("#vscode-textarea");
+  if (!tab || !ta) return;
+  const pos = ta.selectionStart || 0;
+  const line = (ta.value.slice(0, pos).match(/\n/g) || []).length + 1;
+  try {
+    const qs = new URLSearchParams({ root: tab.root, path: tab.path, line: String(line), radius: "8" });
+    const data = await api(`/api/code/git-blame?${qs.toString()}`);
+    const entries = data.entries || [];
+    if (!entries.length) {
+      toast("Git Blame", "Không có thông tin git blame cho file này.", "info", 2600);
+      return;
+    }
+    const picker = $("#vscode-def-picker");
+    const titleEl = $("#vscode-def-picker-title");
+    const listEl = $("#vscode-def-picker-list");
+    if (!picker || !listEl) return;
+    if (titleEl) titleEl.textContent = `📌 Git Blame — ${tab.name}:${line}`;
+    listEl.innerHTML = entries.map((e) => `
+      <div class="vscode-def-item" data-line="${e.line}" style="${e.is_focus ? "background:rgba(88,166,255,0.18);border-left:3px solid var(--accent);" : ""}">
+        <div class="vscode-def-item-loc">
+          <b>Ln ${e.line}</b> · <span style="color:#79c0ff;">${vscodeEscapeHtml(e.author)}</span>
+          <span class="meta">(${vscodeEscapeHtml(e.date)} · ${vscodeEscapeHtml(e.sha)})</span>
+          — <span>${vscodeEscapeHtml(e.summary)}</span>
+        </div>
+        <div class="vscode-def-item-sig mono">${vscodeEscapeHtml(e.code)}</div>
+      </div>
+    `).join("");
+    listEl.querySelectorAll(".vscode-def-item").forEach((el) => {
+      el.addEventListener("click", async () => {
+        const ln = Number(el.dataset.line) || 1;
+        picker.classList.add("hidden");
+        await vscodeJumpToLocation(tab.root, tab.path, ln, 1, true);
+      });
+    });
+    picker.classList.remove("hidden");
+  } catch (err) {
+    toast("Git Blame lỗi", err.message, "err", 3500);
+  }
+}
+
+const VSCODE_RECENT_KEY = "telua_vscode_recent_files";
+const VSCODE_BOOKMARKS_KEY = "telua_vscode_bookmarks";
+
+function vscodeLoadRecentFiles() {
+  try {
+    const arr = JSON.parse(localStorage.getItem(VSCODE_RECENT_KEY) || "[]");
+    return Array.isArray(arr) ? arr : [];
+  } catch { return []; }
+}
+
+function vscodeRecordRecentFile(tab) {
+  if (!tab || !tab.path) return;
+  try {
+    const list = vscodeLoadRecentFiles().filter((r) => !(r.root === tab.root && r.path === tab.path));
+    list.unshift({ root: tab.root, path: tab.path, name: tab.name });
+    localStorage.setItem(VSCODE_RECENT_KEY, JSON.stringify(list.slice(0, 25)));
+  } catch { /* ignore */ }
+}
+
+function vscodeLoadBookmarks() {
+  try {
+    const arr = JSON.parse(localStorage.getItem(VSCODE_BOOKMARKS_KEY) || "[]");
+    return Array.isArray(arr) ? arr : [];
+  } catch { return []; }
+}
+
+function vscodeToggleBookmarkAtCursor() {
+  const tab = vscodeGetActiveTab();
+  const ta = $("#vscode-textarea");
+  if (!tab || !ta) return;
+  const val = ta.value || "";
+  const pos = ta.selectionStart || 0;
+  const line = (val.slice(0, pos).match(/\n/g) || []).length + 1;
+  const lines = val.split(/\r?\n/);
+  const preview = (lines[line - 1] || "").trim().slice(0, 100) || `Line ${line}`;
+  const list = vscodeLoadBookmarks();
+  const idx = list.findIndex((b) => b.root === tab.root && b.path === tab.path && b.line === line);
+  if (idx >= 0) {
+    list.splice(idx, 1);
+    toast("Bookmark Removed 🔖", `Đã bỏ ghim ${tab.name}:${line}`, "info", 2000);
+  } else {
+    list.unshift({ root: tab.root, path: tab.path, name: tab.name, line, preview });
+    toast("Bookmark Added 🔖", `Đã ghim ${tab.name}:${line} (Shift+F11 để xem danh sách)`, "ok", 2400);
+  }
+  try { localStorage.setItem(VSCODE_BOOKMARKS_KEY, JSON.stringify(list.slice(0, 50))); } catch { /* ignore */ }
 }
