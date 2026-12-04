@@ -213,15 +213,27 @@ def _ai_providers_json_path() -> Optional[Path]:
 
 
 def _read_providers_json() -> list:
-    """Read the JSON provider registry (list of provider dicts)."""
+    """Read the JSON provider registry (list of provider dicts).
+
+    Automatically appends any newly shipped providers from ai_providers.template.json
+    whose `name` is not yet present in the user's overlay file (non-destructive:
+    existing providers and saved API keys are never overwritten).
+    """
     path = _ai_providers_json_path()
-    if not path:
-        return []
-    try:
-        data = json.loads(path.read_text(encoding="utf-8", errors="replace"))
-        return data if isinstance(data, list) else []
-    except Exception:
-        return []
+    providers: list = []
+    if path:
+        try:
+            data = json.loads(path.read_text(encoding="utf-8", errors="replace"))
+            if isinstance(data, list):
+                providers = data
+        except Exception:
+            providers = []
+    existing_names = {p.get("name") for p in providers if isinstance(p, dict) and p.get("name")}
+    for tpl_entry in _read_template_json():
+        if isinstance(tpl_entry, dict) and tpl_entry.get("name") and tpl_entry["name"] not in existing_names:
+            providers.append(dict(tpl_entry))
+            existing_names.add(tpl_entry["name"])
+    return providers
 
 
 def _write_providers_json(providers: list) -> None:
@@ -675,11 +687,15 @@ def _call_chat_completions(messages, provider_entry, model_entry):
         else:
             converted.append({"role": msg["role"], "content": msg["content"]})
 
+    if not api_key and any("integrate.api.nvidia.com" in u for u in urls):
+        api_key = os.environ.get("NVIDIA_API_KEY", "").strip()
+
     payload = {
         "model": model_id,
         "messages": [{"role": "system", "content": _build_system_prompt()}] + converted,
-        "tools": _get_tool_schemas(),
     }
+    if model_entry.get("toolCalling", True):
+        payload["tools"] = _get_tool_schemas()
     headers = {"Content-Type": "application/json"}
     if api_key:
         headers["Authorization"] = f"Bearer {api_key}"
