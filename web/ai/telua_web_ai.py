@@ -1564,6 +1564,50 @@ def api_ai_rtc_preview():
     return jsonify({"ok": True, "items": items, "count": len(items)})
 
 
+@ai_bp.get("/api/ai/trello")
+def api_ai_trello_get():
+    """Get Trello integration config (API Key & Token masked)."""
+    from .ai_trello import get_ai_trello_public_config
+    return jsonify({"ok": True, "trello": get_ai_trello_public_config()})
+
+
+@ai_bp.post("/api/ai/trello")
+def api_ai_trello_post():
+    """Save Trello config into config/overlay/ai_agent/ai_trello.json."""
+    from .ai_trello import save_ai_trello_config, get_ai_trello_public_config
+    data = request.get_json(silent=True) or {}
+    try:
+        save_ai_trello_config(data)
+    except Exception as exc:
+        return jsonify({"ok": False, "error": f"Failed to save Trello config: {exc}"}), 500
+    return jsonify({"ok": True, "trello": get_ai_trello_public_config()})
+
+
+@ai_bp.post("/api/ai/trello/test")
+def api_ai_trello_test():
+    """Verify Trello credentials and return open boards."""
+    from .ai_trello import test_trello_connection
+    data = request.get_json(silent=True) or {}
+    ok, info, err = test_trello_connection(override=data if data else None)
+    if not ok:
+        return jsonify({"ok": False, "error": err}), 400
+    return jsonify({"ok": True, "info": info})
+
+
+@ai_bp.post("/api/ai/trello/preview")
+def api_ai_trello_preview():
+    """Preview open Trello cards from the configured Board or List."""
+    from .ai_trello import fetch_trello_cards
+    data = request.get_json(silent=True) or {}
+    board_id = str(data.get("board_id") or "").strip()
+    list_id = str(data.get("list_id") or "").strip()
+    limit = max(1, min(int(data.get("limit") or 20), 50))
+    ok, cards, err = fetch_trello_cards(board_id=board_id, list_id=list_id, limit=limit, override=data)
+    if not ok:
+        return jsonify({"ok": False, "error": err}), 400
+    return jsonify({"ok": True, "cards": cards, "count": len(cards)})
+
+
 @ai_bp.get("/api/ai/confluence")
 def api_ai_confluence_get():
     """Get Confluence/Docupedia integration config (PAT masked)."""

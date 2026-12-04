@@ -827,12 +827,33 @@ def api_tasks_list():
         gerrit_connected = bool(gcfg.get("enabled") and gcfg.get("base_url") and gcfg.get("has_password"))
     except Exception:
         gerrit_connected = False
+    rtc_connected = False
+    try:
+        from .ai_rtc import get_ai_rtc_public_config
+        rcfg = get_ai_rtc_public_config()
+        rtc_connected = bool(rcfg.get("enabled") and rcfg.get("base_url") and rcfg.get("has_password"))
+    except Exception:
+        rtc_connected = False
+    trello_connected = False
+    try:
+        from .ai_trello import get_ai_trello_public_config
+        tcfg = get_ai_trello_public_config()
+        trello_connected = bool(
+            tcfg.get("enabled")
+            and tcfg.get("has_api_key")
+            and tcfg.get("has_api_token")
+            and (tcfg.get("board_id") or tcfg.get("list_id"))
+        )
+    except Exception:
+        trello_connected = False
     resp = jsonify({
         "ok": True,
         "tasks": tasks,
         "stats": stats,
         "periods": periods,
         "gerrit_connected": gerrit_connected,
+        "rtc_connected": rtc_connected,
+        "trello_connected": trello_connected,
     })
     resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
     return resp
@@ -948,6 +969,166 @@ def api_tasks_sync_rtc():
     if not ok:
         return jsonify({"ok": False, "error": err}), 400
     return jsonify({"ok": True, **result, "periods": list_available_periods()})
+
+
+def sync_trello_cards_to_tasks(board_id: str = "", list_id: str = "", limit: int = 25) -> Tuple[bool, dict, str]:
+    """Pull open Trello cards and upsert them into Current Tasks (deduplicated by trello_id)."""
+    from .ai_trello import fetch_trello_cards
+
+    ok, cards, err = fetch_trello_cards(board_id=board_id, list_id=list_id, limit=limit)
+    if not ok:
+        return False, {}, err
+
+    created_count = 0
+    updated_count = 0
+    now = _now_iso()
+
+    with _TASKS_LOCK:
+        _migrate_legacy_unlocked()
+        active = _read_json_list(_active_file())
+        by_trello = {}
+        for idx, t in enumerate(active):
+            tid = str(t.get("trello_id") or "").strip()
+            if tid:
+                by_trello[tid] = idx
+
+        for card in cards:
+            cid = str(card.get("id") or "").strip()
+            if not cid:
+                continue
+            title = str(card.get("title") or "(untitled card)")[:240]
+            col_lower = str(card.get("list_name") or "").lower()
+            if any(k in col_lower for k in ("doing", "progress", "active", "working")):
+                st = "in_progress"
+                prog = 30
+            elif "block" in col_lower:
+                st = "blocked"
+                prog = 0
+            else:
+                st = "todo"
+                prog = 0
+
+            lbls_lower = " ".join(card.get("labels") or []).lower()
+            prio = "high" if any(k in lbls_lower for k in ("high", "urgent", "red", "p0", "p1", "critical")) else (
+                "low" if any(k in lbls_lower for k in ("low", "minor", "p3")) else "medium"
+            )
+            note_lines = [f"Trello ({card.get('list_name') or 'Board'}) · {card.get('url') or ''}"]
+            if card.get("desc"):
+                note_lines.append(card["desc"][:800])
+            note_text = "\n".join(note_lines)[:2000]
+
+            if cid in by_trello:
+                idx = by_trello[cid]
+                existing = dict(active[idx])
+                existing["title"] = title
+                if card.get("due"):
+                    existing["due_date"] = card["due"]
+                existing["trello_url"] = str(card.get("url") or existing.get("trello_url") or "")[:300]
+                if not existing.get("notes"):
+                    existing["notes"] = note_text
+                existing["updated_at"] = now
+                active[idx] = existing
+                updated_count += 1
+            else:
+                new_task = {
+                    "id": "tsk_" + uuid.uuid4().hex[:8],
+                    "category": "current",
+                    "title": title,
+                    "horizon": "sprint_2w",
+                    "is_today": False,
+                    "status": st,
+                    "progress": prog,
+                    "priority": prio,
+                    "due_date": str(card.get("due") or "")[:20],
+                    "project": str(card.get("list_name") or "Trello")[:120],
+                    "notes": note_text,
+                    "trello_id": cid,
+                    "trello_url": str(card.get("url") or "")[:300],
+                    "created_by": "ai",
+                    "created_at": now,
+                    "updated_at": now,
+                    "completed_at": "",
+                    "comments": [],
+                }
+                by_trello[cid] = len(active)
+                active.append(new_task)
+                created_count += 1
+
+        _write_json_list(_active_file(), active)
+        _, stats_pool = _load_scope_tasks_unlocked()
+        stats = compute_task_stats(stats_pool)
+
+    return True, {
+        "total_fetched": len(cards),
+        "created": created_count,
+        "updated": updated_count,
+        "stats": stats,
+    }, ""
+
+
+@tasks_bp.post("/api/tasks/sync-trello")
+def api_tasks_sync_trello():
+    data = request.get_json(silent=True) or {}
+    board_id = str(data.get("board_id") or "").strip()
+    list_id = str(data.get("list_id") or "").strip()
+    limit = int(data.get("limit") or 25)
+    ok, result, err = sync_trello_cards_to_tasks(board_id=board_id, list_id=list_id, limit=limit)
+    if not ok:
+        return jsonify({"ok": False, "error": err}), 400
+    return jsonify({"ok": True, **result, "periods": list_available_periods()})
+
+
+def sync_all_external_tasks(sources: Optional[List[str]] = None, limit: int = 25) -> dict:
+    """Sync all enabled external task sources (IBM RTC, Trello, Gerrit) in one call."""
+    wanted = {str(s).strip().lower() for s in (sources or ["rtc", "trello", "gerrit"]) if str(s).strip()}
+    results = {}
+
+    if "rtc" in wanted:
+        try:
+            from .ai_rtc import get_ai_rtc_public_config
+            rcfg = get_ai_rtc_public_config()
+            if rcfg.get("enabled") and rcfg.get("base_url") and rcfg.get("has_password"):
+                ok, res, err = sync_rtc_work_items_to_tasks(limit=limit)
+                results["rtc"] = {"ok": ok, **res} if ok else {"ok": False, "error": err}
+            else:
+                results["rtc"] = {"ok": False, "skipped": True, "reason": "Not enabled/configured"}
+        except Exception as exc:
+            results["rtc"] = {"ok": False, "error": str(exc)}
+
+    if "trello" in wanted:
+        try:
+            from .ai_trello import get_ai_trello_public_config
+            tcfg = get_ai_trello_public_config()
+            if tcfg.get("enabled") and tcfg.get("has_api_key") and tcfg.get("has_api_token") and (tcfg.get("board_id") or tcfg.get("list_id")):
+                ok, res, err = sync_trello_cards_to_tasks(limit=limit)
+                results["trello"] = {"ok": ok, **res} if ok else {"ok": False, "error": err}
+            else:
+                results["trello"] = {"ok": False, "skipped": True, "reason": "Not enabled/configured"}
+        except Exception as exc:
+            results["trello"] = {"ok": False, "error": str(exc)}
+
+    if "gerrit" in wanted:
+        try:
+            from .ai_gerrit import get_ai_gerrit_public_config
+            gcfg = get_ai_gerrit_public_config()
+            if gcfg.get("enabled") and gcfg.get("base_url") and gcfg.get("has_password"):
+                ok, res, err = sync_gerrit_changes_to_tasks(limit=limit)
+                results["gerrit"] = {"ok": ok, **res} if ok else {"ok": False, "error": err}
+            else:
+                results["gerrit"] = {"ok": False, "skipped": True, "reason": "Not enabled/configured"}
+        except Exception as exc:
+            results["gerrit"] = {"ok": False, "error": str(exc)}
+
+    return results
+
+
+@tasks_bp.post("/api/tasks/sync-all")
+def api_tasks_sync_all():
+    data = request.get_json(silent=True) or {}
+    sources = data.get("sources") if isinstance(data.get("sources"), list) else None
+    limit = int(data.get("limit") or 25)
+    results = sync_all_external_tasks(sources=sources, limit=limit)
+    return jsonify({"ok": True, "results": results, "periods": list_available_periods()})
 
 
 @tasks_bp.post("/api/tasks")

@@ -380,6 +380,10 @@ async function initAI() {
     $("#btn-ai-mcp-rtc-test")?.addEventListener("click", testAIMcpRtcConnection);
     $("#btn-ai-mcp-rtc-preview")?.addEventListener("click", previewAIMcpRtcWorkItems);
     $("#btn-ai-mcp-rtc-sync-tasks")?.addEventListener("click", syncAIMcpRtcToTasks);
+    $("#btn-ai-mcp-trello-save")?.addEventListener("click", saveAIMcpTrelloConfig);
+    $("#btn-ai-mcp-trello-test")?.addEventListener("click", testAIMcpTrelloConnection);
+    $("#btn-ai-mcp-trello-preview")?.addEventListener("click", previewAIMcpTrelloCards);
+    $("#btn-ai-mcp-trello-sync-tasks")?.addEventListener("click", syncAIMcpTrelloToTasks);
     $("#btn-ai-mcp-confluence-search")?.addEventListener("click", searchAIMcpConfluence);
     $("#ai-mcp-confluence-search-q")?.addEventListener("keydown", (e) => {
       if (e.key === "Enter") searchAIMcpConfluence();

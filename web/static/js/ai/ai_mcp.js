@@ -17,7 +17,7 @@
 
   /* ---------------- MCP Skill & ChromaDB Integration ---------------- */
   function switchAIMcpSubtab(sub = "sources") {
-    const valid = ["sources", "git", "gerrit", "confluence", "rtc"];
+    const valid = ["sources", "git", "gerrit", "confluence", "rtc", "trello"];
     const target = valid.includes(sub) ? sub : "sources";
     document.querySelectorAll("#ai-cfg-pane-mcp .ai-mcp-subtab").forEach(btn => {
       const active = btn.dataset.aiMcpSubtab === target;
@@ -1084,6 +1084,7 @@
       });
       if ($("#ai-mcp-rtc-secret")) $("#ai-mcp-rtc-secret").value = "";
       _renderAIRtcBadge(res?.rtc);
+      if (typeof loadTasks === "function") loadTasks();
       if (resEl) resEl.innerHTML = `<span style="color:#3fb950;">✓ Saved</span>`;
       toast("IBM RTC Saved 🎫", "Đã lưu cấu hình IBM RTC vào ai_rtc.json.", "ok", 2600);
     } catch (err) {
@@ -1171,6 +1172,188 @@
     } catch (err) {
       if (resEl) resEl.innerHTML = `<span style="color:#f85149;">✕ ${esc(err.message)}</span>`;
       toast("Sync RTC Failed", err.message, "err", 4500);
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = "📋 Sync to Tasks"; }
+    }
+  }
+
+  /* ---------------- Trello REST API Integration ---------------- */
+  function _renderAITrelloBadge(cfg) {
+    const badge = $("#ai-mcp-trello-badge");
+    const keyStatus = $("#ai-mcp-trello-key-status");
+    const tokStatus = $("#ai-mcp-trello-token-status");
+    const ready = Boolean(cfg?.enabled && cfg?.has_api_key && cfg?.has_api_token);
+    if (badge) {
+      if (ready) {
+        badge.className = "chip ok";
+        const mode = cfg.allow_write ? "R/W" : "Read-Only";
+        badge.textContent = `● Enabled (${mode})`;
+      } else if (cfg?.has_api_key || cfg?.has_api_token) {
+        badge.className = "chip";
+        badge.textContent = "○ Configured (Disabled)";
+      } else {
+        badge.className = "chip";
+        badge.textContent = "Not configured";
+      }
+    }
+    if (keyStatus) keyStatus.textContent = cfg?.has_api_key ? `(saved: ${cfg.api_key_masked})` : "";
+    if (tokStatus) tokStatus.textContent = cfg?.has_api_token ? `(saved: ${cfg.api_token_masked})` : "";
+  }
+
+  async function loadAIMcpTrelloConfig() {
+    try {
+      const res = await api("/api/ai/trello");
+      const cfg = res?.trello || {};
+      if ($("#ai-mcp-trello-enabled")) $("#ai-mcp-trello-enabled").checked = Boolean(cfg.enabled);
+      if ($("#ai-mcp-trello-allow-write")) $("#ai-mcp-trello-allow-write").checked = Boolean(cfg.allow_write);
+      if ($("#ai-mcp-trello-board")) $("#ai-mcp-trello-board").value = cfg.board_id || "";
+      if ($("#ai-mcp-trello-list")) $("#ai-mcp-trello-list").value = cfg.list_id || "";
+      if ($("#ai-mcp-trello-key")) $("#ai-mcp-trello-key").value = "";
+      if ($("#ai-mcp-trello-token")) $("#ai-mcp-trello-token").value = "";
+      _renderAITrelloBadge(cfg);
+    } catch { /* ignore */ }
+  }
+
+  function _collectAITrelloFormPayload() {
+    return {
+      enabled: Boolean($("#ai-mcp-trello-enabled")?.checked),
+      allow_write: Boolean($("#ai-mcp-trello-allow-write")?.checked),
+      api_key: ($("#ai-mcp-trello-key")?.value || "").trim(),
+      api_token: ($("#ai-mcp-trello-token")?.value || "").trim(),
+      board_id: ($("#ai-mcp-trello-board")?.value || "").trim(),
+      list_id: ($("#ai-mcp-trello-list")?.value || "").trim(),
+    };
+  }
+
+  async function saveAIMcpTrelloConfig() {
+    const btn = $("#btn-ai-mcp-trello-save");
+    const resEl = $("#ai-mcp-trello-result");
+    if (btn) { btn.disabled = true; btn.textContent = "⏳ Saving…"; }
+    try {
+      const res = await api("/api/ai/trello", {
+        method: "POST",
+        body: JSON.stringify(_collectAITrelloFormPayload()),
+      });
+      if ($("#ai-mcp-trello-key")) $("#ai-mcp-trello-key").value = "";
+      if ($("#ai-mcp-trello-token")) $("#ai-mcp-trello-token").value = "";
+      _renderAITrelloBadge(res?.trello);
+      if (typeof loadTasks === "function") loadTasks();
+      if (resEl) resEl.innerHTML = `<span style="color:#3fb950;">✓ Saved</span>`;
+      toast("Trello Saved 📌", "Đã lưu cấu hình Trello vào ai_trello.json.", "ok", 2600);
+    } catch (err) {
+      if (resEl) resEl.innerHTML = `<span style="color:#f85149;">✕ ${esc(err.message)}</span>`;
+      toast("Save Trello Failed", err.message, "err", 4000);
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = "💾 Save Trello"; }
+    }
+  }
+
+  async function testAIMcpTrelloConnection() {
+    const btn = $("#btn-ai-mcp-trello-test");
+    const resEl = $("#ai-mcp-trello-result");
+    const boardsBox = $("#ai-mcp-trello-boards-box");
+    if (btn) { btn.disabled = true; btn.textContent = "⏳ Testing…"; }
+    if (resEl) resEl.textContent = "Connecting to Trello…";
+    try {
+      const res = await api("/api/ai/trello/test", {
+        method: "POST",
+        body: JSON.stringify(_collectAITrelloFormPayload()),
+      });
+      const info = res?.info || {};
+      const boards = info.boards || [];
+      const userLabel = info.username ? `@${info.username}` : (info.fullName || "ok");
+      const msg = `✓ Connected as ${userLabel} · ${boards.length} open board(s)`;
+      if (resEl) resEl.innerHTML = `<span style="color:#3fb950;">${esc(msg)}</span>`;
+      if (boardsBox) {
+        boardsBox.classList.remove("hidden");
+        if (!boards.length) {
+          boardsBox.innerHTML = `<div class="meta">Không có Board nào đang mở trên tài khoản này.</div>`;
+        } else {
+          boardsBox.innerHTML =
+            `<div class="meta" style="margin-bottom:5px;font-weight:600;">Click một Board để điền vào ô Default Board ID:</div>` +
+            `<div style="display:flex;flex-wrap:wrap;gap:6px;">` +
+            boards.map(b =>
+              `<button type="button" class="btn btn-xs btn-3d-subtle ai-trello-board-pick" ` +
+              `data-board-id="${esc(b.shortLink || b.id)}" title="${esc(b.url || b.id)}">` +
+              `📌 ${esc(b.name)} <span class="mono" style="opacity:0.7;">(${esc(b.shortLink || b.id)})</span>` +
+              `</button>`
+            ).join("") +
+            `</div>`;
+          boardsBox.querySelectorAll(".ai-trello-board-pick").forEach(pickBtn => {
+            pickBtn.addEventListener("click", () => {
+              const bid = pickBtn.dataset.boardId || "";
+              const inp = $("#ai-mcp-trello-board");
+              if (inp) inp.value = bid;
+              toast("Board Selected 📌", `Đã chọn Board ID: ${bid}. Nhấn Save Trello để lưu.`, "ok", 2400);
+            });
+          });
+        }
+      }
+      toast("Trello Connected 📌", msg, "ok", 3200);
+    } catch (err) {
+      if (resEl) resEl.innerHTML = `<span style="color:#f85149;">✕ ${esc(err.message)}</span>`;
+      toast("Trello Test Failed", err.message, "err", 4500);
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = "🔌 Test & List Boards"; }
+    }
+  }
+
+  async function previewAIMcpTrelloCards() {
+    const btn = $("#btn-ai-mcp-trello-preview");
+    const box = $("#ai-mcp-trello-preview-box");
+    const resEl = $("#ai-mcp-trello-result");
+    if (btn) { btn.disabled = true; btn.textContent = "⏳ Loading…"; }
+    try {
+      const payload = _collectAITrelloFormPayload();
+      const res = await api("/api/ai/trello/preview", {
+        method: "POST",
+        body: JSON.stringify({ ...payload, limit: 20 }),
+      });
+      const cards = res?.cards || [];
+      if (resEl) resEl.innerHTML = `<span style="color:#3fb950;">✓ ${cards.length} card(s)</span>`;
+      if (box) {
+        box.classList.remove("hidden");
+        if (!cards.length) {
+          box.innerHTML = `<div class="meta">Không tìm thấy Card nào đang mở trong Board/List này.</div>`;
+        } else {
+          box.innerHTML = cards.map(c =>
+            `<div style="padding:5px 0;border-bottom:1px solid var(--border);display:flex;justify-content:space-between;gap:8px;align-items:center;">` +
+            `<div style="min-width:0;">` +
+            `<a href="${esc(c.url || "#")}" target="_blank" rel="noopener" class="mono" style="color:var(--accent);font-weight:700;">#${esc(c.shortId || c.id.slice(-6))}</a> ` +
+            `<span>${esc(c.title || c.name || "(untitled)")}</span>` +
+            (c.due ? ` <span class="meta mono" style="font-size:10px;">(due ${esc(String(c.due).slice(0, 10))})</span>` : "") +
+            `</div>` +
+            `<span class="chip mono" style="font-size:10px;flex-shrink:0;">${esc(c.list_name || "-")}</span>` +
+            `</div>`
+          ).join("");
+        }
+      }
+    } catch (err) {
+      if (resEl) resEl.innerHTML = `<span style="color:#f85149;">✕ ${esc(err.message)}</span>`;
+      toast("Preview Trello Failed", err.message, "err", 4500);
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = "📥 Preview Cards"; }
+    }
+  }
+
+  async function syncAIMcpTrelloToTasks() {
+    const btn = $("#btn-ai-mcp-trello-sync-tasks");
+    const resEl = $("#ai-mcp-trello-result");
+    if (btn) { btn.disabled = true; btn.textContent = "⏳ Syncing…"; }
+    try {
+      const board_id = ($("#ai-mcp-trello-board")?.value || "").trim();
+      const list_id = ($("#ai-mcp-trello-list")?.value || "").trim();
+      const res = await api("/api/tasks/sync-trello", {
+        method: "POST",
+        body: JSON.stringify({ board_id, list_id, limit: 30 }),
+      });
+      const msg = `✓ Synced ${res.total_fetched || 0} Trello cards (+${res.created || 0} new, ${res.updated || 0} updated)`;
+      if (resEl) resEl.innerHTML = `<span style="color:#3fb950;">${esc(msg)}</span>`;
+      if (typeof loadTasks === "function") loadTasks();
+      toast("Trello Synced to Tasks ✅", msg, "ok", 3500);
+    } catch (err) {
+      if (resEl) resEl.innerHTML = `<span style="color:#f85149;">✕ ${esc(err.message)}</span>`;
+      toast("Sync Trello Failed", err.message, "err", 4500);
     } finally {
       if (btn) { btn.disabled = false; btn.textContent = "📋 Sync to Tasks"; }
     }

@@ -71,6 +71,7 @@
     if (typeof loadAIMcpGithubToken === "function") loadAIMcpGithubToken();
     if (typeof loadAIMcpGerritConfig === "function") loadAIMcpGerritConfig();
     if (typeof loadAIMcpRtcConfig === "function") loadAIMcpRtcConfig();
+    if (typeof loadAIMcpTrelloConfig === "function") loadAIMcpTrelloConfig();
     if (typeof loadAIVectorDbConfig === "function") loadAIVectorDbConfig();
     if (typeof loadAIGuardrails === "function") loadAIGuardrails();
     if (typeof loadAITokenUsage === "function") loadAITokenUsage();

@@ -39,6 +39,10 @@ from .ai_rtc import (
     _tool_rtc_get_work_item,
     _tool_rtc_list_work_items,
 )
+from .ai_trello import (
+    _tool_trello_create_card,
+    _tool_trello_list_cards,
+)
 from .ai_confluence import _tool_get_confluence_page, _tool_search_confluence
 from .llm_providers import DEFAULT_MAX_TOOL_OUTPUT, _repo_root, get_ai_guardrails
 
@@ -1619,6 +1623,8 @@ TOOL_EXECUTORS = {
     "gerrit_get_file_content": lambda args: _tool_gerrit_get_file_content(args),
     "rtc_list_work_items": lambda args: _tool_rtc_list_work_items(args),
     "rtc_get_work_item": lambda args: _tool_rtc_get_work_item(args),
+    "trello_list_cards": lambda args: _tool_trello_list_cards(args),
+    "trello_create_card": lambda args: _tool_trello_create_card(args),
     "search_confluence": lambda args: _tool_search_confluence(args),
     "get_confluence_page": lambda args: _tool_get_confluence_page(args),
     "bi_get_active_data": lambda args: _tool_bi_get_active_data(args),
@@ -2384,6 +2390,38 @@ TOOL_SCHEMAS = [
                     "work_item_id": {"type": "string", "description": "Numeric IBM RTC Work Item ID (e.g. '12345')"}
                 },
                 "required": ["work_item_id"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "trello_list_cards",
+            "description": "List open Trello cards from the configured Board or List (configured in AI Config -> MCP & Knowledge -> Trello).",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "board_id": {"type": "string", "description": "Optional Trello Board ID or shortLink (defaults to configured Board)"},
+                    "list_id": {"type": "string", "description": "Optional Trello List ID to filter a single column"},
+                    "limit": {"type": "integer", "description": "Max cards to return (default 20, max 60)"}
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "trello_create_card",
+            "description": "Create a new Trello card in the configured Default List (requires 'Allow AI to create Trello cards' enabled in AI Config -> MCP -> Trello).",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "name": {"type": "string", "description": "Card title"},
+                    "desc": {"type": "string", "description": "Optional card description / checklist notes"},
+                    "list_id": {"type": "string", "description": "Optional target List ID (defaults to configured Default List ID)"},
+                    "due": {"type": "string", "description": "Optional due date (YYYY-MM-DD)"}
+                },
+                "required": ["name"],
             },
         },
     },

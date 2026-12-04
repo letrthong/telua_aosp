@@ -25,6 +25,8 @@ const TASKS_FILTER_KEY = "telua_web_tasks_filter";
 let _tasksInitialized = false;
 let _tasksSubtab = "current"; // "current" | "review" | "digest"
 let _tasksGerritConnected = false;
+let _tasksRtcConnected = false;
+let _tasksTrelloConnected = false;
 let _tasksReviewStatus = "all"; // "all" | "pending" | "reviewing" | "changes_requested" | "approved"
 let _tasksGerritQuery = "";
 let _tasksDigestSource = "all"; // "all" | "email" | "teams"
@@ -280,6 +282,16 @@ function renderTasksList() {
         ? `<a href="${esc(t.gerrit_url)}" target="_blank" rel="noopener" class="chip mono" style="font-size:10px;padding:1px 6px;background:rgba(88,166,255,0.16);color:#58a6ff;text-decoration:none;" title="Open Gerrit CL #${esc(t.gerrit_change_id)}">🔗 CL #${esc(t.gerrit_change_id)}</a>`
         : `<span class="chip mono" style="font-size:10px;padding:1px 6px;background:rgba(88,166,255,0.16);color:#58a6ff;">CL #${esc(t.gerrit_change_id)}</span>`)
       : "";
+    const rtcChip = !isReview && t.rtc_id
+      ? (t.rtc_url
+        ? `<a href="${esc(t.rtc_url)}" target="_blank" rel="noopener" class="chip mono" style="font-size:10px;padding:1px 6px;background:rgba(210,153,34,0.16);color:#e3b341;text-decoration:none;" title="Open IBM RTC #${esc(t.rtc_id)}" onclick="event.stopPropagation();">🎫 RTC #${esc(t.rtc_id)} ↗</a>`
+        : `<span class="chip mono" style="font-size:10px;padding:1px 6px;background:rgba(210,153,34,0.16);color:#e3b341;">🎫 RTC #${esc(t.rtc_id)}</span>`)
+      : "";
+    const trelloChip = !isReview && t.trello_id
+      ? (t.trello_url
+        ? `<a href="${esc(t.trello_url)}" target="_blank" rel="noopener" class="chip mono" style="font-size:10px;padding:1px 6px;background:rgba(56,189,248,0.16);color:#38bdf8;text-decoration:none;" title="Open Trello Card" onclick="event.stopPropagation();">📌 Trello ↗</a>`
+        : `<span class="chip mono" style="font-size:10px;padding:1px 6px;background:rgba(56,189,248,0.16);color:#38bdf8;">📌 Trello</span>`)
+      : "";
     const ownerChip = isReview && t.review_owner
       ? `<span class="chip" style="font-size:10px;padding:1px 6px;">👤 ${esc(t.review_owner)}</span>`
       : "";
@@ -342,6 +354,8 @@ function renderTasksList() {
               <span style="font-weight:600;font-size:13px;${isDone ? "text-decoration:line-through;" : ""}">${esc(t.title)}</span>
               ${primaryBadge}
               ${clChip}
+              ${rtcChip}
+              ${trelloChip}
               ${ownerChip}
               ${crChip}
               ${docChip}
@@ -511,6 +525,35 @@ function updateTasksGerritStatusUI(connected) {
   if (syncBtn) syncBtn.disabled = !_tasksGerritConnected;
 }
 
+function updateTasksExternalSyncStatusUI(rtcConnected, trelloConnected) {
+  _tasksRtcConnected = Boolean(rtcConnected);
+  _tasksTrelloConnected = Boolean(trelloConnected);
+  const rtcEl = $("#tasks-rtc-status");
+  if (rtcEl) {
+    if (_tasksRtcConnected) {
+      rtcEl.textContent = "🟢 RTC: Connected";
+      rtcEl.style.color = "#3fb950";
+      rtcEl.style.borderColor = "rgba(63,185,80,0.4)";
+    } else {
+      rtcEl.textContent = "○ RTC";
+      rtcEl.style.color = "";
+      rtcEl.style.borderColor = "";
+    }
+  }
+  const trelloEl = $("#tasks-trello-status");
+  if (trelloEl) {
+    if (_tasksTrelloConnected) {
+      trelloEl.textContent = "🟢 Trello: Connected";
+      trelloEl.style.color = "#3fb950";
+      trelloEl.style.borderColor = "rgba(63,185,80,0.4)";
+    } else {
+      trelloEl.textContent = "○ Trello";
+      trelloEl.style.color = "";
+      trelloEl.style.borderColor = "";
+    }
+  }
+}
+
 function applyTasksSubtabUI() {
   const isReview = _tasksSubtab === "review";
   const isDigest = _tasksSubtab === "digest";
@@ -520,6 +563,7 @@ function applyTasksSubtabUI() {
     b.classList.toggle("active", active);
     b.setAttribute("aria-selected", active ? "true" : "false");
   });
+  $("#tasks-current-toolbar")?.classList.toggle("hidden", !isCurrent);
   $("#tasks-review-toolbar")?.classList.toggle("hidden", !isReview);
   $("#tasks-digest-toolbar")?.classList.toggle("hidden", !isDigest);
   $("#tasks-scope-bar")?.classList.toggle("hidden", !isCurrent);
@@ -943,6 +987,83 @@ async function syncGerritReviewTasks() {
   }
 }
 
+function _openTasksMcpSubtab(subtab) {
+  if (typeof openAIConfigModal === "function") {
+    openAIConfigModal("mcp");
+    if (typeof switchAIMcpSubtab === "function") {
+      switchAIMcpSubtab(subtab);
+    }
+  } else {
+    toast("MCP Config", `Open AI Agent → ⚙ Config → MCP & Knowledge → ${subtab.toUpperCase()}.`, "info", 4000);
+  }
+}
+
+async function syncRtcCurrentTasks() {
+  if (!_tasksRtcConnected) {
+    toast("IBM RTC chưa cấu hình", "Mở AI Config → MCP → 🎫 IBM RTC để thiết lập kết nối.", "info", 3200);
+    _openTasksMcpSubtab("rtc");
+    return;
+  }
+  const btn = $("#btn-tasks-sync-rtc");
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "⟳ Syncing…";
+  }
+  try {
+    const res = await api("/api/tasks/sync-rtc", {
+      method: "POST",
+      body: JSON.stringify({ limit: 25 }),
+    });
+    toast(
+      "IBM RTC Synced 🎫",
+      `Đã lấy ${res.total_fetched || 0} Work Item (+${res.created || 0} mới, ${res.updated || 0} cập nhật).`,
+      "ok",
+      3200
+    );
+    await loadTasks();
+  } catch (err) {
+    toast("Sync RTC Failed", err.message, "err", 4500);
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = "🎫 Sync RTC";
+    }
+  }
+}
+
+async function syncTrelloCurrentTasks() {
+  if (!_tasksTrelloConnected) {
+    toast("Trello chưa cấu hình", "Mở AI Config → MCP → 📌 Trello để nhập API Key, Token & Board ID.", "info", 3200);
+    _openTasksMcpSubtab("trello");
+    return;
+  }
+  const btn = $("#btn-tasks-sync-trello");
+  if (btn) {
+    btn.disabled = true;
+    btn.textContent = "⟳ Syncing…";
+  }
+  try {
+    const res = await api("/api/tasks/sync-trello", {
+      method: "POST",
+      body: JSON.stringify({ limit: 30 }),
+    });
+    toast(
+      "Trello Synced 📌",
+      `Đã lấy ${res.total_fetched || 0} Card (+${res.created || 0} mới, ${res.updated || 0} cập nhật).`,
+      "ok",
+      3200
+    );
+    await loadTasks();
+  } catch (err) {
+    toast("Sync Trello Failed", err.message, "err", 4500);
+  } finally {
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = "📌 Sync Trello";
+    }
+  }
+}
+
 function openReviewDocInDocsTab(docPath) {
   const p = String(docPath || "").trim();
   if (!p) return;
@@ -1014,6 +1135,7 @@ async function loadTasks() {
     const res = await api(`/api/tasks?${params.toString()}`, { cache: "no-store" });
     _tasksList = res.tasks || [];
     updateTasksGerritStatusUI(res.gerrit_connected);
+    updateTasksExternalSyncStatusUI(res.rtc_connected, res.trello_connected);
     if (res.periods) renderTasksPeriodSelects(res.periods);
     renderTasksStats(res.stats || {});
     renderTasksList();
@@ -1435,6 +1557,10 @@ function initTasksTab() {
     });
 
     $("#btn-tasks-sync-gerrit")?.addEventListener("click", syncGerritReviewTasks);
+    $("#btn-tasks-sync-rtc")?.addEventListener("click", syncRtcCurrentTasks);
+    $("#btn-tasks-rtc-config")?.addEventListener("click", () => _openTasksMcpSubtab("rtc"));
+    $("#btn-tasks-sync-trello")?.addEventListener("click", syncTrelloCurrentTasks);
+    $("#btn-tasks-trello-config")?.addEventListener("click", () => _openTasksMcpSubtab("trello"));
     $("#tasks-gerrit-query")?.addEventListener("input", (e) => {
       _tasksGerritQuery = e.target.value || "";
       _saveTasksFilterState();
