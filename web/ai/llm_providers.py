@@ -869,3 +869,116 @@ def complete_inline_code(path: str, lang: str, prefix: str, suffix: str = "", ti
         "model": model_id,
         "provider": entry.get("name") or "",
     }, ""
+
+
+def suggest_symbol_renames(path: str, lang: str, symbol: str, snippet: str, timeout: int = 15) -> Tuple[bool, dict, str]:
+    """Ask the active LLM for 4-5 clean, idiomatic rename suggestions for a class/method/member."""
+    import urllib.request
+
+    providers = _read_providers_json()
+    cfg = _read_ai_config()
+    entry = _active_provider_entry(providers, cfg.get("active_provider", "")) if providers else None
+    model_entry = _active_model_entry(entry or {}, cfg.get("active_model", "")) if entry else None
+    if not entry or not model_entry:
+        return False, {}, "No active AI provider/model configured."
+
+    urls = [model_entry.get(k) for k in ("url", "url1", "url2") if model_entry.get(k)]
+    if not urls:
+        return False, {}, "Active AI model has no endpoint URL."
+
+    api_key = str(entry.get("apiKey") or "").strip()
+    m_env = re.fullmatch(r"\$\{(\w+)\}", api_key)
+    if m_env:
+        api_key = os.environ.get(m_env.group(1), "").strip()
+    if not api_key and any("integrate.api.nvidia.com" in u for u in urls):
+        api_key = os.environ.get("NVIDIA_API_KEY", "").strip()
+
+    model_id = model_entry.get("id") or model_entry.get("name") or ""
+    api_type = str(entry.get("apiType") or "").strip().lower()
+    is_anthropic = (api_type == "anthropic" or urls[0].lower().endswith("/v1/messages"))
+
+    sys_msg = (
+        "You are a senior AOSP/Java/C++/Python code refactoring assistant. "
+        "Suggest 4 to 5 concise, clean, idiomatic identifier names to replace the target symbol. "
+        "Follow language conventions (e.g., AOSP Java private fields: mCamelCase; classes: PascalCase; methods: camelCase; Python: snake_case). "
+        "Return ONLY a valid JSON array of objects: [{\"name\": \"...\", \"reason\": \"short 3-6 word reason\"}]. No markdown fences."
+    )
+    user_msg = (
+        f"File: {path or 'untitled'} (lang: {lang or 'java'})\n"
+        f"Target symbol to rename: `{symbol}`\n"
+        f"Surrounding code:\n{str(snippet or '')[:2200]}"
+    )
+
+    if is_anthropic:
+        payload = {
+            "model": model_id,
+            "max_tokens": 220,
+            "temperature": 0.25,
+            "system": sys_msg,
+            "messages": [{"role": "user", "content": user_msg}],
+        }
+        headers = {"Content-Type": "application/json", "anthropic-version": "2023-06-01"}
+        if api_key:
+            headers["x-api-key"] = api_key
+    else:
+        payload = {
+            "model": model_id,
+            "max_tokens": 220,
+            "temperature": 0.25,
+            "messages": [
+                {"role": "system", "content": sys_msg},
+                {"role": "user", "content": user_msg},
+            ],
+        }
+        headers = {"Content-Type": "application/json"}
+        if api_key:
+            headers["Authorization"] = f"Bearer {api_key}"
+
+    data = None
+    last_err = ""
+    for url in urls:
+        req = urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"), headers=headers)
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                data = json.loads(resp.read().decode("utf-8", errors="replace"))
+            break
+        except Exception as exc:
+            last_err = str(exc)
+            continue
+
+    if not isinstance(data, dict):
+        return False, {}, f"AI rename suggest failed: {last_err or 'no response'}"
+
+    if is_anthropic:
+        blocks = data.get("content") or []
+        raw_text = "".join(str(b.get("text") or "") for b in blocks if isinstance(b, dict) and b.get("type") == "text")
+    else:
+        msg = (data.get("choices") or [{}])[0].get("message") or {}
+        raw_text = str(msg.get("content") or "")
+
+    # Extract JSON array from response
+    m_arr = re.search(r"\[[\s\S]*\]", raw_text)
+    suggestions = []
+    if m_arr:
+        try:
+            parsed = json.loads(m_arr.group(0))
+            if isinstance(parsed, list):
+                seen = {symbol}
+                for it in parsed:
+                    if isinstance(it, dict):
+                        nm = str(it.get("name") or "").strip()
+                        rsn = str(it.get("reason") or "").strip()[:80]
+                    elif isinstance(it, str):
+                        nm = it.strip()
+                        rsn = ""
+                    else:
+                        continue
+                    if nm and re.match(r"^[A-Za-z_]\w*$", nm) and nm not in seen:
+                        seen.add(nm)
+                        suggestions.append({"name": nm, "reason": rsn})
+                        if len(suggestions) >= 6:
+                            break
+        except Exception:
+            pass
+
+    return True, {"suggestions": suggestions, "model": model_id}, ""

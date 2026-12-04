@@ -1581,6 +1581,24 @@ def api_ai_inline_complete():
     return jsonify({"ok": True, **info})
 
 
+@ai_bp.post("/api/ai/rename-suggest")
+def api_ai_rename_suggest():
+    """Suggest clean, idiomatic rename candidates for a class/method/member symbol."""
+    import re
+    from .llm_providers import suggest_symbol_renames
+    data = request.get_json(silent=True) or {}
+    symbol = str(data.get("symbol") or "").strip()
+    if not symbol or not re.match(r"^[A-Za-z_]\w*$", symbol):
+        return jsonify({"ok": False, "error": "Invalid symbol."}), 400
+    path = str(data.get("path") or "").strip()
+    lang = str(data.get("lang") or "").strip()
+    snippet = str(data.get("snippet") or "")
+    ok, info, err = suggest_symbol_renames(path=path, lang=lang, symbol=symbol, snippet=snippet, timeout=15)
+    if not ok:
+        return jsonify({"ok": False, "error": err}), 400
+    return jsonify({"ok": True, **info})
+
+
 @ai_bp.get("/api/ai/trello")
 def api_ai_trello_get():
     """Get Trello integration config (API Key & Token masked)."""

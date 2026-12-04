@@ -665,8 +665,22 @@ function vscodeFormatContent(text, cfg = vscodeState.editorCfg, lang = "", isMan
   return out;
 }
 
+function vscodeSwitchConfigTab(tabName = "format") {
+  const target = ["format", "editor", "panels"].includes(tabName) ? tabName : "format";
+  document.querySelectorAll("#vscode-cfg-tabs .vscode-cfg-tab").forEach((btn) => {
+    const active = btn.dataset.vscodeCfgTab === target;
+    btn.classList.toggle("active", active);
+    btn.classList.toggle("primary", active);
+    btn.setAttribute("aria-selected", active ? "true" : "false");
+  });
+  document.querySelectorAll("#modal-vscode-config .vscode-cfg-pane").forEach((pane) => {
+    pane.classList.toggle("hidden", pane.dataset.vscodeCfgPane !== target);
+  });
+}
+
 function vscodeOpenConfigModal() {
   const cfg = vscodeState.editorCfg;
+  vscodeSwitchConfigTab("format");
   if ($("#vscode-cfg-trim-ws")) $("#vscode-cfg-trim-ws").value = cfg.trimTrailingWhitespace;
   if ($("#vscode-cfg-final-newline")) $("#vscode-cfg-final-newline").value = cfg.insertFinalNewline;
   if ($("#vscode-cfg-tab-size")) $("#vscode-cfg-tab-size").value = String(cfg.tabSize || 4);
@@ -674,6 +688,9 @@ function vscodeOpenConfigModal() {
   if ($("#vscode-cfg-eol")) $("#vscode-cfg-eol").value = cfg.eol || "auto";
   if ($("#vscode-cfg-auto-format")) $("#vscode-cfg-auto-format").value = cfg.autoFormatCode === "off" ? "off" : "manual";
   if ($("#vscode-cfg-format-scope")) $("#vscode-cfg-format-scope").value = cfg.formatScope || "full";
+  if ($("#vscode-cfg-struct-open")) $("#vscode-cfg-struct-open").checked = Boolean(_vscodeStructState.open);
+  if ($("#vscode-cfg-struct-vis")) $("#vscode-cfg-struct-vis").value = _vscodeStructState.vis === "all" ? "all" : "public";
+  if ($("#vscode-cfg-ai-inline")) $("#vscode-cfg-ai-inline").checked = Boolean(_vscodeInlineState.enabled);
   for (const lang of VSCODE_FORMATTABLE_LANGS) {
     const cb = $(`#vscode-cfg-fmt-lang-${lang}`);
     if (cb) cb.checked = !!(cfg.formatLangs && cfg.formatLangs[lang]);
@@ -708,6 +725,22 @@ function vscodeSaveConfigModal() {
   try {
     localStorage.setItem(VSCODE_EDITOR_CFG_KEY, JSON.stringify(vscodeState.editorCfg));
   } catch { /* ignore */ }
+  // Sync Panels & AI Suggest settings from Tab 3
+  const structOpenEl = $("#vscode-cfg-struct-open");
+  const structVisEl = $("#vscode-cfg-struct-vis");
+  if (structVisEl) {
+    _vscodeStructState.vis = structVisEl.value === "all" ? "all" : "public";
+    try { localStorage.setItem("telua_vscode_struct_vis", _vscodeStructState.vis); } catch { /* ignore */ }
+  }
+  if (structOpenEl) {
+    vscodeToggleStructurePanel(Boolean(structOpenEl.checked), true);
+  }
+  const aiInlineEl = $("#vscode-cfg-ai-inline");
+  if (aiInlineEl) {
+    _vscodeInlineState.enabled = Boolean(aiInlineEl.checked);
+    try { localStorage.setItem("telua_vscode_ai_inline", _vscodeInlineState.enabled ? "1" : "0"); } catch { /* ignore */ }
+    vscodeApplyAIInlineFlagUI();
+  }
   vscodeApplyEditorConfig();
   $("#modal-vscode-config")?.classList.add("hidden");
   const enabledLangs = VSCODE_FORMATTABLE_LANGS.filter((l) => formatLangs[l]).join(", ") || "none";
@@ -4612,6 +4645,17 @@ function vscodeWireFindAndPaletteEvents() {
   $("#modal-vscode-guide")?.addEventListener("click", (e) => {
     if (e.target === e.currentTarget) e.currentTarget.classList.add("hidden");
   });
+  document.querySelectorAll("#vscode-cfg-tabs .vscode-cfg-tab").forEach((btn) => {
+    btn.addEventListener("click", () => vscodeSwitchConfigTab(btn.dataset.vscodeCfgTab || "format"));
+  });
+  // Rename Symbol Modal events
+  $("#btn-vscode-rename-cancel")?.addEventListener("click", () => $("#modal-vscode-rename")?.classList.add("hidden"));
+  $("#btn-vscode-rename-apply")?.addEventListener("click", vscodeApplyRenameSymbol);
+  $("#btn-vscode-rename-ai-refresh")?.addEventListener("click", () => vscodeFetchAIRenameSuggestions());
+  $("#vscode-rename-input")?.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); vscodeApplyRenameSymbol(); }
+    else if (e.key === "Escape") { e.preventDefault(); $("#modal-vscode-rename")?.classList.add("hidden"); }
+  });
   // IntelliJ extra context menu actions
   $("#btn-vscode-ed-rename-sym")?.addEventListener("click", () => {
     const sym = vscodeState.edCtxSymbol || "";
@@ -5831,10 +5875,17 @@ function vscodeApplyGenerateModal() {
    4. Switch Header / Source (Alt+O)
    5. Recent Files (Ctrl+E), Bookmarks (F11 / Shift+F11), Git Blame
    ============================================================================== */
+const _vscodeRenameState = {
+  oldName: "",
+  snippet: "",
+};
+
 function vscodeRenameSymbolInFile(explicitSym = "") {
   const tab = vscodeGetActiveTab();
   const ta = $("#vscode-textarea");
-  if (!tab || tab.readonly || !ta) return;
+  const modal = $("#modal-vscode-rename");
+  const inp = $("#vscode-rename-input");
+  if (!tab || tab.readonly || !ta || !modal || !inp) return;
   const val = ta.value || "";
   let oldName = String(explicitSym || "").trim();
   if (!oldName) {
@@ -5844,23 +5895,96 @@ function vscodeRenameSymbolInFile(explicitSym = "") {
       : (typeof vscodeGetWordAtOffset === "function" ? vscodeGetWordAtOffset(val, ta.selectionStart || 0) : "");
   }
   if (!oldName || !/^[A-Za-z_]\w*$/.test(oldName)) {
-    toast("Rename Symbol", "Đặt con trỏ lên tên biến/hàm cần đổi tên rồi nhấn Shift+F6.", "info", 2600);
+    toast("Rename Symbol", "Đặt con trỏ lên tên class / method / biến cần đổi tên rồi nhấn Shift+F6.", "info", 2600);
     return;
   }
-  const next = window.prompt(`🏷️ Rename '${oldName}' trong file '${tab.name}' thành:`, oldName);
-  if (next === null) return;
-  const newName = next.trim();
-  if (!newName || newName === oldName) return;
+
+  const pos = ta.selectionStart || 0;
+  _vscodeRenameState.oldName = oldName;
+  _vscodeRenameState.snippet = val.slice(Math.max(0, pos - 1100), Math.min(val.length, pos + 1100));
+
+  const sub = $("#vscode-rename-subtitle");
+  if (sub) sub.textContent = `Đổi tên '${oldName}' trong '${tab.name}' (tự bỏ qua chuỗi & comment)`;
+  inp.value = oldName;
+  modal.classList.remove("hidden");
+  setTimeout(() => { inp.focus(); inp.select(); }, 30);
+
+  // If AI Suggest is enabled & AI provider is connectable, fetch smart rename candidates automatically
+  const aiBox = $("#vscode-rename-ai-box");
+  if (_vscodeInlineState.aiAvailable && _vscodeInlineState.enabled) {
+    aiBox?.classList.remove("hidden");
+    vscodeFetchAIRenameSuggestions();
+  } else {
+    aiBox?.classList.add("hidden");
+  }
+}
+
+async function vscodeFetchAIRenameSuggestions() {
+  const tab = vscodeGetActiveTab();
+  const statusEl = $("#vscode-rename-ai-status");
+  const chipsEl = $("#vscode-rename-ai-chips");
+  if (!tab || !chipsEl || !_vscodeRenameState.oldName) return;
+  if (statusEl) statusEl.textContent = "✨ AI đang phân tích ngữ cảnh & gợi ý tên…";
+  chipsEl.innerHTML = `<span class="meta" style="font-size:11px;">⏳ Calling active AI model…</span>`;
+  try {
+    const res = await api("/api/ai/rename-suggest", {
+      method: "POST",
+      body: JSON.stringify({
+        path: tab.path || tab.name,
+        lang: tab.lang || "java",
+        symbol: _vscodeRenameState.oldName,
+        snippet: _vscodeRenameState.snippet,
+      }),
+    });
+    const list = res?.suggestions || [];
+    if (!list.length) {
+      if (statusEl) statusEl.textContent = "✨ AI không có gợi ý tên mới.";
+      chipsEl.innerHTML = "";
+      return;
+    }
+    if (statusEl) statusEl.textContent = `✨ AI gợi ý tên (${res?.model || "AI"}) — click để chọn:`;
+    chipsEl.innerHTML = list.map((s) =>
+      `<button type="button" class="btn btn-xs btn-3d-subtle vscode-rename-chip mono" data-name="${vscodeEscapeHtml(s.name)}" title="${vscodeEscapeHtml(s.reason || "Click để điền tên này")}">` +
+      `✨ ${vscodeEscapeHtml(s.name)}${s.reason ? ` <span class="meta" style="font-family:var(--sans);font-size:10px;">(${vscodeEscapeHtml(s.reason)})</span>` : ""}` +
+      `</button>`
+    ).join("");
+    chipsEl.querySelectorAll(".vscode-rename-chip").forEach((btn) => {
+      btn.addEventListener("click", () => {
+        const inp = $("#vscode-rename-input");
+        if (inp) {
+          inp.value = btn.dataset.name || "";
+          inp.focus();
+          inp.select();
+        }
+      });
+    });
+  } catch (err) {
+    if (statusEl) statusEl.textContent = "✨ AI gợi ý tên thất bại";
+    chipsEl.innerHTML = `<span class="meta" style="font-size:11px;color:#f85149;">✕ ${vscodeEscapeHtml(err.message)}</span>`;
+  }
+}
+
+function vscodeApplyRenameSymbol() {
+  const tab = vscodeGetActiveTab();
+  const ta = $("#vscode-textarea");
+  const inp = $("#vscode-rename-input");
+  if (!tab || tab.readonly || !ta || !inp) return;
+  const oldName = _vscodeRenameState.oldName;
+  const newName = (inp.value || "").trim();
+  if (!newName || newName === oldName) {
+    $("#modal-vscode-rename")?.classList.add("hidden");
+    return;
+  }
   if (!/^[A-Za-z_]\w*$/.test(newName)) {
     toast("Rename Symbol", `Tên '${newName}' không hợp lệ.`, "err", 2800);
     return;
   }
-
-  // Mask strings & comments so rename only touches real code identifiers
+  const val = ta.value || "";
   const { masked, tokens } = vscodeMaskProtectedTokens(val, tab.lang || "java");
   const re = new RegExp(`\\b${oldName.replace(/[.*+?^${}()|[\]\\]/g, "\\$&")}\\b`, "g");
   let count = 0;
   const replacedMasked = masked.replace(re, () => { count++; return newName; });
+  $("#modal-vscode-rename")?.classList.add("hidden");
   if (!count) {
     toast("Rename Symbol", `Không tìm thấy '${oldName}' ngoài chuỗi/comment.`, "info", 2400);
     return;
@@ -5870,6 +5994,7 @@ function vscodeRenameSymbolInFile(explicitSym = "") {
   ta.value = nextVal;
   ta.selectionStart = ta.selectionEnd = Math.min(pos, nextVal.length);
   ta.dispatchEvent(new Event("input"));
+  ta.focus();
   toast("Renamed Symbol 🏷️", `'${oldName}' → '${newName}' (${count} vị trí trong '${tab.name}').`, "ok", 3000);
 }
 

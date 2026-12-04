@@ -6489,3 +6489,12 @@ code,
   background: rgba(13, 17, 23, .75);
   white-space: pre;
 }
+
+/* Standalone Pop-out AI Agent Window (?tab=ai&popout=ai) */
+body.telua-popout-ai > header,
+body.telua-popout-ai #btn-ai-popout-window {
+  display: none !important;
+}
+body.telua-popout-ai .layout {
+  height: 100vh;
+}

@@ -701,6 +701,16 @@ async function boot() {
     savedTab = localStorage.getItem(LAST_TAB_KEY);
     savedFile = localStorage.getItem(LAST_FILE_KEY);
   } catch { /* ignore */ }
+  const urlParams = new URLSearchParams(window.location.search);
+  const urlTab = urlParams.get("tab");
+  const popoutMode = (urlParams.get("popout") || "").trim().toLowerCase();
+  if (popoutMode === "ai") {
+    document.body.classList.add("telua-popout-ai");
+    document.title = "🤖 Telua AI Agent";
+    savedTab = "ai";
+  } else if (urlTab) {
+    savedTab = urlTab.trim().toLowerCase();
+  }
 
   const validSources = new Set(["my", "multi", "car", "dump", "system", "docker"]);
   const initialSource = (pipeDraft && pipeDraft.source && validSources.has(pipeDraft.source))

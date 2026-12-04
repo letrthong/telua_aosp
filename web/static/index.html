@@ -1099,6 +1099,8 @@
             <input type="checkbox" id="ai-auto-confirm-coding" style="margin:0;cursor:pointer;">
             <span>⚡ Auto-Apply Edits</span>
           </label>
+          <button class="btn btn-3d-subtle" id="btn-ai-popout-window"
+            title="Tách riêng AI Agent ra cửa sổ độc lập (cho màn hình thứ 2) để cửa sổ chính tự do chuyển sang Visual Code / AOSP / Docs kiểm tra">🪟 Pop-out AI</button>
           <button class="btn btn-3d-subtle" id="btn-ai-config"
             title="⚙ Configure AI Provider — endpoint, model &amp; API key">⚙
             Config</button>
@@ -1757,6 +1759,34 @@
     </section>
   </main>
 
+  <!-- ============ Visual Code Rename Symbol Modal (with Optional AI Suggestions) ============ -->
+  <div class="modal hidden" id="modal-vscode-rename">
+    <div class="modal-box" style="max-width:540px;">
+      <h3 style="margin-bottom:4px;">🏷️ Rename Symbol</h3>
+      <p id="vscode-rename-subtitle" class="meta mono" style="margin-bottom:10px;font-size:11.5px;">Rename in file</p>
+
+      <div style="margin-bottom:10px;">
+        <label class="meta" style="display:block;margin-bottom:4px;font-size:11.5px;font-weight:600;color:var(--text);">Tên mới:</label>
+        <input type="text" id="vscode-rename-input" class="term-input mono"
+          style="width:100%;box-sizing:border-box;font-size:13px;padding:7px 10px;" autocomplete="off">
+      </div>
+
+      <div id="vscode-rename-ai-box" class="hidden"
+        style="margin-bottom:12px;background:var(--bg);border:1px solid rgba(163,113,247,0.45);border-radius:8px;padding:9px 11px;">
+        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+          <span id="vscode-rename-ai-status" class="meta" style="font-size:11px;color:#d2a8ff;font-weight:600;">✨ AI gợi ý tên hay:</span>
+          <button type="button" class="btn btn-xs ghost" id="btn-vscode-rename-ai-refresh" title="Gợi ý bộ tên khác">⟳ Gợi ý lại</button>
+        </div>
+        <div id="vscode-rename-ai-chips" style="display:flex;flex-wrap:wrap;gap:6px;"></div>
+      </div>
+
+      <div class="modal-actions" style="display:flex;justify-content:flex-end;gap:8px;">
+        <button type="button" class="btn ghost" id="btn-vscode-rename-cancel">Cancel</button>
+        <button type="button" class="btn primary" id="btn-vscode-rename-apply">🏷️ Rename All in File</button>
+      </div>
+    </div>
+  </div>
+
   <!-- ============ Visual Code Quick Guide & Shortcuts Modal ============ -->
   <div class="modal hidden" id="modal-vscode-guide">
     <div class="modal-box" style="width:95vw;max-width:1440px;max-height:90vh;display:flex;flex-direction:column;">
@@ -1883,127 +1913,152 @@
   </div>
 
   <div class="modal hidden" id="modal-vscode-config">
-    <div class="modal-box" style="max-width:560px;">
-      <h3>⚙ Visual Code Configuration</h3>
-      <p class="meta" style="margin-bottom:12px;">
-        Configure editor formatting and save behavior (stored locally in your browser for the Visual Code tab).
-      </p>
+    <div class="modal-box" style="width:94vw;max-width:1280px;max-height:88vh;display:flex;flex-direction:column;">
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:4px;">
+        <h3 style="margin:0;">⚙ Visual Code Configuration</h3>
+        <span class="meta" style="font-size:11px;">Stored locally in browser (persists across F5)</span>
+      </div>
 
-      <div class="settings-section" style="display:flex;flex-direction:column;gap:12px;">
-        <div>
-          <label class="meta"
-            style="display:block;margin-bottom:4px;font-size:11.5px;font-weight:600;color:var(--text);">
-            ✨ Auto-Format Code Style (Phân biệt Java / Kotlin / C++ / JS / Python / JSON):
-          </label>
-          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
-            <select id="vscode-cfg-auto-format" class="theme-select" style="width:100%;font-size:12px;">
-              <option value="off" selected>○ Disabled (Default — không format khi Save)</option>
-              <option value="manual">🖐 Right-click / Shift+Alt+F (Chỉ format thủ công)</option>
-            </select>
-            <select id="vscode-cfg-format-scope" class="theme-select" style="width:100%;font-size:12px;"
-              title="Chọn phạm vi format: Toàn diện (thụt lề, xuống dòng, ngoặc nhọn, khoảng trắng) hoặc chỉ khoảng trắng">
-              <option value="full" selected>📐 Full (Thụt lề + Xuống dòng + Ngoặc + Space)</option>
-              <option value="spacing">↔ Spacing only (if () {, (a), dấu phẩy)</option>
-            </select>
-          </div>
-          <div
-            style="margin-top:8px;padding:8px 10px;border-radius:8px;background:var(--surface-2, rgba(255,255,255,0.03));border:1px solid var(--border);display:grid;grid-template-columns:repeat(3, 1fr);gap:6px 10px;font-size:11.5px;">
-            <label style="display:flex;align-items:center;gap:6px;cursor:pointer;"
-              title="if(){ -> if () {, if  ( a ) -> if (a), synchronized/try">
-              <input type="checkbox" id="vscode-cfg-fmt-lang-java" checked> ☕ Java
-            </label>
-            <label style="display:flex;align-items:center;gap:6px;cursor:pointer;"
-              title="if/for/while/when/catch spacing &amp; braces">
-              <input type="checkbox" id="vscode-cfg-fmt-lang-kotlin" checked> 🟣 Kotlin
-            </label>
-            <label style="display:flex;align-items:center;gap:6px;cursor:pointer;"
-              title="if/for/while/switch/catch, if constexpr, giữ nguyên #include &amp; initializer list">
-              <input type="checkbox" id="vscode-cfg-fmt-lang-cpp" checked> ⚙️ C / C++
-            </label>
-            <label style="display:flex;align-items:center;gap:6px;cursor:pointer;"
-              title="if/for/while/switch/catch, for await, ) =&gt; {, bỏ qua .catch() &amp; regex">
-              <input type="checkbox" id="vscode-cfg-fmt-lang-javascript" checked> 📜 JavaScript
-            </label>
-            <label style="display:flex;align-items:center;gap:6px;cursor:pointer;"
-              title="if  ( a ) : -> if (a):, def  foo( a,b ) -> def foo(a, b), giữ nguyên slice [1 : 2]">
-              <input type="checkbox" id="vscode-cfg-fmt-lang-python" checked> 🐍 Python
-            </label>
-            <label style="display:flex;align-items:center;gap:6px;cursor:pointer;"
-              title="Pretty-print JSON theo Tab Size">
-              <input type="checkbox" id="vscode-cfg-fmt-lang-json"> {} JSON
-            </label>
-          </div>
-          <div class="meta" style="font-size:10.5px;margin-top:5px;line-height:1.45;">
-            Tự động bỏ qua chuỗi (<code>"..."</code>, <code>'...'</code>, <code>"""..."""</code>) và comment
-            (<code>//</code>, <code>/* */</code>, <code>#</code>).
-            Ví dụ: <code>if(){</code> → <code>if () {</code> · <code>if  ( a )</code> → <code>if (a)</code> · Python
-            <code>if  ( a ) :</code> → <code>if (a):</code>.
-          </div>
-        </div>
+      <!-- 3 Config Tabs -->
+      <div class="ai-mcp-subtabs" id="vscode-cfg-tabs" role="tablist" style="margin:8px 0 12px;">
+        <button type="button" class="btn btn-3d-subtle primary active vscode-cfg-tab" data-vscode-cfg-tab="format" role="tab" aria-selected="true">✨ Format &amp; Code Style</button>
+        <button type="button" class="btn btn-3d-subtle vscode-cfg-tab" data-vscode-cfg-tab="editor" role="tab" aria-selected="false">💾 Save &amp; Editor</button>
+        <button type="button" class="btn btn-3d-subtle vscode-cfg-tab" data-vscode-cfg-tab="panels" role="tab" aria-selected="false">🧩 Panels &amp; AI Suggest</button>
+      </div>
 
-        <div>
-          <label class="meta"
-            style="display:block;margin-bottom:4px;font-size:11.5px;font-weight:600;color:var(--text);">
-            ✂ Trailing Whitespace (Khoảng trắng cuối dòng):
-          </label>
-          <select id="vscode-cfg-trim-ws" class="theme-select" style="width:100%;font-size:12px;">
-            <option value="off" selected>○ Disabled (Default — Keep trailing spaces as-is)</option>
-            <option value="on_save">✂ Auto-remove trailing whitespace on Save</option>
-          </select>
-        </div>
-
-        <div>
-          <label class="meta"
-            style="display:block;margin-bottom:4px;font-size:11.5px;font-weight:600;color:var(--text);">
-            ↵ Final Newline (Dòng trống cuối file):
-          </label>
-          <select id="vscode-cfg-final-newline" class="theme-select" style="width:100%;font-size:12px;">
-            <option value="off" selected>○ Disabled (Default)</option>
-            <option value="on_save">✓ Ensure single trailing newline on Save</option>
-          </select>
-        </div>
-
-        <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:10px;">
+      <div class="settings-section" style="flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:12px;">
+        <!-- Tab 1: Format & Code Style -->
+        <div class="vscode-cfg-pane" data-vscode-cfg-pane="format" style="display:flex;flex-direction:column;gap:12px;">
           <div>
-            <label class="meta"
-              style="display:block;margin-bottom:4px;font-size:11.5px;font-weight:600;color:var(--text);">
-              🔠 Font Size:
+            <label class="meta" style="display:block;margin-bottom:4px;font-size:11.5px;font-weight:600;color:var(--text);">
+              ✨ Auto-Format Code Style (Phân biệt Java / Kotlin / C++ / JS / Python / JSON):
             </label>
-            <div style="display:flex;align-items:center;gap:6px;">
-              <button type="button" class="btn btn-xs" id="btn-vscode-font-dec" title="Giảm cỡ chữ"
-                style="padding:4px 9px;">A-</button>
-              <span id="vscode-cfg-font-val" class="mono"
-                style="font-size:12px;font-weight:700;min-width:38px;text-align:center;">13px</span>
-              <button type="button" class="btn btn-xs" id="btn-vscode-font-inc" title="Tăng cỡ chữ"
-                style="padding:4px 9px;">A+</button>
+            <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+              <select id="vscode-cfg-auto-format" class="theme-select" style="width:100%;font-size:12px;">
+                <option value="off" selected>○ Disabled (Default — không format khi Save)</option>
+                <option value="manual">🖐 Right-click / Shift+Alt+F (Chỉ format thủ công)</option>
+              </select>
+              <select id="vscode-cfg-format-scope" class="theme-select" style="width:100%;font-size:12px;"
+                title="Chọn phạm vi format: Toàn diện (thụt lề, xuống dòng, ngoặc nhọn, khoảng trắng) hoặc chỉ khoảng trắng">
+                <option value="full" selected>📐 Full (Thụt lề + Xuống dòng + Ngoặc + Space)</option>
+                <option value="spacing">↔ Spacing only (if () {, (a), dấu phẩy)</option>
+              </select>
+            </div>
+            <div style="margin-top:10px;padding:10px 12px;border-radius:8px;background:var(--surface-2, rgba(255,255,255,0.03));border:1px solid var(--border);display:grid;grid-template-columns:repeat(3, 1fr);gap:8px 12px;font-size:12px;">
+              <label style="display:flex;align-items:center;gap:6px;cursor:pointer;" title="if(){ -> if () {, if  ( a ) -> if (a), synchronized/try">
+                <input type="checkbox" id="vscode-cfg-fmt-lang-java" checked> ☕ Java
+              </label>
+              <label style="display:flex;align-items:center;gap:6px;cursor:pointer;" title="if/for/while/when/catch spacing &amp; braces">
+                <input type="checkbox" id="vscode-cfg-fmt-lang-kotlin" checked> 🟣 Kotlin
+              </label>
+              <label style="display:flex;align-items:center;gap:6px;cursor:pointer;" title="if/for/while/switch/catch, if constexpr, giữ nguyên #include &amp; initializer list">
+                <input type="checkbox" id="vscode-cfg-fmt-lang-cpp" checked> ⚙️ C / C++
+              </label>
+              <label style="display:flex;align-items:center;gap:6px;cursor:pointer;" title="if/for/while/switch/catch, for await, ) =&gt; {, bỏ qua .catch() &amp; regex">
+                <input type="checkbox" id="vscode-cfg-fmt-lang-javascript" checked> 📜 JavaScript
+              </label>
+              <label style="display:flex;align-items:center;gap:6px;cursor:pointer;" title="if  ( a ) : -> if (a):, def  foo( a,b ) -> def foo(a, b), giữ nguyên slice [1 : 2]">
+                <input type="checkbox" id="vscode-cfg-fmt-lang-python" checked> 🐍 Python
+              </label>
+              <label style="display:flex;align-items:center;gap:6px;cursor:pointer;" title="Pretty-print JSON theo Tab Size">
+                <input type="checkbox" id="vscode-cfg-fmt-lang-json"> {} JSON
+              </label>
+            </div>
+            <div class="meta" style="font-size:11px;margin-top:8px;line-height:1.5;">
+              Tự động bỏ qua chuỗi (<code>"..."</code>, <code>'...'</code>, <code>"""..."""</code>) và comment (<code>//</code>, <code>/* */</code>, <code>#</code>).
+              Ví dụ: <code>int  a  =   4   ;</code> → <code>int a = 4;</code> · <code>if(){</code> → <code>if () {</code> · Python <code>if  ( a ) :</code> → <code>if (a):</code>.
             </div>
           </div>
-          <div>
-            <label class="meta"
-              style="display:block;margin-bottom:4px;font-size:11.5px;font-weight:600;color:var(--text);">
-              ↹ Tab Size:
-            </label>
-            <select id="vscode-cfg-tab-size" class="theme-select" style="width:100%;font-size:12px;">
-              <option value="2">2 spaces</option>
-              <option value="4" selected>4 spaces (Default)</option>
-              <option value="8">8 spaces</option>
-            </select>
+        </div>
+
+        <!-- Tab 2: Save & Editor -->
+        <div class="vscode-cfg-pane hidden" data-vscode-cfg-pane="editor" style="display:flex;flex-direction:column;gap:12px;">
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+            <div>
+              <label class="meta" style="display:block;margin-bottom:4px;font-size:11.5px;font-weight:600;color:var(--text);">
+                ✂ Trailing Whitespace (Khoảng trắng cuối dòng):
+              </label>
+              <select id="vscode-cfg-trim-ws" class="theme-select" style="width:100%;font-size:12px;">
+                <option value="off" selected>○ Disabled (Default — Keep trailing spaces as-is)</option>
+                <option value="on_save">✂ Auto-remove trailing whitespace on Save</option>
+              </select>
+            </div>
+            <div>
+              <label class="meta" style="display:block;margin-bottom:4px;font-size:11.5px;font-weight:600;color:var(--text);">
+                ↵ Final Newline (Dòng trống cuối file):
+              </label>
+              <select id="vscode-cfg-final-newline" class="theme-select" style="width:100%;font-size:12px;">
+                <option value="off" selected>○ Disabled (Default)</option>
+                <option value="on_save">✓ Ensure single trailing newline on Save</option>
+              </select>
+            </div>
           </div>
-          <div>
-            <label class="meta"
-              style="display:block;margin-bottom:4px;font-size:11.5px;font-weight:600;color:var(--text);">
-              🔤 Line Endings (EOL):
-            </label>
-            <select id="vscode-cfg-eol" class="theme-select" style="width:100%;font-size:12px;">
-              <option value="auto" selected>Keep original (Auto)</option>
-              <option value="lf">LF (\n — Linux / AOSP)</option>
-              <option value="crlf">CRLF (\r\n — Windows)</option>
-            </select>
+
+          <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px;">
+            <div>
+              <label class="meta" style="display:block;margin-bottom:4px;font-size:11.5px;font-weight:600;color:var(--text);">
+                🔠 Font Size:
+              </label>
+              <div style="display:flex;align-items:center;gap:6px;">
+                <button type="button" class="btn btn-xs" id="btn-vscode-font-dec" title="Giảm cỡ chữ" style="padding:4px 9px;">A-</button>
+                <span id="vscode-cfg-font-val" class="mono" style="font-size:12px;font-weight:700;min-width:38px;text-align:center;">13px</span>
+                <button type="button" class="btn btn-xs" id="btn-vscode-font-inc" title="Tăng cỡ chữ" style="padding:4px 9px;">A+</button>
+              </div>
+            </div>
+            <div>
+              <label class="meta" style="display:block;margin-bottom:4px;font-size:11.5px;font-weight:600;color:var(--text);">
+                ↹ Tab Size:
+              </label>
+              <select id="vscode-cfg-tab-size" class="theme-select" style="width:100%;font-size:12px;">
+                <option value="2">2 spaces</option>
+                <option value="4" selected>4 spaces (Default)</option>
+                <option value="8">8 spaces</option>
+              </select>
+            </div>
+            <div>
+              <label class="meta" style="display:block;margin-bottom:4px;font-size:11.5px;font-weight:600;color:var(--text);">
+                🔤 Line Endings (EOL):
+              </label>
+              <select id="vscode-cfg-eol" class="theme-select" style="width:100%;font-size:12px;">
+                <option value="auto" selected>Keep original (Auto)</option>
+                <option value="lf">LF (\n — Linux / AOSP)</option>
+                <option value="crlf">CRLF (\r\n — Windows)</option>
+              </select>
+            </div>
+          </div>
+        </div>
+
+        <!-- Tab 3: Panels & AI Suggest -->
+        <div class="vscode-cfg-pane hidden" data-vscode-cfg-pane="panels" style="display:flex;flex-direction:column;gap:12px;">
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
+            <div style="background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:10px 12px;">
+              <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:12px;font-weight:600;">
+                <input type="checkbox" id="vscode-cfg-struct-open" checked>
+                <span>📐 Hiển thị bảng Structure bên phải (20% màn hình)</span>
+              </label>
+              <p class="meta" style="font-size:11px;margin:6px 0 8px;">Xem nhanh danh sách class &amp; method ngay đối diện cây thư mục Explorer.</p>
+              <label class="meta" style="display:block;margin-bottom:4px;font-size:11px;">Chế độ lọc mặc định của Structure:</label>
+              <select id="vscode-cfg-struct-vis" class="theme-select" style="width:100%;font-size:12px;">
+                <option value="public" selected>🟢 Public only (Default)</option>
+                <option value="all">📋 All (Public / Protected / Private)</option>
+              </select>
+            </div>
+
+            <div style="background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:10px 12px;">
+              <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:12px;font-weight:600;">
+                <input type="checkbox" id="vscode-cfg-ai-inline">
+                <span>✨ Bật AI Inline Suggest (<code>Alt+\</code>)</span>
+              </label>
+              <p class="meta" style="font-size:11px;margin:6px 0 0;line-height:1.5;">
+                Mặc định <b>TẮT</b>. Chỉ hoạt động khi đã cấu hình AI Provider (API Key hoặc Ollama).<br>
+                Khi bật: đặt con trỏ → nhấn <code>Alt+\</code> → bấm <code>Tab</code> để nhận gợi ý hoặc <code>Esc</code> để hủy.
+              </p>
+            </div>
           </div>
         </div>
       </div>
 
-      <div class="modal-actions" style="justify-content:space-between;flex-wrap:wrap;gap:8px;">
+      <div class="modal-actions" style="justify-content:space-between;flex-wrap:wrap;gap:8px;margin-top:12px;">
         <div style="display:flex;gap:6px;">
           <button type="button" class="btn" id="btn-vscode-cfg-format-now"
             title="Auto-format code trong file đang mở ngay lập tức (Shift+Alt+F)">✨ Format Now</button>

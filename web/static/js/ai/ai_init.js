@@ -25,6 +25,14 @@ async function initAI() {
     $("#btn-ai-config")?.addEventListener("click", () => {
       if (typeof openAIConfigModal === "function") openAIConfigModal("provider");
     });
+    $("#btn-ai-popout-window")?.addEventListener("click", () => {
+      const win = window.open("/?tab=ai&popout=ai", "telua_ai_agent_window", "width=980,height=920");
+      if (!win) {
+        toast("Popup bị chặn", "Hãy cho phép popup cho Telua Web để mở cửa sổ AI Agent riêng.", "warn", 3500);
+      } else {
+        try { win.focus(); } catch { /* ignore */ }
+      }
+    });
     $("#ai-docs-path-chip")?.addEventListener("click", () => {
       if (typeof switchTab === "function") switchTab("docs");
       setTimeout(() => $("#btn-docs-change-dir")?.click(), 80);
