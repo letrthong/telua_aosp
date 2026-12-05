@@ -202,13 +202,17 @@ function _isMyRtcTask(t) {
   if (t.rtc_is_mine === true) return true;
   if (t.rtc_is_mine === false) return false;
   const user = (_tasksRtcUsername || "").trim().toLowerCase();
-  if (user) {
-    const owner = String(t.rtc_owner || "").toLowerCase();
-    if (owner && owner.includes(user)) return true;
-    const notes = String(t.notes || "").toLowerCase();
-    if (notes.includes(`owner: ${user}`) || notes.includes(`/${user}`)) return true;
+  if (!user) return false;
+  const owner = String(t.rtc_owner || "").trim().toLowerCase();
+  if (owner) return owner.includes(user);
+  const notes = String(t.notes || "").toLowerCase();
+  if (notes.includes("owner:")) {
+    const m = notes.match(/owner:\s*([^\n·]+)/i);
+    if (m && m[1] && m[1].trim() !== "-") {
+      return m[1].toLowerCase().includes(user);
+    }
   }
-  return true;
+  return notes.includes(`/${user}`);
 }
 
 function renderTasksList() {
@@ -225,8 +229,10 @@ function renderTasksList() {
     return hay.includes(q);
   });
 
-  // In Current Tasks, pin active IBM RTC tasks assigned to me to the top so they stand out.
+  // In Current Tasks, strictly pin IBM RTC tasks assigned to me to the very top.
   if (_tasksSubtab !== "review" && visible.length > 1) {
+    const statusRank = { in_progress: 0, blocked: 1, todo: 2, done: 3 };
+    const prioRank = { high: 0, medium: 1, low: 2 };
     visible.sort((a, b) => {
       const aDone = a.status === "done" ? 1 : 0;
       const bDone = b.status === "done" ? 1 : 0;
@@ -234,6 +240,12 @@ function renderTasksList() {
       const aMine = _isMyRtcTask(a) ? 0 : 1;
       const bMine = _isMyRtcTask(b) ? 0 : 1;
       if (aMine !== bMine) return aMine - bMine;
+      if (aMine === 0 && bMine === 0) {
+        const sr = (statusRank[a.status] ?? 2) - (statusRank[b.status] ?? 2);
+        if (sr !== 0) return sr;
+        const pr = (prioRank[a.priority] ?? 1) - (prioRank[b.priority] ?? 1);
+        if (pr !== 0) return pr;
+      }
       const aToday = (Boolean(a.is_today) || a.horizon === "today") ? 0 : 1;
       const bToday = (Boolean(b.is_today) || b.horizon === "today") ? 0 : 1;
       if (aToday !== bToday) return aToday - bToday;

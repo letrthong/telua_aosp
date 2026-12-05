@@ -964,7 +964,7 @@ def sync_rtc_work_items_to_tasks(
             rtc_owner = str(wi.get("owner") or "").strip()
             rtc_is_mine = bool(
                 effective_only_mine
-                or (rtc_user_lower and rtc_user_lower in rtc_owner.lower())
+                or (rtc_user_lower and rtc_owner and rtc_user_lower in rtc_owner.lower())
             )
 
             if wid in by_rtc:
