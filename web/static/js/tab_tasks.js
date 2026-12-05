@@ -26,6 +26,7 @@ let _tasksInitialized = false;
 let _tasksSubtab = "current"; // "current" | "review" | "digest"
 let _tasksGerritConnected = false;
 let _tasksRtcConnected = false;
+let _tasksRtcUsername = "";
 let _tasksTrelloConnected = false;
 let _tasksReviewStatus = "all"; // "all" | "pending" | "reviewing" | "changes_requested" | "approved"
 let _tasksGerritQuery = "";
@@ -195,6 +196,20 @@ function renderTasksStats(stats) {
   }
 }
 
+function _isMyRtcTask(t) {
+  if (!t || !t.rtc_id || (t.category || "current") === "review") return false;
+  if (t.rtc_is_mine === true) return true;
+  if (t.rtc_is_mine === false) return false;
+  const user = (_tasksRtcUsername || "").trim().toLowerCase();
+  if (user) {
+    const owner = String(t.rtc_owner || "").toLowerCase();
+    if (owner && owner.includes(user)) return true;
+    const notes = String(t.notes || "").toLowerCase();
+    if (notes.includes(`owner: ${user}`) || notes.includes(`/${user}`)) return true;
+  }
+  return true;
+}
+
 function renderTasksList() {
   const container = $("#tasks-list");
   if (!container) return;
@@ -205,9 +220,25 @@ function renderTasksList() {
       if ((t.review_status || "pending") !== _tasksReviewStatus) return false;
     }
     if (!q) return true;
-    const hay = `${t.title || ""} ${t.notes || ""} ${t.project || ""} ${t.id || ""} ${t.gerrit_change_id || ""} ${t.review_owner || ""} ${t.gerrit_branch || ""}`.toLowerCase();
+    const hay = `${t.title || ""} ${t.notes || ""} ${t.project || ""} ${t.id || ""} ${t.gerrit_change_id || ""} ${t.review_owner || ""} ${t.gerrit_branch || ""} ${t.rtc_owner || ""}`.toLowerCase();
     return hay.includes(q);
   });
+
+  // In Current Tasks, pin active IBM RTC tasks assigned to me to the top so they stand out.
+  if (_tasksSubtab !== "review" && visible.length > 1) {
+    visible.sort((a, b) => {
+      const aDone = a.status === "done" ? 1 : 0;
+      const bDone = b.status === "done" ? 1 : 0;
+      if (aDone !== bDone) return aDone - bDone;
+      const aMine = _isMyRtcTask(a) ? 0 : 1;
+      const bMine = _isMyRtcTask(b) ? 0 : 1;
+      if (aMine !== bMine) return aMine - bMine;
+      const aToday = (Boolean(a.is_today) || a.horizon === "today") ? 0 : 1;
+      const bToday = (Boolean(b.is_today) || b.horizon === "today") ? 0 : 1;
+      if (aToday !== bToday) return aToday - bToday;
+      return 0;
+    });
+  }
 
   if (visible.length === 0) {
     const hiddenTotal = (_tasksStats.total || 0);
@@ -282,10 +313,14 @@ function renderTasksList() {
         ? `<a href="${esc(t.gerrit_url)}" target="_blank" rel="noopener" class="chip mono" style="font-size:10px;padding:1px 6px;background:rgba(88,166,255,0.16);color:#58a6ff;text-decoration:none;" title="Open Gerrit CL #${esc(t.gerrit_change_id)}">🔗 CL #${esc(t.gerrit_change_id)}</a>`
         : `<span class="chip mono" style="font-size:10px;padding:1px 6px;background:rgba(88,166,255,0.16);color:#58a6ff;">CL #${esc(t.gerrit_change_id)}</span>`)
       : "";
+    const isMyRtc = _isMyRtcTask(t);
     const rtcChip = !isReview && t.rtc_id
       ? (t.rtc_url
-        ? `<a href="${esc(t.rtc_url)}" target="_blank" rel="noopener" class="chip mono" style="font-size:10px;padding:1px 6px;background:rgba(210,153,34,0.16);color:#e3b341;text-decoration:none;" title="Open IBM RTC #${esc(t.rtc_id)}" onclick="event.stopPropagation();">🎫 RTC #${esc(t.rtc_id)} ↗</a>`
-        : `<span class="chip mono" style="font-size:10px;padding:1px 6px;background:rgba(210,153,34,0.16);color:#e3b341;">🎫 RTC #${esc(t.rtc_id)}</span>`)
+        ? `<a href="${esc(t.rtc_url)}" target="_blank" rel="noopener" class="chip mono" style="font-size:10px;padding:1px 6px;background:rgba(210,153,34,0.2);color:#e3b341;border:1px solid rgba(227,179,65,0.45);text-decoration:none;font-weight:600;" title="Open IBM RTC #${esc(t.rtc_id)}" onclick="event.stopPropagation();">🎫 RTC #${esc(t.rtc_id)} ↗</a>`
+        : `<span class="chip mono" style="font-size:10px;padding:1px 6px;background:rgba(210,153,34,0.2);color:#e3b341;border:1px solid rgba(227,179,65,0.45);font-weight:600;">🎫 RTC #${esc(t.rtc_id)}</span>`)
+      : "";
+    const rtcMineBadge = isMyRtc
+      ? `<span class="chip" style="font-size:10px;padding:1px 6px;background:rgba(56,189,248,0.18);color:#38bdf8;border:1px solid rgba(56,189,248,0.4);font-weight:600;" title="IBM RTC Work Item assigned to ${esc(t.rtc_owner || _tasksRtcUsername || "me")}">👤 Assigned to Me</span>`
       : "";
     const trelloChip = !isReview && t.trello_id
       ? (t.trello_url
@@ -343,9 +378,12 @@ function renderTasksList() {
           <button class="btn ghost task-btn-edit" data-id="${esc(t.id)}" style="font-size:11px;padding:3px 7px;" title="Edit task">✎</button>
           <button class="btn ghost task-btn-del" data-id="${esc(t.id)}" style="font-size:11px;padding:3px 7px;color:#f85149;" title="Delete task">🗑</button>`;
 
+    const cardClass = `flow-card task-card${isMyRtc && !isDone ? " task-card-rtc-mine" : ""}`;
+    const cardLeftBorder = isReview ? rsm.color : (isMyRtc && !isDone ? "#e3b341" : barColor);
+
     return `
-      <div class="flow-card task-card" data-task-id="${esc(t.id)}"
-        style="padding:11px 14px;border-left:3px solid ${isReview ? rsm.color : barColor};opacity:${isDone ? "0.72" : "1"};cursor:pointer;"
+      <div class="${cardClass}" data-task-id="${esc(t.id)}"
+        style="padding:11px 14px;border-left:${isMyRtc && !isDone ? "4px" : "3px"} solid ${cardLeftBorder};opacity:${isDone ? "0.72" : "1"};cursor:pointer;"
         title="Click to view full task details">
         <div style="display:flex;align-items:flex-start;justify-content:space-between;gap:10px;flex-wrap:wrap;">
           <div style="flex:1;min-width:220px;">
@@ -355,6 +393,7 @@ function renderTasksList() {
               ${primaryBadge}
               ${clChip}
               ${rtcChip}
+              ${rtcMineBadge}
               ${trelloChip}
               ${ownerChip}
               ${crChip}
@@ -1132,6 +1171,7 @@ async function loadTasks() {
     const res = await api(`/api/tasks?${params.toString()}`, { cache: "no-store" });
     _tasksList = res.tasks || [];
     updateTasksGerritStatusUI(res.gerrit_connected);
+    _tasksRtcUsername = String(res.rtc_username || "");
     updateTasksExternalSyncStatusUI(res.rtc_connected, res.trello_connected);
     if (res.periods) renderTasksPeriodSelects(res.periods);
     renderTasksStats(res.stats || {});

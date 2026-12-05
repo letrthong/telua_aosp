@@ -3231,11 +3231,21 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
 
               <div style="display:grid;grid-template-columns:1fr 1.5fr;gap:8px;margin-bottom:10px;">
                 <div>
-                  <label class="meta" style="font-size:10.5px;display:block;margin-bottom:3px;">Project Area UUID
-                    (Optional)</label>
+                  <label class="meta rtc-help-wrap" for="ai-mcp-rtc-project" tabindex="0"
+                    style="font-size:10.5px;display:inline-flex;align-items:center;gap:4px;margin-bottom:3px;cursor:help;">
+                    <span>Project Name (Optional)</span>
+                    <span class="rtc-help-icon" aria-hidden="true">ⓘ</span>
+                    <span class="rtc-help-popover" role="tooltip">
+                      <b>Cách lấy Project Name từ link web IBM RTC:</b><br>
+                      Mở một Work Item trên trình duyệt, nhìn thanh địa chỉ:<br>
+                      <code>https://rtc.company.com/ccm/web/projects/<b style="color:#e3b341;">MyProject</b>#action=...</code><br>
+                      ➜ Copy đúng đoạn nằm ngay sau <code>/web/projects/</code> (trước dấu <code>#</code> hoặc <code>?</code>), ví dụ: <code>MyProject</code>.<br>
+                      <span style="opacity:0.8;">(Nếu tên có <code>%20</code> thì thay bằng dấu cách; để trống để tìm trên toàn bộ dự án.)</span>
+                    </span>
+                  </label>
                   <input type="text" id="ai-mcp-rtc-project" class="term-input mono"
                     style="width:100%;box-sizing:border-box;font-size:11.5px;"
-                    placeholder="e.g. _aBcDeFgHiJkLmNoP (optional)" autocomplete="off">
+                    placeholder="e.g. MyProject (optional)" autocomplete="off">
                 </div>
                 <div>
                   <label class="meta" style="font-size:10.5px;display:block;margin-bottom:3px;">Default OSLC

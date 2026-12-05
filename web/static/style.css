@@ -847,6 +847,59 @@ code,
   padding-top: 14px;
 }
 
+.task-card.task-card-rtc-mine {
+  background: linear-gradient(90deg, rgba(227, 179, 65, 0.11) 0%, rgba(56, 189, 248, 0.05) 100%);
+  border-color: rgba(227, 179, 65, 0.42);
+  box-shadow: 0 2px 10px rgba(227, 179, 65, 0.08);
+}
+
+.task-card.task-card-rtc-mine:hover {
+  border-color: rgba(227, 179, 65, 0.72);
+}
+
+.rtc-help-wrap {
+  position: relative;
+}
+
+.rtc-help-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 14px;
+  height: 14px;
+  border-radius: 50%;
+  font-size: 10px;
+  color: var(--accent);
+  border: 1px solid var(--accent);
+  line-height: 1;
+}
+
+.rtc-help-popover {
+  display: none;
+  position: absolute;
+  left: 0;
+  bottom: calc(100% + 6px);
+  z-index: 120;
+  width: 390px;
+  max-width: 82vw;
+  padding: 9px 11px;
+  border-radius: 8px;
+  background: var(--bg-soft);
+  border: 1px solid var(--accent);
+  color: var(--text);
+  font-size: 11px;
+  line-height: 1.5;
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
+  pointer-events: none;
+  white-space: normal;
+}
+
+.rtc-help-wrap:hover .rtc-help-popover,
+.rtc-help-wrap:focus .rtc-help-popover,
+.rtc-help-wrap:focus-within .rtc-help-popover {
+  display: block;
+}
+
 #modal-settings .theme-select {
   width: 100%;
   max-width: 460px;

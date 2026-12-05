@@ -828,10 +828,12 @@ def api_tasks_list():
     except Exception:
         gerrit_connected = False
     rtc_connected = False
+    rtc_username = ""
     try:
         from .ai_rtc import get_ai_rtc_public_config
         rcfg = get_ai_rtc_public_config()
         rtc_connected = bool(rcfg.get("enabled") and rcfg.get("base_url") and rcfg.get("has_password"))
+        rtc_username = str(rcfg.get("username") or "").strip()
     except Exception:
         rtc_connected = False
     trello_connected = False
@@ -853,6 +855,7 @@ def api_tasks_list():
         "periods": periods,
         "gerrit_connected": gerrit_connected,
         "rtc_connected": rtc_connected,
+        "rtc_username": rtc_username,
         "trello_connected": trello_connected,
     })
     resp.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
@@ -877,7 +880,11 @@ def sync_rtc_work_items_to_tasks(
     only_my_items: Optional[bool] = None,
 ) -> Tuple[bool, dict, str]:
     """Pull IBM RTC Work Items and upsert them into Current Tasks (deduplicated by rtc_id)."""
-    from .ai_rtc import fetch_rtc_work_items
+    from .ai_rtc import fetch_rtc_work_items, get_ai_rtc_config
+
+    rcfg = get_ai_rtc_config()
+    rtc_user_lower = str(rcfg.get("username") or "").strip().lower()
+    effective_only_mine = bool(only_my_items) if only_my_items is not None else bool(rcfg.get("only_my_items", True))
 
     override = {"only_my_items": bool(only_my_items)} if only_my_items is not None else None
     ok, items, err = fetch_rtc_work_items(
@@ -923,11 +930,20 @@ def sync_rtc_work_items_to_tasks(
                 note_lines.append(wi["description"][:600])
             note_text = "\n".join(note_lines)[:2000]
 
+            rtc_owner = str(wi.get("owner") or "").strip()
+            rtc_is_mine = bool(
+                effective_only_mine
+                or (rtc_user_lower and rtc_user_lower in rtc_owner.lower())
+            )
+
             if wid in by_rtc:
                 idx = by_rtc[wid]
                 existing = dict(active[idx])
                 existing["title"] = title
                 existing["rtc_url"] = str(wi.get("url") or existing.get("rtc_url") or "")[:300]
+                if rtc_owner:
+                    existing["rtc_owner"] = rtc_owner[:120]
+                existing["rtc_is_mine"] = rtc_is_mine
                 if not existing.get("notes"):
                     existing["notes"] = note_text
                 existing["updated_at"] = now
@@ -948,6 +964,8 @@ def sync_rtc_work_items_to_tasks(
                     "notes": note_text,
                     "rtc_id": wid,
                     "rtc_url": str(wi.get("url") or "")[:300],
+                    "rtc_owner": rtc_owner[:120],
+                    "rtc_is_mine": rtc_is_mine,
                     "created_by": "ai",
                     "created_at": now,
                     "updated_at": now,
