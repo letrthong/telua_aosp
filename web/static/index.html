@@ -2649,11 +2649,10 @@
   <!-- ============ AI Provider Config modal ============ -->
   <div class="modal hidden" id="modal-ai-config">
     <div class="modal-box wide">
-      <h3>🤖 AI Provider Configuration</h3>
       <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:4px;">
         <h3 style="margin:0;">🤖 AI Provider Configuration</h3>
-        <button type="button" class="btn btn-xs ghost" id="btn-ai-cfg-cancel" title="Close" aria-label="Close">✕
-          Close</button>
+        <button type="button" class="btn btn-xs danger" id="btn-ai-cfg-cancel" title="Close" aria-label="Close"
+          style="background:#da3633;border-color:#f85149;color:#fff;font-weight:600;padding:4px 10px;">✕ Close</button>
       </div>
       <p class="meta">Configure LLM endpoints, MCP knowledge sources, token guardrails, and usage statistics.
         Shared config: <code>config/ai_agent/</code> · Personal/keys: <code>config/overlay/ai_agent/</code>
@@ -4481,14 +4480,12 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
         </div>
       </div>
 
-      <div class="modal-actions">
-        <button class="btn" id="btn-ai-cfg-cancel">Close</button>
-        <div class="modal-actions" id="ai-cfg-footer-actions">
-          <button class="btn primary" id="btn-ai-cfg-save" title="Save entire provider JSON registry">💾 Save
-            JSON</button>
-        </div>
+      <div class="modal-actions" id="ai-cfg-footer-actions">
+        <button class="btn primary" id="btn-ai-cfg-save" title="Save entire provider JSON registry">💾 Save
+          JSON</button>
       </div>
     </div>
+  </div>
 
     <!-- ============ AOSP Versions Manager Modal ============ -->
     <div class="modal hidden" id="modal-aosp-versions" style="z-index:1100;">
