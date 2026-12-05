@@ -477,6 +477,21 @@ class TestAgentToolsAndProviders(unittest.TestCase):
         )
         self.assertIsNone(agent_tools._validate_rst_mermaid_blocks(good_rst))
 
+        # Fabricated ASCII/tex diagrams in .. code-block:: text/tex must be rejected
+        fake_ascii_rst = (
+            "Sequence Diagram: Key & State Flow\n"
+            "----------------------------------\n\n"
+            ".. code-block:: text\n\n"
+            "   User -> Handler : ACTION_UP\n"
+            "   Handler --> Service : onStateChanged()\n"
+        )
+        err_ascii = agent_tools._validate_rst_mermaid_blocks(fake_ascii_rst)
+        self.assertIsNotNone(err_ascii)
+        self.assertIn("mermaid", err_ascii.lower())
+
+        fake_tex_rst = ".. code-block:: tex\n\n   A -> B\n"
+        self.assertIsNotNone(agent_tools._validate_rst_mermaid_blocks(fake_tex_rst))
+
 
 if __name__ == "__main__":
     unittest.main()

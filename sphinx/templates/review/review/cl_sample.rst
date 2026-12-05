@@ -11,23 +11,46 @@ Quick Verification & References
    * - Field
      - Value
    * - **Gerrit CL**
-     - `CL #123456 <https://gerrit.example.com/c/platform/packages/apps/Car/+/123456>`_
+     - `CL #123456 <https://gerrit.example.com/c/platform/packages/services/Core/+/123456>`_
+   * - **IBM RTC Work Item**
+     - `RTC 10042 <https://rtc.company.com/ccm/resource/itemName/com.ibm.team.workitem.WorkItem/10042>`_
    * - **Repository / Branch**
-     - ``platform/packages/apps/Car`` (``main``)
+     - ``platform/packages/services/Core`` (``main``)
    * - **Author / Reviewer**
      - ``alice`` / ``Telua AI + Reviewer``
    * - **Changed Files**
-     - - ``service/src/com/android/car/audio/CarAudioService.java`` (L142–L188)
-       - ``tests/carservice_unit_test/src/com/android/car/audio/CarAudioServiceTest.java`` (L55–L92)
+     - - ``service/src/com/example/core/CoreService.java`` (L142–L188)
+       - ``tests/unit/src/com/example/core/CoreServiceTest.java`` (L55–L92)
    * - **Verdict**
      - ``CR-1`` (1 Major finding + 1 Minor suggestion)
+
+Requirement Verification (IBM RTC)
+----------------------------------
+
+- **IBM RTC Work Item**: `RTC 10042 <https://rtc.company.com/ccm/resource/itemName/com.ibm.team.workitem.WorkItem/10042>`_
+- **Title**: [Platform] Prevent state reset during priority transition
+- **Requirement Summary**: Guard state mutation during active transition, preserve previous config index, and add unit test coverage.
+
+.. list-table:: Requirement vs. Implementation Check
+   :widths: 42 16 42
+   :header-rows: 1
+
+   * - RTC Requirement
+     - Status
+     - Code Verification
+   * - Guard state mutation during active transition
+     - **PASS**
+     - ``CoreService.java:L164`` checks ``isTransitionActive(zoneId)``
+   * - Thread-safe access under service lock
+     - **MISSING**
+     - Guard check runs outside ``synchronized (mImplLock)``
 
 Executive Summary (Before -> After)
 -----------------------------------
 
-- **Intent**: Prevent media volume reset when switching active audio zones during navigation ducking.
-- **Before**: ``applyZoneVolume()`` mutated ``mZoneStates`` without verifying whether a focus ducking transition was active.
-- **After**: Adds a guard check ``isDuckingActive(zoneId)`` before persisting the volume gain index.
+- **Intent**: Prevent state index reset when switching active zones during a priority transition.
+- **Before**: ``applyZoneState()`` mutated ``mZoneStates`` without verifying whether a priority transition was active.
+- **After**: Adds a guard check ``isTransitionActive(zoneId)`` before persisting the state index.
 
 Flow Diagram (Before vs After)
 ------------------------------
@@ -36,19 +59,19 @@ Flow Diagram (Before vs After)
 
    sequenceDiagram
        autonumber
-       actor Driver
-       participant NavApp as Navigation App
-       participant CAS as CarAudioService
-       participant HAL as AudioControl HAL
+       actor User
+       participant Client as Client App
+       participant CS as CoreService
+       participant HAL as SystemControl HAL
 
-       Driver->>NavApp: Start Turn-by-Turn Guidance
-       NavApp->>CAS: requestAudioFocus(GAIN_TRANSIENT_MAY_DUCK)
-       CAS->>HAL: setFadeTowardFront / applyDucking()
-       CAS->>CAS: applyZoneVolume(zoneId, groupId)
-       alt isDuckingActive(zoneId) == true
-           CAS-->>CAS: Skip persisting ducked gain (Fixed)
-       else Normal playback
-           CAS->>HAL: setGroupVolume(zoneId, groupId, index)
+       User->>Client: Trigger Priority Event
+       Client->>CS: requestPrioritySession(TRANSIENT)
+       CS->>HAL: applyTransitionPolicy()
+       CS->>CS: applyZoneState(zoneId, groupId)
+       alt isTransitionActive(zoneId) == true
+           CS-->>CS: Skip persisting transient state (Fixed)
+       else Normal operation
+           CS->>HAL: setGroupState(zoneId, groupId, index)
        end
 
 Cross-File Impact Analysis
@@ -57,9 +80,9 @@ Cross-File Impact Analysis
 .. mermaid::
 
    graph LR
-       CAS["CarAudioService.java<br/>applyZoneVolume()"] --> VolMgr["CarAudioVolumeGroup.java<br/>setCurrentGainIndex()"]
-       CAS --> Duck["CarDucking.java<br/>isDuckingActive()"]
-       Binder["ICarAudio.aidl<br/>setGroupVolume()"] --> CAS
+       CS["CoreService.java<br/>applyZoneState()"] --> StateMgr["ZoneStateGroup.java<br/>setCurrentIndex()"]
+       CS --> Policy["PriorityPolicy.java<br/>isTransitionActive()"]
+       Binder["ICoreService.aidl<br/>setGroupState()"] --> CS
 
 Detailed Review Findings
 ------------------------
@@ -73,29 +96,29 @@ Detailed Review Findings
      - Issue Description
      - Suggested Fix
    * - **MAJOR**
-     - ``CarAudioService.java:L164``
-     - ``isDuckingActive(zoneId)`` is called outside ``mImplLock``, creating a TOCTOU race if ducking ends concurrently on the binder thread.
-     - Acquire ``synchronized (mImplLock)`` before checking ``isDuckingActive(zoneId)`` and updating ``mZoneStates``.
+     - ``CoreService.java:L164``
+     - ``isTransitionActive(zoneId)`` is called outside ``mImplLock``, creating a TOCTOU race if the transition ends concurrently on the binder thread.
+     - Acquire ``synchronized (mImplLock)`` before checking ``isTransitionActive(zoneId)`` and updating ``mZoneStates``.
    * - **MINOR**
-     - ``CarAudioService.java:L172``
-     - Debug log prints raw gain index without ``zoneId`` / ``groupId``, making multi-zone logcat triage harder.
+     - ``CoreService.java:L172``
+     - Debug log prints raw state index without ``zoneId`` / ``groupId``, making multi-zone logcat triage harder.
      - Include ``zoneId`` and ``groupId`` in ``Slogf.d(TAG, ...)``.
 
 Git History & Regression Check
 ------------------------------
 
-- Checked prior commits touching ``CarAudioService.java:L150-L185``: no previous workaround is reverted by this change.
+- Checked prior commits touching ``CoreService.java:L150-L185``: no previous workaround is reverted by this change.
 
 Unit Test Coverage
 ------------------
 
-- ``CarAudioServiceTest.java`` covers the happy path (ducking active -> skip persist), **missing** a concurrent test case when ducking ends mid-call.
+- ``CoreServiceTest.java`` covers the happy path (transition active -> skip persist), **missing** a concurrent test case when transition ends mid-call.
 
 Unverified Assumptions & Questions for Author
 ---------------------------------------------
 
-1. Does this behavior also apply to secondary passenger zones, or only ``PRIMARY_AUDIO_ZONE``?
-2. Has multi-zone ducking + volume key press been verified on target hardware with ``tel logcat``?
+1. Does this behavior also apply to secondary zones, or only ``PRIMARY_ZONE``?
+2. Has multi-zone transition + key press been verified on target hardware with ``tel logcat``?
 
 Findings Breakdown
 ------------------

@@ -485,6 +485,40 @@ def _validate_rst_mermaid_blocks(new_text: str) -> Optional[str]:
     errors: List[str] = []
     i = 0
     while i < len(lines):
+        # Reject unsupported/fabricated `.. code-block:: tex|text|ascii|plain` blocks used for ASCII diagrams
+        m_cb = re.match(r"^\s*\.\.\s+code-block::\s*(\S+)\s*$", lines[i], flags=re.IGNORECASE)
+        if m_cb and m_cb.group(1).lower() in ("tex", "text", "ascii", "plain", "none"):
+            cb_lang = m_cb.group(1)
+            cb_line = i + 1
+            cb_indent = len(lines[i]) - len(lines[i].lstrip(" \t"))
+            # Check recent non-empty heading above this block
+            prev_heading = ""
+            for back in range(i - 1, max(-1, i - 6), -1):
+                st = lines[back].strip()
+                if st and not re.match(r"^[-=~^`\"#*+]{3,}$", st):
+                    prev_heading = st.lower()
+                    break
+            i += 1
+            cb_body: List[str] = []
+            while i < len(lines):
+                ln = lines[i]
+                if not ln.strip():
+                    i += 1
+                    continue
+                if len(ln) - len(ln.lstrip(" \t")) <= cb_indent:
+                    break
+                cb_body.append(ln)
+                i += 1
+            body_text = "\n".join(cb_body)
+            is_diag_heading = any(k in prev_heading for k in ("sequence", "diagram", "flow", "architecture", "impact"))
+            has_ascii_arrows = bool(re.search(r"(-->|<--|->>|<<-|\+---+|[│┌┐└┘├┤┬┴┼])", body_text)) or len(re.findall(r"->", body_text)) >= 2
+            if cb_lang.lower() == "tex" or (is_diag_heading and has_ascii_arrows):
+                errors.append(
+                    f"Line {cb_line}: `.. code-block:: {cb_lang}` is NOT allowed for diagrams (Sphinx templates do not use ASCII/tex blocks for diagrams). "
+                    "Replace it with a valid `.. mermaid::` block (`sequenceDiagram` or `graph LR`) matching `sphinx/templates/review/review/cl_sample.rst`."
+                )
+            continue
+
         if re.match(r"^\s*\.\.\s+mermaid::\s*$", lines[i]):
             dir_indent = len(lines[i]) - len(lines[i].lstrip(" \t"))
             i += 1
