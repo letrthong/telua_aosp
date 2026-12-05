@@ -486,6 +486,95 @@ async function previewAIMcpGerritChanges() {
 }
 
 // ---------------- Confluence (Internal Wiki) ----------------
+let _aiConfluenceProjectFilters = [];
+
+function _renderAIMcpConfluenceProjectFilters(effectiveCql = "") {
+  const listEl = $("#ai-mcp-confluence-pf-list");
+  const cntEl = $("#ai-mcp-confluence-pf-count");
+  const cqlEl = $("#ai-mcp-confluence-effective-cql");
+  const items = Array.isArray(_aiConfluenceProjectFilters) ? _aiConfluenceProjectFilters : [];
+  const activeCount = items.filter(f => f.enabled !== false).length;
+  if (cntEl) cntEl.textContent = String(activeCount);
+  if (cqlEl) {
+    cqlEl.textContent = effectiveCql ? `CQL: ${effectiveCql}` : "CQL: (all accessible pages)";
+    cqlEl.title = effectiveCql || "No filter — queries all accessible Confluence pages";
+  }
+  if (!listEl) return;
+  if (!items.length) {
+    listEl.innerHTML = `<div class="meta" style="font-size:10.5px;">No project filters yet — queries all accessible Confluence pages.</div>`;
+    return;
+  }
+  listEl.innerHTML = items.map((pf, idx) => {
+    const chips = [];
+    if (pf.space) chips.push(`<span class="chip mono" style="font-size:10px;padding:1px 5px;">space:${esc(pf.space)}</span>`);
+    if (pf.ancestor_id) chips.push(`<span class="chip mono" style="font-size:10px;padding:1px 5px;">tree:#${esc(pf.ancestor_id)}</span>`);
+    if (pf.title_contains) chips.push(`<span class="chip" style="font-size:10px;padding:1px 5px;">title~"${esc(pf.title_contains)}"</span>`);
+    if (pf.label) chips.push(`<span class="chip mono" style="font-size:10px;padding:1px 5px;">#${esc(pf.label)}</span>`);
+    if (pf.custom_cql) chips.push(`<span class="chip mono" style="font-size:10px;padding:1px 5px;">${esc(pf.custom_cql)}</span>`);
+    return `
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:5px 8px;border:1px solid var(--border);border-radius:6px;background:var(--bg);opacity:${pf.enabled !== false ? "1" : "0.55"};">
+        <label style="display:inline-flex;align-items:center;gap:6px;cursor:pointer;flex:1;min-width:0;flex-wrap:wrap;">
+          <input type="checkbox" class="ai-conf-pf-toggle" data-idx="${idx}" ${pf.enabled !== false ? "checked" : ""}>
+          <span style="font-size:11px;font-weight:600;color:var(--text);">${esc(pf.name || "Project")}</span>
+          ${chips.join(" ")}
+        </label>
+        <button type="button" class="btn btn-xs ghost ai-conf-pf-del" data-idx="${idx}" style="color:#f85149;padding:2px 6px;" title="Remove project filter">🗑</button>
+      </div>`;
+  }).join("");
+
+  listEl.querySelectorAll(".ai-conf-pf-toggle").forEach(cb => {
+    cb.addEventListener("change", () => {
+      const i = parseInt(cb.dataset.idx, 10);
+      if (!Number.isNaN(i) && _aiConfluenceProjectFilters[i]) {
+        _aiConfluenceProjectFilters[i].enabled = Boolean(cb.checked);
+        saveAIMcpConfluenceConfig(true);
+      }
+    });
+  });
+  listEl.querySelectorAll(".ai-conf-pf-del").forEach(btn => {
+    btn.addEventListener("click", () => {
+      const i = parseInt(btn.dataset.idx, 10);
+      if (!Number.isNaN(i)) {
+        _aiConfluenceProjectFilters.splice(i, 1);
+        saveAIMcpConfluenceConfig(true);
+      }
+    });
+  });
+}
+
+function addAIMcpConfluenceProjectFilter() {
+  const nameEl = $("#ai-mcp-confluence-pf-name");
+  const spaceEl = $("#ai-mcp-confluence-pf-space");
+  const ancEl = $("#ai-mcp-confluence-pf-ancestor");
+  const titleEl = $("#ai-mcp-confluence-pf-title");
+  const labelEl = $("#ai-mcp-confluence-pf-label");
+
+  const name = (nameEl?.value || "").trim();
+  const space = (spaceEl?.value || "").trim();
+  const ancestor_id = (ancEl?.value || "").trim();
+  const title_contains = (titleEl?.value || "").trim();
+  const label = (labelEl?.value || "").trim();
+
+  if (!space && !ancestor_id && !title_contains && !label) {
+    toast("Project Filter Incomplete", "Enter at least one criteria: Space, Root Page ID/URL, Title/Prefix, or Label.", "err", 3500);
+    return;
+  }
+  _aiConfluenceProjectFilters.push({
+    id: `pf_${Date.now()}`,
+    name: name || space || title_contains || label || "Project",
+    enabled: true,
+    space,
+    ancestor_id,
+    title_contains,
+    label,
+  });
+  if (nameEl) nameEl.value = "";
+  if (spaceEl) spaceEl.value = "";
+  if (ancEl) ancEl.value = "";
+  if (titleEl) titleEl.value = "";
+  if (labelEl) labelEl.value = "";
+  saveAIMcpConfluenceConfig(true);
+}
 
 function _renderAIMcpConfluenceCacheStats(stats) {
   const el = $("#ai-mcp-confluence-cache-info");
@@ -530,11 +619,13 @@ async function loadAIMcpConfluenceConfig() {
     if (tok) tok.value = "";
     const out = $("#ai-mcp-confluence-result");
     if (out) out.textContent = "";
+    _aiConfluenceProjectFilters = Array.isArray(c.project_filters) ? c.project_filters.map(x => ({ ...x })) : [];
+    _renderAIMcpConfluenceProjectFilters(c.effective_cql || "");
     _renderAIMcpConfluenceBadge(c);
   } catch { /* ignore */ }
 }
 
-async function saveAIMcpConfluenceConfig() {
+async function saveAIMcpConfluenceConfig(silentToast = false) {
   const btn = $("#btn-ai-mcp-confluence-save");
   if (btn) { btn.disabled = true; btn.textContent = "⏳ Saving..."; }
   try {
@@ -546,13 +637,24 @@ async function saveAIMcpConfluenceConfig() {
         base_url: ($("#ai-mcp-confluence-url")?.value || "").trim(),
         pat_token: ($("#ai-mcp-confluence-token")?.value || "").trim(),
         cql: ($("#ai-mcp-confluence-cql")?.value || "").trim(),
+        project_filters: _aiConfluenceProjectFilters,
         max_pages: parseInt($("#ai-mcp-confluence-max-pages")?.value || "0", 10) || undefined,
         cache_ttl_hours: parseFloat($("#ai-mcp-confluence-ttl")?.value || "168") || 168,
       }),
     });
     if ($("#ai-mcp-confluence-token")) $("#ai-mcp-confluence-token").value = "";
-    if (res?.confluence) _renderAIMcpConfluenceBadge(res.confluence);
-    toast("Confluence Settings Saved 📚", "Saved privately in config/overlay/ai_agent/ai_confluence.json.", "ok", 3500);
+    if (res?.confluence) {
+      _aiConfluenceProjectFilters = Array.isArray(res.confluence.project_filters)
+        ? res.confluence.project_filters.map(x => ({ ...x }))
+        : _aiConfluenceProjectFilters;
+      _renderAIMcpConfluenceProjectFilters(res.confluence.effective_cql || "");
+      _renderAIMcpConfluenceBadge(res.confluence);
+    }
+    if (!silentToast) {
+      toast("Confluence Settings Saved 📚", "Saved privately in config/overlay/ai_agent/ai_confluence.json.", "ok", 3500);
+    } else {
+      toast("Project Filters Updated 🗂", `${_aiConfluenceProjectFilters.filter(f => f.enabled !== false).length} active project filter(s) saved.`, "ok", 2200);
+    }
   } catch (err) {
     toast("Save Confluence Failed", err.message, "err");
   } finally {

@@ -301,6 +301,45 @@ class TestTasksAndExternalSync(unittest.TestCase):
         )
         self.assertEqual(ai_gerrit.extract_rtc_ids(msg), ["2747122", "10042", "998877"])
 
+    def test_confluence_multi_project_filters_cql_and_persistence(self):
+        from web.ai import ai_confluence
+        cfg_file = Path(self.tmp.name) / "ai_confluence.json"
+        with patch.object(ai_confluence, "_confluence_cfg_file", return_value=cfg_file):
+            ai_confluence.save_ai_confluence_config({
+                "enabled": True,
+                "base_url": "https://wiki.company.com",
+                "project_filters": [
+                    {
+                        "id": "pf1",
+                        "name": "Project A",
+                        "enabled": True,
+                        "space": "ENG",
+                        "ancestor_id": "https://wiki.company.com/pages/viewpage.action?pageId=123456",
+                    },
+                    {
+                        "id": "pf2",
+                        "name": "Project B",
+                        "enabled": True,
+                        "title_contains": "CoreSpec",
+                        "label": "arch",
+                    },
+                    {
+                        "id": "pf3",
+                        "name": "Disabled Project",
+                        "enabled": False,
+                        "space": "OLD",
+                    },
+                ],
+            })
+            pub = ai_confluence.get_ai_confluence_public_config()
+            self.assertEqual(len(pub["project_filters"]), 3)
+            self.assertEqual(pub["project_filters"][0]["ancestor_id"], "123456")
+            cql = pub["effective_cql"]
+            self.assertIn('space = "ENG" AND ancestor = 123456', cql)
+            self.assertIn('title ~ "CoreSpec" AND label = "arch"', cql)
+            self.assertIn(" OR ", cql)
+            self.assertNotIn("OLD", cql)
+
     def test_sync_trello_and_rtc_dedup_and_sync_all(self):
         fake_trello = [
             {"id": "tc1", "title": "Tune DSP EQ", "desc": "Check filter", "list_name": "In Progress",

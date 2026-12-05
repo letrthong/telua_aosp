@@ -43,7 +43,8 @@ _DEFAULT_CONFLUENCE_CFG = {
     "base_url": "",          # e.g. https://wiki.company.com (no trailing slash)
     "pat_token": "",         # Personal Access Token (Bearer)
     "verify_ssl": True,
-    "cql": "",               # Optional CQL filter, e.g. 'space=DOC AND label=platform'
+    "cql": "",               # Optional global CQL filter, e.g. 'space=DOC AND label=platform'
+    "project_filters": [],   # List of multi-project filter rules combined with OR
     "max_pages": 2000,       # Safety limit for full-site cache sync
     "max_page_kb": 512,      # Skip pages larger than this (KB) when caching
     "cache_ttl_hours": 168,  # 7 days (1 week): re-fetch & prune expired pages older than this
@@ -75,10 +76,94 @@ def get_ai_confluence_config() -> dict:
         return cfg
 
 
+def _extract_confluence_page_id(raw: str) -> str:
+    """Extract numeric Confluence page ID from either a raw ID or a pasted Confluence page URL."""
+    s = str(raw or "").strip()
+    if not s:
+        return ""
+    if s.isdigit():
+        return s
+    for pat in (r"[?&]pageId=(\d+)", r"/pages/(\d+)\b", r"\b(\d{5,12})\b"):
+        m = re.search(pat, s, flags=re.IGNORECASE)
+        if m:
+            return m.group(1)
+    return ""
+
+
+def _cql_quote(val: str) -> str:
+    return str(val or "").replace("\\", "\\\\").replace('"', '\\"')
+
+
+def _normalize_project_filters(raw_list) -> List[dict]:
+    if not isinstance(raw_list, list):
+        return []
+    out: List[dict] = []
+    seen_ids = set()
+    for idx, item in enumerate(raw_list):
+        if not isinstance(item, dict):
+            continue
+        fid = str(item.get("id") or f"pf_{idx + 1}").strip()[:48]
+        if not fid or fid in seen_ids:
+            fid = f"pf_{idx + 1}_{len(out)}"
+        seen_ids.add(fid)
+        name = str(item.get("name") or "").strip()[:80]
+        space = str(item.get("space") or "").strip()[:64]
+        ancestor_id = _extract_confluence_page_id(item.get("ancestor_id") or "")
+        title_contains = str(item.get("title_contains") or "").strip()[:120]
+        label = str(item.get("label") or "").strip()[:64]
+        custom_cql = str(item.get("custom_cql") or "").strip()[:300]
+        if not any((space, ancestor_id, title_contains, label, custom_cql)):
+            continue
+        out.append({
+            "id": fid,
+            "name": name or space or title_contains or (f"Page #{ancestor_id}" if ancestor_id else label or "Project Filter"),
+            "enabled": bool(item.get("enabled", True)),
+            "space": space,
+            "ancestor_id": ancestor_id,
+            "title_contains": title_contains,
+            "label": label,
+            "custom_cql": custom_cql,
+        })
+    return out[:50]
+
+
+def build_confluence_filter_cql(cfg: dict) -> str:
+    """Build combined CQL from enabled multi-project filters (OR) + optional global `cql` (AND)."""
+    filters = _normalize_project_filters((cfg or {}).get("project_filters") or [])
+    project_clauses: List[str] = []
+    for pf in filters:
+        if not pf.get("enabled", True):
+            continue
+        parts: List[str] = []
+        if pf.get("space"):
+            parts.append(f'space = "{_cql_quote(pf["space"])}"')
+        if pf.get("ancestor_id"):
+            parts.append(f'ancestor = {pf["ancestor_id"]}')
+        if pf.get("title_contains"):
+            parts.append(f'title ~ "{_cql_quote(pf["title_contains"])}"')
+        if pf.get("label"):
+            parts.append(f'label = "{_cql_quote(pf["label"])}"')
+        if pf.get("custom_cql"):
+            parts.append(f'({pf["custom_cql"]})')
+        if parts:
+            clause = " AND ".join(parts)
+            project_clauses.append(f"({clause})" if len(parts) > 1 else clause)
+
+    global_cql = str((cfg or {}).get("cql") or "").strip()
+    combined_parts: List[str] = []
+    if project_clauses:
+        proj_expr = " OR ".join(project_clauses)
+        combined_parts.append(f"({proj_expr})" if len(project_clauses) > 1 else proj_expr)
+    if global_cql:
+        combined_parts.append(f"({global_cql})")
+    return " AND ".join(combined_parts)
+
+
 def get_ai_confluence_public_config() -> dict:
     """Return Confluence config safe for UI display (PAT masked)."""
     cfg = get_ai_confluence_config()
     tok = str(cfg.get("pat_token") or "")
+    pfilters = _normalize_project_filters(cfg.get("project_filters") or [])
     return {
         "enabled": bool(cfg.get("enabled", False)),
         "base_url": str(cfg.get("base_url") or ""),
@@ -86,6 +171,8 @@ def get_ai_confluence_public_config() -> dict:
         "pat_token_masked": _mask_secret(tok),
         "verify_ssl": bool(cfg.get("verify_ssl", True)),
         "cql": str(cfg.get("cql") or ""),
+        "project_filters": pfilters,
+        "effective_cql": build_confluence_filter_cql({**cfg, "project_filters": pfilters}),
         "max_pages": int(cfg.get("max_pages") or _DEFAULT_CONFLUENCE_CFG["max_pages"]),
         "cache_ttl_hours": float(cfg.get("cache_ttl_hours") or _DEFAULT_CONFLUENCE_CFG["cache_ttl_hours"]),
         "cache_stats": get_confluence_cache_stats(float(cfg.get("cache_ttl_hours") or _DEFAULT_CONFLUENCE_CFG["cache_ttl_hours"])),
@@ -115,6 +202,8 @@ def save_ai_confluence_config(updates: dict) -> dict:
             cfg["base_url"] = str(updates["base_url"] or "").strip().rstrip("/")
         if "cql" in updates:
             cfg["cql"] = str(updates["cql"] or "").strip()
+        if "project_filters" in updates and isinstance(updates["project_filters"], list):
+            cfg["project_filters"] = _normalize_project_filters(updates["project_filters"])
         if "max_pages" in updates:
             try:
                 cfg["max_pages"] = max(1, min(int(updates["max_pages"]), MAX_PAGES_HARD_LIMIT))
@@ -338,9 +427,9 @@ def search_confluence_pages(query: str, limit: int = 10, cql_extra: str = "") ->
     if not q:
         return False, [], "Missing search query."
 
-    # Build CQL: text search with optional site-wide cql filter from config
+    # Build CQL: text search with optional multi-project & global CQL filters from config
     cfg = get_ai_confluence_config()
-    base_cql = str(cfg.get("cql") or "").strip()
+    base_cql = build_confluence_filter_cql(cfg)
     extra = (cql_extra or "").strip()
     cql_parts = [f'text ~ "{q.replace(chr(34), chr(39) * 2)}"']
     if base_cql:
@@ -523,9 +612,9 @@ def sync_confluence_cache(progress_cb=None, should_stop=None) -> dict:
     # Remove expired cache files (> TTL, e.g. > 7 days) before refreshing
     pruned = prune_expired_confluence_cache(ttl_hours)
 
-    # CQL: site-wide filter from config, else all pages (type=page)
-    base_cql = str(cfg.get("cql") or "").strip() or "type=page"
-    cql = f"({base_cql})" if base_cql != "type=page" else "type=page"
+    # CQL: multi-project + global filter from config, else all pages (type=page)
+    base_cql = build_confluence_filter_cql(cfg)
+    cql = f"type=page AND ({base_cql})" if base_cql else "type=page"
 
     fetched, skipped, failed = 0, 0, 0
     start = 0

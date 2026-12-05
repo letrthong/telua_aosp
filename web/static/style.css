@@ -890,13 +890,27 @@ code,
   font-size: 11px;
   line-height: 1.5;
   box-shadow: 0 8px 24px rgba(0, 0, 0, 0.45);
-  pointer-events: none;
+  pointer-events: auto;
+  user-select: text;
+  -webkit-user-select: text;
+  cursor: text;
   white-space: normal;
+}
+
+/* Invisible hover bridge so moving the cursor from label into the popover never dismisses it */
+.rtc-help-popover::after {
+  content: "";
+  position: absolute;
+  left: 0;
+  right: 0;
+  top: 100%;
+  height: 10px;
 }
 
 .rtc-help-wrap:hover .rtc-help-popover,
 .rtc-help-wrap:focus .rtc-help-popover,
-.rtc-help-wrap:focus-within .rtc-help-popover {
+.rtc-help-wrap:focus-within .rtc-help-popover,
+.rtc-help-popover:hover {
   display: block;
 }
 

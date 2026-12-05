@@ -3118,6 +3118,43 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
                 </select>
               </div>
 
+              <!-- Multi-Project Filters (OR-combined across projects without needing a shared prefix) -->
+              <div
+                style="border:1px dashed var(--border);border-radius:6px;padding:9px 11px;margin-bottom:8px;background:rgba(255,255,255,0.015);">
+                <div
+                  style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
+                  <span style="font-size:11px;font-weight:600;color:var(--accent);"
+                    title="Add multiple project filters (Space, Root Page ID/URL, Title keyword, or Label). Enabled projects are combined with OR so you can search &amp; sync multiple projects without a shared prefix.">🗂
+                    Project Filters (<span id="ai-mcp-confluence-pf-count">0</span> active · OR-combined)</span>
+                  <span id="ai-mcp-confluence-effective-cql" class="meta mono"
+                    style="font-size:10px;max-width:65%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;"
+                    title="Effective CQL sent to Confluence search &amp; cache sync"></span>
+                </div>
+                <div id="ai-mcp-confluence-pf-list"
+                  style="display:flex;flex-direction:column;gap:5px;margin-bottom:8px;max-height:150px;overflow-y:auto;">
+                  <div class="meta" style="font-size:10.5px;">No project filters yet — queries all accessible Confluence pages.</div>
+                </div>
+                <div style="display:grid;grid-template-columns:1.1fr 0.75fr 1.2fr 0.95fr 0.75fr auto;gap:6px;align-items:center;">
+                  <input type="text" id="ai-mcp-confluence-pf-name" class="term-input"
+                    style="font-size:11px;padding:4px 6px;" placeholder="Project name (e.g. Project A)"
+                    title="Display name for this project filter" autocomplete="off">
+                  <input type="text" id="ai-mcp-confluence-pf-space" class="term-input mono"
+                    style="font-size:11px;padding:4px 6px;" placeholder="Space (e.g. DOC)"
+                    title="Optional Confluence Space Key" autocomplete="off">
+                  <input type="text" id="ai-mcp-confluence-pf-ancestor" class="term-input mono"
+                    style="font-size:11px;padding:4px 6px;" placeholder="Root Page ID or URL"
+                    title="Optional Root Page ID or pasted Confluence page URL — filters all child pages under that tree" autocomplete="off">
+                  <input type="text" id="ai-mcp-confluence-pf-title" class="term-input"
+                    style="font-size:11px;padding:4px 6px;" placeholder="Title / Prefix"
+                    title="Optional title keyword or prefix (CQL: title ~ ...)" autocomplete="off">
+                  <input type="text" id="ai-mcp-confluence-pf-label" class="term-input mono"
+                    style="font-size:11px;padding:4px 6px;" placeholder="Label"
+                    title="Optional Confluence page label" autocomplete="off">
+                  <button type="button" class="btn btn-xs primary" id="btn-ai-mcp-confluence-pf-add"
+                    title="Add project filter and save">➕ Add</button>
+                </div>
+              </div>
+
               <div id="ai-mcp-confluence-guide-box" class="hidden"
                 style="margin-bottom:8px;background:var(--bg);border:1px solid var(--accent);border-radius:6px;padding:10px 12px;font-size:11px;line-height:1.5;">
                 <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
@@ -3262,8 +3299,22 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
                     placeholder="e.g. MyProject (optional)" autocomplete="off">
                 </div>
                 <div>
-                  <label class="meta" style="font-size:10.5px;display:block;margin-bottom:3px;">Default OSLC
-                    Query</label>
+                  <label class="meta rtc-help-wrap" for="ai-mcp-rtc-query" tabindex="0"
+                    style="font-size:10.5px;display:inline-flex;align-items:center;gap:4px;margin-bottom:3px;cursor:help;">
+                    <span>Default OSLC Query</span>
+                    <span class="rtc-help-icon" aria-hidden="true">ⓘ</span>
+                    <span class="rtc-help-popover" role="tooltip" style="left:auto;right:0;width:430px;">
+                      <b>OSLC-CM <code>where</code> filter examples for IBM RTC:</b><br>
+                      • <code>oslc_cm:closed=false</code> — All open Work Items (default)<br>
+                      • <code>rtc_cm:ownedBy=&lt;https://.../ccm/oslc/users/USERID&gt;</code> — Filter by Owner UserID<br>
+                      • <code>dcterms:creator=&lt;https://.../ccm/oslc/users/USERID&gt;</code> — Filter by Creator UserID<br>
+                      • <code>dcterms:type="defect"</code> — Open Defects / Tasks / Stories<br>
+                      • <code>rtc_cm:filedAgainst="CategoryName"</code> — Filter by Filed Against / Component<br>
+                      • <code>rtc_cm:plannedFor="Sprint 12"</code> — Filter by Iteration / Planned For<br>
+                      • <code>oslc_cm:inprogress=true</code> — Items currently In Progress<br>
+                      <span style="opacity:0.8;">Combine with <code>and</code>. When <b>Only My Work Items</b> is checked, your Owner UserID filter is added automatically.</span>
+                    </span>
+                  </label>
                   <input type="text" id="ai-mcp-rtc-query" class="term-input mono"
                     style="width:100%;box-sizing:border-box;font-size:11.5px;" value="oslc_cm:closed=false"
                     placeholder="oslc_cm:closed=false" autocomplete="off">

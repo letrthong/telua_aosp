@@ -379,7 +379,8 @@ async function initAI() {
     $("#btn-ai-mcp-gerrit-guide-close")?.addEventListener("click", () => {
       $("#ai-mcp-gerrit-guide-box")?.classList.add("hidden");
     });
-    $("#btn-ai-mcp-confluence-save")?.addEventListener("click", saveAIMcpConfluenceConfig);
+    $("#btn-ai-mcp-confluence-save")?.addEventListener("click", () => saveAIMcpConfluenceConfig(false));
+    $("#btn-ai-mcp-confluence-pf-add")?.addEventListener("click", addAIMcpConfluenceProjectFilter);
     $("#btn-ai-mcp-confluence-test")?.addEventListener("click", testAIMcpConfluence);
     $("#btn-ai-mcp-confluence-sync")?.addEventListener("click", syncAIMcpConfluenceCache);
     $("#btn-ai-mcp-confluence-clear")?.addEventListener("click", clearAIMcpConfluenceCache);
