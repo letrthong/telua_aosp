@@ -167,7 +167,13 @@ Bạn có thể mở lại trang tài liệu Sphinx hoặc file .rst trên để
 
 --------------------------------------------------------------------------------
  IBM RTC (Rational Team Concert / EWM)
- -> Verify SSL Certificate
+ -> Verify SSL Certificate, Mặc định nên enable
+   ✓ Connected (jazz_form · 20 project areas)
+ But click btn sync 
+    - ✕ HTTP 404: {"oslc:statusCode":404,"prefixes":{"oslc":"http:\/\/open-services.net\/ns\/core#"},"oslc:message":"Not found: workitems"}
+	
+	Project Area UUID (Optional) 
+	oslc_cm:closed=false nên điền gi
 
 --------------------------------------------------------------------------------
 TESTING GAPS (cross-cutting) — updated 2026-12-01
