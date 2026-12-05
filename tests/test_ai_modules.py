@@ -292,6 +292,15 @@ class TestTasksAndExternalSync(unittest.TestCase):
         self.assertEqual(telua_web_tasks._normalize_review_status("CR+1"), "reviewing")
         self.assertEqual(telua_web_tasks._normalize_review_status("CR-1"), "changes_requested")
 
+    def test_extract_rtc_ids_from_gerrit_commit_message(self):
+        from web.ai import ai_gerrit
+        msg = (
+            "RTC-2747122: Fix service deadlock on shutdown\n\n"
+            "Related: RTC #10042, WI-998877\n"
+            "Ref: https://rtc.company.com/ccm/oslc/workitems/2747122\n"
+        )
+        self.assertEqual(ai_gerrit.extract_rtc_ids(msg), ["2747122", "10042", "998877"])
+
     def test_sync_trello_and_rtc_dedup_and_sync_all(self):
         fake_trello = [
             {"id": "tc1", "title": "Tune DSP EQ", "desc": "Check filter", "list_name": "In Progress",

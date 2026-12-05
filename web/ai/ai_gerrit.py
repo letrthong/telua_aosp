@@ -21,6 +21,7 @@
 
 import base64
 import json
+import re
 import ssl
 import threading
 import urllib.error
@@ -346,8 +347,29 @@ def fetch_gerrit_changes(
     return True, results, ""
 
 
+def extract_rtc_ids(text: str) -> List[str]:
+    """Extract unique numeric IBM RTC Work Item IDs from Gerrit subject/commit messages (e.g. RTC-12345, RTC #12345, WI-12345)."""
+    s = str(text or "")
+    if not s:
+        return []
+    found: List[str] = []
+    seen = set()
+    patterns = (
+        r"\b(?:RTC|WI|WorkItem)\s*[-#:]?\s*(\d{4,10})\b",
+        r"/workitems/(\d{4,10})\b",
+        r"viewWorkItem&(?:amp;)?id=(\d{4,10})\b",
+    )
+    for pat in patterns:
+        for m in re.finditer(pat, s, flags=re.IGNORECASE):
+            wid = m.group(1)
+            if wid not in seen:
+                seen.add(wid)
+                found.append(wid)
+    return found
+
+
 def fetch_gerrit_change_detail(change_id: str) -> Tuple[bool, dict, str]:
-    """Fetch full details and inline review comments for one Gerrit CL."""
+    """Fetch full details, commit message, linked RTC IDs, and inline review comments for one Gerrit CL."""
     creds, err = _resolve_gerrit_creds()
     if err:
         return False, {}, err
@@ -356,7 +378,10 @@ def fetch_gerrit_change_detail(change_id: str) -> Tuple[bool, dict, str]:
         return False, {}, "Missing Gerrit change number or Change-Id."
 
     enc_id = urllib.parse.quote(cid, safe="")
-    ok, detail, err = _gerrit_request(f"/a/changes/{enc_id}/detail?o=CURRENT_REVISION&o=CURRENT_FILES", creds)
+    ok, detail, err = _gerrit_request(
+        f"/a/changes/{enc_id}/detail?o=CURRENT_REVISION&o=CURRENT_FILES&o=CURRENT_COMMIT",
+        creds,
+    )
     if not ok or not isinstance(detail, dict):
         return False, {}, err or "Failed to load Gerrit change detail."
 
@@ -379,13 +404,19 @@ def fetch_gerrit_change_detail(change_id: str) -> Tuple[bool, dict, str]:
 
     revs = detail.get("revisions") or {}
     cur_rev = detail.get("current_revision") or ""
-    files = list(((revs.get(cur_rev) or {}).get("files") or {}).keys())[:100]
+    cur_rev_obj = revs.get(cur_rev) or {}
+    files = list((cur_rev_obj.get("files") or {}).keys())[:100]
+    commit_msg = str(((cur_rev_obj.get("commit") or {}).get("message")) or "").strip()
+    subject = str(detail.get("subject") or "")
+    rtc_ids = extract_rtc_ids(f"{subject}\n{commit_msg}")
     labels = detail.get("labels") or {}
     return True, {
         "number": detail.get("_number"),
         "project": detail.get("project"),
         "branch": detail.get("branch"),
-        "subject": detail.get("subject"),
+        "subject": subject,
+        "commit_message": commit_msg[:3000],
+        "rtc_ids": rtc_ids,
         "status": detail.get("status"),
         "owner": (detail.get("owner") or {}).get("name") or "",
         "updated": _fmt_gerrit_ts(detail.get("updated") or ""),
@@ -437,6 +468,14 @@ def _tool_gerrit_get_change_detail(args: dict) -> str:
         f"Project: {d['project']} | Branch: {d['branch']} | Status: {d['status']} | Owner: {d['owner']} | Updated: {d['updated']}",
         f"Labels: Code-Review={d['cr'] or '0'}, Verified={d['verified'] or '0'}",
     ]
+    if d.get("rtc_ids"):
+        ids_fmt = ", ".join(f"RTC-{rid}" for rid in d["rtc_ids"])
+        lines.append(
+            f"Linked IBM RTC Work Item(s): {ids_fmt} "
+            f"(Call rtc_get_work_item(work_item_id=\"{d['rtc_ids'][0]}\") to read requirements & verify implementation!)"
+        )
+    if d.get("commit_message"):
+        lines.append("Commit Message:\n" + d["commit_message"][:1500])
     if d["files"]:
         lines.append("Changed files: " + ", ".join(d["files"]))
     if d["comments"]:
