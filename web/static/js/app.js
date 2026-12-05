@@ -19,8 +19,18 @@
 function wire() {
   try { applyTheme(localStorage.getItem(THEME_KEY) || "vscode"); } catch { applyTheme("vscode"); }
 
-  // Settings modal (gear icon): theme picker + tab visibility list
+  // Settings modal (gear icon + "Config Manager" badge next to Telua Web): theme picker + tab visibility list
   $("#btn-settings")?.addEventListener("click", openSettingsModal);
+  const brandCfgBtn = $("#btn-brand-config-manager");
+  if (brandCfgBtn) {
+    brandCfgBtn.addEventListener("click", openSettingsModal);
+    brandCfgBtn.addEventListener("keydown", (e) => {
+      if (e.key === "Enter" || e.key === " ") {
+        e.preventDefault();
+        openSettingsModal();
+      }
+    });
+  }
   $("#btn-settings-close")?.addEventListener("click", () => $("#modal-settings")?.classList.add("hidden"));
   $("#settings-theme-select")?.addEventListener("change", (e) => {
     const val = e.target.value;
