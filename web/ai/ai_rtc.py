@@ -42,6 +42,11 @@ from .ai_config_paths import overlay_file as _ai_overlay_file
 
 _RTC_LOCK = threading.Lock()
 
+# Cache: base_url -> (fetched_at, {title_lower: uuid, uuid: uuid}) for Project Area resolution
+_PA_CACHE_LOCK = threading.Lock()
+_PA_UUID_CACHE: Dict[str, Tuple[float, Dict[str, str]]] = {}
+_PA_CACHE_TTL = 600.0
+
 VALID_RTC_AUTH_MODES = ("jazz_form", "basic", "cookie", "bearer")
 
 _DEFAULT_RTC_CFG = {
@@ -286,7 +291,7 @@ def _jazz_form_login(
         except Exception as exc:
             last_err = str(exc)
 
-    # Enterprise IBM ELM / JAS (e.g. Bosch ALM) often disables j_security_check in favor of
+    # Enterprise IBM ELM / JAS servers often disable j_security_check in favor of
     # HTTP Basic Auth (with NT creds or Jazz Application Password) or OIDC/SSO Cookie.
     # Try Basic Auth fallback automatically before failing.
     basic_headers = {
@@ -319,7 +324,7 @@ def _jazz_form_login(
     return (
         False,
         f"IBM RTC authentication failed ({last_err or 'HTTP 401'}){hint_extra}. "
-        f"Với server dùng SSO/OIDC (như Bosch ALM/ELM): hãy thử (1) dùng Application Password thay cho mật khẩu thường, "
+        f"Với server dùng SSO/OIDC: hãy thử (1) dùng Application Password thay cho mật khẩu thường, "
         f"hoặc (2) đổi Auth Mode sang '🍪 Browser Session Cookie' và dán Cookie từ trình duyệt đang đăng nhập RTC.",
         False,
     )
@@ -416,6 +421,57 @@ def _normalize_work_item(raw: dict, base_url: str) -> dict:
     }
 
 
+def _extract_project_area_name(raw: str) -> str:
+    """Accept a Project Area name, UUID, or a pasted RTC web URL
+    (e.g. .../ccm/web/projects/MyProject#action=...&id=12345) and return the
+    project area name/UUID token."""
+    s = str(raw or "").strip()
+    if not s:
+        return ""
+    m = re.search(r"/web/projects/([^/#?]+)", s)
+    if m:
+        return urllib.parse.unquote(m.group(1)).strip()
+    # Strip fragment/query if someone pasted "MyProject#action=..."
+    return s.split("#", 1)[0].split("?", 1)[0].strip()
+
+
+def _resolve_project_area_uuid(proj: str, creds: dict) -> str:
+    """Resolve a Project Area *name* (e.g. 'MyProject') into its internal UUID
+    required by /oslc/contexts/{uuid}/workitems.json. UUIDs pass through unchanged.
+    Uses the OSLC workitems catalog with a 10-minute cache."""
+    token = _extract_project_area_name(proj)
+    if not token:
+        return ""
+    base = creds["base_url"].rstrip("/")
+    with _PA_CACHE_LOCK:
+        cached = _PA_UUID_CACHE.get(base)
+        if cached and (time.monotonic() - cached[0]) < _PA_CACHE_TTL:
+            mapping = cached[1]
+            return mapping.get(token.lower()) or mapping.get(token) or token
+    ok, data, _err = _rtc_request_json("/oslc/workitems/catalog", creds, timeout=20)
+    mapping: Dict[str, str] = {}
+    if ok and isinstance(data, dict):
+        sps = data.get("oslc:serviceProvider") or data.get("oslc_cm:serviceProvider") or []
+        if isinstance(sps, dict):
+            sps = [sps]
+        for sp in sps:
+            if not isinstance(sp, dict):
+                continue
+            title = str(sp.get("dc:title") or sp.get("dcterms:title") or sp.get("title") or "").strip()
+            about = str(sp.get("rdf:about") or "")
+            m = re.search(r"/oslc/contexts/([^/]+)/workitems", about)
+            if not m:
+                continue
+            pa_uuid = m.group(1)
+            if title:
+                mapping[title.lower()] = pa_uuid
+            mapping[pa_uuid] = pa_uuid
+    if mapping:
+        with _PA_CACHE_LOCK:
+            _PA_UUID_CACHE[base] = (time.monotonic(), mapping)
+    return mapping.get(token.lower()) or mapping.get(token) or token
+
+
 def test_rtc_connection(override: Optional[dict] = None) -> Tuple[bool, dict, str]:
     """Verify IBM RTC connectivity & credentials via /oslc/workitems/catalog (30s hard cap)."""
     creds, err = _resolve_rtc_creds(override)
@@ -468,7 +524,9 @@ def fetch_rtc_work_items(
     qs = urllib.parse.urlencode(params)
 
     if proj:
-        path = f"/oslc/contexts/{urllib.parse.quote(proj)}/workitems.json?{qs}"
+        # Accept name, UUID, or pasted work-item URL; resolve to UUID
+        proj_uuid = _resolve_project_area_uuid(proj, creds)
+        path = f"/oslc/contexts/{urllib.parse.quote(proj_uuid)}/workitems.json?{qs}"
     else:
         path = f"/oslc/workitems.json?{qs}"
 
