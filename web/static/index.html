@@ -36,7 +36,7 @@
         <span class="logo">⚙</span>
         <div>
           <h1>Telua Web <span class="tag" id="btn-brand-config-manager" role="button" tabindex="0"
-              style="cursor:pointer;" title="Mở Settings — chọn ẩn/hiện Tabs &amp; đổi Theme giao diện">Config Manager</span></h1>
+              style="cursor:pointer;" title="Open Settings — toggle tab visibility &amp; switch UI theme">Config Manager</span></h1>
           <p class="sub">AOSP &amp; Automotive Toolkit</p>
         </div>
       </div>
@@ -1649,14 +1649,26 @@
             <button class="src-btn" data-scope="all" title="Show all tasks across all horizons">📋 All</button>
           </div>
           <div class="src-switch hidden" id="tasks-review-status-bar">
-            <button class="src-btn active" data-review-status="all" title="Show all review tasks">📋 All</button>
-            <button class="src-btn" data-review-status="pending" title="Filter Pending (CR 0) review tasks">⏳ Pending (0)</button>
-            <button class="src-btn" data-review-status="reviewing" title="Filter Reviewing (CR +1) tasks">🔎 Reviewing (+1)</button>
-            <button class="src-btn" data-review-status="changes_requested" title="Filter Changes Requested (CR -1/-2) tasks">🔧
+            <button class="src-btn active review-status-tip" data-review-status="all"
+              data-tip="Show all Review Tasks across all Gerrit states (CR 0, +1, -1/-2, +2, Merged)"
+              title="Show all Review Tasks across all Gerrit states (CR 0, +1, -1/-2, +2, Merged)">📋 All</button>
+            <button class="src-btn review-status-tip" data-review-status="pending"
+              data-tip="CR 0 — New CL or no Code-Review vote yet; waiting for review"
+              title="CR 0 — New CL or no Code-Review vote yet; waiting for review">⏳ Pending (0)</button>
+            <button class="src-btn review-status-tip" data-review-status="reviewing"
+              data-tip="CR +1 — Looks good to me, but someone else must approve (+2) to merge"
+              title="CR +1 — Looks good to me, but someone else must approve (+2) to merge">🔎 Reviewing (+1)</button>
+            <button class="src-btn review-status-tip" data-review-status="changes_requested"
+              data-tip="CR -1 / -2 — Changes requested (-1: needs fixes) or blocked from submit (-2)"
+              title="CR -1 / -2 — Changes requested (-1: needs fixes) or blocked from submit (-2)">🔧
               Changes Req (-1/-2)</button>
-            <button class="src-btn" data-review-status="approved" title="Filter Approved (CR +2) review tasks">✅
+            <button class="src-btn review-status-tip" data-review-status="approved"
+              data-tip="CR +2 — Looks good to me, approved and ready to submit/merge"
+              title="CR +2 — Looks good to me, approved and ready to submit/merge">✅
               Approved (+2)</button>
-            <button class="src-btn" data-review-status="merged" title="Filter Merged Gerrit CLs">🟣 Merged</button>
+            <button class="src-btn review-status-tip" data-review-status="merged"
+              data-tip="MERGED — CL has been submitted and merged into the target branch (auto-marked Done 100%)"
+              title="MERGED — CL has been submitted and merged into the target branch (auto-marked Done 100%)">🟣 Merged</button>
           </div>
           <div class="src-switch hidden" id="tasks-digest-source-bar"
             style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
@@ -3238,11 +3250,11 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
                     <span>Project Name (Optional)</span>
                     <span class="rtc-help-icon" aria-hidden="true">ⓘ</span>
                     <span class="rtc-help-popover" role="tooltip">
-                      <b>Cách lấy Project Name từ link web IBM RTC:</b><br>
-                      Mở một Work Item trên trình duyệt, nhìn thanh địa chỉ:<br>
+                      <b>How to find Project Name from the IBM RTC web URL:</b><br>
+                      Open any Work Item in your browser and check the address bar:<br>
                       <code>https://rtc.company.com/ccm/web/projects/<b style="color:#e3b341;">MyProject</b>#action=...</code><br>
-                      ➜ Copy đúng đoạn nằm ngay sau <code>/web/projects/</code> (trước dấu <code>#</code> hoặc <code>?</code>), ví dụ: <code>MyProject</code>.<br>
-                      <span style="opacity:0.8;">(Nếu tên có <code>%20</code> thì thay bằng dấu cách; để trống để tìm trên toàn bộ dự án.)</span>
+                      ➜ Copy the segment right after <code>/web/projects/</code> (before <code>#</code> or <code>?</code>), e.g. <code>MyProject</code>.<br>
+                      <span style="opacity:0.8;">(Replace <code>%20</code> with spaces if present; leave empty to query across all projects.)</span>
                     </span>
                   </label>
                   <input type="text" id="ai-mcp-rtc-project" class="term-input mono"
