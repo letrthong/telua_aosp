@@ -1159,30 +1159,36 @@
             title=""></span>
         </div>
         <div class="vscode-topbar-right">
-          <button class="btn btn-xs btn-3d-subtle hidden" id="btn-vscode-tel-b"
-            title="Chạy ngầm 'tel b' (Build &amp; Deploy AOSP) — log tự in bên tab AOSP, không rời Visual Code">🔨 tel
-            b</button>
-          <button class="btn btn-xs btn-3d-subtle hidden" id="btn-vscode-tel-t"
-            title="Chạy ngầm 'tel t' (Unit Test AOSP) — log tự in bên tab AOSP, không rời Visual Code">🧪 tel t</button>
-          <button class="btn btn-xs ghost" id="btn-vscode-ask-ai" disabled
-            title="Gửi ngữ cảnh file/đoạn code đang mở sang tab AI Agent để hỏi hoặc nhờ sửa code">🤖 Ask AI</button>
-          <button class="btn btn-xs ghost hidden" id="btn-vscode-back" disabled
-            title="Quay lại vị trí trước khi nhảy Definition (Alt+Left)">◀ Back</button>
-          <button class="btn btn-xs ghost" id="btn-vscode-find" disabled
-            title="Tìm &amp; Thay thế trong file (Ctrl+F / Ctrl+H)">🔍 Find</button>
-          <button class="btn btn-xs ghost" id="btn-vscode-outline" disabled
-            title="Danh sách hàm/class trong file (Ctrl+Shift+O) hoặc nhảy dòng (Ctrl+G)">📑 Outline</button>
-          <button class="btn btn-xs ghost" id="btn-vscode-grep"
-            title="Tìm kiếm nội dung code/hàm toàn project (Ctrl+Shift+F)">🌐 Grep</button>
-          <button class="btn btn-xs btn-3d-subtle hidden" id="btn-vscode-preview"
-            title="Xem trước file Markdown (.md) / Sphinx (.rst) trực tiếp">👁 Preview</button>
-          <button class="btn btn-xs ghost" id="btn-vscode-refresh" title="Tải lại cây thư mục">⟳ Refresh</button>
-          <button class="btn btn-xs ghost" id="btn-vscode-config"
-            title="Cấu hình trình soạn thảo Visual Code (format theo ngôn ngữ, khoảng trắng cuối dòng, Tab size, EOL...)">⚙
-            Config</button>
-          <button class="btn btn-xs ghost" id="btn-vscode-guide"
-            title="Hướng dẫn sử dụng &amp; bảng phím tắt Telua Visual Code">📘 Guide</button>
-          <button class="btn btn-xs btn-3d" id="btn-vscode-save" disabled title="Lưu file (Ctrl+S)">💾 Save</button>
+          <fieldset id="vscode-aosp-group" class="vscode-aosp-group hidden">
+            <legend>AOSP</legend>
+            <button class="btn btn-xs btn-3d-subtle hidden" id="btn-vscode-tel-b"
+              title="Chạy ngầm 'tel b' (Build &amp; Deploy AOSP) — log tự in bên tab AOSP, không rời Visual Code">🔨 tel
+              b</button>
+            <button class="btn btn-xs btn-3d-subtle hidden" id="btn-vscode-tel-t"
+              title="Chạy ngầm 'tel t' (Unit Test AOSP) — log tự in bên tab AOSP, không rời Visual Code">🧪 tel t</button>
+          </fieldset>
+          <fieldset class="vscode-aosp-group vscode-tools-group">
+            <legend>TOOLS</legend>
+            <button class="btn btn-xs btn-3d" id="btn-vscode-save" disabled title="Lưu file (Ctrl+S)">💾 Save</button>
+            <button class="btn btn-xs ghost" id="btn-vscode-ask-ai" disabled
+              title="Gửi ngữ cảnh file/đoạn code đang mở sang tab AI Agent để hỏi hoặc nhờ sửa code">🤖 Ask AI</button>
+            <button class="btn btn-xs ghost hidden" id="btn-vscode-back" disabled
+              title="Quay lại vị trí trước khi nhảy Definition (Alt+Left)">◀ Back</button>
+            <button class="btn btn-xs ghost" id="btn-vscode-find" disabled
+              title="Tìm &amp; Thay thế trong file (Ctrl+F / Ctrl+H)">🔍 Find</button>
+            <button class="btn btn-xs ghost" id="btn-vscode-outline" disabled
+              title="Danh sách hàm/class trong file (Ctrl+Shift+O) hoặc nhảy dòng (Ctrl+G)">📑 Outline</button>
+            <button class="btn btn-xs ghost" id="btn-vscode-grep"
+              title="Tìm kiếm nội dung code/hàm toàn project (Ctrl+Shift+F)">🌐 Grep</button>
+            <button class="btn btn-xs btn-3d-subtle hidden" id="btn-vscode-preview"
+              title="Xem trước file Markdown (.md) / Sphinx (.rst) trực tiếp">👁 Preview</button>
+            <button class="btn btn-xs ghost" id="btn-vscode-refresh" title="Tải lại cây thư mục">⟳ Refresh</button>
+            <button class="btn btn-xs ghost" id="btn-vscode-config"
+              title="Cấu hình trình soạn thảo Visual Code (format theo ngôn ngữ, khoảng trắng cuối dòng, Tab size, EOL...)">⚙
+              Config</button>
+            <button class="btn btn-xs ghost" id="btn-vscode-guide"
+              title="Hướng dẫn sử dụng &amp; bảng phím tắt Telua Visual Code">📘 Guide</button>
+          </fieldset>
         </div>
       </div>
 
@@ -1341,15 +1347,14 @@
                   class="vscode-kbd">F12</span></button>
               <button type="button" class="vscode-ctx-item" id="btn-vscode-ed-find-refs">🔎 Find All References <span
                   class="vscode-kbd">Shift+F12</span></button>
-              <button type="button" class="vscode-ctx-item" id="btn-vscode-ed-suggest">💡 Trigger Suggest (Gợi ý hàm)
-                <span class="vscode-kbd">Ctrl+Space</span></button>
+              <button type="button" class="vscode-ctx-item" id="btn-vscode-ed-suggest">💡 Trigger Suggest <span
+                  class="vscode-kbd">Ctrl+Space</span></button>
               <button type="button" class="vscode-ctx-item" id="btn-vscode-ed-ai-inline" style="color:#d2a8ff;">✨ AI
                 Inline Suggest <span class="vscode-kbd">Alt+\</span></button>
               <button type="button" class="vscode-ctx-item" id="btn-vscode-ed-ask-ai">🤖 Ask AI about this code</button>
               <button type="button" class="vscode-ctx-item" id="btn-vscode-ed-git-diff">🔀 Git Diff (Working /
                 HEAD~1)</button>
-              <button type="button" class="vscode-ctx-item" id="btn-vscode-ed-git-blame">📌 Git Blame (dòng hiện
-                tại)</button>
+              <button type="button" class="vscode-ctx-item" id="btn-vscode-ed-git-blame">📌 Git Blame (Current Line)</button>
               <button type="button" class="vscode-ctx-item" id="btn-vscode-ed-bookmark">🔖 Toggle Bookmark <span
                   class="vscode-kbd">F11</span></button>
               <div class="vscode-ctx-sep"></div>
@@ -1361,9 +1366,9 @@
                 <span class="vscode-kbd">Ctrl+Alt+O</span></button>
               <button type="button" class="vscode-ctx-item hidden" id="btn-vscode-ed-switch-hdr">🔄 Switch Header /
                 Source <span class="vscode-kbd">Alt+O</span></button>
-              <button type="button" class="vscode-ctx-item" id="btn-vscode-ed-format">✨ Format this file &amp; Save
-                <span class="vscode-kbd">Shift+Alt+F</span></button>
-              <button type="button" class="vscode-ctx-item" id="btn-vscode-ed-toggle-comment">💬 Toggle Comment (//)
+              <button type="button" class="vscode-ctx-item" id="btn-vscode-ed-format">✨ Format Document &amp; Save <span
+                  class="vscode-kbd">Shift+Alt+F</span></button>
+              <button type="button" class="vscode-ctx-item" id="btn-vscode-ed-toggle-comment">💬 Toggle Line Comment
                 <span class="vscode-kbd">Ctrl+/</span></button>
               <button type="button" class="vscode-ctx-item hidden" id="btn-vscode-ed-gen-getset"
                 style="color:#3fb950;">⚡ Generate… (Get/Set, Constructor, toString…) <span

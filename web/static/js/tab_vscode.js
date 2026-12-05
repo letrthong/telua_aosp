@@ -3243,8 +3243,8 @@ function vscodeShowEditorContextMenu(x, y, symbol) {
   if (fmtBtn) {
     fmtBtn.disabled = !tab || tab.readonly;
     fmtBtn.innerHTML = hasSelection
-      ? `✨ Format đoạn đã chọn (Style + Trim WS) &amp; Save <span class="vscode-kbd">Shift+Alt+F</span>`
-      : `✨ Format this file (Style + Trim WS) &amp; Save <span class="vscode-kbd">Shift+Alt+F</span>`;
+      ? `✨ Format Selection &amp; Save <span class="vscode-kbd">Shift+Alt+F</span>`
+      : `✨ Format Document &amp; Save <span class="vscode-kbd">Shift+Alt+F</span>`;
   }
   const cmtBtn = $("#btn-vscode-ed-toggle-comment");
   if (cmtBtn) {
@@ -3258,10 +3258,10 @@ function vscodeShowEditorContextMenu(x, y, symbol) {
     const nonEmpty = full.slice(lStart, lEnd).split(/\r?\n/).filter((ln) => ln.trim().length > 0);
     const escPfx = pfx.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
     const isCommented = nonEmpty.length > 0 && nonEmpty.every((ln) => new RegExp(`^[ \\t]*${escPfx}[ \\t]?`).test(ln));
-    const scopeTxt = hasSelection ? "đoạn đã chọn" : "dòng hiện tại";
+    const scopeTxt = hasSelection ? "Selection" : "Line";
     cmtBtn.innerHTML = isCommented
-      ? `💬 Uncomment ${scopeTxt} (bỏ ${esc(pfx)}) <span class="vscode-kbd">Ctrl+/</span>`
-      : `💬 Comment out ${scopeTxt} (${esc(pfx)}) <span class="vscode-kbd">Ctrl+/</span>`;
+      ? `💬 Uncomment ${scopeTxt} (${esc(pfx)}) <span class="vscode-kbd">Ctrl+/</span>`
+      : `💬 Comment ${scopeTxt} (${esc(pfx)}) <span class="vscode-kbd">Ctrl+/</span>`;
   }
   const edPrevBtn = $("#btn-vscode-ed-preview");
   if (edPrevBtn) {

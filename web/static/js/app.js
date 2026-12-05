@@ -122,6 +122,7 @@ function wire() {
   const applyAospSyncVscodeUI = (enabled) => {
     const chk = $("#chk-aosp-sync-vscode");
     if (chk) chk.checked = Boolean(enabled);
+    $("#vscode-aosp-group")?.classList.toggle("hidden", !enabled);
     $("#btn-vscode-tel-b")?.classList.toggle("hidden", !enabled);
     $("#btn-vscode-tel-t")?.classList.toggle("hidden", !enabled);
     const pill = $("#aosp-sync-vscode-pill");

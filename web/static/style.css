@@ -6498,3 +6498,65 @@ body.telua-popout-ai #btn-ai-popout-window {
 body.telua-popout-ai .layout {
   height: 100vh;
 }
+
+/* Visual Code: Compact bordered AOSP shortcut group (tel b / tel t) */
+.vscode-aosp-group {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  margin: -5px 4px 0 0;
+  padding: 2px 6px 3px;
+  border: 1px solid rgba(88, 166, 255, .45);
+  border-radius: 7px;
+  background: rgba(88, 166, 255, .06);
+}
+.vscode-aosp-group legend {
+  font-family: var(--mono);
+  font-size: 8.5px;
+  font-weight: 700;
+  letter-spacing: .06em;
+  color: var(--accent, #58a6ff);
+  padding: 0 4px;
+  line-height: 1;
+}
+.vscode-tools-group {
+  border-color: var(--border, #30363d);
+  background: rgba(255, 255, 255, .02);
+  margin-right: 0;
+}
+.vscode-tools-group legend {
+  color: var(--text-dim, #8b949e);
+}
+
+/* Visual Code: Compact 3D tactile buttons inside topbar AOSP & TOOLS groups */
+.vscode-topbar-right .vscode-aosp-group {
+  margin: -4px 4px 0 0;
+  padding: 2px 6px 4px;
+  gap: 5px;
+}
+.vscode-topbar-right .vscode-tools-group {
+  margin-right: 0;
+}
+.vscode-topbar-right .vscode-aosp-group .btn {
+  height: 22px;
+  padding: 0 7px;
+  font-size: 11px;
+  line-height: 20px;
+  border-radius: 5px;
+  background: linear-gradient(180deg, rgba(255, 255, 255, .09) 0%, rgba(255, 255, 255, .02) 100%);
+  border: 1px solid rgba(255, 255, 255, .14);
+  box-shadow: 0 2px 0 rgba(0, 0, 0, .5), inset 0 1px 0 rgba(255, 255, 255, .12);
+  transition: transform .08s ease, box-shadow .08s ease, border-color .12s ease, background .12s ease;
+}
+.vscode-topbar-right .vscode-aosp-group .btn:hover:not(:disabled) {
+  border-color: rgba(88, 166, 255, .6);
+  background: linear-gradient(180deg, rgba(88, 166, 255, .18) 0%, rgba(88, 166, 255, .06) 100%);
+}
+.vscode-topbar-right .vscode-aosp-group .btn:active:not(:disabled) {
+  transform: translateY(1px);
+  box-shadow: 0 1px 0 rgba(0, 0, 0, .5), inset 0 1px 2px rgba(0, 0, 0, .25);
+}
+.vscode-topbar-right .vscode-aosp-group .btn:disabled {
+  opacity: .45;
+  box-shadow: 0 1px 0 rgba(0, 0, 0, .3);
+}
