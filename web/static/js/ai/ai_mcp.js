@@ -1042,6 +1042,33 @@
     }
   }
 
+  const RTC_ONLY_MY_ITEMS_STORAGE_KEY = "telua_rtc_only_my_items";
+
+  function _getCachedRtcOnlyMyItems() {
+    try {
+      const raw = localStorage.getItem(RTC_ONLY_MY_ITEMS_STORAGE_KEY);
+      if (raw === "true") return true;
+      if (raw === "false") return false;
+    } catch { /* ignore */ }
+    return null;
+  }
+
+  function _setCachedRtcOnlyMyItems(val) {
+    try {
+      localStorage.setItem(RTC_ONLY_MY_ITEMS_STORAGE_KEY, val ? "true" : "false");
+    } catch { /* ignore */ }
+  }
+
+  function _initRtcOnlyMyItemsCache() {
+    const el = $("#ai-mcp-rtc-only-mine");
+    if (!el) return;
+    const cached = _getCachedRtcOnlyMyItems();
+    el.checked = cached !== null ? cached : true;
+    el.addEventListener("change", () => {
+      _setCachedRtcOnlyMyItems(Boolean(el.checked));
+    });
+  }
+
   async function loadAIMcpRtcConfig() {
     try {
       const res = await api("/api/ai/rtc");
@@ -1049,7 +1076,12 @@
       if (!r) return;
       if ($("#ai-mcp-rtc-enabled")) $("#ai-mcp-rtc-enabled").checked = Boolean(r.enabled);
       if ($("#ai-mcp-rtc-verify-ssl")) $("#ai-mcp-rtc-verify-ssl").checked = r.verify_ssl !== false;
-      if ($("#ai-mcp-rtc-only-mine")) $("#ai-mcp-rtc-only-mine").checked = r.only_my_items !== false;
+      if ($("#ai-mcp-rtc-only-mine")) {
+        const cached = _getCachedRtcOnlyMyItems();
+        const onlyMine = cached !== null ? cached : (r.only_my_items !== false);
+        $("#ai-mcp-rtc-only-mine").checked = onlyMine;
+        if (cached === null) _setCachedRtcOnlyMyItems(onlyMine);
+      }
       if ($("#ai-mcp-rtc-url")) $("#ai-mcp-rtc-url").value = r.base_url || "";
       if ($("#ai-mcp-rtc-auth-mode")) $("#ai-mcp-rtc-auth-mode").value = r.auth_mode || "jazz_form";
       if ($("#ai-mcp-rtc-user")) $("#ai-mcp-rtc-user").value = r.username || "";
@@ -1080,9 +1112,11 @@
     const resEl = $("#ai-mcp-rtc-result");
     if (btn) { btn.disabled = true; btn.textContent = "⏳ Saving…"; }
     try {
+      const payload = _collectAIRtcFormPayload();
+      _setCachedRtcOnlyMyItems(payload.only_my_items);
       const res = await api("/api/ai/rtc", {
         method: "POST",
-        body: JSON.stringify(_collectAIRtcFormPayload()),
+        body: JSON.stringify(payload),
       });
       if ($("#ai-mcp-rtc-secret")) $("#ai-mcp-rtc-secret").value = "";
       _renderAIRtcBadge(res?.rtc);
@@ -1170,9 +1204,11 @@
     try {
       const query = ($("#ai-mcp-rtc-query")?.value || "").trim();
       const project_area = ($("#ai-mcp-rtc-project")?.value || "").trim();
+      const only_my_items = Boolean($("#ai-mcp-rtc-only-mine")?.checked);
+      _setCachedRtcOnlyMyItems(only_my_items);
       const res = await api("/api/tasks/sync-rtc", {
         method: "POST",
-        body: JSON.stringify({ query, project_area, limit: 25 }),
+        body: JSON.stringify({ query, project_area, limit: 25, only_my_items }),
       });
       const msg = `✓ Synced ${res.total_fetched || 0} RTC items (+${res.created || 0} new, ${res.updated || 0} updated)`;
       if (resEl) resEl.innerHTML = `<span style="color:#3fb950;">${esc(msg)}</span>`;

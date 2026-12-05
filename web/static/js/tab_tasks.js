@@ -996,9 +996,15 @@ async function syncRtcCurrentTasks() {
     btn.textContent = "⟳ Syncing…";
   }
   try {
+    let onlyMyItems = true;
+    try {
+      const cached = localStorage.getItem("telua_rtc_only_my_items");
+      if (cached === "false") onlyMyItems = false;
+      else if (cached === "true") onlyMyItems = true;
+    } catch { /* ignore */ }
     const res = await api("/api/tasks/sync-rtc", {
       method: "POST",
-      body: JSON.stringify({ limit: 25 }),
+      body: JSON.stringify({ limit: 25, only_my_items: onlyMyItems }),
     });
     toast(
       "IBM RTC Synced 🎫",

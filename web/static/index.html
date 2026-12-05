@@ -1114,7 +1114,8 @@
             <span>⚡ Auto-Apply Edits</span>
           </label>
           <button class="btn btn-3d-subtle" id="btn-ai-popout-window"
-            title="Tách riêng AI Agent ra cửa sổ độc lập (cho màn hình thứ 2) để cửa sổ chính tự do chuyển sang Visual Code / AOSP / Docs kiểm tra">🪟 Pop-out AI</button>
+            title="Tách riêng AI Agent ra cửa sổ độc lập (cho màn hình thứ 2) để cửa sổ chính tự do chuyển sang Visual Code / AOSP / Docs kiểm tra">🪟
+            Pop-out AI</button>
           <button class="btn btn-3d-subtle" id="btn-ai-config"
             title="⚙ Configure AI Provider — endpoint, model &amp; API key">⚙
             Config</button>
@@ -1179,7 +1180,8 @@
               title="Chạy ngầm 'tel b' (Build &amp; Deploy AOSP) — log tự in bên tab AOSP, không rời Visual Code">🔨 tel
               b</button>
             <button class="btn btn-xs btn-3d-subtle hidden" id="btn-vscode-tel-t"
-              title="Chạy ngầm 'tel t' (Unit Test AOSP) — log tự in bên tab AOSP, không rời Visual Code">🧪 tel t</button>
+              title="Chạy ngầm 'tel t' (Unit Test AOSP) — log tự in bên tab AOSP, không rời Visual Code">🧪 tel
+              t</button>
           </fieldset>
           <fieldset class="vscode-aosp-group vscode-tools-group">
             <legend>TOOLS</legend>
@@ -1368,7 +1370,8 @@
               <button type="button" class="vscode-ctx-item" id="btn-vscode-ed-ask-ai">🤖 Ask AI about this code</button>
               <button type="button" class="vscode-ctx-item" id="btn-vscode-ed-git-diff">🔀 Git Diff (Working /
                 HEAD~1)</button>
-              <button type="button" class="vscode-ctx-item" id="btn-vscode-ed-git-blame">📌 Git Blame (Current Line)</button>
+              <button type="button" class="vscode-ctx-item" id="btn-vscode-ed-git-blame">📌 Git Blame (Current
+                Line)</button>
               <button type="button" class="vscode-ctx-item" id="btn-vscode-ed-bookmark">🔖 Toggle Bookmark <span
                   class="vscode-kbd">F11</span></button>
               <div class="vscode-ctx-sep"></div>
@@ -1770,7 +1773,8 @@
       <p id="vscode-rename-subtitle" class="meta mono" style="margin-bottom:10px;font-size:11.5px;">Rename in file</p>
 
       <div style="margin-bottom:10px;">
-        <label class="meta" style="display:block;margin-bottom:4px;font-size:11.5px;font-weight:600;color:var(--text);">Tên mới:</label>
+        <label class="meta"
+          style="display:block;margin-bottom:4px;font-size:11.5px;font-weight:600;color:var(--text);">Tên mới:</label>
         <input type="text" id="vscode-rename-input" class="term-input mono"
           style="width:100%;box-sizing:border-box;font-size:13px;padding:7px 10px;" autocomplete="off">
       </div>
@@ -1778,8 +1782,10 @@
       <div id="vscode-rename-ai-box" class="hidden"
         style="margin-bottom:12px;background:var(--bg);border:1px solid rgba(163,113,247,0.45);border-radius:8px;padding:9px 11px;">
         <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
-          <span id="vscode-rename-ai-status" class="meta" style="font-size:11px;color:#d2a8ff;font-weight:600;">✨ AI gợi ý tên hay:</span>
-          <button type="button" class="btn btn-xs ghost" id="btn-vscode-rename-ai-refresh" title="Gợi ý bộ tên khác">⟳ Gợi ý lại</button>
+          <span id="vscode-rename-ai-status" class="meta" style="font-size:11px;color:#d2a8ff;font-weight:600;">✨ AI gợi
+            ý tên hay:</span>
+          <button type="button" class="btn btn-xs ghost" id="btn-vscode-rename-ai-refresh" title="Gợi ý bộ tên khác">⟳
+            Gợi ý lại</button>
         </div>
         <div id="vscode-rename-ai-chips" style="display:flex;flex-wrap:wrap;gap:6px;"></div>
       </div>
@@ -1925,16 +1931,20 @@
 
       <!-- 3 Config Tabs -->
       <div class="ai-mcp-subtabs" id="vscode-cfg-tabs" role="tablist" style="margin:8px 0 12px;">
-        <button type="button" class="btn btn-3d-subtle primary active vscode-cfg-tab" data-vscode-cfg-tab="format" role="tab" aria-selected="true">✨ Format &amp; Code Style</button>
-        <button type="button" class="btn btn-3d-subtle vscode-cfg-tab" data-vscode-cfg-tab="editor" role="tab" aria-selected="false">💾 Save &amp; Editor</button>
-        <button type="button" class="btn btn-3d-subtle vscode-cfg-tab" data-vscode-cfg-tab="panels" role="tab" aria-selected="false">🧩 Panels &amp; AI Suggest</button>
+        <button type="button" class="btn btn-3d-subtle primary active vscode-cfg-tab" data-vscode-cfg-tab="format"
+          role="tab" aria-selected="true">✨ Format &amp; Code Style</button>
+        <button type="button" class="btn btn-3d-subtle vscode-cfg-tab" data-vscode-cfg-tab="editor" role="tab"
+          aria-selected="false">💾 Save &amp; Editor</button>
+        <button type="button" class="btn btn-3d-subtle vscode-cfg-tab" data-vscode-cfg-tab="panels" role="tab"
+          aria-selected="false">🧩 Panels &amp; AI Suggest</button>
       </div>
 
       <div class="settings-section" style="flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:12px;">
         <!-- Tab 1: Format & Code Style -->
         <div class="vscode-cfg-pane" data-vscode-cfg-pane="format" style="display:flex;flex-direction:column;gap:12px;">
           <div>
-            <label class="meta" style="display:block;margin-bottom:4px;font-size:11.5px;font-weight:600;color:var(--text);">
+            <label class="meta"
+              style="display:block;margin-bottom:4px;font-size:11.5px;font-weight:600;color:var(--text);">
               ✨ Auto-Format Code Style (Phân biệt Java / Kotlin / C++ / JS / Python / JSON):
             </label>
             <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
@@ -1948,38 +1958,49 @@
                 <option value="spacing">↔ Spacing only (if () {, (a), dấu phẩy)</option>
               </select>
             </div>
-            <div style="margin-top:10px;padding:10px 12px;border-radius:8px;background:var(--surface-2, rgba(255,255,255,0.03));border:1px solid var(--border);display:grid;grid-template-columns:repeat(3, 1fr);gap:8px 12px;font-size:12px;">
-              <label style="display:flex;align-items:center;gap:6px;cursor:pointer;" title="if(){ -> if () {, if  ( a ) -> if (a), synchronized/try">
+            <div
+              style="margin-top:10px;padding:10px 12px;border-radius:8px;background:var(--surface-2, rgba(255,255,255,0.03));border:1px solid var(--border);display:grid;grid-template-columns:repeat(3, 1fr);gap:8px 12px;font-size:12px;">
+              <label style="display:flex;align-items:center;gap:6px;cursor:pointer;"
+                title="if(){ -> if () {, if  ( a ) -> if (a), synchronized/try">
                 <input type="checkbox" id="vscode-cfg-fmt-lang-java" checked> ☕ Java
               </label>
-              <label style="display:flex;align-items:center;gap:6px;cursor:pointer;" title="if/for/while/when/catch spacing &amp; braces">
+              <label style="display:flex;align-items:center;gap:6px;cursor:pointer;"
+                title="if/for/while/when/catch spacing &amp; braces">
                 <input type="checkbox" id="vscode-cfg-fmt-lang-kotlin" checked> 🟣 Kotlin
               </label>
-              <label style="display:flex;align-items:center;gap:6px;cursor:pointer;" title="if/for/while/switch/catch, if constexpr, giữ nguyên #include &amp; initializer list">
+              <label style="display:flex;align-items:center;gap:6px;cursor:pointer;"
+                title="if/for/while/switch/catch, if constexpr, giữ nguyên #include &amp; initializer list">
                 <input type="checkbox" id="vscode-cfg-fmt-lang-cpp" checked> ⚙️ C / C++
               </label>
-              <label style="display:flex;align-items:center;gap:6px;cursor:pointer;" title="if/for/while/switch/catch, for await, ) =&gt; {, bỏ qua .catch() &amp; regex">
+              <label style="display:flex;align-items:center;gap:6px;cursor:pointer;"
+                title="if/for/while/switch/catch, for await, ) =&gt; {, bỏ qua .catch() &amp; regex">
                 <input type="checkbox" id="vscode-cfg-fmt-lang-javascript" checked> 📜 JavaScript
               </label>
-              <label style="display:flex;align-items:center;gap:6px;cursor:pointer;" title="if  ( a ) : -> if (a):, def  foo( a,b ) -> def foo(a, b), giữ nguyên slice [1 : 2]">
+              <label style="display:flex;align-items:center;gap:6px;cursor:pointer;"
+                title="if  ( a ) : -> if (a):, def  foo( a,b ) -> def foo(a, b), giữ nguyên slice [1 : 2]">
                 <input type="checkbox" id="vscode-cfg-fmt-lang-python" checked> 🐍 Python
               </label>
-              <label style="display:flex;align-items:center;gap:6px;cursor:pointer;" title="Pretty-print JSON theo Tab Size">
+              <label style="display:flex;align-items:center;gap:6px;cursor:pointer;"
+                title="Pretty-print JSON theo Tab Size">
                 <input type="checkbox" id="vscode-cfg-fmt-lang-json"> {} JSON
               </label>
             </div>
             <div class="meta" style="font-size:11px;margin-top:8px;line-height:1.5;">
-              Tự động bỏ qua chuỗi (<code>"..."</code>, <code>'...'</code>, <code>"""..."""</code>) và comment (<code>//</code>, <code>/* */</code>, <code>#</code>).
-              Ví dụ: <code>int  a  =   4   ;</code> → <code>int a = 4;</code> · <code>if(){</code> → <code>if () {</code> · Python <code>if  ( a ) :</code> → <code>if (a):</code>.
+              Tự động bỏ qua chuỗi (<code>"..."</code>, <code>'...'</code>, <code>"""..."""</code>) và comment
+              (<code>//</code>, <code>/* */</code>, <code>#</code>).
+              Ví dụ: <code>int  a  =   4   ;</code> → <code>int a = 4;</code> · <code>if(){</code> →
+              <code>if () {</code> · Python <code>if  ( a ) :</code> → <code>if (a):</code>.
             </div>
           </div>
         </div>
 
         <!-- Tab 2: Save & Editor -->
-        <div class="vscode-cfg-pane hidden" data-vscode-cfg-pane="editor" style="display:flex;flex-direction:column;gap:12px;">
+        <div class="vscode-cfg-pane hidden" data-vscode-cfg-pane="editor"
+          style="display:flex;flex-direction:column;gap:12px;">
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
             <div>
-              <label class="meta" style="display:block;margin-bottom:4px;font-size:11.5px;font-weight:600;color:var(--text);">
+              <label class="meta"
+                style="display:block;margin-bottom:4px;font-size:11.5px;font-weight:600;color:var(--text);">
                 ✂ Trailing Whitespace (Khoảng trắng cuối dòng):
               </label>
               <select id="vscode-cfg-trim-ws" class="theme-select" style="width:100%;font-size:12px;">
@@ -1988,7 +2009,8 @@
               </select>
             </div>
             <div>
-              <label class="meta" style="display:block;margin-bottom:4px;font-size:11.5px;font-weight:600;color:var(--text);">
+              <label class="meta"
+                style="display:block;margin-bottom:4px;font-size:11.5px;font-weight:600;color:var(--text);">
                 ↵ Final Newline (Dòng trống cuối file):
               </label>
               <select id="vscode-cfg-final-newline" class="theme-select" style="width:100%;font-size:12px;">
@@ -2000,17 +2022,22 @@
 
           <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:12px;">
             <div>
-              <label class="meta" style="display:block;margin-bottom:4px;font-size:11.5px;font-weight:600;color:var(--text);">
+              <label class="meta"
+                style="display:block;margin-bottom:4px;font-size:11.5px;font-weight:600;color:var(--text);">
                 🔠 Font Size:
               </label>
               <div style="display:flex;align-items:center;gap:6px;">
-                <button type="button" class="btn btn-xs" id="btn-vscode-font-dec" title="Giảm cỡ chữ" style="padding:4px 9px;">A-</button>
-                <span id="vscode-cfg-font-val" class="mono" style="font-size:12px;font-weight:700;min-width:38px;text-align:center;">13px</span>
-                <button type="button" class="btn btn-xs" id="btn-vscode-font-inc" title="Tăng cỡ chữ" style="padding:4px 9px;">A+</button>
+                <button type="button" class="btn btn-xs" id="btn-vscode-font-dec" title="Giảm cỡ chữ"
+                  style="padding:4px 9px;">A-</button>
+                <span id="vscode-cfg-font-val" class="mono"
+                  style="font-size:12px;font-weight:700;min-width:38px;text-align:center;">13px</span>
+                <button type="button" class="btn btn-xs" id="btn-vscode-font-inc" title="Tăng cỡ chữ"
+                  style="padding:4px 9px;">A+</button>
               </div>
             </div>
             <div>
-              <label class="meta" style="display:block;margin-bottom:4px;font-size:11.5px;font-weight:600;color:var(--text);">
+              <label class="meta"
+                style="display:block;margin-bottom:4px;font-size:11.5px;font-weight:600;color:var(--text);">
                 ↹ Tab Size:
               </label>
               <select id="vscode-cfg-tab-size" class="theme-select" style="width:100%;font-size:12px;">
@@ -2020,7 +2047,8 @@
               </select>
             </div>
             <div>
-              <label class="meta" style="display:block;margin-bottom:4px;font-size:11.5px;font-weight:600;color:var(--text);">
+              <label class="meta"
+                style="display:block;margin-bottom:4px;font-size:11.5px;font-weight:600;color:var(--text);">
                 🔤 Line Endings (EOL):
               </label>
               <select id="vscode-cfg-eol" class="theme-select" style="width:100%;font-size:12px;">
@@ -2033,22 +2061,26 @@
         </div>
 
         <!-- Tab 3: Panels & AI Suggest -->
-        <div class="vscode-cfg-pane hidden" data-vscode-cfg-pane="panels" style="display:flex;flex-direction:column;gap:12px;">
+        <div class="vscode-cfg-pane hidden" data-vscode-cfg-pane="panels"
+          style="display:flex;flex-direction:column;gap:12px;">
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:12px;">
             <div style="background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:10px 12px;">
               <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:12px;font-weight:600;">
                 <input type="checkbox" id="vscode-cfg-struct-open" checked>
                 <span>📐 Hiển thị bảng Structure bên phải (20% màn hình)</span>
               </label>
-              <p class="meta" style="font-size:11px;margin:6px 0 8px;">Xem nhanh danh sách class &amp; method ngay đối diện cây thư mục Explorer.</p>
-              <label class="meta" style="display:block;margin-bottom:4px;font-size:11px;">Chế độ lọc mặc định của Structure:</label>
+              <p class="meta" style="font-size:11px;margin:6px 0 8px;">Xem nhanh danh sách class &amp; method ngay đối
+                diện cây thư mục Explorer.</p>
+              <label class="meta" style="display:block;margin-bottom:4px;font-size:11px;">Chế độ lọc mặc định của
+                Structure:</label>
               <select id="vscode-cfg-struct-vis" class="theme-select" style="width:100%;font-size:12px;">
                 <option value="public" selected>🟢 Public only (Default)</option>
                 <option value="all">📋 All (Public / Protected / Private)</option>
               </select>
             </div>
 
-            <div id="vscode-cfg-ai-inline-card" style="background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:10px 12px;">
+            <div id="vscode-cfg-ai-inline-card"
+              style="background:var(--bg);border:1px solid var(--border);border-radius:8px;padding:10px 12px;">
               <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-size:12px;font-weight:600;"
                 title="Bật/tắt AI Inline Suggest (mặc định: TẮT). Khi bật: nhấn Alt+\ tại con trỏ -> Tab nhận, Esc hủy.">
                 <input type="checkbox" id="vscode-cfg-ai-inline">
@@ -2056,7 +2088,8 @@
               </label>
               <p class="meta" style="font-size:11px;margin:6px 0 0;line-height:1.5;">
                 Mặc định <b>TẮT</b>. Chỉ hoạt động khi đã cấu hình AI Provider (API Key hoặc Ollama).<br>
-                Khi bật: đặt con trỏ → nhấn <code>Alt+\</code> → bấm <code>Tab</code> để nhận gợi ý hoặc <code>Esc</code> để hủy.
+                Khi bật: đặt con trỏ → nhấn <code>Alt+\</code> → bấm <code>Tab</code> để nhận gợi ý hoặc
+                <code>Esc</code> để hủy.
               </p>
             </div>
           </div>
@@ -2617,6 +2650,11 @@
   <div class="modal hidden" id="modal-ai-config">
     <div class="modal-box wide">
       <h3>🤖 AI Provider Configuration</h3>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:4px;">
+        <h3 style="margin:0;">🤖 AI Provider Configuration</h3>
+        <button type="button" class="btn btn-xs ghost" id="btn-ai-cfg-cancel" title="Close" aria-label="Close">✕
+          Close</button>
+      </div>
       <p class="meta">Configure LLM endpoints, MCP knowledge sources, token guardrails, and usage statistics.
         Shared config: <code>config/ai_agent/</code> · Personal/keys: <code>config/overlay/ai_agent/</code>
         (git-ignored).</p>
@@ -4440,747 +4478,768 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
 
       <div class="modal-actions">
         <button class="btn" id="btn-ai-cfg-cancel">Close</button>
-        <button class="btn primary" id="btn-ai-cfg-save" title="Save entire provider JSON registry">💾 Save
-          JSON</button>
+        <div class="modal-actions" id="ai-cfg-footer-actions">
+          <button class="btn primary" id="btn-ai-cfg-save" title="Save entire provider JSON registry">💾 Save
+            JSON</button>
+        </div>
       </div>
     </div>
-  </div>
 
-  <!-- ============ AOSP Versions Manager Modal ============ -->
-  <div class="modal hidden" id="modal-aosp-versions" style="z-index:1100;">
-    <div class="modal-box">
-      <h3>🏷️ Manage AOSP Versions &amp; Targets</h3>
-      <p class="meta">Configure standard or custom AOSP target tags (e.g., A12–A16, QSSI branches, OEM custom IVI
-        builds). Saved in MCP configuration.</p>
+    <!-- ============ AOSP Versions Manager Modal ============ -->
+    <div class="modal hidden" id="modal-aosp-versions" style="z-index:1100;">
+      <div class="modal-box">
+        <h3>🏷️ Manage AOSP Versions &amp; Targets</h3>
+        <p class="meta">Configure standard or custom AOSP target tags (e.g., A12–A16, QSSI branches, OEM custom IVI
+          builds). Saved in MCP configuration.</p>
 
-      <div class="settings-section">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
-          <label class="meta" style="font-weight:600;color:var(--text);font-size:11px;">Available Versions (<span
-              id="ai-version-count">0</span>):</label>
-          <span class="meta" style="font-size:10px;">Selectable in Knowledge Sources</span>
-        </div>
-        <div id="ai-aosp-versions-list"
-          style="display:flex;flex-direction:column;gap:5px;max-height:190px;overflow-y:auto;background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:6px;">
-        </div>
-      </div>
-
-      <div class="settings-section"
-        style="background:rgba(255,255,255,0.02);border:1px dashed var(--border);border-radius:6px;padding:8px;">
-        <span style="font-size:11px;font-weight:600;color:var(--accent);display:block;margin-bottom:6px;">➕ Add Custom
-          Version / Target:</span>
-        <div style="display:grid;grid-template-columns:1fr 1.8fr auto;gap:6px;align-items:center;">
-          <input type="text" id="ai-version-new-id" class="term-input mono" style="font-size:11px;padding:4px 6px;"
-            placeholder="ID (e.g. a14_qssi, v2.0, main)">
-          <input type="text" id="ai-version-new-name" class="term-input" style="font-size:11px;padding:4px 6px;"
-            placeholder="Label (e.g. Android 14 QSSI Car / Release 2.0)">
-          <button type="button" class="btn primary" id="btn-ai-version-add"
-            style="font-size:11px;padding:4px 10px;white-space:nowrap;">➕ Add</button>
-        </div>
-      </div>
-
-      <div class="modal-actions">
-        <button class="btn" id="btn-ai-version-close">Close</button>
-        <button class="btn primary" id="btn-ai-version-save" title="Save versions to configuration">💾 Save
-          Versions</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- ============ Projects Manager Modal ============ -->
-  <div class="modal hidden" id="modal-ai-projects" style="z-index:1100;">
-    <div class="modal-box">
-      <h3>📁 Manage Projects</h3>
-      <p class="meta">Add or edit project tags (e.g., <code>aosp_aaos</code>, <code>car_ivi</code>). Projects cannot be
-        deleted — uncheck to disable.</p>
-
-      <div class="settings-section">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
-          <label class="meta" style="font-weight:600;color:var(--text);font-size:11px;">Projects (<span
-              id="ai-project-count">0</span>):</label>
-          <span class="meta" style="font-size:10px;">Enabled projects appear in Knowledge Sources</span>
-        </div>
-        <div id="ai-projects-list"
-          style="display:flex;flex-direction:column;gap:5px;max-height:210px;overflow-y:auto;background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:6px;">
-        </div>
-      </div>
-
-      <div class="settings-section"
-        style="background:rgba(255,255,255,0.02);border:1px dashed var(--border);border-radius:6px;padding:8px;">
-        <span style="font-size:11px;font-weight:600;color:var(--accent);display:block;margin-bottom:6px;">➕ Add New
-          Project:</span>
-        <div style="display:grid;grid-template-columns:1fr 1.4fr;gap:6px;align-items:center;margin-bottom:6px;">
-          <input type="text" id="ai-project-new-id" class="term-input mono" style="font-size:11px;padding:4px 6px;"
-            placeholder="ID (e.g. aosp_ivi)">
-          <input type="text" id="ai-project-new-name" class="term-input" style="font-size:11px;padding:4px 6px;"
-            placeholder="Label (e.g. OEM Car IVI)">
-        </div>
-        <div style="display:flex;gap:6px;align-items:center;">
-          <input type="text" id="ai-project-new-docs" class="term-input mono"
-            style="flex:1;font-size:11px;padding:4px 6px;"
-            placeholder="Sphinx Docs Path (optional, e.g. docs or D:\work\car_docs)">
-          <button type="button" class="btn primary" id="btn-ai-project-add"
-            style="font-size:11px;padding:4px 10px;white-space:nowrap;">➕ Add</button>
-        </div>
-      </div>
-
-      <div class="modal-actions">
-        <button class="btn" id="btn-ai-project-close">Close</button>
-        <button class="btn primary" id="btn-ai-project-save" title="Save projects to configuration">💾 Save
-          Projects</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- ============ Settings modal (theme + tab visibility) ============ -->
-  <div class="modal hidden" id="modal-settings">
-    <div class="modal-box">
-      <h3>⚙ Settings <span id="settings-version" class="meta mono" title="Toolkit version">v—</span></h3>
-      <p class="meta">UI configuration — saved in browser (localStorage), shows all tabs by default.</p>
-
-      <div class="settings-section">
-        <h4>🎨 Background Color (Theme)</h4>
-        <select id="settings-theme-select" class="theme-select" title="Select UI color theme (saved in browser)">
-          <option value="vscode">💻 VS Code (Dark Modern — Default)</option>
-          <option value="dark">🌙 Dark (GitHub)</option>
-          <option value="jade">💎 Jade (Emerald)</option>
-          <option value="ocean">🌊 Ocean (Deep Blue)</option>
-          <option value="amethyst">🔮 Amethyst (Purple)</option>
-          <option value="light">☀️ Light</option>
-          <option value="cream">☕ Warm Cream (Cozy Winter)</option>
-        </select>
-      </div>
-
-      <div class="settings-section">
-        <h4>📑 Tab Visibility</h4>
-        <p class="meta">Checked = tab is visible in header bar. Unchecked = tab hidden (default: all tabs visible).</p>
-        <div id="settings-tab-list" class="settings-tab-list"></div>
-      </div>
-
-      <div class="modal-actions">
-        <button class="btn" id="btn-settings-reset" title="Restore defaults: show all tabs and Dark theme">↺ Reset
-          default</button>
-        <button class="btn primary" id="btn-settings-close">Close</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- ============ Info output modal ============ -->
-  <div class="modal hidden" id="modal-info">
-    <div class="modal-box wide">
-      <h3>build_apk.sh --info</h3>
-      <pre id="info-output" class="info-out">Loading…</pre>
-      <div class="modal-actions">
-        <button class="btn" id="btn-info-close">Close</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- ============ Run output modal ============ -->
-  <div class="modal hidden" id="modal-run">
-    <div class="modal-box wide jade-modal">
-      <div class="run-modal-head">
-        <div class="run-title-wrap">
-          <span class="run-icon">▶</span>
-          <h3 id="run-title">Pipeline output</h3>
-        </div>
-        <span id="run-autoclose-badge" class="run-badge autoclose hidden"
-          title="Dialog closes automatically — move the mouse inside to reset the timer"></span>
-        <span id="run-status-badge" class="run-badge running">⏳ Running…</span>
-      </div>
-      <pre id="run-output" class="info-out run-terminal">Running…</pre>
-      <div class="modal-actions run-modal-foot">
-        <button class="btn danger" id="btn-run-stop" disabled title="Stop running pipeline">⏹ Stop</button>
-        <button class="btn jade-btn" id="btn-run-again" title="Execute this pipeline again">↻ Re-run</button>
-        <button class="btn jade-btn" id="btn-run-copy" title="Copy command output to clipboard">📋 Copy output</button>
-        <button class="btn jade-btn primary" id="btn-run-close">Close</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- ============ Crypto modal ============ -->
-  <div class="modal hidden" id="modal-crypto">
-    <div class="modal-box wide">
-      <h3>🔐 Private Overlay Crypto (<code>config/overlay/</code>)</h3>
-      <p class="meta">Encrypt / decrypt <code>apk_overlays.config</code> and <code>const_my_cli.config</code> using
-        <code>python/config_crypto.py</code> (PBKDF2-HMAC-SHA256 + Fernet AES-128).
-      </p>
-      <div id="crypto-status-list" class="profile-list"></div>
-      <div class="crypto-form">
-        <label class="crypto-field">
-          <span class="meta">Target file:</span>
-          <select id="crypto-target" class="crypto-input">
-            <option value="all">All private configs (apk_overlays.config + const_my_cli.config)</option>
-            <option value="apk_overlays.config">config/overlay/apk_overlays.config</option>
-            <option value="const_my_cli.config">config/overlay/const_my_cli.config</option>
-          </select>
-        </label>
-        <label class="crypto-field">
-          <span class="meta">Password (required for Encrypt / Decrypt, never stored):</span>
-          <input id="crypto-password" type="password" class="crypto-input"
-            placeholder="Enter encryption / decryption password…" autocomplete="off">
-        </label>
-      </div>
-      <pre id="crypto-output" class="info-out hidden"></pre>
-      <div class="modal-actions">
-        <button class="btn primary" id="btn-crypto-encrypt" title="Encrypt plain .config → enc_*.config">🔐
-          Encrypt</button>
-        <button class="btn primary" id="btn-crypto-decrypt"
-          title="Decrypt enc_*.config → dec_*.config for inspection (does not touch active config)">🔓 Decrypt</button>
-        <button class="btn danger" id="btn-crypto-decrypt-force"
-          title="Decrypt enc_*.config → *.config and OVERWRITE existing active config">⚠️ Decrypt &amp;
-          Override</button>
-        <button class="btn" id="btn-crypto-close">Close</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- ============ Confirm modal ============ -->
-  <div class="modal hidden" id="modal-confirm" style="z-index:1200;">
-    <div class="modal-box confirm-modal">
-      <div class="confirm-head">
-        <span class="confirm-icon" id="confirm-icon">🗑</span>
-        <h3 id="confirm-title">Confirm Delete</h3>
-      </div>
-      <p class="confirm-msg" id="confirm-msg"></p>
-      <pre class="confirm-detail hidden" id="confirm-detail"></pre>
-      <p class="confirm-hint" id="confirm-hint">💡 After deleting, remember to click <b>💾 Save all</b> to write changes
-        to disk.</p>
-      <div class="modal-actions confirm-foot">
-        <button class="btn" id="btn-confirm-cancel">Cancel</button>
-        <button class="btn danger-solid" id="btn-confirm-ok">🗑 Confirm Delete</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- ============ Logcat Filter Rules Manager Dialog ============ -->
-  <div class="modal hidden" id="modal-logcat-filters">
-    <div class="modal-box wide" style="max-width:820px;max-height:90vh;display:flex;flex-direction:column;">
-      <div class="editor-head"
-        style="margin-bottom:12px;padding-bottom:10px;border-bottom:1px solid var(--border);flex-shrink:0;">
-        <div class="editor-title">
-          <span class="mono" style="font-weight:700;color:var(--accent);font-size:14px;">⚙️ Logcat Filter Rules
-            Manager</span>
-          <span class="meta mono">config/logcat_filters.json</span>
-          <span id="logcat-modal-rules-count" class="chip" style="font-size:11px;padding:1px 6px;">0 active</span>
-        </div>
-        <div class="editor-actions" style="gap:6px;">
-          <button class="btn btn-xs primary" id="btn-logcat-modal-add-item">+ Add Rule</button>
-          <button class="btn btn-xs ghost" id="btn-logcat-modal-toggle-raw"
-            title="Toggle between Item list and Raw JSON array view">{} Raw JSON</button>
-          <button class="btn btn-xs ghost" id="btn-logcat-modal-download" title="Download filters as JSON file">⬇
-            Download</button>
-          <button class="btn btn-xs ghost" id="btn-logcat-modal-upload" title="Upload JSON filter config file">⬆
-            Upload</button>
-          <input type="file" id="input-logcat-modal-upload-file" accept=".json,application/json" style="display:none;">
-        </div>
-      </div>
-
-      <!-- Item List Container -->
-      <div id="logcat-modal-items-container"
-        style="flex:1;overflow-y:auto;min-height:240px;max-height:55vh;padding-right:4px;display:flex;flex-direction:column;gap:8px;">
-        <!-- Filter rule item cards dynamically generated here -->
-      </div>
-
-      <!-- Raw JSON Container (Toggled via {} Raw JSON) -->
-      <div id="logcat-modal-raw-container" class="hidden"
-        style="flex:1;display:flex;flex-direction:column;gap:8px;min-height:240px;">
-        <div style="display:flex;justify-content:space-between;align-items:center;">
-          <span class="meta" style="font-size:11px;">Edit or paste JSON config array directly:</span>
-          <button class="btn btn-xs ghost" id="btn-logcat-modal-format-json">Format {}</button>
-        </div>
-        <textarea id="logcat-modal-raw-textarea" class="editor mono"
-          style="flex:1;min-height:260px;font-size:12px;box-sizing:border-box;resize:vertical;" spellcheck="false"
-          placeholder="[ { &quot;name&quot;: &quot;...&quot;, &quot;enabled&quot;: true, ... } ]"></textarea>
-      </div>
-
-      <!-- Footer Buttons -->
-      <div class="modal-actions"
-        style="margin-top:14px;padding-top:10px;border-top:1px solid var(--border);flex-shrink:0;">
-        <button class="btn" id="btn-logcat-modal-close">Close</button>
-        <button class="btn primary" id="btn-logcat-modal-save">💾 Save &amp; Apply</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- ============ BI Visual Builder Modal (Power BI Visualizations Pane) ============ -->
-  <div class="modal hidden" id="modal-bi-add-visual">
-    <div class="modal-box wide" style="max-width:650px;">
-      <div class="editor-head" style="margin-bottom:12px;padding-bottom:10px;border-bottom:1px solid var(--border);">
-        <div class="editor-title">
-          <span class="mono" style="font-weight:700;color:var(--accent);font-size:14px;">📊 Power BI Visual
-            Builder</span>
-          <span class="meta">Configure Chart Widget</span>
-        </div>
-      </div>
-      <div class="bi-modal-form" style="display:flex;flex-direction:column;gap:12px;">
-        <div>
-          <label class="meta" style="display:block;margin-bottom:4px;">Visual Type (Chọn loại biểu đồ):</label>
-          <div class="term-quick-bar" id="bi-visual-type-select" style="border:none;padding:0;gap:6px;flex-wrap:wrap;">
-            <button type="button" class="term-chip active" data-vtype="combo">📊📈 Combo (Bar + Line)</button>
-            <button type="button" class="term-chip" data-vtype="grouped_bar">📊📊 Grouped Compare (A vs B)</button>
-            <button type="button" class="term-chip" data-vtype="bar">📊 Column (Bar)</button>
-            <button type="button" class="term-chip" data-vtype="hbar">📶 Horizontal Bar</button>
-            <button type="button" class="term-chip" data-vtype="line">📈 Line (Trend)</button>
-            <button type="button" class="term-chip" data-vtype="pie">🍩 Donut / Pie</button>
-            <button type="button" class="term-chip" data-vtype="table">▦ Data Table</button>
+        <div class="settings-section">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+            <label class="meta" style="font-weight:600;color:var(--text);font-size:11px;">Available Versions (<span
+                id="ai-version-count">0</span>):</label>
+            <span class="meta" style="font-size:10px;">Selectable in Knowledge Sources</span>
+          </div>
+          <div id="ai-aosp-versions-list"
+            style="display:flex;flex-direction:column;gap:5px;max-height:190px;overflow-y:auto;background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:6px;">
           </div>
         </div>
 
-        <div id="bi-visual-guide" class="bi-chart-guide"></div>
-
-        <div>
-          <label for="bi-visual-title-input" class="meta" style="display:block;margin-bottom:4px;">Visual Title:</label>
-          <input id="bi-visual-title-input" type="text" class="term-input" style="width:100%;box-sizing:border-box;"
-            placeholder="e.g. Revenue & Profit by Product">
-        </div>
-
-        <div id="bi-visual-fields-row1" style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
-          <div id="bi-visual-x-group">
-            <label for="bi-visual-x-select" id="bi-visual-x-label" class="meta"
-              style="display:block;margin-bottom:4px;">X-Axis (Category / Dimension):</label>
-            <select id="bi-visual-x-select" class="theme-select" style="width:100%;"></select>
-          </div>
-          <div id="bi-visual-agg-group">
-            <label for="bi-visual-agg-select" class="meta" style="display:block;margin-bottom:4px;">Aggregation:</label>
-            <select id="bi-visual-agg-select" class="theme-select" style="width:100%;">
-              <option value="sum" selected>SUM (Total)</option>
-              <option value="count">COUNT (Records)</option>
-              <option value="distinct">DISTINCT (Unique Count)</option>
-              <option value="avg">AVG (Average)</option>
-              <option value="min">MIN (Lowest)</option>
-              <option value="max">MAX (Highest)</option>
-            </select>
+        <div class="settings-section"
+          style="background:rgba(255,255,255,0.02);border:1px dashed var(--border);border-radius:6px;padding:8px;">
+          <span style="font-size:11px;font-weight:600;color:var(--accent);display:block;margin-bottom:6px;">➕ Add Custom
+            Version / Target:</span>
+          <div style="display:grid;grid-template-columns:1fr 1.8fr auto;gap:6px;align-items:center;">
+            <input type="text" id="ai-version-new-id" class="term-input mono" style="font-size:11px;padding:4px 6px;"
+              placeholder="ID (e.g. a14_qssi, v2.0, main)">
+            <input type="text" id="ai-version-new-name" class="term-input" style="font-size:11px;padding:4px 6px;"
+              placeholder="Label (e.g. Android 14 QSSI Car / Release 2.0)">
+            <button type="button" class="btn primary" id="btn-ai-version-add"
+              style="font-size:11px;padding:4px 10px;white-space:nowrap;">➕ Add</button>
           </div>
         </div>
 
-        <div id="bi-visual-fields-row2" style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
-          <div id="bi-visual-y-group">
-            <label for="bi-visual-y-select" id="bi-visual-y-label" class="meta"
-              style="display:block;margin-bottom:4px;">Y-Axis 1 (Measure):</label>
-            <select id="bi-visual-y-select" class="theme-select" style="width:100%;"></select>
+        <div class="modal-actions">
+          <button class="btn" id="btn-ai-version-close">Close</button>
+          <button class="btn primary" id="btn-ai-version-save" title="Save versions to configuration">💾 Save
+            Versions</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ============ Projects Manager Modal ============ -->
+    <div class="modal hidden" id="modal-ai-projects" style="z-index:1100;">
+      <div class="modal-box">
+        <h3>📁 Manage Projects</h3>
+        <p class="meta">Add or edit project tags (e.g., <code>aosp_aaos</code>, <code>car_ivi</code>). Projects cannot
+          be
+          deleted — uncheck to disable.</p>
+
+        <div class="settings-section">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+            <label class="meta" style="font-weight:600;color:var(--text);font-size:11px;">Projects (<span
+                id="ai-project-count">0</span>):</label>
+            <span class="meta" style="font-size:10px;">Enabled projects appear in Knowledge Sources</span>
           </div>
-          <div id="bi-visual-y2-group">
-            <label for="bi-visual-y2-select" id="bi-visual-y2-label" class="meta"
-              style="display:block;margin-bottom:4px;">Y-Axis 2 (Line — Right Axis):</label>
-            <select id="bi-visual-y2-select" class="theme-select" style="width:100%;">
-              <option value="">(None)</option>
-            </select>
+          <div id="ai-projects-list"
+            style="display:flex;flex-direction:column;gap:5px;max-height:210px;overflow-y:auto;background:var(--bg);border:1px solid var(--border);border-radius:6px;padding:6px;">
           </div>
         </div>
 
-        <div id="bi-visual-series-group">
-          <label for="bi-visual-series-select" id="bi-visual-series-label" class="meta"
-            style="display:block;margin-bottom:4px;">Series / Compare By (So sánh Khu vực A vs B — tùy chọn):</label>
-          <select id="bi-visual-series-select" class="theme-select" style="width:100%;">
-            <option value="">(None — Không tách nhóm)</option>
+        <div class="settings-section"
+          style="background:rgba(255,255,255,0.02);border:1px dashed var(--border);border-radius:6px;padding:8px;">
+          <span style="font-size:11px;font-weight:600;color:var(--accent);display:block;margin-bottom:6px;">➕ Add New
+            Project:</span>
+          <div style="display:grid;grid-template-columns:1fr 1.4fr;gap:6px;align-items:center;margin-bottom:6px;">
+            <input type="text" id="ai-project-new-id" class="term-input mono" style="font-size:11px;padding:4px 6px;"
+              placeholder="ID (e.g. aosp_ivi)">
+            <input type="text" id="ai-project-new-name" class="term-input" style="font-size:11px;padding:4px 6px;"
+              placeholder="Label (e.g. OEM Car IVI)">
+          </div>
+          <div style="display:flex;gap:6px;align-items:center;">
+            <input type="text" id="ai-project-new-docs" class="term-input mono"
+              style="flex:1;font-size:11px;padding:4px 6px;"
+              placeholder="Sphinx Docs Path (optional, e.g. docs or D:\work\car_docs)">
+            <button type="button" class="btn primary" id="btn-ai-project-add"
+              style="font-size:11px;padding:4px 10px;white-space:nowrap;">➕ Add</button>
+          </div>
+        </div>
+
+        <div class="modal-actions">
+          <button class="btn" id="btn-ai-project-close">Close</button>
+          <button class="btn primary" id="btn-ai-project-save" title="Save projects to configuration">💾 Save
+            Projects</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ============ Settings modal (theme + tab visibility) ============ -->
+    <div class="modal hidden" id="modal-settings">
+      <div class="modal-box">
+        <h3>⚙ Settings <span id="settings-version" class="meta mono" title="Toolkit version">v—</span></h3>
+        <p class="meta">UI configuration — saved in browser (localStorage), shows all tabs by default.</p>
+
+        <div class="settings-section">
+          <h4>🎨 Background Color (Theme)</h4>
+          <select id="settings-theme-select" class="theme-select" title="Select UI color theme (saved in browser)">
+            <option value="vscode">💻 VS Code (Dark Modern — Default)</option>
+            <option value="dark">🌙 Dark (GitHub)</option>
+            <option value="jade">💎 Jade (Emerald)</option>
+            <option value="ocean">🌊 Ocean (Deep Blue)</option>
+            <option value="amethyst">🔮 Amethyst (Purple)</option>
+            <option value="light">☀️ Light</option>
+            <option value="cream">☕ Warm Cream (Cozy Winter)</option>
           </select>
         </div>
-      </div>
 
-      <div class="modal-actions" style="margin-top:16px;">
-        <button class="btn" id="btn-bi-visual-cancel">Cancel</button>
-        <button class="btn primary" id="btn-bi-visual-save">✔ Add to Dashboard</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- ============ BI JSON Viewer Modal ============ -->
-  <div class="modal hidden" id="modal-bi-json">
-    <div class="modal-box wide" style="max-width:850px;max-height:90vh;display:flex;flex-direction:column;">
-      <div class="editor-head"
-        style="margin-bottom:10px;padding-bottom:10px;border-bottom:1px solid var(--border);flex-shrink:0;">
-        <div class="editor-title">
-          <span class="mono" style="font-weight:700;color:var(--accent);font-size:14px;">{} Converted JSON
-            Dataset</span>
-          <span id="bi-json-stats-badge" class="chip" style="font-size:11px;">0 rows · 0 KB</span>
+        <div class="settings-section">
+          <h4>📑 Tab Visibility</h4>
+          <p class="meta">Checked = tab is visible in header bar. Unchecked = tab hidden (default: all tabs visible).
+          </p>
+          <div id="settings-tab-list" class="settings-tab-list"></div>
         </div>
-        <div class="editor-actions" style="gap:6px;">
-          <button class="btn btn-xs ghost" id="btn-bi-json-copy" title="Copy JSON to clipboard">📋 Copy JSON</button>
-          <button class="btn btn-xs ghost" id="btn-bi-json-download" title="Download .json file">💾 Download</button>
-          <button class="btn btn-xs jade-btn" id="btn-bi-json-to-mermaid" title="Send to Sphinx Docs Mermaid modal">📊
-            Convert to Mermaid</button>
+
+        <div class="modal-actions">
+          <button class="btn" id="btn-settings-reset" title="Restore defaults: show all tabs and Dark theme">↺ Reset
+            default</button>
+          <button class="btn primary" id="btn-settings-close">Close</button>
         </div>
       </div>
-      <pre id="bi-json-viewer-content" class="editor mono"
-        style="flex:1;min-height:300px;max-height:55vh;overflow:auto;font-size:11px;padding:12px;background:var(--bg-soft,#1e1e2e);border-radius:6px;"></pre>
-      <div class="modal-actions"
-        style="margin-top:12px;padding-top:10px;border-top:1px solid var(--border);flex-shrink:0;">
-        <button class="btn" id="btn-bi-json-close">Close</button>
+    </div>
+
+    <!-- ============ Info output modal ============ -->
+    <div class="modal hidden" id="modal-info">
+      <div class="modal-box wide">
+        <h3>build_apk.sh --info</h3>
+        <pre id="info-output" class="info-out">Loading…</pre>
+        <div class="modal-actions">
+          <button class="btn" id="btn-info-close">Close</button>
+        </div>
       </div>
     </div>
-  </div>
 
-  <!-- ============ BI Visuals Config JSON & GUI Manager Modal ============ -->
-  <div class="modal hidden" id="modal-bi-config">
-    <div class="modal-box wide" style="max-width:920px;max-height:92vh;display:flex;flex-direction:column;">
-      <div class="editor-head"
-        style="margin-bottom:10px;padding-bottom:10px;border-bottom:1px solid var(--border);flex-shrink:0;">
-        <div class="editor-title" style="gap:10px;align-items:center;flex-wrap:wrap;">
-          <span class="mono" style="font-weight:700;color:var(--accent);font-size:14px;">⚙️ Visuals Manager &amp;
-            Config</span>
-          <div class="src-switch">
-            <button class="src-btn active" id="btn-bi-cfg-tab-gui" type="button">🎨 Visual GUI Manager</button>
-            <button class="src-btn" id="btn-bi-cfg-tab-raw" type="button">📝 Raw JSON Code</button>
+    <!-- ============ Run output modal ============ -->
+    <div class="modal hidden" id="modal-run">
+      <div class="modal-box wide jade-modal">
+        <div class="run-modal-head">
+          <div class="run-title-wrap">
+            <span class="run-icon">▶</span>
+            <h3 id="run-title">Pipeline output</h3>
           </div>
-          <span id="bi-config-stats-badge" class="chip" style="font-size:11px;">0 visuals</span>
+          <span id="run-autoclose-badge" class="run-badge autoclose hidden"
+            title="Dialog closes automatically — move the mouse inside to reset the timer"></span>
+          <span id="run-status-badge" class="run-badge running">⏳ Running…</span>
         </div>
-        <div class="editor-actions" style="gap:6px;">
-          <label class="btn btn-xs ghost" style="cursor:pointer;" title="Upload JSON config file">
-            📂 Upload JSON
-            <input type="file" id="bi-modal-config-upload" accept=".json" style="display:none;">
+        <pre id="run-output" class="info-out run-terminal">Running…</pre>
+        <div class="modal-actions run-modal-foot">
+          <button class="btn danger" id="btn-run-stop" disabled title="Stop running pipeline">⏹ Stop</button>
+          <button class="btn jade-btn" id="btn-run-again" title="Execute this pipeline again">↻ Re-run</button>
+          <button class="btn jade-btn" id="btn-run-copy" title="Copy command output to clipboard">📋 Copy
+            output</button>
+          <button class="btn jade-btn primary" id="btn-run-close">Close</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ============ Crypto modal ============ -->
+    <div class="modal hidden" id="modal-crypto">
+      <div class="modal-box wide">
+        <h3>🔐 Private Overlay Crypto (<code>config/overlay/</code>)</h3>
+        <p class="meta">Encrypt / decrypt <code>apk_overlays.config</code> and <code>const_my_cli.config</code> using
+          <code>python/config_crypto.py</code> (PBKDF2-HMAC-SHA256 + Fernet AES-128).
+        </p>
+        <div id="crypto-status-list" class="profile-list"></div>
+        <div class="crypto-form">
+          <label class="crypto-field">
+            <span class="meta">Target file:</span>
+            <select id="crypto-target" class="crypto-input">
+              <option value="all">All private configs (apk_overlays.config + const_my_cli.config)</option>
+              <option value="apk_overlays.config">config/overlay/apk_overlays.config</option>
+              <option value="const_my_cli.config">config/overlay/const_my_cli.config</option>
+            </select>
           </label>
-          <button class="btn btn-xs ghost" id="btn-bi-config-download" title="Download .json file">⬇ Download
-            JSON</button>
-          <button class="btn btn-xs ghost" id="btn-bi-config-sample" title="Load sample visual config template">💡 Load
-            Template</button>
+          <label class="crypto-field">
+            <span class="meta">Password (required for Encrypt / Decrypt, never stored):</span>
+            <input id="crypto-password" type="password" class="crypto-input"
+              placeholder="Enter encryption / decryption password…" autocomplete="off">
+          </label>
         </div>
-      </div>
-
-      <!-- TAB 1: Visual GUI Manager -->
-      <div id="bi-config-pane-gui"
-        style="display:flex;flex-direction:column;gap:12px;overflow-y:auto;max-height:65vh;padding-right:4px;">
-        <!-- Add / Edit Form Card -->
-        <div
-          style="background:var(--bg-card, rgba(255,255,255,0.02));border:1px solid var(--border);border-radius:8px;padding:12px 14px;">
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
-            <span id="bi-gui-form-title" style="font-weight:700;font-size:13px;color:var(--accent);">＋ Thêm Biểu Đồ Mới
-              (Add Chart)</span>
-            <button class="btn btn-xs ghost hidden" id="btn-bi-gui-cancel-edit" type="button">✕ Hủy chỉnh sửa</button>
-          </div>
-          <div style="display:flex;flex-direction:column;gap:10px;">
-            <!-- Type chips -->
-            <div>
-              <label class="meta" style="display:block;margin-bottom:4px;font-size:11px;">Loại biểu đồ (Chart
-                Type):</label>
-              <div class="term-quick-bar" id="bi-gui-type-chips" style="border:none;padding:0;gap:6px;flex-wrap:wrap;">
-                <button type="button" class="term-chip active" data-vtype="combo">📊📈 Combo (Bar + Line)</button>
-                <button type="button" class="term-chip" data-vtype="grouped_bar">📊📊 Grouped Compare (A vs B)</button>
-                <button type="button" class="term-chip" data-vtype="bar">📊 Column (Bar)</button>
-                <button type="button" class="term-chip" data-vtype="hbar">📶 Horizontal Bar</button>
-                <button type="button" class="term-chip" data-vtype="line">📈 Line (Trend)</button>
-                <button type="button" class="term-chip" data-vtype="pie">🍩 Donut / Pie</button>
-                <button type="button" class="term-chip" data-vtype="table">▦ Data Table</button>
-              </div>
-            </div>
-
-            <div id="bi-gui-guide" class="bi-chart-guide"></div>
-
-            <!-- Title & Width -->
-            <div style="display:grid;grid-template-columns:1fr auto;gap:10px;align-items:end;">
-              <div>
-                <label for="bi-gui-title-input" class="meta"
-                  style="display:block;margin-bottom:4px;font-size:11px;">Tiêu đề biểu đồ (Title):</label>
-                <input id="bi-gui-title-input" type="text" class="term-input"
-                  style="width:100%;box-sizing:border-box;font-size:12px;" placeholder="e.g. Doanh Thu Theo Khu Vực">
-              </div>
-              <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:12px;margin-bottom:4px;">
-                <input type="checkbox" id="bi-gui-wide-checkbox">
-                <span>⤢ Mở rộng 2 cột (Wide)</span>
-              </label>
-            </div>
-
-            <!-- Dimensions & Measures -->
-            <div id="bi-gui-fields-grid"
-              style="display:grid;grid-template-columns:repeat(auto-fit, minmax(150px, 1fr));gap:8px;">
-              <div id="bi-gui-x-group">
-                <label for="bi-gui-x-select" id="bi-gui-x-label" class="meta"
-                  style="display:block;margin-bottom:4px;font-size:11px;">Trục X
-                  (Phân loại):</label>
-                <select id="bi-gui-x-select" class="theme-select" style="width:100%;font-size:12px;"></select>
-              </div>
-              <div id="bi-gui-y-group">
-                <label for="bi-gui-y-select" id="bi-gui-y-label" class="meta"
-                  style="display:block;margin-bottom:4px;font-size:11px;">Trục Y
-                  (Chỉ số):</label>
-                <select id="bi-gui-y-select" class="theme-select" style="width:100%;font-size:12px;"></select>
-              </div>
-              <div id="bi-gui-y2-group">
-                <label for="bi-gui-y2-select" id="bi-gui-y2-label" class="meta"
-                  style="display:block;margin-bottom:4px;font-size:11px;">Trục
-                  Y2 (Line — Trục phải):</label>
-                <select id="bi-gui-y2-select" class="theme-select" style="width:100%;font-size:12px;">
-                  <option value="">(None)</option>
-                </select>
-              </div>
-              <div id="bi-gui-series-group">
-                <label for="bi-gui-series-select" id="bi-gui-series-label" class="meta"
-                  style="display:block;margin-bottom:4px;font-size:11px;">So sánh (Series A vs B):</label>
-                <select id="bi-gui-series-select" class="theme-select" style="width:100%;font-size:12px;">
-                  <option value="">(None)</option>
-                </select>
-              </div>
-              <div id="bi-gui-agg-group">
-                <label for="bi-gui-agg-select" class="meta" style="display:block;margin-bottom:4px;font-size:11px;">Hàm
-                  gom nhóm (Agg):</label>
-                <select id="bi-gui-agg-select" class="theme-select" style="width:100%;font-size:12px;">
-                  <option value="sum" selected>SUM (Tổng)</option>
-                  <option value="count">COUNT (Đếm bản ghi)</option>
-                  <option value="distinct">DISTINCT (Đếm giá trị duy nhất)</option>
-                  <option value="avg">AVG (Trung bình)</option>
-                  <option value="min">MIN (Nhỏ nhất)</option>
-                  <option value="max">MAX (Lớn nhất)</option>
-                </select>
-              </div>
-            </div>
-
-            <div style="display:flex;justify-content:flex-end;margin-top:2px;">
-              <button class="btn primary" id="btn-bi-gui-save-item" type="button" style="font-size:12px;">＋ Thêm vào
-                danh sách</button>
-            </div>
-          </div>
-        </div>
-
-        <!-- Configured Visuals List Section -->
-        <div>
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
-            <span class="meta" style="font-weight:700;font-size:12px;text-transform:uppercase;">Danh sách biểu đồ trong
-              cấu hình:</span>
-            <span id="bi-gui-list-count" class="meta" style="font-size:11px;">0 biểu đồ</span>
-          </div>
-          <div id="bi-gui-visuals-list" style="display:flex;flex-direction:column;gap:8px;">
-            <!-- Injected dynamically -->
-          </div>
-        </div>
-      </div>
-
-      <!-- TAB 2: Raw JSON Editor -->
-      <div id="bi-config-pane-raw" class="hidden" style="display:flex;flex-direction:column;flex:1;min-height:320px;">
-        <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
-          <span class="meta" style="font-size:12px;">Chỉnh sửa trực tiếp mã JSON (hoặc sao chép để chia sẻ):</span>
-          <button class="btn btn-xs ghost" id="btn-bi-config-copy" title="Copy Config JSON to clipboard">📋 Copy
-            JSON</button>
-        </div>
-        <textarea id="bi-config-editor-content" class="editor mono"
-          style="flex:1;min-height:280px;max-height:55vh;overflow:auto;font-size:12px;padding:12px;background:var(--bg-soft,#1e1e2e);border:1px solid var(--border);border-radius:6px;resize:vertical;"
-          spellcheck="false" placeholder="Paste or edit dashboard JSON config here…"></textarea>
-      </div>
-
-      <div class="modal-actions"
-        style="margin-top:12px;padding-top:10px;border-top:1px solid var(--border);flex-shrink:0;display:flex;justify-content:space-between;align-items:center;">
-        <button class="btn ghost danger" id="btn-bi-config-clear">🧹 Xóa tất cả biểu đồ</button>
-        <div style="display:flex;gap:8px;">
-          <button class="btn" id="btn-bi-config-close">Đóng (Close)</button>
-          <button class="btn primary" id="btn-bi-config-apply">✅ Áp Dụng Cấu Hình (Apply)</button>
+        <pre id="crypto-output" class="info-out hidden"></pre>
+        <div class="modal-actions">
+          <button class="btn primary" id="btn-crypto-encrypt" title="Encrypt plain .config → enc_*.config">🔐
+            Encrypt</button>
+          <button class="btn primary" id="btn-crypto-decrypt"
+            title="Decrypt enc_*.config → dec_*.config for inspection (does not touch active config)">🔓
+            Decrypt</button>
+          <button class="btn danger" id="btn-crypto-decrypt-force"
+            title="Decrypt enc_*.config → *.config and OVERWRITE existing active config">⚠️ Decrypt &amp;
+            Override</button>
+          <button class="btn" id="btn-crypto-close">Close</button>
         </div>
       </div>
     </div>
-  </div>
 
-  <!-- ============ BI Paste Table Modal ============ -->
-  <div class="modal hidden" id="modal-bi-paste">
-    <div class="modal-box wide" style="max-width:750px;">
-      <div class="editor-head" style="margin-bottom:12px;padding-bottom:10px;border-bottom:1px solid var(--border);">
-        <div class="editor-title">
-          <span class="mono" style="font-weight:700;color:var(--accent);font-size:14px;">📋 Paste Excel / CSV Table
-            Data</span>
-          <span class="meta">Zero Dependencies (Standard Library Parser)</span>
+    <!-- ============ Confirm modal ============ -->
+    <div class="modal hidden" id="modal-confirm" style="z-index:1200;">
+      <div class="modal-box confirm-modal">
+        <div class="confirm-head">
+          <span class="confirm-icon" id="confirm-icon">🗑</span>
+          <h3 id="confirm-title">Confirm Delete</h3>
+        </div>
+        <p class="confirm-msg" id="confirm-msg"></p>
+        <pre class="confirm-detail hidden" id="confirm-detail"></pre>
+        <p class="confirm-hint" id="confirm-hint">💡 After deleting, remember to click <b>💾 Save all</b> to write
+          changes
+          to disk.</p>
+        <div class="modal-actions confirm-foot">
+          <button class="btn" id="btn-confirm-cancel">Cancel</button>
+          <button class="btn danger-solid" id="btn-confirm-ok">🗑 Confirm Delete</button>
         </div>
       </div>
-      <p class="meta" style="margin-bottom:10px;">Paste copied cells from Excel, Google Sheets, or CSV text below.
-        Multi-section tables (like Thailand &amp; Indonesia market data) are automatically split into worksheets!</p>
-      <div style="margin-bottom:10px;">
-        <input id="bi-paste-name" type="text" class="term-input"
-          style="width:100%;box-sizing:border-box;margin-bottom:8px;"
-          placeholder="Dataset Name (e.g. vehicle_fleet_market.csv)">
-        <textarea id="bi-paste-input" class="editor mono"
-          style="width:100%;min-height:260px;box-sizing:border-box;font-size:11px;padding:10px;" placeholder="Paste CSV or tab-separated Excel rows here...
+    </div>
+
+    <!-- ============ Logcat Filter Rules Manager Dialog ============ -->
+    <div class="modal hidden" id="modal-logcat-filters">
+      <div class="modal-box wide" style="max-width:820px;max-height:90vh;display:flex;flex-direction:column;">
+        <div class="editor-head"
+          style="margin-bottom:12px;padding-bottom:10px;border-bottom:1px solid var(--border);flex-shrink:0;">
+          <div class="editor-title">
+            <span class="mono" style="font-weight:700;color:var(--accent);font-size:14px;">⚙️ Logcat Filter Rules
+              Manager</span>
+            <span class="meta mono">config/logcat_filters.json</span>
+            <span id="logcat-modal-rules-count" class="chip" style="font-size:11px;padding:1px 6px;">0 active</span>
+          </div>
+          <div class="editor-actions" style="gap:6px;">
+            <button class="btn btn-xs primary" id="btn-logcat-modal-add-item">+ Add Rule</button>
+            <button class="btn btn-xs ghost" id="btn-logcat-modal-toggle-raw"
+              title="Toggle between Item list and Raw JSON array view">{} Raw JSON</button>
+            <button class="btn btn-xs ghost" id="btn-logcat-modal-download" title="Download filters as JSON file">⬇
+              Download</button>
+            <button class="btn btn-xs ghost" id="btn-logcat-modal-upload" title="Upload JSON filter config file">⬆
+              Upload</button>
+            <input type="file" id="input-logcat-modal-upload-file" accept=".json,application/json"
+              style="display:none;">
+          </div>
+        </div>
+
+        <!-- Item List Container -->
+        <div id="logcat-modal-items-container"
+          style="flex:1;overflow-y:auto;min-height:240px;max-height:55vh;padding-right:4px;display:flex;flex-direction:column;gap:8px;">
+          <!-- Filter rule item cards dynamically generated here -->
+        </div>
+
+        <!-- Raw JSON Container (Toggled via {} Raw JSON) -->
+        <div id="logcat-modal-raw-container" class="hidden"
+          style="flex:1;display:flex;flex-direction:column;gap:8px;min-height:240px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;">
+            <span class="meta" style="font-size:11px;">Edit or paste JSON config array directly:</span>
+            <button class="btn btn-xs ghost" id="btn-logcat-modal-format-json">Format {}</button>
+          </div>
+          <textarea id="logcat-modal-raw-textarea" class="editor mono"
+            style="flex:1;min-height:260px;font-size:12px;box-sizing:border-box;resize:vertical;" spellcheck="false"
+            placeholder="[ { &quot;name&quot;: &quot;...&quot;, &quot;enabled&quot;: true, ... } ]"></textarea>
+        </div>
+
+        <!-- Footer Buttons -->
+        <div class="modal-actions"
+          style="margin-top:14px;padding-top:10px;border-top:1px solid var(--border);flex-shrink:0;">
+          <button class="btn" id="btn-logcat-modal-close">Close</button>
+          <button class="btn primary" id="btn-logcat-modal-save">💾 Save &amp; Apply</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ============ BI Visual Builder Modal (Power BI Visualizations Pane) ============ -->
+    <div class="modal hidden" id="modal-bi-add-visual">
+      <div class="modal-box wide" style="max-width:650px;">
+        <div class="editor-head" style="margin-bottom:12px;padding-bottom:10px;border-bottom:1px solid var(--border);">
+          <div class="editor-title">
+            <span class="mono" style="font-weight:700;color:var(--accent);font-size:14px;">📊 Power BI Visual
+              Builder</span>
+            <span class="meta">Configure Chart Widget</span>
+          </div>
+        </div>
+        <div class="bi-modal-form" style="display:flex;flex-direction:column;gap:12px;">
+          <div>
+            <label class="meta" style="display:block;margin-bottom:4px;">Visual Type (Chọn loại biểu đồ):</label>
+            <div class="term-quick-bar" id="bi-visual-type-select"
+              style="border:none;padding:0;gap:6px;flex-wrap:wrap;">
+              <button type="button" class="term-chip active" data-vtype="combo">📊📈 Combo (Bar + Line)</button>
+              <button type="button" class="term-chip" data-vtype="grouped_bar">📊📊 Grouped Compare (A vs B)</button>
+              <button type="button" class="term-chip" data-vtype="bar">📊 Column (Bar)</button>
+              <button type="button" class="term-chip" data-vtype="hbar">📶 Horizontal Bar</button>
+              <button type="button" class="term-chip" data-vtype="line">📈 Line (Trend)</button>
+              <button type="button" class="term-chip" data-vtype="pie">🍩 Donut / Pie</button>
+              <button type="button" class="term-chip" data-vtype="table">▦ Data Table</button>
+            </div>
+          </div>
+
+          <div id="bi-visual-guide" class="bi-chart-guide"></div>
+
+          <div>
+            <label for="bi-visual-title-input" class="meta" style="display:block;margin-bottom:4px;">Visual
+              Title:</label>
+            <input id="bi-visual-title-input" type="text" class="term-input" style="width:100%;box-sizing:border-box;"
+              placeholder="e.g. Revenue & Profit by Product">
+          </div>
+
+          <div id="bi-visual-fields-row1" style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+            <div id="bi-visual-x-group">
+              <label for="bi-visual-x-select" id="bi-visual-x-label" class="meta"
+                style="display:block;margin-bottom:4px;">X-Axis (Category / Dimension):</label>
+              <select id="bi-visual-x-select" class="theme-select" style="width:100%;"></select>
+            </div>
+            <div id="bi-visual-agg-group">
+              <label for="bi-visual-agg-select" class="meta"
+                style="display:block;margin-bottom:4px;">Aggregation:</label>
+              <select id="bi-visual-agg-select" class="theme-select" style="width:100%;">
+                <option value="sum" selected>SUM (Total)</option>
+                <option value="count">COUNT (Records)</option>
+                <option value="distinct">DISTINCT (Unique Count)</option>
+                <option value="avg">AVG (Average)</option>
+                <option value="min">MIN (Lowest)</option>
+                <option value="max">MAX (Highest)</option>
+              </select>
+            </div>
+          </div>
+
+          <div id="bi-visual-fields-row2" style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+            <div id="bi-visual-y-group">
+              <label for="bi-visual-y-select" id="bi-visual-y-label" class="meta"
+                style="display:block;margin-bottom:4px;">Y-Axis 1 (Measure):</label>
+              <select id="bi-visual-y-select" class="theme-select" style="width:100%;"></select>
+            </div>
+            <div id="bi-visual-y2-group">
+              <label for="bi-visual-y2-select" id="bi-visual-y2-label" class="meta"
+                style="display:block;margin-bottom:4px;">Y-Axis 2 (Line — Right Axis):</label>
+              <select id="bi-visual-y2-select" class="theme-select" style="width:100%;">
+                <option value="">(None)</option>
+              </select>
+            </div>
+          </div>
+
+          <div id="bi-visual-series-group">
+            <label for="bi-visual-series-select" id="bi-visual-series-label" class="meta"
+              style="display:block;margin-bottom:4px;">Series / Compare By (So sánh Khu vực A vs B — tùy chọn):</label>
+            <select id="bi-visual-series-select" class="theme-select" style="width:100%;">
+              <option value="">(None — Không tách nhóm)</option>
+            </select>
+          </div>
+        </div>
+
+        <div class="modal-actions" style="margin-top:16px;">
+          <button class="btn" id="btn-bi-visual-cancel">Cancel</button>
+          <button class="btn primary" id="btn-bi-visual-save">✔ Add to Dashboard</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ============ BI JSON Viewer Modal ============ -->
+    <div class="modal hidden" id="modal-bi-json">
+      <div class="modal-box wide" style="max-width:850px;max-height:90vh;display:flex;flex-direction:column;">
+        <div class="editor-head"
+          style="margin-bottom:10px;padding-bottom:10px;border-bottom:1px solid var(--border);flex-shrink:0;">
+          <div class="editor-title">
+            <span class="mono" style="font-weight:700;color:var(--accent);font-size:14px;">{} Converted JSON
+              Dataset</span>
+            <span id="bi-json-stats-badge" class="chip" style="font-size:11px;">0 rows · 0 KB</span>
+          </div>
+          <div class="editor-actions" style="gap:6px;">
+            <button class="btn btn-xs ghost" id="btn-bi-json-copy" title="Copy JSON to clipboard">📋 Copy JSON</button>
+            <button class="btn btn-xs ghost" id="btn-bi-json-download" title="Download .json file">💾 Download</button>
+            <button class="btn btn-xs jade-btn" id="btn-bi-json-to-mermaid" title="Send to Sphinx Docs Mermaid modal">📊
+              Convert to Mermaid</button>
+          </div>
+        </div>
+        <pre id="bi-json-viewer-content" class="editor mono"
+          style="flex:1;min-height:300px;max-height:55vh;overflow:auto;font-size:11px;padding:12px;background:var(--bg-soft,#1e1e2e);border-radius:6px;"></pre>
+        <div class="modal-actions"
+          style="margin-top:12px;padding-top:10px;border-top:1px solid var(--border);flex-shrink:0;">
+          <button class="btn" id="btn-bi-json-close">Close</button>
+        </div>
+      </div>
+    </div>
+
+    <!-- ============ BI Visuals Config JSON & GUI Manager Modal ============ -->
+    <div class="modal hidden" id="modal-bi-config">
+      <div class="modal-box wide" style="max-width:920px;max-height:92vh;display:flex;flex-direction:column;">
+        <div class="editor-head"
+          style="margin-bottom:10px;padding-bottom:10px;border-bottom:1px solid var(--border);flex-shrink:0;">
+          <div class="editor-title" style="gap:10px;align-items:center;flex-wrap:wrap;">
+            <span class="mono" style="font-weight:700;color:var(--accent);font-size:14px;">⚙️ Visuals Manager &amp;
+              Config</span>
+            <div class="src-switch">
+              <button class="src-btn active" id="btn-bi-cfg-tab-gui" type="button">🎨 Visual GUI Manager</button>
+              <button class="src-btn" id="btn-bi-cfg-tab-raw" type="button">📝 Raw JSON Code</button>
+            </div>
+            <span id="bi-config-stats-badge" class="chip" style="font-size:11px;">0 visuals</span>
+          </div>
+          <div class="editor-actions" style="gap:6px;">
+            <label class="btn btn-xs ghost" style="cursor:pointer;" title="Upload JSON config file">
+              📂 Upload JSON
+              <input type="file" id="bi-modal-config-upload" accept=".json" style="display:none;">
+            </label>
+            <button class="btn btn-xs ghost" id="btn-bi-config-download" title="Download .json file">⬇ Download
+              JSON</button>
+            <button class="btn btn-xs ghost" id="btn-bi-config-sample" title="Load sample visual config template">💡
+              Load
+              Template</button>
+          </div>
+        </div>
+
+        <!-- TAB 1: Visual GUI Manager -->
+        <div id="bi-config-pane-gui"
+          style="display:flex;flex-direction:column;gap:12px;overflow-y:auto;max-height:65vh;padding-right:4px;">
+          <!-- Add / Edit Form Card -->
+          <div
+            style="background:var(--bg-card, rgba(255,255,255,0.02));border:1px solid var(--border);border-radius:8px;padding:12px 14px;">
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px;">
+              <span id="bi-gui-form-title" style="font-weight:700;font-size:13px;color:var(--accent);">＋ Thêm Biểu Đồ
+                Mới
+                (Add Chart)</span>
+              <button class="btn btn-xs ghost hidden" id="btn-bi-gui-cancel-edit" type="button">✕ Hủy chỉnh sửa</button>
+            </div>
+            <div style="display:flex;flex-direction:column;gap:10px;">
+              <!-- Type chips -->
+              <div>
+                <label class="meta" style="display:block;margin-bottom:4px;font-size:11px;">Loại biểu đồ (Chart
+                  Type):</label>
+                <div class="term-quick-bar" id="bi-gui-type-chips"
+                  style="border:none;padding:0;gap:6px;flex-wrap:wrap;">
+                  <button type="button" class="term-chip active" data-vtype="combo">📊📈 Combo (Bar + Line)</button>
+                  <button type="button" class="term-chip" data-vtype="grouped_bar">📊📊 Grouped Compare (A vs
+                    B)</button>
+                  <button type="button" class="term-chip" data-vtype="bar">📊 Column (Bar)</button>
+                  <button type="button" class="term-chip" data-vtype="hbar">📶 Horizontal Bar</button>
+                  <button type="button" class="term-chip" data-vtype="line">📈 Line (Trend)</button>
+                  <button type="button" class="term-chip" data-vtype="pie">🍩 Donut / Pie</button>
+                  <button type="button" class="term-chip" data-vtype="table">▦ Data Table</button>
+                </div>
+              </div>
+
+              <div id="bi-gui-guide" class="bi-chart-guide"></div>
+
+              <!-- Title & Width -->
+              <div style="display:grid;grid-template-columns:1fr auto;gap:10px;align-items:end;">
+                <div>
+                  <label for="bi-gui-title-input" class="meta"
+                    style="display:block;margin-bottom:4px;font-size:11px;">Tiêu đề biểu đồ (Title):</label>
+                  <input id="bi-gui-title-input" type="text" class="term-input"
+                    style="width:100%;box-sizing:border-box;font-size:12px;" placeholder="e.g. Doanh Thu Theo Khu Vực">
+                </div>
+                <label style="display:flex;align-items:center;gap:6px;cursor:pointer;font-size:12px;margin-bottom:4px;">
+                  <input type="checkbox" id="bi-gui-wide-checkbox">
+                  <span>⤢ Mở rộng 2 cột (Wide)</span>
+                </label>
+              </div>
+
+              <!-- Dimensions & Measures -->
+              <div id="bi-gui-fields-grid"
+                style="display:grid;grid-template-columns:repeat(auto-fit, minmax(150px, 1fr));gap:8px;">
+                <div id="bi-gui-x-group">
+                  <label for="bi-gui-x-select" id="bi-gui-x-label" class="meta"
+                    style="display:block;margin-bottom:4px;font-size:11px;">Trục X
+                    (Phân loại):</label>
+                  <select id="bi-gui-x-select" class="theme-select" style="width:100%;font-size:12px;"></select>
+                </div>
+                <div id="bi-gui-y-group">
+                  <label for="bi-gui-y-select" id="bi-gui-y-label" class="meta"
+                    style="display:block;margin-bottom:4px;font-size:11px;">Trục Y
+                    (Chỉ số):</label>
+                  <select id="bi-gui-y-select" class="theme-select" style="width:100%;font-size:12px;"></select>
+                </div>
+                <div id="bi-gui-y2-group">
+                  <label for="bi-gui-y2-select" id="bi-gui-y2-label" class="meta"
+                    style="display:block;margin-bottom:4px;font-size:11px;">Trục
+                    Y2 (Line — Trục phải):</label>
+                  <select id="bi-gui-y2-select" class="theme-select" style="width:100%;font-size:12px;">
+                    <option value="">(None)</option>
+                  </select>
+                </div>
+                <div id="bi-gui-series-group">
+                  <label for="bi-gui-series-select" id="bi-gui-series-label" class="meta"
+                    style="display:block;margin-bottom:4px;font-size:11px;">So sánh (Series A vs B):</label>
+                  <select id="bi-gui-series-select" class="theme-select" style="width:100%;font-size:12px;">
+                    <option value="">(None)</option>
+                  </select>
+                </div>
+                <div id="bi-gui-agg-group">
+                  <label for="bi-gui-agg-select" class="meta"
+                    style="display:block;margin-bottom:4px;font-size:11px;">Hàm
+                    gom nhóm (Agg):</label>
+                  <select id="bi-gui-agg-select" class="theme-select" style="width:100%;font-size:12px;">
+                    <option value="sum" selected>SUM (Tổng)</option>
+                    <option value="count">COUNT (Đếm bản ghi)</option>
+                    <option value="distinct">DISTINCT (Đếm giá trị duy nhất)</option>
+                    <option value="avg">AVG (Trung bình)</option>
+                    <option value="min">MIN (Nhỏ nhất)</option>
+                    <option value="max">MAX (Lớn nhất)</option>
+                  </select>
+                </div>
+              </div>
+
+              <div style="display:flex;justify-content:flex-end;margin-top:2px;">
+                <button class="btn primary" id="btn-bi-gui-save-item" type="button" style="font-size:12px;">＋ Thêm vào
+                  danh sách</button>
+              </div>
+            </div>
+          </div>
+
+          <!-- Configured Visuals List Section -->
+          <div>
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+              <span class="meta" style="font-weight:700;font-size:12px;text-transform:uppercase;">Danh sách biểu đồ
+                trong
+                cấu hình:</span>
+              <span id="bi-gui-list-count" class="meta" style="font-size:11px;">0 biểu đồ</span>
+            </div>
+            <div id="bi-gui-visuals-list" style="display:flex;flex-direction:column;gap:8px;">
+              <!-- Injected dynamically -->
+            </div>
+          </div>
+        </div>
+
+        <!-- TAB 2: Raw JSON Editor -->
+        <div id="bi-config-pane-raw" class="hidden" style="display:flex;flex-direction:column;flex:1;min-height:320px;">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+            <span class="meta" style="font-size:12px;">Chỉnh sửa trực tiếp mã JSON (hoặc sao chép để chia sẻ):</span>
+            <button class="btn btn-xs ghost" id="btn-bi-config-copy" title="Copy Config JSON to clipboard">📋 Copy
+              JSON</button>
+          </div>
+          <textarea id="bi-config-editor-content" class="editor mono"
+            style="flex:1;min-height:280px;max-height:55vh;overflow:auto;font-size:12px;padding:12px;background:var(--bg-soft,#1e1e2e);border:1px solid var(--border);border-radius:6px;resize:vertical;"
+            spellcheck="false" placeholder="Paste or edit dashboard JSON config here…"></textarea>
+        </div>
+
+        <div class="modal-actions"
+          style="margin-top:12px;padding-top:10px;border-top:1px solid var(--border);flex-shrink:0;display:flex;justify-content:space-between;align-items:center;">
+          <button class="btn ghost danger" id="btn-bi-config-clear">🧹 Xóa tất cả biểu đồ</button>
+          <div style="display:flex;gap:8px;">
+            <button class="btn" id="btn-bi-config-close">Đóng (Close)</button>
+            <button class="btn primary" id="btn-bi-config-apply">✅ Áp Dụng Cấu Hình (Apply)</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ============ BI Paste Table Modal ============ -->
+    <div class="modal hidden" id="modal-bi-paste">
+      <div class="modal-box wide" style="max-width:750px;">
+        <div class="editor-head" style="margin-bottom:12px;padding-bottom:10px;border-bottom:1px solid var(--border);">
+          <div class="editor-title">
+            <span class="mono" style="font-weight:700;color:var(--accent);font-size:14px;">📋 Paste Excel / CSV Table
+              Data</span>
+            <span class="meta">Zero Dependencies (Standard Library Parser)</span>
+          </div>
+        </div>
+        <p class="meta" style="margin-bottom:10px;">Paste copied cells from Excel, Google Sheets, or CSV text below.
+          Multi-section tables (like Thailand &amp; Indonesia market data) are automatically split into worksheets!</p>
+        <div style="margin-bottom:10px;">
+          <input id="bi-paste-name" type="text" class="term-input"
+            style="width:100%;box-sizing:border-box;margin-bottom:8px;"
+            placeholder="Dataset Name (e.g. vehicle_fleet_market.csv)">
+          <textarea id="bi-paste-input" class="editor mono"
+            style="width:100%;min-height:260px;box-sizing:border-box;font-size:11px;padding:10px;" placeholder="Paste CSV or tab-separated Excel rows here...
 RANK,FASKey,BRAND,Vehicle Series,Vehicle Type,Latest Popul.,MY,% of VIO,MVP,Brand Category
 1,ISU0111709,ISUZU,D-Max,D-Max III 1.9 DDi Pickup,499460,2019,0.0254,Y,A
 2,TOY0004180,TOYOTA,Hilux,Hilux VIII 2.4 Pickup 4WD,301650,2015,0.0153,Y,A"></textarea>
-      </div>
-      <div class="modal-actions">
-        <button class="btn" id="btn-bi-paste-cancel">Cancel</button>
-        <button class="btn primary" id="btn-bi-paste-submit">✔ Convert to Dashboard</button>
+        </div>
+        <div class="modal-actions">
+          <button class="btn" id="btn-bi-paste-cancel">Cancel</button>
+          <button class="btn primary" id="btn-bi-paste-submit">✔ Convert to Dashboard</button>
+        </div>
       </div>
     </div>
-  </div>
 
-  <!-- ============ BI Cross-Tab Executive Report Modal ============ -->
-  <div class="modal hidden" id="modal-bi-cross-report">
-    <div class="modal-box wide" style="max-width:920px;max-height:92vh;display:flex;flex-direction:column;">
-      <div class="editor-head"
-        style="margin-bottom:12px;padding-bottom:10px;border-bottom:1px solid var(--border);flex-shrink:0;">
-        <div class="editor-title">
-          <span class="mono" style="font-weight:700;color:var(--accent);font-size:14px;">📑 Multi-Tab Cross-Relational
-            Report</span>
-          <span id="bi-report-sheets-badge" class="chip" style="font-size:11px;">0 Tabs Analyzed</span>
-        </div>
-        <div class="editor-actions" style="gap:6px;">
-          <button class="btn btn-xs ghost" id="btn-bi-report-copy-md" title="Copy Markdown Report to clipboard">📋 Copy
-            Markdown</button>
-          <button class="btn btn-xs jade-btn" id="btn-bi-report-to-docs" title="Save &amp; View in Sphinx Docs tab">📚
-            Open in Docs</button>
-        </div>
-      </div>
-
-      <div id="bi-cross-report-body"
-        style="flex:1;overflow-y:auto;padding-right:4px;display:flex;flex-direction:column;gap:14px;">
-        <!-- Report content dynamically injected here -->
-      </div>
-
-      <div class="modal-actions"
-        style="margin-top:12px;padding-top:10px;border-top:1px solid var(--border);flex-shrink:0;">
-        <button class="btn" id="btn-bi-report-close">Close</button>
-      </div>
-    </div>
-  </div>
-
-  <!-- ============ BI Calculated Column / Measure Modal ============ -->
-  <div class="modal hidden" id="modal-bi-calc-col">
-    <div class="modal-box wide" style="max-width:650px;">
-      <div class="editor-head" style="margin-bottom:12px;padding-bottom:10px;border-bottom:1px solid var(--border);">
-        <div class="editor-title">
-          <span class="mono" style="font-weight:700;color:var(--accent);font-size:14px;">fx New Measure / Calculated
-            Column</span>
-          <span class="meta">Power BI Mini-DAX Formulas</span>
-        </div>
-      </div>
-      <p class="meta" style="margin-bottom:12px;">Create custom calculated fields by combining existing numeric columns
-        with math operators (<code>+</code>, <code>-</code>, <code>*</code>, <code>/</code>, <code>( )</code>).</p>
-
-      <div style="display:flex;flex-direction:column;gap:12px;margin-bottom:14px;">
-        <div>
-          <label style="font-size:12px;font-weight:600;display:block;margin-bottom:4px;">Column Name</label>
-          <input id="bi-calc-name" type="text" class="term-input" style="width:100%;box-sizing:border-box;"
-            placeholder="e.g. Profit_Margin_Pct, Net_Revenue, Cost_Variance">
-        </div>
-
-        <div>
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
-            <label style="font-size:12px;font-weight:600;">Formula Expression</label>
-            <span class="meta" style="font-size:11px;">Use <code>[Column_Name]</code> syntax</span>
+    <!-- ============ BI Cross-Tab Executive Report Modal ============ -->
+    <div class="modal hidden" id="modal-bi-cross-report">
+      <div class="modal-box wide" style="max-width:920px;max-height:92vh;display:flex;flex-direction:column;">
+        <div class="editor-head"
+          style="margin-bottom:12px;padding-bottom:10px;border-bottom:1px solid var(--border);flex-shrink:0;">
+          <div class="editor-title">
+            <span class="mono" style="font-weight:700;color:var(--accent);font-size:14px;">📑 Multi-Tab Cross-Relational
+              Report</span>
+            <span id="bi-report-sheets-badge" class="chip" style="font-size:11px;">0 Tabs Analyzed</span>
           </div>
-          <input id="bi-calc-expr" type="text" class="term-input mono"
-            style="width:100%;box-sizing:border-box;font-size:13px;" placeholder="e.g. ([Profit] / [Revenue]) * 100">
-        </div>
-
-        <div>
-          <label style="font-size:11px;color:var(--text-dim);display:block;margin-bottom:4px;">Quick Formula
-            Templates:</label>
-          <div style="display:flex;gap:6px;flex-wrap:wrap;" id="bi-calc-templates">
-            <button type="button" class="btn btn-xs ghost" data-template="(([A] / [B]) * 100)">Ratio / Margin %: (([A] /
-              [B]) * 100)</button>
-            <button type="button" class="btn btn-xs ghost" data-template="([A] - [B])">Difference / Variance: ([A] -
-              [B])</button>
-            <button type="button" class="btn btn-xs ghost" data-template="([A] * [B])">Multiply: ([A] * [B])</button>
-            <button type="button" class="btn btn-xs ghost" data-template="([A] + [B])">Sum: ([A] + [B])</button>
+          <div class="editor-actions" style="gap:6px;">
+            <button class="btn btn-xs ghost" id="btn-bi-report-copy-md" title="Copy Markdown Report to clipboard">📋
+              Copy
+              Markdown</button>
+            <button class="btn btn-xs jade-btn" id="btn-bi-report-to-docs" title="Save &amp; View in Sphinx Docs tab">📚
+              Open in Docs</button>
           </div>
         </div>
 
-        <div>
-          <label style="font-size:11px;color:var(--text-dim);display:block;margin-bottom:4px;">Click Column to Insert
-            into Formula:</label>
-          <div id="bi-calc-columns-chips"
-            style="display:flex;gap:5px;flex-wrap:wrap;max-height:100px;overflow-y:auto;padding:6px;background:rgba(0,0,0,0.15);border-radius:6px;border:1px solid var(--border);">
-          </div>
+        <div id="bi-cross-report-body"
+          style="flex:1;overflow-y:auto;padding-right:4px;display:flex;flex-direction:column;gap:14px;">
+          <!-- Report content dynamically injected here -->
         </div>
-      </div>
 
-      <div class="modal-actions">
-        <button class="btn" id="btn-bi-calc-cancel">Cancel</button>
-        <button class="btn jade-btn" id="btn-bi-calc-submit">✔ Add Column</button>
+        <div class="modal-actions"
+          style="margin-top:12px;padding-top:10px;border-top:1px solid var(--border);flex-shrink:0;">
+          <button class="btn" id="btn-bi-report-close">Close</button>
+        </div>
       </div>
     </div>
-  </div>
 
-  <!-- ============ ADB Offline / Remote PC Helper Modal ============ -->
-  <div class="modal hidden" id="modal-adb-offline-help">
-    <div class="modal-box wide" style="max-width:680px;">
-      <div class="editor-head" style="margin-bottom:12px;padding-bottom:10px;border-bottom:1px solid var(--border);">
-        <div class="editor-title">
-          <span class="mono" style="font-weight:700;color:var(--accent);font-size:15px;">⚡ ADB Remote PC Helper</span>
-          <span class="meta">Windows Reverse SSH Tunnel</span>
+    <!-- ============ BI Calculated Column / Measure Modal ============ -->
+    <div class="modal hidden" id="modal-bi-calc-col">
+      <div class="modal-box wide" style="max-width:650px;">
+        <div class="editor-head" style="margin-bottom:12px;padding-bottom:10px;border-bottom:1px solid var(--border);">
+          <div class="editor-title">
+            <span class="mono" style="font-weight:700;color:var(--accent);font-size:14px;">fx New Measure / Calculated
+              Column</span>
+            <span class="meta">Power BI Mini-DAX Formulas</span>
+          </div>
         </div>
-        <div class="editor-actions">
-          <button class="btn btn-xs ghost" id="btn-adb-help-close-top">✕</button>
-        </div>
-      </div>
+        <p class="meta" style="margin-bottom:12px;">Create custom calculated fields by combining existing numeric
+          columns
+          with math operators (<code>+</code>, <code>-</code>, <code>*</code>, <code>/</code>, <code>( )</code>).</p>
 
-      <div class="adb-modal-body" style="display:flex;flex-direction:column;gap:12px;font-size:13px;line-height:1.5;">
-        <div
-          style="background:rgba(218, 54, 51, 0.12);border:1px solid rgba(218, 54, 51, 0.4);border-radius:8px;padding:10px 14px;display:flex;align-items:center;gap:10px;">
-          <span style="font-size:22px;">⚠️</span>
+        <div style="display:flex;flex-direction:column;gap:12px;margin-bottom:14px;">
           <div>
-            <b style="color:var(--red,#f85149);font-size:14px;">No ADB devices detected or device is offline!</b>
-            <div class="meta" style="font-size:12px;margin-top:2px;">
-              If your Android phone or board is connected via USB to your Windows PC, forward the ADB port
-              (<code>5037</code>) to this server using an SSH Reverse Tunnel.
+            <label style="font-size:12px;font-weight:600;display:block;margin-bottom:4px;">Column Name</label>
+            <input id="bi-calc-name" type="text" class="term-input" style="width:100%;box-sizing:border-box;"
+              placeholder="e.g. Profit_Margin_Pct, Net_Revenue, Cost_Variance">
+          </div>
+
+          <div>
+            <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
+              <label style="font-size:12px;font-weight:600;">Formula Expression</label>
+              <span class="meta" style="font-size:11px;">Use <code>[Column_Name]</code> syntax</span>
+            </div>
+            <input id="bi-calc-expr" type="text" class="term-input mono"
+              style="width:100%;box-sizing:border-box;font-size:13px;" placeholder="e.g. ([Profit] / [Revenue]) * 100">
+          </div>
+
+          <div>
+            <label style="font-size:11px;color:var(--text-dim);display:block;margin-bottom:4px;">Quick Formula
+              Templates:</label>
+            <div style="display:flex;gap:6px;flex-wrap:wrap;" id="bi-calc-templates">
+              <button type="button" class="btn btn-xs ghost" data-template="(([A] / [B]) * 100)">Ratio / Margin %: (([A]
+                /
+                [B]) * 100)</button>
+              <button type="button" class="btn btn-xs ghost" data-template="([A] - [B])">Difference / Variance: ([A] -
+                [B])</button>
+              <button type="button" class="btn btn-xs ghost" data-template="([A] * [B])">Multiply: ([A] * [B])</button>
+              <button type="button" class="btn btn-xs ghost" data-template="([A] + [B])">Sum: ([A] + [B])</button>
+            </div>
+          </div>
+
+          <div>
+            <label style="font-size:11px;color:var(--text-dim);display:block;margin-bottom:4px;">Click Column to Insert
+              into Formula:</label>
+            <div id="bi-calc-columns-chips"
+              style="display:flex;gap:5px;flex-wrap:wrap;max-height:100px;overflow-y:auto;padding:6px;background:rgba(0,0,0,0.15);border-radius:6px;border:1px solid var(--border);">
             </div>
           </div>
         </div>
 
-        <div>
-          <label style="font-weight:600;font-size:12px;display:block;margin-bottom:4px;">
-            📁 Local script location on your Windows PC:
-          </label>
-          <div style="display:flex;gap:8px;align-items:center;">
-            <div id="adb-help-script-path" class="mono"
-              style="flex:1;background:rgba(0,0,0,0.25);border:1px solid var(--border);border-radius:6px;padding:8px 10px;font-size:12px;word-break:break-all;user-select:all;">
-              D:\wmshare\telua_aosp\scripts\windows\adb_remote_pc.bat
-            </div>
-            <button class="btn btn-sm" id="btn-adb-copy-path" title="Copy file path to clipboard">📋 Copy Path</button>
-            <a class="btn btn-sm jade-btn" id="btn-adb-download-bat" href="/api/adb/remote-script"
-              download="adb_remote_pc.bat" title="Download adb_remote_pc.bat script">⬇ Download .bat</a>
-          </div>
-        </div>
-
-        <div style="background:var(--bg-soft);border:1px solid var(--border);border-radius:8px;padding:12px 14px;">
-          <div style="font-weight:600;font-size:12px;margin-bottom:8px;color:var(--accent);">
-            🛠 3 Quick Steps on Windows:
-          </div>
-          <ol style="margin:0;padding-left:20px;display:flex;flex-direction:column;gap:6px;">
-            <li>Connect your Android device via USB to Windows (enable <b>USB Debugging</b> in Developer Options).</li>
-            <li>Run <code>adb_remote_pc.bat</code> (double-click in Explorer or run in CMD / PowerShell).</li>
-            <li>Enter your SSH password if prompted and keep the CMD window open to maintain port <code>5037</code>
-              tunnel.</li>
-          </ol>
-        </div>
-
-        <div
-          style="font-size:11px;color:var(--text-dim);background:rgba(0,0,0,0.18);border:1px solid var(--border);border-radius:6px;padding:8px 12px;display:flex;justify-content:space-between;align-items:center;">
-          <span class="mono" id="adb-help-cmd-text">ssh -R 5037:127.0.0.1:5037 %USERNAME%@10.184.129.24 -p 22</span>
-          <button class="btn btn-xs ghost" id="btn-adb-copy-cmd" title="Copy SSH tunnel command">Copy Command</button>
-        </div>
-      </div>
-
-      <div class="modal-actions"
-        style="margin-top:14px;padding-top:10px;border-top:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;">
-        <span class="meta" style="font-size:11px;" id="adb-help-status-meta">Status: Checking connection...</span>
-        <div style="display:flex;gap:8px;">
-          <button class="btn" id="btn-adb-help-close">Close</button>
-          <button class="btn primary" id="btn-adb-help-refresh">⟳ Re-check ADB</button>
+        <div class="modal-actions">
+          <button class="btn" id="btn-bi-calc-cancel">Cancel</button>
+          <button class="btn jade-btn" id="btn-bi-calc-submit">✔ Add Column</button>
         </div>
       </div>
     </div>
-  </div>
 
-  <!-- ============ Toast notifications ============ -->
-  <div id="toasts" class="toasts"></div>
+    <!-- ============ ADB Offline / Remote PC Helper Modal ============ -->
+    <div class="modal hidden" id="modal-adb-offline-help">
+      <div class="modal-box wide" style="max-width:680px;">
+        <div class="editor-head" style="margin-bottom:12px;padding-bottom:10px;border-bottom:1px solid var(--border);">
+          <div class="editor-title">
+            <span class="mono" style="font-weight:700;color:var(--accent);font-size:15px;">⚡ ADB Remote PC Helper</span>
+            <span class="meta">Windows Reverse SSH Tunnel</span>
+          </div>
+          <div class="editor-actions">
+            <button class="btn btn-xs ghost" id="btn-adb-help-close-top">✕</button>
+          </div>
+        </div>
 
-  <script src="/static/mermaid.min.js"></script>
-  <script src="/static/quill.min.js"></script>
-  <!-- Modular Telua Web scripts (split by tab) -->
-  <script src="/static/js/core.js"></script>
-  <script src="/static/js/tab_files.js"></script>
-  <script src="/static/js/tab_pipelines.js"></script>
-  <script src="/static/js/tab_terminal.js"></script>
-  <script src="/static/js/tab_docs.js"></script>
-  <script src="/static/js/tab_aosp.js"></script>
-  <script src="/static/js/tab_logcat.js"></script>
-  <script src="/static/js/tab_mirror.js"></script>
-  <script src="/static/js/tab_power.js"></script>
-  <script src="/static/js/tab_bi.js"></script>
-  <script src="/static/js/ai/ai_chat.js"></script>
-  <script src="/static/js/ai/ai_config.js"></script>
-  <script src="/static/js/ai/ai_notify.js"></script>
-  <script src="/static/js/ai/ai_email.js"></script>
-  <script src="/static/js/ai/ai_schedule.js"></script>
-  <script src="/static/js/ai/ai_mcp.js"></script>
-  <script src="/static/js/ai/ai_init.js"></script>
-  <script src="/static/js/tab_tasks.js"></script>
-  <script src="/static/js/tab_flow.js"></script>
-  <script src="/static/js/tab_vscode.js"></script>
-  <script src="/static/js/app.js"></script>
+        <div class="adb-modal-body" style="display:flex;flex-direction:column;gap:12px;font-size:13px;line-height:1.5;">
+          <div
+            style="background:rgba(218, 54, 51, 0.12);border:1px solid rgba(218, 54, 51, 0.4);border-radius:8px;padding:10px 14px;display:flex;align-items:center;gap:10px;">
+            <span style="font-size:22px;">⚠️</span>
+            <div>
+              <b style="color:var(--red,#f85149);font-size:14px;">No ADB devices detected or device is offline!</b>
+              <div class="meta" style="font-size:12px;margin-top:2px;">
+                If your Android phone or board is connected via USB to your Windows PC, forward the ADB port
+                (<code>5037</code>) to this server using an SSH Reverse Tunnel.
+              </div>
+            </div>
+          </div>
+
+          <div>
+            <label style="font-weight:600;font-size:12px;display:block;margin-bottom:4px;">
+              📁 Local script location on your Windows PC:
+            </label>
+            <div style="display:flex;gap:8px;align-items:center;">
+              <div id="adb-help-script-path" class="mono"
+                style="flex:1;background:rgba(0,0,0,0.25);border:1px solid var(--border);border-radius:6px;padding:8px 10px;font-size:12px;word-break:break-all;user-select:all;">
+                D:\wmshare\telua_aosp\scripts\windows\adb_remote_pc.bat
+              </div>
+              <button class="btn btn-sm" id="btn-adb-copy-path" title="Copy file path to clipboard">📋 Copy
+                Path</button>
+              <a class="btn btn-sm jade-btn" id="btn-adb-download-bat" href="/api/adb/remote-script"
+                download="adb_remote_pc.bat" title="Download adb_remote_pc.bat script">⬇ Download .bat</a>
+            </div>
+          </div>
+
+          <div style="background:var(--bg-soft);border:1px solid var(--border);border-radius:8px;padding:12px 14px;">
+            <div style="font-weight:600;font-size:12px;margin-bottom:8px;color:var(--accent);">
+              🛠 3 Quick Steps on Windows:
+            </div>
+            <ol style="margin:0;padding-left:20px;display:flex;flex-direction:column;gap:6px;">
+              <li>Connect your Android device via USB to Windows (enable <b>USB Debugging</b> in Developer Options).
+              </li>
+              <li>Run <code>adb_remote_pc.bat</code> (double-click in Explorer or run in CMD / PowerShell).</li>
+              <li>Enter your SSH password if prompted and keep the CMD window open to maintain port <code>5037</code>
+                tunnel.</li>
+            </ol>
+          </div>
+
+          <div
+            style="font-size:11px;color:var(--text-dim);background:rgba(0,0,0,0.18);border:1px solid var(--border);border-radius:6px;padding:8px 12px;display:flex;justify-content:space-between;align-items:center;">
+            <span class="mono" id="adb-help-cmd-text">ssh -R 5037:127.0.0.1:5037 %USERNAME%@10.184.129.24 -p 22</span>
+            <button class="btn btn-xs ghost" id="btn-adb-copy-cmd" title="Copy SSH tunnel command">Copy Command</button>
+          </div>
+        </div>
+
+        <div class="modal-actions"
+          style="margin-top:14px;padding-top:10px;border-top:1px solid var(--border);display:flex;justify-content:space-between;align-items:center;">
+          <span class="meta" style="font-size:11px;" id="adb-help-status-meta">Status: Checking connection...</span>
+          <div style="display:flex;gap:8px;">
+            <button class="btn" id="btn-adb-help-close">Close</button>
+            <button class="btn primary" id="btn-adb-help-refresh">⟳ Re-check ADB</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+    <!-- ============ Toast notifications ============ -->
+    <div id="toasts" class="toasts"></div>
+
+    <script src="/static/mermaid.min.js"></script>
+    <script src="/static/quill.min.js"></script>
+    <!-- Modular Telua Web scripts (split by tab) -->
+    <script src="/static/js/core.js"></script>
+    <script src="/static/js/tab_files.js"></script>
+    <script src="/static/js/tab_pipelines.js"></script>
+    <script src="/static/js/tab_terminal.js"></script>
+    <script src="/static/js/tab_docs.js"></script>
+    <script src="/static/js/tab_aosp.js"></script>
+    <script src="/static/js/tab_logcat.js"></script>
+    <script src="/static/js/tab_mirror.js"></script>
+    <script src="/static/js/tab_power.js"></script>
+    <script src="/static/js/tab_bi.js"></script>
+    <script src="/static/js/ai/ai_chat.js"></script>
+    <script src="/static/js/ai/ai_config.js"></script>
+    <script src="/static/js/ai/ai_notify.js"></script>
+    <script src="/static/js/ai/ai_email.js"></script>
+    <script src="/static/js/ai/ai_schedule.js"></script>
+    <script src="/static/js/ai/ai_mcp.js"></script>
+    <script src="/static/js/ai/ai_init.js"></script>
+    <script src="/static/js/tab_tasks.js"></script>
+    <script src="/static/js/tab_flow.js"></script>
+    <script src="/static/js/tab_vscode.js"></script>
+    <script src="/static/js/app.js"></script>
 </body>
 
 </html>

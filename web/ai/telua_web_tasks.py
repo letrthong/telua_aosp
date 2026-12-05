@@ -870,11 +870,22 @@ def api_tasks_sync_gerrit():
     return jsonify({"ok": True, **result, "periods": list_available_periods()})
 
 
-def sync_rtc_work_items_to_tasks(query: str = "", limit: int = 20, project_area: str = "") -> Tuple[bool, dict, str]:
+def sync_rtc_work_items_to_tasks(
+    query: str = "",
+    limit: int = 20,
+    project_area: str = "",
+    only_my_items: Optional[bool] = None,
+) -> Tuple[bool, dict, str]:
     """Pull IBM RTC Work Items and upsert them into Current Tasks (deduplicated by rtc_id)."""
     from .ai_rtc import fetch_rtc_work_items
 
-    ok, items, err = fetch_rtc_work_items(query=query, limit=limit, project_area=project_area)
+    override = {"only_my_items": bool(only_my_items)} if only_my_items is not None else None
+    ok, items, err = fetch_rtc_work_items(
+        query=query,
+        limit=limit,
+        project_area=project_area,
+        override=override,
+    )
     if not ok:
         return False, {}, err
 
@@ -965,7 +976,15 @@ def api_tasks_sync_rtc():
     query = str(data.get("query") or "").strip()
     project_area = str(data.get("project_area") or "").strip()
     limit = int(data.get("limit") or 20)
-    ok, result, err = sync_rtc_work_items_to_tasks(query=query, limit=limit, project_area=project_area)
+    only_my_items = data.get("only_my_items")
+    if only_my_items is not None:
+        only_my_items = bool(only_my_items)
+    ok, result, err = sync_rtc_work_items_to_tasks(
+        query=query,
+        limit=limit,
+        project_area=project_area,
+        only_my_items=only_my_items,
+    )
     if not ok:
         return jsonify({"ok": False, "error": err}), 400
     return jsonify({"ok": True, **result, "periods": list_available_periods()})

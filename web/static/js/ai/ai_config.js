@@ -30,8 +30,11 @@
     document.querySelectorAll("#modal-ai-config .ai-cfg-pane").forEach(pane => {
       pane.classList.toggle("hidden", pane.dataset.aiCfgPane !== target);
     });
-    // Show "Save JSON" only on the API Key & Provider tab; other tabs have their own save buttons.
-    $("#btn-ai-cfg-save")?.classList.toggle("hidden", target !== "provider");
+    // Show "Save JSON" (and bottom footer bar) only on the API Key & Provider tab;
+    // other tabs have their own save buttons and Close is now in the modal header.
+    const hideFooter = target !== "provider";
+    $("#btn-ai-cfg-save")?.classList.toggle("hidden", hideFooter);
+    $("#ai-cfg-footer-actions")?.classList.toggle("hidden", hideFooter);
   }
 
   async function openAIConfigModal(initialTab = "provider") {
