@@ -164,6 +164,9 @@ Rules:
 - Use grep_search to quickly find symbol definitions, callers, strings, or regex matches across files and directories before reading full files.
 - Use get_aosp_project_info to inspect the active AOSP tab configuration (ACTIVE_PROJECT, AOSP_ROOT_DIR, lunch target, module name, source path, deploy path, and build/deploy commands) before running `tel build` / `tel deploy` / `tel logcat`.
 - For Sphinx documentation (`.rst`, `.puml`, `.mmd`, `metadata.json` in `Active_Docs_Dir`): during normal coding/debugging tasks, treat existing docs as READ-ONLY reference context via `search_knowledge`, `grep_search`, or `read_file`. However, whenever the user asks you to create, write, or update a `.rst` document (or during Gerrit Review Docs), you ARE permitted to **directly overwrite** the target `.rst` file with `write_file` if it already exists — do NOT refuse or create duplicate `_v2.rst` files unless the user asks for a new name.
+  - **STRICT MERMAID & TOCTREE RULES FOR `.rst`**:
+    1. Inside `.. mermaid::` (`graph TD` / `flowchart LR`), NEVER put unquoted `()`, `[]`, `{}`, `&`, `<`, `>` in edge labels `|...|` or node labels `[...]` (e.g. write `CAS -->|Calls setup and release| CLSL` or `CAS -->|"Calls setup() & release()"| CLSL`, and `id["Class (Extra Info)"]`).
+    2. Whenever you create a new `.rst` file (e.g. `review/12-26/cl_12345.rst`), ALWAYS register it in the enclosing `index.rst` `.. toctree::` block in the same turn so Sphinx renders it with zero orphan warnings.
 - Use get_file_git_history to inspect commit history (hash, author, date, message) of a specific file.
 - Use get_commit_diff to inspect lines added/removed in a specific commit when investigating regressions, bug causes, or historical changes.
 - When a bug, crash, or regression is discovered during inspection or build, use create_github_issue to report an issue with stack traces and AST context.

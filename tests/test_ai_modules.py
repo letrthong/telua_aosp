@@ -114,6 +114,27 @@ class TestAiRtcModule(unittest.TestCase):
         ai_rtc._apply_auth_headers(h_bearer, {"auth_mode": "bearer", "password": "tok123"})
         self.assertEqual(h_bearer["Authorization"], "Bearer tok123")
 
+    def test_fetch_rtc_work_items_filters_by_userid_when_only_my_items_enabled(self):
+        captured = []
+
+        def fake_req(path, creds, timeout=20):
+            captured.append(path)
+            return True, {"oslc:results": []}, ""
+
+        with patch.object(ai_rtc, "_rtc_cfg_file", return_value=self.cfg_path), \
+             patch.object(ai_rtc, "_rtc_request_json", side_effect=fake_req):
+            ai_rtc.save_ai_rtc_config({
+                "enabled": True,
+                "base_url": "https://rb-alm-20-p.de.bosch.com/ccm",
+                "username": "etr1hc",
+                "password": "secret",
+                "only_my_items": True,
+            })
+            ok, items, err = ai_rtc.fetch_rtc_work_items(limit=10)
+            self.assertTrue(ok, err)
+            self.assertEqual(items, [])
+            self.assertIn("rtc_cm%3AownedBy%3D%3Chttps%3A%2F%2Frb-alm-20-p.de.bosch.com%2Fccm%2Foslc%2Fusers%2Fetr1hc%3E", captured[0])
+
 
 class TestAiTrelloModule(unittest.TestCase):
     def setUp(self):
@@ -318,6 +339,26 @@ class TestAgentToolsAndProviders(unittest.TestCase):
         model_ids = {m["id"] for m in nv[0]["models"]}
         self.assertIn("qwen/qwen3-coder-480b-a35b-instruct", model_ids)
         self.assertIn("deepseek-ai/deepseek-r1", model_ids)
+
+    def test_mermaid_rst_validator_catches_unquoted_edge_and_node_labels(self):
+        bad_rst = (
+            "Review\n======\n\n"
+            ".. mermaid::\n\n"
+            "   graph TD\n"
+            "       CAS[CarAudioService (v2)] -->|Calls setup() & release()| CLSL\n"
+        )
+        err = agent_tools._validate_rst_mermaid_blocks(bad_rst)
+        self.assertIsNotNone(err)
+        self.assertIn("Mermaid syntax error", err)
+
+        good_rst = (
+            "Review\n======\n\n"
+            ".. mermaid::\n\n"
+            "   graph TD\n"
+            '       CAS["CarAudioService (v2)"] -->|Calls setup and release| CLSL\n'
+            '       CLSL -->|"notify(ok) & done"| HAL\n'
+        )
+        self.assertIsNone(agent_tools._validate_rst_mermaid_blocks(good_rst))
 
 
 if __name__ == "__main__":

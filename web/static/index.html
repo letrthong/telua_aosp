@@ -3138,9 +3138,14 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
                   <span><b>Enable IBM RTC Integration</b></span>
                 </label>
                 <label style="display:inline-flex;align-items:center;gap:6px;font-size:11px;cursor:pointer;"
-                  title="Bỏ chọn nếu server RTC nội bộ dùng chứng chỉ SSL tự ký (internal CA)">
-                  <input type="checkbox" id="ai-mcp-rtc-verify-ssl">
+                  title="Mặc định BẬT để kiểm tra chứng chỉ SSL. Chỉ bỏ chọn nếu server RTC nội bộ dùng chứng chỉ SSL tự ký (internal CA)">
+                  <input type="checkbox" id="ai-mcp-rtc-verify-ssl" checked>
                   <span>Verify SSL Certificate</span>
+                </label>
+                <label style="display:inline-flex;align-items:center;gap:6px;font-size:11px;cursor:pointer;"
+                  title="Chỉ kéo Work Item được gán cho Username của bạn (tự thêm rtc_cm:ownedBy theo UserID, tránh kéo nhầm ticket của người khác)">
+                  <input type="checkbox" id="ai-mcp-rtc-only-mine" checked>
+                  <span><b>Only My Work Items</b> (Filter by UserID)</span>
                 </label>
               </div>
 

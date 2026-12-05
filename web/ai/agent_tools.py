@@ -472,6 +472,76 @@ def _tool_read_file(args: dict) -> str:
     return f"{header}\n{body}{footer}"
 
 
+def _validate_rst_mermaid_blocks(new_text: str) -> Optional[str]:
+    """Catch common Mermaid JS parse errors inside `.. mermaid::` blocks before saving .rst.
+
+    Sphinx itself does not execute Mermaid JS during sphinx-build, so syntax errors like
+    unquoted `()` or `&` inside edge labels (`A -->|Calls setup() & release()| B`) or
+    unquoted `()` inside `[...]` node labels only fail later in the browser.
+    """
+    lines = str(new_text or "").splitlines()
+    errors: List[str] = []
+    i = 0
+    while i < len(lines):
+        if re.match(r"^\s*\.\.\s+mermaid::\s*$", lines[i]):
+            dir_indent = len(lines[i]) - len(lines[i].lstrip(" \t"))
+            i += 1
+            block_lines: List[Tuple[int, str]] = []
+            while i < len(lines):
+                ln = lines[i]
+                if not ln.strip():
+                    i += 1
+                    continue
+                cur_indent = len(ln) - len(ln.lstrip(" \t"))
+                if cur_indent <= dir_indent:
+                    break
+                if not ln.strip().startswith(":"):  # skip directive options like :align:
+                    block_lines.append((i + 1, ln.strip()))
+                i += 1
+
+            if not block_lines:
+                continue
+            header_low = block_lines[0][1].lower()
+            is_graph = header_low.startswith("graph ") or header_low.startswith("flowchart ")
+            if not is_graph:
+                continue
+
+            for lineno, s in block_lines[1:]:
+                if s.startswith("%%"):
+                    continue
+                # 1. Check edge labels `|...|`: unquoted (), [], {}, &, <, > break Mermaid parser
+                for m in re.finditer(r"\|([^|\n]+)\|", s):
+                    lbl = m.group(1).strip()
+                    if lbl.startswith('"') and lbl.endswith('"'):
+                        continue
+                    bad = re.search(r"[()\[\]{}&<>]", lbl)
+                    if bad:
+                        errors.append(
+                            f"Line {lineno}: Mermaid edge label `|{lbl}|` contains unquoted `{bad.group(0)}`. "
+                            f'Wrap it in quotes `|"{lbl}"|` or remove `()` / `&` (e.g. `|Calls setup and release|`).'
+                        )
+                # 2. Check square-bracket node labels `id[...]` containing unquoted `(` or `)` or `&`
+                for m in re.finditer(r"\b[A-Za-z_]\w*\[([^\[\]\n]+)\]", s):
+                    nlbl = m.group(1).strip()
+                    if nlbl.startswith('"') and nlbl.endswith('"'):
+                        continue
+                    bad = re.search(r"[(){}&<>]", nlbl)
+                    if bad:
+                        errors.append(
+                            f"Line {lineno}: Mermaid node label `[{nlbl}]` contains unquoted `{bad.group(0)}`. "
+                            f'Wrap it in quotes: `["{nlbl}"]`.'
+                        )
+        else:
+            i += 1
+
+    if errors:
+        return (
+            "[ERROR] Mermaid syntax error(s) detected in `.. mermaid::` block (file NOT saved — fix and retry):\n- "
+            + "\n- ".join(errors[:6])
+        )
+    return None
+
+
 def _validate_rst_sphinx_build(path: Path, new_text: str) -> Optional[str]:
     """Validate that writing/editing a .rst file builds cleanly with Sphinx before saving.
 
@@ -479,6 +549,10 @@ def _validate_rst_sphinx_build(path: Path, new_text: str) -> Optional[str]:
     """
     if path.suffix.lower() != ".rst":
         return None
+
+    mermaid_err = _validate_rst_mermaid_blocks(new_text)
+    if mermaid_err:
+        return mermaid_err
 
     root = _repo_root().resolve()
     resolved_path = path.resolve()

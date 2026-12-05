@@ -57,7 +57,8 @@ _DEFAULT_RTC_CFG = {
     "username": "",
     "password": "",           # Password (for jazz_form/basic), Cookie string (for cookie), or Token (for bearer)
     "default_query": "oslc_cm:closed=false",
-    "verify_ssl": False,
+    "only_my_items": True,    # Filter work items owned by `username` (rtc_cm:ownedBy / dcterms:contributor)
+    "verify_ssl": True,
 }
 
 
@@ -96,7 +97,8 @@ def get_ai_rtc_public_config() -> dict:
         "has_password": bool(secret),
         "password_masked": masked,
         "default_query": str(cfg.get("default_query") or _DEFAULT_RTC_CFG["default_query"]),
-        "verify_ssl": bool(cfg.get("verify_ssl", False)),
+        "only_my_items": bool(cfg.get("only_my_items", True)),
+        "verify_ssl": bool(cfg.get("verify_ssl", True)),
     }
 
 
@@ -147,6 +149,8 @@ def save_ai_rtc_config(updates: dict) -> dict:
             cfg["password"] = str(updates["password"]).strip()
         if "default_query" in updates and updates["default_query"] is not None:
             cfg["default_query"] = str(updates["default_query"]).strip() or _DEFAULT_RTC_CFG["default_query"]
+        if "only_my_items" in updates and updates["only_my_items"] is not None:
+            cfg["only_my_items"] = bool(updates["only_my_items"])
         if "verify_ssl" in updates:
             cfg["verify_ssl"] = bool(updates["verify_ssl"])
 
@@ -167,6 +171,8 @@ def _resolve_rtc_creds(override: Optional[dict] = None) -> Tuple[Optional[dict],
             cfg["password"] = str(override["password"]).strip()
         if "verify_ssl" in override and override["verify_ssl"] is not None:
             cfg["verify_ssl"] = bool(override["verify_ssl"])
+        if "only_my_items" in override and override["only_my_items"] is not None:
+            cfg["only_my_items"] = bool(override["only_my_items"])
         if "enabled" in override:
             cfg["enabled"] = bool(override["enabled"])
 
@@ -190,7 +196,8 @@ def _resolve_rtc_creds(override: Optional[dict] = None) -> Tuple[Optional[dict],
         "username": username,
         "password": password,
         "default_query": str(cfg.get("default_query") or _DEFAULT_RTC_CFG["default_query"]),
-        "verify_ssl": bool(cfg.get("verify_ssl", False)),
+        "only_my_items": bool(cfg.get("only_my_items", True)),
+        "verify_ssl": bool(cfg.get("verify_ssl", True)),
     }, ""
 
 
@@ -510,27 +517,56 @@ def fetch_rtc_work_items(
     lim = max(1, min(int(limit or 20), 50))
     q = str(query or creds.get("default_query") or "").strip()
     proj = str(project_area or creds.get("project_area") or "").strip()
+    uid = str(creds.get("username") or "").strip()
+    base = creds["base_url"].rstrip("/")
+    user_uri = f"{base}/oslc/users/{urllib.parse.quote(uid)}" if uid else ""
 
-    # Replace {user} convenience placeholder with configured username
-    if "{user}" in q and creds.get("username"):
-        q = q.replace("{user}", creds["username"])
+    # Replace {user} / {user_uri} convenience placeholders with configured username
+    if uid:
+        if "{user_uri}" in q:
+            q = q.replace("{user_uri}", f"<{user_uri}>")
+        if "{user}" in q:
+            q = q.replace("{user}", uid)
 
-    params = [
-        ("oslc.pageSize", str(lim)),
-        ("oslc.properties", "dcterms:identifier,dcterms:title,dcterms:type,dcterms:modified,dcterms:description,oslc_cm:status,oslc_cmx:priority,rtc_cm:ownedBy,dcterms:contributor"),
-    ]
-    if q:
-        params.append(("oslc.where", q))
-    qs = urllib.parse.urlencode(params)
+    only_mine = bool(creds.get("only_my_items", True))
+    q_low = q.lower()
+    has_owner_clause = ("ownedby" in q_low) or ("contributor" in q_low)
 
-    if proj:
-        # Accept name, UUID, or pasted work-item URL; resolve to UUID
-        proj_uuid = _resolve_project_area_uuid(proj, creds)
-        path = f"/oslc/contexts/{urllib.parse.quote(proj_uuid)}/workitems.json?{qs}"
+    candidate_queries: List[str] = []
+    if only_mine and uid and not has_owner_clause:
+        prefix = f"{q} and " if q else ""
+        candidate_queries = [
+            f"{prefix}rtc_cm:ownedBy=<{user_uri}>",
+            f"{prefix}dcterms:contributor=<{user_uri}>",
+            f'{prefix}rtc_cm:ownedBy="{user_uri}"',
+        ]
     else:
-        path = f"/oslc/workitems.json?{qs}"
+        candidate_queries = [q]
 
-    ok, data, req_err = _rtc_request_json(path, creds, timeout=20)
+    proj_uuid = _resolve_project_area_uuid(proj, creds) if proj else ""
+    ok = False
+    data: object = {}
+    req_err = ""
+    for cand_q in candidate_queries:
+        params = [
+            ("oslc.pageSize", str(lim)),
+            ("oslc.properties", "dcterms:identifier,dcterms:title,dcterms:type,dcterms:modified,dcterms:description,oslc_cm:status,oslc_cmx:priority,rtc_cm:ownedBy,dcterms:contributor"),
+        ]
+        if cand_q:
+            params.append(("oslc.where", cand_q))
+        qs = urllib.parse.urlencode(params)
+        if proj_uuid:
+            path = f"/oslc/contexts/{urllib.parse.quote(proj_uuid)}/workitems.json?{qs}"
+        else:
+            path = f"/oslc/workitems.json?{qs}"
+
+        ok, data, req_err = _rtc_request_json(path, creds, timeout=20)
+        if ok:
+            break
+        # Retry next OSLC owner syntax only on HTTP 400 (bad query syntax), not auth/network errors
+        if "400" not in str(req_err):
+            break
+
     if not ok:
         return False, [], req_err
 

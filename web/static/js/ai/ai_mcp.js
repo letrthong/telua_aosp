@@ -1048,7 +1048,8 @@
       const r = res?.rtc;
       if (!r) return;
       if ($("#ai-mcp-rtc-enabled")) $("#ai-mcp-rtc-enabled").checked = Boolean(r.enabled);
-      if ($("#ai-mcp-rtc-verify-ssl")) $("#ai-mcp-rtc-verify-ssl").checked = Boolean(r.verify_ssl);
+      if ($("#ai-mcp-rtc-verify-ssl")) $("#ai-mcp-rtc-verify-ssl").checked = r.verify_ssl !== false;
+      if ($("#ai-mcp-rtc-only-mine")) $("#ai-mcp-rtc-only-mine").checked = r.only_my_items !== false;
       if ($("#ai-mcp-rtc-url")) $("#ai-mcp-rtc-url").value = r.base_url || "";
       if ($("#ai-mcp-rtc-auth-mode")) $("#ai-mcp-rtc-auth-mode").value = r.auth_mode || "jazz_form";
       if ($("#ai-mcp-rtc-user")) $("#ai-mcp-rtc-user").value = r.username || "";
@@ -1064,6 +1065,7 @@
     return {
       enabled: Boolean($("#ai-mcp-rtc-enabled")?.checked),
       verify_ssl: Boolean($("#ai-mcp-rtc-verify-ssl")?.checked),
+      only_my_items: Boolean($("#ai-mcp-rtc-only-mine")?.checked),
       base_url: ($("#ai-mcp-rtc-url")?.value || "").trim(),
       auth_mode: $("#ai-mcp-rtc-auth-mode")?.value || "jazz_form",
       username: ($("#ai-mcp-rtc-user")?.value || "").trim(),
