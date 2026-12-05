@@ -117,10 +117,11 @@ function _restoreTasksFilterState() {
 }
 
 const TASK_REVIEW_STATUS_META = {
-  pending: { label: "⏳ Pending", color: "#e3b341", bg: "rgba(227,179,65,0.16)" },
-  reviewing: { label: "🔎 Reviewing", color: "#58a6ff", bg: "rgba(88,166,255,0.16)" },
-  changes_requested: { label: "🔧 Changes Req", color: "#f85149", bg: "rgba(248,81,73,0.16)" },
-  approved: { label: "✅ Approved", color: "#3fb950", bg: "rgba(63,185,80,0.16)" },
+  pending: { label: "⏳ Pending (0)", color: "#e3b341", bg: "rgba(227,179,65,0.16)" },
+  reviewing: { label: "🔎 Reviewing (+1)", color: "#58a6ff", bg: "rgba(88,166,255,0.16)" },
+  changes_requested: { label: "🔧 Changes Req (-1/-2)", color: "#f85149", bg: "rgba(248,81,73,0.16)" },
+  approved: { label: "✅ Approved (+2)", color: "#3fb950", bg: "rgba(63,185,80,0.16)" },
+  merged: { label: "🟣 Merged", color: "#bc8cff", bg: "rgba(188,140,255,0.18)" },
 };
 
 const TASK_HORIZON_META = {
@@ -327,11 +328,21 @@ function renderTasksList() {
         ? `<a href="${esc(t.trello_url)}" target="_blank" rel="noopener" class="chip mono" style="font-size:10px;padding:1px 6px;background:rgba(56,189,248,0.16);color:#38bdf8;text-decoration:none;" title="Open Trello Card" onclick="event.stopPropagation();">📌 Trello ↗</a>`
         : `<span class="chip mono" style="font-size:10px;padding:1px 6px;background:rgba(56,189,248,0.16);color:#38bdf8;">📌 Trello</span>`)
       : "";
+    const branchChip = isReview && t.gerrit_branch
+      ? `<span class="chip mono" style="font-size:10px;padding:1px 6px;background:rgba(139,148,158,0.16);color:var(--text);" title="Gerrit Branch: ${esc(t.gerrit_branch)}">🌿 ${esc(t.gerrit_branch)}</span>`
+      : "";
     const ownerChip = isReview && t.review_owner
       ? `<span class="chip" style="font-size:10px;padding:1px 6px;">👤 ${esc(t.review_owner)}</span>`
       : "";
-    const crChip = isReview && (t.gerrit_cr || t.gerrit_verified)
-      ? `<span class="chip mono" style="font-size:10px;padding:1px 6px;">CR:${esc(t.gerrit_cr || "0")}${t.gerrit_verified ? ` V:${esc(t.gerrit_verified)}` : ""}</span>`
+    const crScoreColor = (t.gerrit_cr === "-1" || t.gerrit_cr === "-2")
+      ? "background:rgba(248,81,73,0.18);color:#f85149;"
+      : (t.gerrit_cr === "+2"
+        ? "background:rgba(63,185,80,0.18);color:#3fb950;"
+        : (t.gerrit_cr === "+1"
+          ? "background:rgba(88,166,255,0.18);color:#58a6ff;"
+          : ""));
+    const crChip = isReview && (t.gerrit_cr || t.gerrit_verified || t.gerrit_status === "MERGED")
+      ? `<span class="chip mono" style="font-size:10px;padding:1px 6px;${crScoreColor}">CR:${esc(t.gerrit_cr || "0")}${t.gerrit_verified ? ` V:${esc(t.gerrit_verified)}` : ""}${t.gerrit_status === "MERGED" ? " · MERGED" : ""}</span>`
       : "";
     const docChip = isReview && t.review_doc_path
       ? `<button type="button" class="chip mono task-btn-open-rst" data-doc-path="${esc(t.review_doc_path)}" style="font-size:10px;padding:1px 6px;background:rgba(63,185,80,0.16);color:#3fb950;border:1px solid rgba(63,185,80,0.4);cursor:pointer;" title="Mở file Review RST trong tab Docs: ${esc(t.review_doc_path)}">📄 ${esc(t.review_doc_path.split("/").pop())} ↗</button>`
@@ -392,6 +403,7 @@ function renderTasksList() {
               <span style="font-weight:600;font-size:13px;${isDone ? "text-decoration:line-through;" : ""}">${esc(t.title)}</span>
               ${primaryBadge}
               ${clChip}
+              ${branchChip}
               ${rtcChip}
               ${rtcMineBadge}
               ${trelloChip}
@@ -452,8 +464,9 @@ function renderTasksList() {
     sel.addEventListener("change", (e) => {
       const revSt = e.target.value;
       const patch = { review_status: revSt };
-      if (revSt === "approved") { patch.status = "done"; patch.progress = 100; }
+      if (revSt === "merged" || revSt === "approved") { patch.status = "done"; patch.progress = 100; }
       else if (revSt === "reviewing") { patch.status = "in_progress"; }
+      else if (revSt === "changes_requested") { patch.status = "blocked"; }
       patchTask(e.target.dataset.id, patch);
     });
   });

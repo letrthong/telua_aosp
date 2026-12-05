@@ -1650,12 +1650,13 @@
           </div>
           <div class="src-switch hidden" id="tasks-review-status-bar">
             <button class="src-btn active" data-review-status="all" title="Show all review tasks">📋 All</button>
-            <button class="src-btn" data-review-status="pending" title="Filter Pending review tasks">⏳ Pending</button>
-            <button class="src-btn" data-review-status="reviewing" title="Filter Reviewing tasks">🔎 Reviewing</button>
-            <button class="src-btn" data-review-status="changes_requested" title="Filter Changes Requested tasks">🔧
-              Changes Req</button>
-            <button class="src-btn" data-review-status="approved" title="Filter Approved review tasks">✅
-              Approved</button>
+            <button class="src-btn" data-review-status="pending" title="Filter Pending (CR 0) review tasks">⏳ Pending (0)</button>
+            <button class="src-btn" data-review-status="reviewing" title="Filter Reviewing (CR +1) tasks">🔎 Reviewing (+1)</button>
+            <button class="src-btn" data-review-status="changes_requested" title="Filter Changes Requested (CR -1/-2) tasks">🔧
+              Changes Req (-1/-2)</button>
+            <button class="src-btn" data-review-status="approved" title="Filter Approved (CR +2) review tasks">✅
+              Approved (+2)</button>
+            <button class="src-btn" data-review-status="merged" title="Filter Merged Gerrit CLs">🟣 Merged</button>
           </div>
           <div class="src-switch hidden" id="tasks-digest-source-bar"
             style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
@@ -2233,10 +2234,11 @@
             <div>
               <label class="meta" style="font-size:11px;display:block;margin-bottom:4px;">Review Status</label>
               <select id="task-edit-review-status" class="theme-select" style="width:100%;">
-                <option value="pending">⏳ Pending</option>
-                <option value="reviewing">🔎 Reviewing</option>
-                <option value="changes_requested">🔧 Changes Requested</option>
-                <option value="approved">✅ Approved</option>
+                <option value="pending">⏳ Pending (0)</option>
+                <option value="reviewing">🔎 Reviewing (+1)</option>
+                <option value="changes_requested">🔧 Changes Req (-1/-2)</option>
+                <option value="approved">✅ Approved (+2)</option>
+                <option value="merged">🟣 Merged</option>
               </select>
             </div>
           </div>

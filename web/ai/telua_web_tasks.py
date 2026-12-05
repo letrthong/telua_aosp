@@ -51,7 +51,7 @@ VALID_HORIZONS = ("today", "sprint_2w", "quarter_3m")
 VALID_STATUSES = ("todo", "in_progress", "blocked", "done")
 VALID_PRIORITIES = ("high", "medium", "low")
 VALID_CATEGORIES = ("current", "review")
-VALID_REVIEW_STATUSES = ("pending", "reviewing", "changes_requested", "approved")
+VALID_REVIEW_STATUSES = ("pending", "reviewing", "changes_requested", "approved", "merged")
 
 _PRIORITY_RANK = {"high": 0, "medium": 1, "low": 2}
 _STATUS_RANK = {"in_progress": 0, "blocked": 1, "todo": 2, "done": 3}
@@ -259,13 +259,30 @@ def _normalize_review_status(val: Optional[str], default: str = "pending") -> st
     s = str(val or "").strip().lower().replace(" ", "_").replace("-", "_")
     if s in VALID_REVIEW_STATUSES:
         return s
-    if s in ("in_review", "wip", "doing"):
+    if s in ("in_review", "wip", "doing", "cr+1", "+1"):
         return "reviewing"
-    if s in ("need_fix", "needs_work", "rejected", "cr-1", "cr-2"):
+    if s in ("need_fix", "needs_work", "rejected", "cr_1", "cr_2", "_1", "_2"):
         return "changes_requested"
-    if s in ("lgtm", "merged", "done", "cr+2"):
+    if s in ("lgtm", "cr+2", "+2"):
         return "approved"
+    if s in ("merged", "submitted", "done"):
+        return "merged"
     return default if default in VALID_REVIEW_STATUSES else "pending"
+
+
+def _map_gerrit_to_review_status(gerrit_status: str, cr: str) -> str:
+    """Map live Gerrit CL status & Code-Review score (-2/-1/0/+1/+2/MERGED) to review_status."""
+    st = str(gerrit_status or "").strip().upper()
+    score = str(cr or "").strip()
+    if st == "MERGED":
+        return "merged"
+    if score in ("-1", "-2"):
+        return "changes_requested"
+    if score == "+2":
+        return "approved"
+    if score == "+1":
+        return "reviewing"
+    return "pending"
 
 
 def _sync_status_and_progress(task: dict, status_explicit: bool, progress_explicit: bool) -> None:
@@ -721,19 +738,15 @@ def sync_gerrit_review_tasks(
                 continue
             cr = str(ch.get("cr") or "").strip()
             verified = str(ch.get("verified") or "").strip()
-            if cr == "+2":
-                rev_st = "approved"
-            elif cr in ("-1", "-2"):
-                rev_st = "changes_requested"
-            else:
-                rev_st = "pending"
+            gerrit_st = str(ch.get("status") or "").strip().upper()
+            rev_st = _map_gerrit_to_review_status(gerrit_st, cr)
 
             title = f"CL {num}: {ch.get('subject') or '(no subject)'}"[:240]
             ins = int(ch.get("insertions") or 0)
             dels = int(ch.get("deletions") or 0)
             summary_note = (
                 f"Gerrit CL #{num} (+{ins}/-{dels}) · Branch: {ch.get('branch') or '-'} · "
-                f"Updated: {ch.get('updated') or '-'}"
+                f"Status: {gerrit_st or 'NEW'} · Updated: {ch.get('updated') or '-'}"
             )
 
             if num in by_cl:
@@ -745,23 +758,40 @@ def sync_gerrit_review_tasks(
                 existing["gerrit_branch"] = str(ch.get("branch") or existing.get("gerrit_branch") or "")[:80]
                 existing["gerrit_cr"] = cr
                 existing["gerrit_verified"] = verified
+                existing["gerrit_status"] = gerrit_st
                 existing["review_owner"] = str(ch.get("owner") or existing.get("review_owner") or "")[:80]
-                if existing.get("review_status") in ("", "pending", "changes_requested", "approved"):
-                    existing["review_status"] = rev_st
+                existing["review_status"] = rev_st
+                if rev_st == "merged":
+                    existing["status"] = "done"
+                    existing["progress"] = 100
+                    existing["completed_at"] = existing.get("completed_at") or now
+                elif rev_st == "approved":
+                    existing["status"] = "done"
+                    existing["progress"] = 100
+                    existing["completed_at"] = existing.get("completed_at") or now
+                elif rev_st == "changes_requested" and existing.get("status") != "done":
+                    existing["status"] = "blocked"
+                elif rev_st == "reviewing" and existing.get("status") == "todo":
+                    existing["status"] = "in_progress"
                 if not existing.get("notes"):
                     existing["notes"] = summary_note
                 existing["updated_at"] = now
                 active[idx] = existing
                 updated_count += 1
             else:
+                init_status = "done" if rev_st in ("merged", "approved") else (
+                    "blocked" if rev_st == "changes_requested" else (
+                        "in_progress" if rev_st == "reviewing" else "todo"
+                    )
+                )
                 new_task = {
                     "id": "tsk_" + uuid.uuid4().hex[:8],
                     "category": "review",
                     "title": title,
                     "horizon": "today",
-                    "is_today": True,
-                    "status": "todo",
-                    "progress": 0,
+                    "is_today": rev_st not in ("merged", "approved"),
+                    "status": init_status,
+                    "progress": 100 if init_status == "done" else (50 if init_status == "in_progress" else 0),
                     "priority": "high" if cr in ("-1", "-2") else "medium",
                     "due_date": "",
                     "project": str(ch.get("project") or "")[:120],
@@ -771,13 +801,14 @@ def sync_gerrit_review_tasks(
                     "gerrit_branch": str(ch.get("branch") or "")[:80],
                     "gerrit_cr": cr,
                     "gerrit_verified": verified,
+                    "gerrit_status": gerrit_st,
                     "review_owner": str(ch.get("owner") or "")[:80],
                     "review_status": rev_st,
                     "review_doc_path": "",
                     "created_by": "ai",
                     "created_at": now,
                     "updated_at": now,
-                    "completed_at": "",
+                    "completed_at": now if init_status == "done" else "",
                     "comments": [],
                 }
                 by_cl[num] = len(active)

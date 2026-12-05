@@ -279,6 +279,19 @@ class TestTasksAndExternalSync(unittest.TestCase):
             del_res = telua_web_tasks.delete_task(t["id"])
             self.assertTrue(del_res[0])
 
+    def test_gerrit_review_status_mapping(self):
+        self.assertEqual(telua_web_tasks._map_gerrit_to_review_status("NEW", ""), "pending")
+        self.assertEqual(telua_web_tasks._map_gerrit_to_review_status("NEW", "0"), "pending")
+        self.assertEqual(telua_web_tasks._map_gerrit_to_review_status("NEW", "+1"), "reviewing")
+        self.assertEqual(telua_web_tasks._map_gerrit_to_review_status("NEW", "-1"), "changes_requested")
+        self.assertEqual(telua_web_tasks._map_gerrit_to_review_status("NEW", "-2"), "changes_requested")
+        self.assertEqual(telua_web_tasks._map_gerrit_to_review_status("NEW", "+2"), "approved")
+        self.assertEqual(telua_web_tasks._map_gerrit_to_review_status("MERGED", "+1"), "merged")
+        self.assertEqual(telua_web_tasks._map_gerrit_to_review_status("MERGED", "+2"), "merged")
+        self.assertEqual(telua_web_tasks._normalize_review_status("merged"), "merged")
+        self.assertEqual(telua_web_tasks._normalize_review_status("CR+1"), "reviewing")
+        self.assertEqual(telua_web_tasks._normalize_review_status("CR-1"), "changes_requested")
+
     def test_sync_trello_and_rtc_dedup_and_sync_all(self):
         fake_trello = [
             {"id": "tc1", "title": "Tune DSP EQ", "desc": "Check filter", "list_name": "In Progress",
