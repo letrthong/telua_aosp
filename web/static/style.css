@@ -833,10 +833,29 @@ code,
   font-size: 13px;
 }
 
-.settings-tab-list {
+#modal-settings .modal-box {
+  width: 96vw;
+  max-width: 1440px;
+  height: 94vh;
+  max-height: 96vh;
   display: flex;
   flex-direction: column;
-  gap: 4px;
+}
+
+#modal-settings .modal-actions {
+  margin-top: auto;
+  padding-top: 14px;
+}
+
+#modal-settings .theme-select {
+  width: 100%;
+  max-width: 460px;
+}
+
+.settings-tab-list {
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(280px, 1fr));
+  gap: 8px;
   margin-top: 8px;
 }
 
