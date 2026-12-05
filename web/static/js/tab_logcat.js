@@ -578,7 +578,7 @@ async function loadLogcatFilters() {
   if (!_logcatRules || _logcatRules.length === 0) {
     _logcatRules = [
       { id: "rule-fatal", name: "Fatal & Crashes", enabled: true, level: "E", tag: "AndroidRuntime|DEBUG", text: "FATAL|CRASH|Exception", pid: "" },
-      { id: "rule-caraudio", name: "Car Audio", enabled: false, level: "D", tag: "CarAudio.*|AudioFlinger", text: "", pid: "" },
+      { id: "rule-mediaservice", name: "Media Service", enabled: false, level: "D", tag: "MediaSession.*|MediaService", text: "", pid: "" },
       { id: "rule-carservice", name: "Car Service", enabled: false, level: "I", tag: "CarService|CarProperty.*", text: "", pid: "" },
       { id: "rule-oem", name: "OEM Service", enabled: false, level: "D", tag: "Oem.*", text: "", pid: "" },
       { id: "rule-am", name: "Activity Manager", enabled: false, level: "I", tag: "ActivityManager|ActivityTaskManager", text: "", pid: "" },
@@ -650,7 +650,7 @@ function renderLogcatModalItems() {
       nameIn.className = "term-input mono";
       nameIn.style.cssText = "width:100%;height:28px;font-size:12px;box-sizing:border-box;";
       nameIn.value = rule.name || "";
-      nameIn.placeholder = "e.g. Car Audio";
+      nameIn.placeholder = "e.g. Media Service";
       nameCol.appendChild(nameLbl);
       nameCol.appendChild(nameIn);
 
@@ -715,7 +715,7 @@ function renderLogcatModalItems() {
       tagIn.className = "term-input mono";
       tagIn.style.cssText = "width:100%;height:28px;font-size:12px;box-sizing:border-box;";
       tagIn.value = rule.tag || "";
-      tagIn.placeholder = "e.g. CarAudio.* or AudioFlinger";
+      tagIn.placeholder = "e.g. CoreService.* or SystemServer";
       tagCol.appendChild(tagLbl);
       tagCol.appendChild(tagIn);
 

@@ -15,7 +15,7 @@ RAG accuracy depends primarily on input data quality ("garbage in, garbage out")
    - Assign every source an accurate **Project** and **Version** (`a12–a16` for AOSP, `v1–v5` or custom targets for other repositories).
    - Each `(project, version)` pair is stored in its own isolated shard (`ai_agent/data/shards/<project>__<version>/`), preventing cross-version API hallucination.
    - Always select the matching Project & Version in the AI Agent chat header when querying.
-3. **Filter Internal Wiki Data (Confluence / Docupedia):**
+3. **Filter Internal Wiki Data (Confluence):**
    - Configure a CQL filter in **⚙ Config → 📦 MCP & Knowledge → 📚 Confluence** (e.g., `space in (AUDIO, IVI) AND type=page`) to exclude outdated drafts or unrelated spaces.
    - Keep **Cache TTL** at **7 days (`168h`)** so expired pages are automatically pruned and refreshed on sync.
 4. **Structure Markdown Skills for Semantic Retrieval:**

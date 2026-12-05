@@ -11,12 +11,12 @@
   },
   {
     "enabled": false,
-    "id": "rule-caraudio",
+    "id": "rule-mediaservice",
     "level": "D",
     "locked": true,
-    "name": "Car Audio",
+    "name": "Media Service",
     "pid": "",
-    "tag": "CarAudio.*|AudioFlinger",
+    "tag": "MediaSession.*|MediaService",
     "text": ""
   },
   {

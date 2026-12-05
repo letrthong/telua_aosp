@@ -107,7 +107,7 @@
         { indent: "    ", typeName: "boolean", varName: "mMuted", isFinal: false },
         { indent: "    ", typeName: "int", varName: "mId", isFinal: true },
       ];
-      const code = vscodeBuildGeneratedCode("getset", "java", "AudioCfg", fields, "\n", "    ");
+      const code = vscodeBuildGeneratedCode("getset", "java", "ServiceCfg", fields, "\n", "    ");
       assert(code.includes("public String getName()"), "Missing getName");
       assert(code.includes("public void setName(String name)"), "Missing setName");
       assert(code.includes("public boolean isMuted()"), "Missing isMuted");

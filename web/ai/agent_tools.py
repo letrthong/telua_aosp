@@ -2088,7 +2088,7 @@ TOOL_SCHEMAS = [
                 "type": "object",
                 "properties": {
                     "content": {"type": "string", "description": "The detailed knowledge, code snippet, or explanation to persist"},
-                    "topic": {"type": "string", "description": "Short topic label (e.g. 'aosp_build', 'audio_hal', 'battery_dump', 'git_repo')"},
+                    "topic": {"type": "string", "description": "Short topic label (e.g. 'aosp_build', 'hal_service', 'battery_dump', 'git_repo')"},
                     "source": {"type": "string", "description": "Source reference, document path or author"}
                 },
                 "required": ["content", "topic"],
@@ -2271,7 +2271,7 @@ TOOL_SCHEMAS = [
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "title": {"type": "string", "description": "Issue title (e.g. '[AI-Bug] NullPointerException in CarAudioService')"},
+                    "title": {"type": "string", "description": "Issue title (e.g. '[AI-Bug] NullPointerException in CoreService')"},
                     "body": {"type": "string", "description": "Detailed markdown description of the bug, AST context, stack trace, and proposed fix"},
                     "labels": {"type": "array", "items": {"type": "string"}, "description": "Optional list of labels (e.g. ['bug', 'aosp', 'ai-detected'])"},
                     "repo": {"type": "string", "description": "Optional 'owner/repo' target (defaults to repository inferred from git remote origin)"}
@@ -2288,8 +2288,8 @@ TOOL_SCHEMAS = [
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "branch_name": {"type": "string", "description": "Name of the new branch (e.g. 'fix/audio-null-pointer' or 'feature/vhal-property')"},
-                    "commit_msg": {"type": "string", "description": "Conventional commit message (e.g. 'fix(audio): handle NullPointerException in CarAudioService')"},
+                    "branch_name": {"type": "string", "description": "Name of the new branch (e.g. 'fix/service-null-pointer' or 'feature/hal-property')"},
+                    "commit_msg": {"type": "string", "description": "Conventional commit message (e.g. 'fix(service): handle NullPointerException in CoreService')"},
                     "push": {"type": "boolean", "description": "Whether to push the branch to remote repository (default true)"},
                     "remote": {"type": "string", "description": "Remote name (default 'origin')"}
                 },
@@ -2324,7 +2324,7 @@ TOOL_SCHEMAS = [
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "title": {"type": "string", "description": "Concise, actionable task or review ticket title (e.g. 'CL 123456: Fix CarAudio ducking')"},
+                    "title": {"type": "string", "description": "Concise, actionable task or review ticket title (e.g. 'CL 123456: Fix CoreService state handling')"},
                     "category": {"type": "string", "description": "'current' (default) or 'review' (places ticket in Review Tasks sub-tab)"},
                     "horizon": {"type": "string", "description": "'today', 'sprint_2w' (1-2 weeks, default), or 'quarter_3m' (3-month roadmap)"},
                     "is_today": {"type": "boolean", "description": "Pin this task to Today's focus list"},
@@ -2542,7 +2542,7 @@ TOOL_SCHEMAS = [
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "file_path": {"type": "string", "description": "Repository-relative file path (e.g. 'src/com/android/car/audio/CarAudioService.java')"},
+                    "file_path": {"type": "string", "description": "Repository-relative file path (e.g. 'src/com/example/service/CoreService.java')"},
                     "change_id": {"type": "string", "description": "Gerrit CL number or Change-Id (reads file at CL current patchset)"},
                     "project": {"type": "string", "description": "Gerrit project name (used with branch when reading an unmodified related file)"},
                     "branch": {"type": "string", "description": "Branch name (used with project when reading an unmodified related file)"},
@@ -2558,13 +2558,13 @@ TOOL_SCHEMAS = [
         "type": "function",
         "function": {
             "name": "search_confluence",
-            "description": "Search the internal Confluence / Docupedia corporate wiki via live CQL REST API (configured in AI Config -> MCP & Knowledge -> Confluence). Use for internal design docs, requirement specs, team guides, and troubleshooting notes that are not in the local knowledge base. Returns page titles, space keys and page ids.",
+            "description": "Search the internal Confluence corporate wiki via live CQL REST API (configured in AI Config -> MCP & Knowledge -> Confluence). Use for internal design docs, requirement specs, team guides, and troubleshooting notes that are not in the local knowledge base. Returns page titles, space keys and page ids.",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "query": {"type": "string", "description": "Search keywords or question (e.g. 'CarAudio focus request', 'A16 bring up')"},
+                    "query": {"type": "string", "description": "Search keywords or question (e.g. 'CoreService session request', 'AOSP bring up')"},
                     "limit": {"type": "integer", "description": "Max pages to return (default 10, max 25)"},
-                    "cql": {"type": "string", "description": "Optional extra CQL filter (e.g. 'space=DOC', 'label=car-audio')"}
+                    "cql": {"type": "string", "description": "Optional extra CQL filter (e.g. 'space=DOC', 'label=platform')"}
                 },
                 "required": ["query"],
             },
@@ -2574,7 +2574,7 @@ TOOL_SCHEMAS = [
         "type": "function",
         "function": {
             "name": "get_confluence_page",
-            "description": "Read the full content of one internal Confluence / Docupedia page as markdown (converted from storage XHTML). Use search_confluence first to find the page id.",
+            "description": "Read the full content of one internal Confluence page as markdown (converted from storage XHTML). Use search_confluence first to find the page id.",
             "parameters": {
                 "type": "object",
                 "properties": {

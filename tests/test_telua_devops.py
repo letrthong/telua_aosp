@@ -65,7 +65,7 @@ class TestTeluaDevOps(unittest.TestCase):
 
         with patch("web.ai.telua_web_ai._get_github_token", return_value="fake_token_123"):
             res = _tool_create_github_issue({
-                "title": "[AI-Bug] NullPointerException in CarAudioService",
+                "title": "[AI-Bug] NullPointerException in CoreService",
                 "body": "Detailed stack trace and AST context",
                 "labels": ["bug", "aosp_a16"],
             })

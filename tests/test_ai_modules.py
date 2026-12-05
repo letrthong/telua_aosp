@@ -60,8 +60,8 @@ class TestAiRtcModule(unittest.TestCase):
         self.tmp.cleanup()
 
     def test_normalize_rtc_base_url(self):
-        full = "https://rb-alm-20-p.de.bosch.com/ccm/web/projects/NEO-Audio#action=com.ibm.team.workitem.viewWorkItem&id=2747122"
-        self.assertEqual(ai_rtc._normalize_rtc_base_url(full), "https://rb-alm-20-p.de.bosch.com/ccm")
+        full = "https://rtc.company.com/ccm/web/projects/DemoProject#action=com.ibm.team.workitem.viewWorkItem&id=10042"
+        self.assertEqual(ai_rtc._normalize_rtc_base_url(full), "https://rtc.company.com/ccm")
         self.assertEqual(
             ai_rtc._normalize_rtc_base_url("https://rtc.corp.local/ccm/oslc/workitems/123"),
             "https://rtc.corp.local/ccm",
@@ -75,7 +75,7 @@ class TestAiRtcModule(unittest.TestCase):
         with patch.object(ai_rtc, "_rtc_cfg_file", return_value=self.cfg_path):
             r = self.client.post("/api/ai/rtc", json={
                 "enabled": True,
-                "base_url": "https://rb-alm-20-p.de.bosch.com/ccm/web/projects/NEO-Audio#id=1",
+                "base_url": "https://rtc.company.com/ccm/web/projects/DemoProject#id=1",
                 "auth_mode": "jazz_form",
                 "username": "abc1hc",
                 "password": "SuperSecretPassword99",
@@ -84,7 +84,7 @@ class TestAiRtcModule(unittest.TestCase):
             self.assertEqual(r.status_code, 200)
             pub = r.get_json()["rtc"]
             self.assertTrue(pub["enabled"])
-            self.assertEqual(pub["base_url"], "https://rb-alm-20-p.de.bosch.com/ccm")
+            self.assertEqual(pub["base_url"], "https://rtc.company.com/ccm")
             self.assertTrue(pub["has_password"])
             self.assertNotIn("SuperSecret", pub["password_masked"])
 
@@ -125,15 +125,15 @@ class TestAiRtcModule(unittest.TestCase):
              patch.object(ai_rtc, "_rtc_request_json", side_effect=fake_req):
             ai_rtc.save_ai_rtc_config({
                 "enabled": True,
-                "base_url": "https://rb-alm-20-p.de.bosch.com/ccm",
-                "username": "etr1hc",
+                "base_url": "https://rtc.company.com/ccm",
+                "username": "devuser",
                 "password": "secret",
                 "only_my_items": True,
             })
             ok, items, err = ai_rtc.fetch_rtc_work_items(limit=10)
             self.assertTrue(ok, err)
             self.assertEqual(items, [])
-            self.assertIn("rtc_cm%3AownedBy%3D%3Chttps%3A%2F%2Frb-alm-20-p.de.bosch.com%2Fccm%2Foslc%2Fusers%2Fetr1hc%3E", captured[0])
+            self.assertIn("rtc_cm%3AownedBy%3D%3Chttps%3A%2F%2Frtc.company.com%2Fccm%2Foslc%2Fusers%2Fdevuser%3E", captured[0])
 
     def test_rtc_comments_fetch_and_allow_comment_guard(self):
         calls = []
@@ -161,7 +161,7 @@ class TestAiRtcModule(unittest.TestCase):
             ai_rtc.save_ai_rtc_config({
                 "enabled": True,
                 "base_url": "https://rtc.local/ccm",
-                "username": "etr1hc",
+                "username": "devuser",
                 "password": "secret",
             })
             # Default allow_comment must be False
@@ -258,7 +258,7 @@ class TestTasksAndExternalSync(unittest.TestCase):
                 "title": "Fix AudioFocus race",
                 "horizon": "today",
                 "priority": "high",
-                "project": "CarAudio",
+                "project": "CoreService",
             })
             self.assertEqual(err, "")
             self.assertEqual(t["status"], "todo")
@@ -287,8 +287,8 @@ class TestTasksAndExternalSync(unittest.TestCase):
              "due": "", "labels": ["low"], "url": "https://trello.com/c/tc2"},
         ]
         fake_rtc = [
-            {"id": "2747122", "title": "NEO-Audio crash on mute", "status": "In Progress",
-             "type": "Defect", "priority": "High", "url": "https://rb-alm-20-p.de.bosch.com/ccm/resource/itemName/com.ibm.team.workitem.WorkItem/2747122",
+            {"id": "10042", "title": "CoreService crash on state reset", "status": "In Progress",
+             "type": "Defect", "priority": "High", "url": "https://rtc.company.com/ccm/resource/itemName/com.ibm.team.workitem.WorkItem/10042",
              "description": "Null pointer"},
         ]
         with patch.object(telua_web_tasks, "TASKS_DATA_DIR", self.tasks_dir), \
@@ -401,7 +401,7 @@ class TestAgentToolsAndProviders(unittest.TestCase):
             "Review\n======\n\n"
             ".. mermaid::\n\n"
             "   graph TD\n"
-            "       CAS[CarAudioService (v2)] -->|Calls setup() & release()| CLSL\n"
+            "       CS[CoreService (v2)] -->|Calls setup() & release()| CLSL\n"
         )
         err = agent_tools._validate_rst_mermaid_blocks(bad_rst)
         self.assertIsNotNone(err)
@@ -411,7 +411,7 @@ class TestAgentToolsAndProviders(unittest.TestCase):
             "Review\n======\n\n"
             ".. mermaid::\n\n"
             "   graph TD\n"
-            '       CAS["CarAudioService (v2)"] -->|Calls setup and release| CLSL\n'
+            '       CS["CoreService (v2)"] -->|Calls setup and release| CLSL\n'
             '       CLSL -->|"notify(ok) & done"| HAL\n'
         )
         self.assertIsNone(agent_tools._validate_rst_mermaid_blocks(good_rst))

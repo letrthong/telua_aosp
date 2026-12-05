@@ -50,7 +50,7 @@ const FLOW_STAGES = [
     hook: "Future hook: auto-load Active_Docs_Dir + shard context",
     demoLogs: [
       "[Docs] Resolving Active_Docs_Dir (/home/.../docs)...",
-      "[Docs] Loaded CarAudio Architecture spec (ch1_architecture.rst)",
+      "[Docs] Loaded CoreService Architecture spec (ch1_architecture.rst)",
       "[Docs] Matched 4 design rules from VectorDB shard (aosp_aaos__a16)",
       "[Docs] ✓ Spec context ready (read-only).",
     ],
@@ -67,8 +67,8 @@ const FLOW_STAGES = [
     hook: "Future hook: AI coding turn with auto Git fix branch",
     demoLogs: [
       "[Code] Scanning target directory via grep_search...",
-      "[Code] Extracted CarAudioService.setVolumeGroupIndex() via AST outline",
-      "[Code] Applied surgical edit to CarAudioService.java (+18 / -6 lines)",
+      "[Code] Extracted CoreService.updateConfigIndex() via AST outline",
+      "[Code] Applied surgical edit to CoreService.java (+18 / -6 lines)",
       "[Code] ✓ Code changes ready for compilation.",
     ],
   },
@@ -118,7 +118,7 @@ const FLOW_STAGES = [
     hook: "Future hook: run_tel('tel t', cwd=target_dir) + parse JUnit results",
     demoLogs: [
       "[UnitTest] Running: cd <Target_Path> && tel t",
-      "[UnitTest] Executing CarAudioServiceTest (14 test cases)...",
+      "[UnitTest] Executing CoreServiceTest (14 test cases)...",
       "[UnitTest] 14/14 passed · 0 failed · 0 skipped (1.8s)",
       "[UnitTest] ✓ All unit tests passed — pipeline complete!",
     ],
@@ -401,7 +401,7 @@ async function runFlowDemo(withRetry = false) {
       await _sleep(550);
       if (_flowCancelFlag) break;
       _flowStates[id] = "error";
-      flowLog("[Build] ✗ Compile error: cannot find symbol method getAudioZoneId()", "flow-log-err");
+      flowLog("[Build] ✗ Compile error: cannot find symbol method getZoneId()", "flow-log-err");
       flowLog("[Retry Loop] ↩ Looping back to 💻 Code to auto-fix compile error...", "flow-log-warn");
       renderFlowDiagram(true);
       renderFlowInspector(id);

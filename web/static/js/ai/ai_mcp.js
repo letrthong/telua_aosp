@@ -485,7 +485,7 @@
     }
   }
 
-  // ---------------- Confluence / Docupedia (Internal Wiki) ----------------
+  // ---------------- Confluence (Internal Wiki) ----------------
 
   function _renderAIMcpConfluenceCacheStats(stats) {
     const el = $("#ai-mcp-confluence-cache-info");

@@ -236,16 +236,16 @@ class TestGerritIntegration(unittest.TestCase):
             "_number": 4242,
             "project": "platform/packages/apps/Car/OemService",
             "branch": "main",
-            "subject": "Fix audio ducking",
+            "subject": "Fix state priority handling",
             "status": "NEW",
             "owner": {"name": "Thong Le"},
             "updated": "2026-11-29 12:00:00.000000000",
             "current_revision": "rev1",
-            "revisions": {"rev1": {"files": {"src/Audio.java": {}}}},
+            "revisions": {"rev1": {"files": {"src/CoreService.java": {}}}},
             "labels": {"Code-Review": {"recommended": {"name": "Rev"}}, "Verified": {"approved": {"name": "CI"}}},
         })
         comments_body = ")]}'\n" + json.dumps({
-            "src/Audio.java": [{
+            "src/CoreService.java": [{
                 "line": 88,
                 "author": {"name": "Reviewer"},
                 "updated": "2026-11-29 12:30:00.000000000",
@@ -511,7 +511,7 @@ class TestVectorDbSwitcher(unittest.TestCase):
                 return _mock_http_response(json.dumps({
                     "data": {"Get": {"TeluaKnowledge": [{
                         "doc_id": "doc_1",
-                        "text": "CarAudioService focus guide",
+                        "text": "CoreService session guide",
                         "source_id": "telua_skill",
                         "project": "aosp_aaos",
                         "aosp_version": "a16",
@@ -530,12 +530,12 @@ class TestVectorDbSwitcher(unittest.TestCase):
             self.assertTrue(ok, err)
 
             # Upsert + Add
-            sk = store.add("doc_1", "CarAudioService focus guide", {"source_id": "telua_skill"}, project="aosp_aaos", aosp_version="a16")
-            self.assertEqual(sk, "aosp_aaos__a16")
+            sk = store.add("doc_1", "CoreService session guide", {"source_id": "telua_skill"}, project="aosp_platform", aosp_version="a16")
+            self.assertEqual(sk, "aosp_platform__a16")
 
             # Hybrid Query
-            recs, shards = store.query("audio focus", n_results=3, project="aosp_aaos", aosp_version="a16", source_id="telua_skill")
-            self.assertEqual(shards, ["aosp_aaos__a16"])
+            recs, shards = store.query("session guide", n_results=3, project="aosp_platform", aosp_version="a16", source_id="telua_skill")
+            self.assertEqual(shards, ["aosp_platform__a16"])
             self.assertEqual(len(recs), 1)
             self.assertEqual(recs[0]["id"], "doc_1")
             self.assertAlmostEqual(recs[0]["distance"], 0.15, places=2)
@@ -627,8 +627,8 @@ class TestEmbeddingModelSwitcherAndDispatch(unittest.TestCase):
                 self.skipTest("chromadb not installed in test environment")
 
             vdb.upsert(
-                ids=["doc_audio_1"],
-                documents=["CarAudioService manages audio focus and volume groups on Android 16."],
+                ids=["doc_svc_1"],
+                documents=["CoreService manages session focus and configuration groups on Android 16."],
                 metadatas=[{"project": "ad3", "aosp_version": "a16", "source_id": "src_a16", "is_private": False}],
                 project="ad3",
                 aosp_version="a16",
@@ -636,7 +636,7 @@ class TestEmbeddingModelSwitcherAndDispatch(unittest.TestCase):
             self.assertEqual(len(calls), 1, "upsert should invoke bge-m3 local ONNX embedder")
 
             recs, shards = vdb.query(
-                query_text="CarAudioService volume groups",
+                query_text="CoreService configuration groups",
                 n_results=3,
                 project="ad3",
                 aosp_version="a16",
@@ -644,7 +644,7 @@ class TestEmbeddingModelSwitcherAndDispatch(unittest.TestCase):
             self.assertEqual(len(calls), 2, "query should invoke bge-m3 embed_query -> local ONNX embedder")
             self.assertEqual(shards, ["ad3__a16"])
             self.assertEqual(len(recs), 1)
-            self.assertIn("CarAudioService", recs[0]["text"])
+            self.assertIn("CoreService", recs[0]["text"])
 
     def test_switch_embedding_model_confirm_wipe_and_downstream_dispatch(self):
         """Switching models requires confirm_wipe, persists config, wipes shards/hashes, and updates downstream EF."""
@@ -772,17 +772,17 @@ class TestEmbeddingModelSwitcherAndDispatch(unittest.TestCase):
 
             vdb.upsert(
                 ids=["k1"],
-                documents=["OemCarAudioDuckingServiceImpl evaluates audio ducking priorities."],
+                documents=["PolicyPriorityServiceImpl evaluates session routing priorities."],
                 metadatas=[{"project": "ad3", "aosp_version": "a16", "source_id": "oem", "is_private": False, "title": "Ducking"}],
                 project="ad3",
                 aosp_version="a16",
             )
             out = tools_mod._tool_search_knowledge({
-                "query": "audio ducking priorities",
+                "query": "session routing priorities",
                 "project": "ad3",
                 "aosp_version": "a16",
             })
-            self.assertIn("OemCarAudioDuckingServiceImpl", out)
+            self.assertIn("PolicyPriorityServiceImpl", out)
             self.assertNotIn("No knowledge records matched", out)
 
 
@@ -798,7 +798,7 @@ class TestVisualCodeExplorer(unittest.TestCase):
         with tempfile.TemporaryDirectory() as tmp:
             aosp_dir = Path(tmp) / "aosp_src"
             (aosp_dir / "java").mkdir(parents=True)
-            (aosp_dir / "java" / "CarAudio.java").write_text("public class CarAudio {}\n", encoding="utf-8")
+            (aosp_dir / "java" / "CoreService.java").write_text("public class CoreService {}\n", encoding="utf-8")
             (aosp_dir / "tool.py").write_text("def hello():\n    return 1\n", encoding="utf-8")
 
             fake_info = {"project": "aaos_demo", "aosp_root_dir": str(aosp_dir), "source_path": ""}
@@ -818,11 +818,11 @@ class TestVisualCodeExplorer(unittest.TestCase):
                 self.assertIn("tool.py", names)
 
                 # Read Java file + language detection
-                r_get = client.get("/api/code/file?root=project&path=java/CarAudio.java")
+                r_get = client.get("/api/code/file?root=project&path=java/CoreService.java")
                 self.assertEqual(r_get.status_code, 200)
                 d_get = r_get.get_json()
                 self.assertEqual(d_get["language"], "java")
-                self.assertIn("CarAudio", d_get["content"])
+                self.assertIn("CoreService", d_get["content"])
 
                 # Edit & Save file
                 r_save = client.post("/api/code/file", json={
@@ -854,69 +854,69 @@ class TestVisualCodeExplorer(unittest.TestCase):
                 self.assertEqual(r_trav.status_code, 400)
 
                 # Go to Definition & Symbols for Java and C++
-                (aosp_dir / "java" / "CarAudio.java").write_text(
-                    "public class CarAudio {\n    public void setVolume(int level) {}\n}\n",
+                (aosp_dir / "java" / "CoreService.java").write_text(
+                    "public class CoreService {\n    public void setLevel(int level) {}\n}\n",
                     encoding="utf-8",
                 )
                 (aosp_dir / "java" / "Main.java").write_text(
-                    "public class Main {\n    void run(CarAudio a) { a.setVolume(5); }\n}\n",
+                    "public class Main {\n    void run(CoreService s) { s.setLevel(5); }\n}\n",
                     encoding="utf-8",
                 )
                 (aosp_dir / "native").mkdir(parents=True)
-                (aosp_dir / "native" / "audio_hal.h").write_text(
-                    "#define AUDIO_MAX_GAIN 100\nstruct AudioStream {\n    int openStream(int ch);\n};\n",
+                (aosp_dir / "native" / "driver_hal.h").write_text(
+                    "#define HAL_MAX_LEVEL 100\nstruct HalStream {\n    int openStream(int ch);\n};\n",
                     encoding="utf-8",
                 )
-                (aosp_dir / "native" / "audio_hal.cpp").write_text(
-                    "int AudioStream::openStream(int ch) { return AUDIO_MAX_GAIN; }\n",
+                (aosp_dir / "native" / "driver_hal.cpp").write_text(
+                    "int HalStream::openStream(int ch) { return HAL_MAX_LEVEL; }\n",
                     encoding="utf-8",
                 )
 
                 # Java cross-file Go to Definition
-                r_jdef = client.get("/api/code/definition?root=project&symbol=setVolume&current_path=java/Main.java&lang=java")
+                r_jdef = client.get("/api/code/definition?root=project&symbol=setLevel&current_path=java/Main.java&lang=java")
                 self.assertEqual(r_jdef.status_code, 200)
                 j_matches = r_jdef.get_json()["matches"]
-                self.assertTrue(any(m["path"] == "java/CarAudio.java" and m["line"] == 2 for m in j_matches))
+                self.assertTrue(any(m["path"] == "java/CoreService.java" and m["line"] == 2 for m in j_matches))
 
                 # C++ cross-file Go to Definition (#define macro + struct)
-                r_cdef = client.get("/api/code/definition?root=project&symbol=AUDIO_MAX_GAIN&current_path=native/audio_hal.cpp&lang=cpp")
+                r_cdef = client.get("/api/code/definition?root=project&symbol=HAL_MAX_LEVEL&current_path=native/driver_hal.cpp&lang=cpp")
                 self.assertEqual(r_cdef.status_code, 200)
                 c_matches = r_cdef.get_json()["matches"]
-                self.assertTrue(any(m["path"] == "native/audio_hal.h" and m["line"] == 1 and m["kind"] == "macro" for m in c_matches))
+                self.assertTrue(any(m["path"] == "native/driver_hal.h" and m["line"] == 1 and m["kind"] == "macro" for m in c_matches))
 
                 # Autocomplete symbols extraction (Java & C++)
                 r_jsym = client.get("/api/code/symbols?root=project&current_path=java/Main.java&lang=java")
                 self.assertEqual(r_jsym.status_code, 200)
                 j_labels = [s["label"] for s in r_jsym.get_json()["symbols"]]
-                self.assertIn("CarAudio", j_labels)
-                self.assertIn("setVolume", j_labels)
+                self.assertIn("CoreService", j_labels)
+                self.assertIn("setLevel", j_labels)
 
-                r_csym = client.get("/api/code/symbols?root=project&current_path=native/audio_hal.cpp&lang=cpp")
+                r_csym = client.get("/api/code/symbols?root=project&current_path=native/driver_hal.cpp&lang=cpp")
                 self.assertEqual(r_csym.status_code, 200)
                 c_labels = [s["label"] for s in r_csym.get_json()["symbols"]]
-                self.assertIn("AudioStream", c_labels)
-                self.assertIn("AUDIO_MAX_GAIN", c_labels)
+                self.assertIn("HalStream", c_labels)
+                self.assertIn("HAL_MAX_LEVEL", c_labels)
 
                 # Visual Code <-> AI Agent live context bridge + tool
                 r_ctx = client.post("/api/code/ai-context", json={
                     "active_file": {
                         "root": "project",
-                        "path": "java/CarAudio.java",
-                        "name": "CarAudio.java",
+                        "path": "java/CoreService.java",
+                        "name": "CoreService.java",
                         "language": "java",
                         "line": 2,
                         "col": 5,
                         "total_lines": 3,
-                        "selected_text": "public void setVolume(int level) {}",
-                        "content_snippet": "public class CarAudio {\n    public void setVolume(int level) {}\n}\n",
+                        "selected_text": "public void setLevel(int level) {}",
+                        "content_snippet": "public class CoreService {\n    public void setLevel(int level) {}\n}\n",
                     },
-                    "open_files": ["java/CarAudio.java", "java/Main.java"],
+                    "open_files": ["java/CoreService.java", "java/Main.java"],
                 })
                 self.assertEqual(r_ctx.status_code, 200)
                 from ai.agent_tools import _tool_vscode_get_active_file
                 tool_out = _tool_vscode_get_active_file({})
-                self.assertIn("java/CarAudio.java", tool_out)
-                self.assertIn("setVolume", tool_out)
+                self.assertIn("java/CoreService.java", tool_out)
+                self.assertIn("setLevel", tool_out)
 
 
 if __name__ == "__main__":

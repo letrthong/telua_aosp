@@ -8,7 +8,7 @@
 #
 # Licensed under the Apache License, Version 2.0
 # ==============================================================================
-# ai_confluence.py — Internal Confluence / Docupedia Integration for Telua AI Agent
+# ai_confluence.py — Internal Confluence Wiki Integration for Telua AI Agent
 #   - Authenticates via Personal Access Token (PAT) Bearer header
 #     (Confluence Data Center / Server — typical for internal corporate wikis)
 #   - Live search via REST API: /rest/api/content/search?cql=...
@@ -40,10 +40,10 @@ _CONFLUENCE_LOCK = threading.Lock()
 
 _DEFAULT_CONFLUENCE_CFG = {
     "enabled": False,
-    "base_url": "",          # e.g. https://docupedia.company.com (no trailing slash)
+    "base_url": "",          # e.g. https://wiki.company.com (no trailing slash)
     "pat_token": "",         # Personal Access Token (Bearer)
     "verify_ssl": True,
-    "cql": "",               # Optional CQL filter, e.g. 'space=DOC AND label=car-audio'
+    "cql": "",               # Optional CQL filter, e.g. 'space=DOC AND label=platform'
     "max_pages": 2000,       # Safety limit for full-site cache sync
     "max_page_kb": 512,      # Skip pages larger than this (KB) when caching
     "cache_ttl_hours": 168,  # 7 days (1 week): re-fetch & prune expired pages older than this
@@ -145,7 +145,7 @@ def _resolve_confluence_creds(
     tok = (pat_token or "").strip() or str(cfg.get("pat_token") or "").strip()
     vssl = bool(cfg.get("verify_ssl", True)) if verify_ssl is None else bool(verify_ssl)
     if not url:
-        return {}, "Missing Confluence/Docupedia Server URL (e.g. https://docupedia.company.com)."
+        return {}, "Missing Confluence Server URL (e.g. https://wiki.company.com)."
     if not url.startswith(("https://", "http://")):
         return {}, "Confluence URL must start with https:// (or http://)."
     if not tok:
@@ -576,7 +576,7 @@ def sync_confluence_cache(progress_cb=None, should_stop=None) -> dict:
             title = str(pg.get("title") or f"Page {pid}")
             header = (
                 f"# {title}\n\n"
-                f"> SOURCE: Confluence/Docupedia | SPACE: {space_key} | PAGE_ID: {pid} | "
+                f"> SOURCE: Confluence | SPACE: {space_key} | PAGE_ID: {pid} | "
                 f"VERSION: {ver.get('number', '')} | UPDATED: {str(ver.get('when') or '')[:10]}\n"
                 f"> URL: page_{pid}\n\n"
             )
@@ -613,10 +613,10 @@ def sync_confluence_cache(progress_cb=None, should_stop=None) -> dict:
 # ==============================================================================
 
 def _tool_search_confluence(args: dict) -> str:
-    """Live search internal Confluence/Docupedia wiki via CQL."""
+    """Live search internal Confluence wiki via CQL."""
     cfg = get_ai_confluence_config()
     if not cfg.get("enabled"):
-        return "[ERROR] Confluence integration is disabled. Enable and configure it in AI Config -> MCP & Knowledge -> Confluence (Docupedia)."
+        return "[ERROR] Confluence integration is disabled. Enable and configure it in AI Config -> MCP & Knowledge -> Confluence."
     query = str(args.get("query") or "").strip()
     if not query:
         return "[ERROR] missing 'query'"
@@ -635,10 +635,10 @@ def _tool_search_confluence(args: dict) -> str:
 
 
 def _tool_get_confluence_page(args: dict) -> str:
-    """Read full content of one internal Confluence/Docupedia page (markdown)."""
+    """Read full content of one internal Confluence page (markdown)."""
     cfg = get_ai_confluence_config()
     if not cfg.get("enabled"):
-        return "[ERROR] Confluence integration is disabled. Enable and configure it in AI Config -> MCP & Knowledge -> Confluence (Docupedia)."
+        return "[ERROR] Confluence integration is disabled. Enable and configure it in AI Config -> MCP & Knowledge -> Confluence."
     pid = str(args.get("page_id") or args.get("id") or "").strip()
     if not pid:
         return "[ERROR] missing 'page_id'"

@@ -4,7 +4,7 @@ This folder is a ready-to-fill skeleton for integrating [Weaviate](https://weavi
 
 ## Why Weaviate fits large AOSP repos
 - **Multi-Tenancy**: Maps 1-to-1 to `shard_key(project, aosp_version)` (e.g. `aosp_aaos__a12`, `aosp_aaos__a16`). Inactive Android versions can be offloaded to disk (`TenantActivityStatus.INACTIVE`) to save RAM.
-- **Hybrid Search (BM25 + Vector)**: Combines exact symbol/log-tag matching (`CarAudioService`, `avc: denied`) with semantic vector search via `search_mode="hybrid"` and `alpha`.
+- **Hybrid Search (BM25 + Vector)**: Combines exact symbol/log-tag matching (`CoreService`, `avc: denied`) with semantic vector search via `search_mode="hybrid"` and `alpha`.
 
 ## How to enable later
 1. Install the v4 client:

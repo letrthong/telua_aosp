@@ -270,7 +270,7 @@
         <div class="logcat-input-wrap">
           <span class="logcat-input-icon">🔍</span>
           <input type="text" id="logcat-filter-text" class="term-input mono"
-            placeholder="Filter message or regex (e.g. fatal|error or 'onAudioFocus')…" autocomplete="off"
+            placeholder="Filter message or regex (e.g. fatal|error or 'onSessionChange')…" autocomplete="off"
             spellcheck="false">
           <button class="logcat-clear-btn hidden" id="btn-logcat-clear-text" title="Clear filter">✕</button>
         </div>
@@ -290,7 +290,7 @@
 
         <div class="logcat-filter-group">
           <label class="logcat-filter-lbl" for="logcat-filter-tag">Tag:</label>
-          <input type="text" id="logcat-filter-tag" class="term-input mono logcat-input-sm" placeholder="e.g. CarAudio"
+          <input type="text" id="logcat-filter-tag" class="term-input mono logcat-input-sm" placeholder="e.g. CoreService"
             autocomplete="off" spellcheck="false">
         </div>
 
@@ -1152,7 +1152,7 @@
           I can autonomously execute <code>tel</code> and <code>adb</code>, inspect code structures, query ChromaDB
           knowledge, and debug builds.
           Try asking: <i>"Check connected adb devices and show current build target"</i> or <i>"Inspect
-            CarAudioService.java outline"</i>.</div>
+            CoreService.java outline"</i>.</div>
       </div>
       <div class="ai-input-bar">
         <textarea id="ai-input" rows="2" placeholder="Ask AI agent… (Enter = Send, Shift+Enter = New line)"></textarea>
@@ -1223,7 +1223,7 @@
           </div>
           <div class="vscode-search-wrap">
             <input id="vscode-search" type="search" class="term-input"
-              placeholder="🔍 Tìm tên file (vd: Audio, .java, .py)…" autocomplete="off">
+              placeholder="🔍 Tìm tên file (vd: Service, .java, .py)…" autocomplete="off">
           </div>
           <div id="vscode-tree" class="vscode-tree">
             <div class="meta" style="padding:12px;font-size:12px;">Đang tải cấu trúc thư mục…</div>
@@ -1693,7 +1693,7 @@
           style="display:flex;align-items:center;gap:8px;padding:8px 14px;border-bottom:1px solid var(--border);flex-wrap:wrap;">
           <input type="text" id="task-quick-title" class="term-input"
             style="flex:1;min-width:220px;font-size:12px;padding:6px 10px;"
-            placeholder="Quick add task… (Enter to add, e.g. Fix CarAudioService mute bug)">
+            placeholder="Quick add task… (Enter to add, e.g. Fix CoreService state bug)">
           <select id="task-quick-horizon" class="theme-select" style="font-size:11px;padding:5px 8px;"
             title="Time horizon">
             <option value="today">☀ Today</option>
@@ -2213,7 +2213,7 @@
           <div>
             <label class="meta" style="font-size:11px;display:block;margin-bottom:4px;">Project / Module Tag</label>
             <input type="text" id="task-edit-project" class="term-input mono" style="width:100%;box-sizing:border-box;"
-              placeholder="e.g. aosp_aaos, CarAudio">
+              placeholder="e.g. aosp_project, CoreService">
           </div>
         </div>
         <div id="task-edit-review-fields" class="hidden"
@@ -2511,9 +2511,9 @@
           <button class="term-chip btn-json-sample" data-sample="combo">📊📈 Combo — Latency vs Drops</button>
           <button class="term-chip btn-json-sample" data-sample="bar">📊 Bar — Build Duration</button>
           <button class="term-chip btn-json-sample" data-sample="line">📈 Line — RAM Trend</button>
-          <button class="term-chip btn-json-sample" data-sample="pie">🥧 Pie — Audio Focus</button>
+          <button class="term-chip btn-json-sample" data-sample="pie">🥧 Pie — Service Distribution</button>
           <button class="term-chip btn-json-sample" data-sample="timeline">📅 Timeline — Milestones</button>
-          <button class="term-chip btn-json-sample" data-sample="flow">🔀 Flow — Audio HAL</button>
+          <button class="term-chip btn-json-sample" data-sample="flow">🔀 Flow — System HAL</button>
         </div>
       </div>
       <div style="margin:10px 0;">
@@ -2795,7 +2795,7 @@
               <div id="ai-mcp-new-row1"
                 style="display:grid;grid-template-columns:1fr 1.8fr;gap:6px;align-items:center;margin-bottom:6px;">
                 <input type="text" id="ai-mcp-new-name" class="term-input" style="font-size:11px;padding:4px 6px;"
-                  placeholder="Source name (e.g. AOSP A16 Car Audio)">
+                  placeholder="Source name (e.g. AOSP Platform Docs)">
                 <input type="text" id="ai-mcp-new-path" class="term-input mono" style="font-size:11px;padding:4px 6px;"
                   placeholder="Local folder path (e.g. repos/private_skill or D:\aosp_a16\frameworks\opt\car)">
                 <input type="text" id="ai-mcp-new-url" class="term-input mono hidden"
@@ -3048,14 +3048,14 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
             </div>
           </div>
 
-          <!-- Sub-pane 4: Confluence / Docupedia (Internal Wiki Knowledge + Live Search) -->
+          <!-- Sub-pane 4: Confluence (Internal Wiki Knowledge + Live Search) -->
           <div class="ai-mcp-pane hidden" id="ai-mcp-pane-confluence" data-ai-mcp-pane="confluence">
             <div
               style="border:1px solid var(--border);border-radius:8px;padding:12px 14px;background:rgba(255,255,255,0.02);margin-bottom:10px;">
               <div
                 style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
                 <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-                  <span style="font-size:12px;font-weight:600;color:var(--text);">📚 Confluence / Docupedia (Internal
+                  <span style="font-size:12px;font-weight:600;color:var(--text);">📚 Confluence (Internal
                     Wiki)</span>
                   <span id="ai-mcp-confluence-badge" class="chip" style="font-size:10px;padding:1px 6px;">○
                     Disabled</span>
@@ -3084,7 +3084,7 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
               <div style="display:grid;grid-template-columns:1.4fr 1.1fr 1fr 110px 165px;gap:8px;margin-bottom:8px;">
                 <input type="text" id="ai-mcp-confluence-url" class="term-input mono"
                   style="font-size:11px;padding:6px 8px;"
-                  placeholder="Docupedia URL (e.g. https://docupedia.company.com)" autocomplete="off">
+                  placeholder="Confluence URL (e.g. https://wiki.company.com)" autocomplete="off">
                 <input type="password" id="ai-mcp-confluence-token" class="term-input mono"
                   style="font-size:11px;padding:6px 8px;" placeholder="Personal Access Token (leave empty to keep)"
                   autocomplete="off">
@@ -3111,7 +3111,7 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
                   <button type="button" class="btn btn-xs ghost" id="btn-ai-mcp-confluence-guide-close">✕</button>
                 </div>
                 <ol style="margin:0 0 6px 18px;padding:0;">
-                  <li>Đăng nhập vào Docupedia nội bộ (Confluence Data Center).</li>
+                  <li>Đăng nhập vào Confluence nội bộ (Confluence Data Center / Server).</li>
                   <li>Bấm ảnh đại diện ở góc phải trên → chọn <b>Settings (⚙)</b> → mục <b>Personal Access Tokens</b>.
                   </li>
                   <li>Bấm <b>Create token</b> → đặt tên (vd <code>telua-ai-agent</code>) → copy chuỗi token sinh ra
@@ -3249,12 +3249,12 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
               <div id="ai-mcp-rtc-guide-box" class="hidden"
                 style="margin-bottom:8px;background:var(--bg);border:1px solid var(--accent);border-radius:6px;padding:10px 12px;font-size:11px;line-height:1.5;">
                 <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:4px;">
-                  <b style="color:var(--accent);">📘 Hướng dẫn kết nối IBM RTC / Bosch ALM (ELM / Jazz)</b>
+                  <b style="color:var(--accent);">📘 Hướng dẫn kết nối IBM RTC (ELM / Jazz)</b>
                   <button type="button" class="btn btn-xs ghost" id="btn-ai-mcp-rtc-guide-close">✕</button>
                 </div>
                 <ol style="margin:0 0 6px 18px;padding:0;">
                   <li><b>Base URL:</b> Nhập gốc ứng dụng <code>/ccm</code> (vd
-                    <code>https://rb-alm-20-p.de.bosch.com/ccm</code>). Nếu bạn dán nguyên link Work Item
+                    <code>https://rtc.company.com/ccm</code>). Nếu bạn dán nguyên link Work Item
                     (<code>.../ccm/web/projects/...#id=123</code>), Telua sẽ tự cắt gọn về <code>/ccm</code>.
                   </li>
                   <li><b>Server dùng User/Password thường:</b> Chọn <code>🔑 Jazz Form</code> (mặc định) hoặc
@@ -3275,7 +3275,7 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
                   <li><b>SSL nội bộ:</b> Nếu gặp lỗi chứng chỉ CA nội bộ, giữ <b>Verify SSL Certificate</b> ở trạng thái
                     bỏ tích.</li>
                   <li><b>OSLC Query mẫu:</b> Mặc định <code>oslc_cm:closed=false</code> (lấy các Work Item đang mở). Có
-                    thể lọc thêm bằng <code>dcterms:title="Audio"</code>.</li>
+                    thể lọc thêm bằng <code>dcterms:title="Platform"</code>.</li>
                 </ol>
                 <div class="meta" style="font-size:10px;">✨ Sau khi kết nối: nút <b>🎫 Sync RTC</b> sẽ tự hiện trên
                   <b>Tasks → Current Tasks</b>, đồng thời AI Agent dùng được <code>rtc_list_work_items</code>,

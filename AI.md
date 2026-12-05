@@ -215,8 +215,8 @@ The toolkit provides an integrated tool-calling AI agent available in the Web UI
 | `gerrit_get_change_detail` | `change_id` (str) | Inspects CL metadata, changed files list, Code-Review/Verified labels, and inline/unresolved comments. |
 | `gerrit_get_change_diff` | `change_id` (str), `file_path` (str, opt), `context_lines` (int, def 8) | Fetches unified Before/After code diff directly from Gerrit over HTTPS (works without local checkout). |
 | `gerrit_get_file_content` | `file_path` (str), `change_id` or `project`+`branch`, `parent` (bool), `start_line`/`end_line` | Fetches full file content (up to 250 lines/call) directly from Gerrit at CL patchset, parent, or repo branch — no local checkout needed. |
-| `search_confluence` | `query` (str), `limit` (int, def 10), `cql` (str, opt) | Live CQL search on internal Confluence / Docupedia wiki. |
-| `get_confluence_page` | `page_id` (str) | Reads a Confluence / Docupedia page converted to clean markdown. |
+| `search_confluence` | `query` (str), `limit` (int, def 10), `cql` (str, opt) | Live CQL search on internal Confluence wiki. |
+| `get_confluence_page` | `page_id` (str) | Reads a Confluence page converted to clean markdown. |
 | `read_emails` / `send_email` | `provider` (`gmail`\|`outlook`), `query`, `limit` | Reads/searches emails or creates drafts/sends via Gmail IMAP/SMTP or Outlook Graph API / Desktop COM. |
 | `read_teams_messages` / `send_teams_message` | `chat_id`, `message` | Reads or replies to MS Teams chats via Graph API or pushes alerts via Incoming Webhook. |
 | `read_calendar_events` | `days` (int) | Fetches upcoming Outlook / MS Teams meetings via Microsoft Graph Calendar API. |
@@ -263,7 +263,7 @@ To prevent runaway token costs and infinite agent loops:
 * **Git / GitHub Private PAT (`config/overlay/github_token.json`):**
   - Configured in **AI Config → MCP & Knowledge → 🔐 Git / GitHub**; used ephemerally via `http.extraHeader` during `POST /api/ai/mcp/source/git-sync`.
   - Sources support **📁 Local Folder** and **🔗 Git Repository** modes, `🔒 Private` / `🌐 Public` visibility, and version targets `a12–a16` + `v1–v5`.
-* **Confluence / Docupedia Cache (`web/ai/ai_confluence.py`, config: `config/overlay/ai_agent/ai_confluence.json`):**
+* **Confluence Wiki Cache (`web/ai/ai_confluence.py`, config: `config/overlay/ai_agent/ai_confluence.json`):**
   - Local markdown cache at `ai_agent/data/confluence_cache/` with configurable `cache_ttl_hours` (default `168` = 7 days, max `720` = 30 days).
   - `POST /api/ai/confluence/sync` automatically prunes expired cache files (> TTL) before refreshing; `POST /api/ai/confluence/cache/clear` clears all cached pages.
 * **MS Teams & Outlook 2-Way Graph Token Sync (`web/ai/ai_teams.py`, `web/ai/ai_email.py`):**

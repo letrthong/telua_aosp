@@ -42,19 +42,19 @@ class TestVisualCodeBackendAPIs(unittest.TestCase):
         (self.root / "include").mkdir()
         (self.root / "src").mkdir()
 
-        (self.root / "AudioService.java").write_text(
-            "public class AudioService {\n"
-            "    private int mVolume;\n"
+        (self.root / "CoreService.java").write_text(
+            "public class CoreService {\n"
+            "    private int mLevel;\n"
             "    public void setMute(boolean muted) {\n"
-            "        mVolume = muted ? 0 : 10;\n"
+            "        mLevel = muted ? 0 : 10;\n"
             "    }\n"
             "    void reset() { setMute(true); }\n"
             "}\n",
             encoding="utf-8",
         )
-        (self.root / "include" / "AudioHal.h").write_text("class AudioHal {\npublic:\n    void open();\n};\n", encoding="utf-8")
-        (self.root / "src" / "AudioHal.cpp").write_text('#include "AudioHal.h"\nvoid AudioHal::open() {}\n', encoding="utf-8")
-        (self.root / "README.md").write_text("# AudioService\nCalls setMute() safely.\n", encoding="utf-8")
+        (self.root / "include" / "HalDriver.h").write_text("class HalDriver {\npublic:\n    void open();\n};\n", encoding="utf-8")
+        (self.root / "src" / "HalDriver.cpp").write_text('#include "HalDriver.h"\nvoid HalDriver::open() {}\n', encoding="utf-8")
+        (self.root / "README.md").write_text("# CoreService\nCalls setMute() safely.\n", encoding="utf-8")
 
         self.app = Flask(__name__)
         self.app.register_blueprint(telua_web_code.code_bp)
@@ -85,21 +85,21 @@ class TestVisualCodeBackendAPIs(unittest.TestCase):
             self.assertEqual(r.status_code, 200)
             matches = r.get_json()["matches"]
             paths = {m["path"] for m in matches}
-            self.assertIn("AudioService.java", paths)
+            self.assertIn("CoreService.java", paths)
             self.assertIn("README.md", paths)
             self.assertEqual(len(matches), 3)
 
     def test_switch_header_and_source_across_include_src(self):
         with patch.object(telua_web_code, "_resolve_safe_path", side_effect=self._mock_resolve):
-            r1 = self.client.get("/api/code/switch-header?root=test&path=include/AudioHal.h")
+            r1 = self.client.get("/api/code/switch-header?root=test&path=include/HalDriver.h")
             self.assertEqual(r1.status_code, 200)
-            self.assertEqual(r1.get_json()["path"], "src/AudioHal.cpp")
+            self.assertEqual(r1.get_json()["path"], "src/HalDriver.cpp")
 
-            r2 = self.client.get("/api/code/switch-header?root=test&path=src/AudioHal.cpp")
+            r2 = self.client.get("/api/code/switch-header?root=test&path=src/HalDriver.cpp")
             self.assertEqual(r2.status_code, 200)
-            self.assertEqual(r2.get_json()["path"], "include/AudioHal.h")
+            self.assertEqual(r2.get_json()["path"], "include/HalDriver.h")
 
-            r3 = self.client.get("/api/code/switch-header?root=test&path=AudioService.java")
+            r3 = self.client.get("/api/code/switch-header?root=test&path=CoreService.java")
             self.assertEqual(r3.status_code, 400)
 
     def test_git_blame_on_repo_file(self):
@@ -124,7 +124,7 @@ class TestVisualCodeBackendAPIs(unittest.TestCase):
         body = json.dumps({"choices": [{"message": {"content": "```java\nreturn mVolume;\n```"}}]})
         with patch("urllib.request.urlopen", return_value=FakeResp(body)):
             r = self.client.post("/api/ai/inline-complete", json={
-                "path": "AudioService.java",
+                "path": "CoreService.java",
                 "lang": "java",
                 "prefix": "public int getVolume() {\n    ",
                 "suffix": "\n}",

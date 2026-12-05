@@ -834,7 +834,7 @@ tel web stop                          # Stop Web UI server
    - **Bidirectional Data Export**: Export filtered data to JSON ({} JSON) or Excel .xlsx (⬇ Excel).
 
 8. **🤖 AOSP Center — Project Source Root Execution & Automation**:
-   - **Source Root Alignment**: Automatically runs `tel b` / `tel test` inside active project's source directory (`<AOSP_TOP>/<SOURCE_CODE_RELATIVE_PATH>`, e.g., `.../android/qssi/vendor/bosch/services/car/oemcarservice`), without manual `cd`. Console header indicates `(cd <source_dir>)`.
+   - **Source Root Alignment**: Automatically runs `tel b` / `tel test` inside active project's source directory (`<AOSP_TOP>/<SOURCE_CODE_RELATIVE_PATH>`, e.g., `.../android/qssi/vendor/oem/services/sample_service`), without manual `cd`. Console header indicates `(cd <source_dir>)`.
    - **Automatic `apk.config` Scaffolding**: Selecting a project profile automatically creates `<source_dir>/apk.config` from template, merges `config/overlay/apk_overlays.config`, and sets `ACTIVE_PROJECT="<project>"`.
    - **Status Verification**: Hovering over **Source** pill inspects absolute path and config status. Backend exposes `source_dir`, `source_dir_exists`, `apk_config_in_source` via `GET /api/aosp/config`.
    - **1-Click APK Deployment**: `⚡ Upload & Deploy APK` pushes compiled APK directly to `/system/priv-app/` or `/product/app/` and restarts the package.
@@ -1212,7 +1212,7 @@ Built-in enterprise integrations stored privately under `config/overlay/ai_agent
 * **🔐 GitHub Private Repo Access (PAT):**
   - Configure Fine-Grained PAT (`Contents: Read-only`) in **📦 MCP & Knowledge → 🔐 Git / GitHub** (`config/overlay/github_token.json`).
   - Passes credentials ephemerally via `http.extraHeader` during `⬇ Clone` / `🔄 Pull` — never written to `.git/config` or logs.
-* **📚 Confluence / Docupedia Wiki Cache (`web/ai/ai_confluence.py`):**
+* **📚 Confluence Wiki Cache (`web/ai/ai_confluence.py`):**
   - Configure in **📦 MCP & Knowledge → 📚 Confluence** with optional CQL filter and **Cache TTL** (default **7 days / 168h**, selectable `6h / 1d / 3d / 7d / 30d`).
   - **⬇ Sync Cache** automatically prunes expired markdown files older than the configured TTL, mirrors fresh pages to `ai_agent/data/confluence_cache/`, and indexes them into ChromaDB / Weaviate (with **🗑 Clear Cache** for manual reset and live `search_confluence` / `get_confluence_page` tools for real-time lookup).
 * **💬 MS Teams & 🏢 Corporate Outlook (2-Way Graph Token Sync):**

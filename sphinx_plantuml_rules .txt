@@ -6,7 +6,7 @@ Nội dung sơ đồ phải được bọc chặt chẽ giữa hai thẻ @startu
 Tránh lỗi thuộc tính :caption::
 Không đặt thuộc tính :caption: trực tiếp ngay bên dưới dòng .. uml:: để tránh gây xung đột cú pháp với extension sphinxcontrib-plantuml hoặc các template khác. Thay vào đó, hãy dùng tiêu đề heading chuẩn của .rst hoặc lệnh title <Name> bên trong @startuml.
 Tham khảo Template gốc:
-Trước khi tạo hoặc sửa đổi tài liệu review, luôn đối chiếu với cấu trúc mẫu tại thư mục /home/etr1hc/telua_aosp/sphinx/templates/.
+Trước khi tạo hoặc sửa đổi tài liệu review, luôn đối chiếu với cấu trúc mẫu tại thư mục <TELUA_ROOT>/sphinx/templates/.
 Quy trình hoàn thiện tài liệu (Sphinx Build & Indexing):
 Khi tạo hoặc cập nhật file .rst, luôn thực hiện đủ chuỗi: 
 Viết/chỉnh sửa nội dung .rst.

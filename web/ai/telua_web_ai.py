@@ -1668,14 +1668,14 @@ def api_ai_trello_preview():
 
 @ai_bp.get("/api/ai/confluence")
 def api_ai_confluence_get():
-    """Get Confluence/Docupedia integration config (PAT masked)."""
+    """Get Confluence integration config (PAT masked)."""
     from .ai_confluence import get_ai_confluence_public_config
     return jsonify({"ok": True, "confluence": get_ai_confluence_public_config()})
 
 
 @ai_bp.post("/api/ai/confluence")
 def api_ai_confluence_post():
-    """Save Confluence/Docupedia integration config into config/overlay/ai_agent/ai_confluence.json."""
+    """Save Confluence integration config into config/overlay/ai_agent/ai_confluence.json."""
     from .ai_confluence import save_ai_confluence_config, get_ai_confluence_public_config
     data = request.get_json(silent=True) or {}
     try:

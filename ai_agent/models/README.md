@@ -35,7 +35,7 @@ self-signed certificate in certificate chain
 ### Quick install (recommended)
 
 ```bash
-cd /home/etr1hc/telua_aosp/ai_agent/models
+cd /path/to/telua_aosp/ai_agent/models
 ./install_model.sh
 ```
 
@@ -48,7 +48,7 @@ the installation.
 #### Step 1 — Download the model into this directory (bypass SSL proxy)
 
 ```bash
-cd /home/etr1hc/telua_aosp/ai_agent/models
+cd /path/to/telua_aosp/ai_agent/models
 curl -k -L -o onnx.tar.gz \
   "https://chroma-onnx-models.s3.amazonaws.com/all-MiniLM-L6-v2/onnx.tar.gz"
 ```
@@ -71,7 +71,7 @@ ChromaDB hardcodes its cache path at `~/.cache/chroma/onnx_models/all-MiniLM-L6-
 
 ```bash
 mkdir -p ~/.cache/chroma/onnx_models
-ln -sfn /home/etr1hc/telua_aosp/ai_agent/models \
+ln -sfn /path/to/telua_aosp/ai_agent/models \
         ~/.cache/chroma/onnx_models/all-MiniLM-L6-v2
 ```
 

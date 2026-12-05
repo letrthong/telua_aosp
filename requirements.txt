@@ -31,7 +31,7 @@ openpyxl>=3.0.0
 # chromadb: vector store for RAG / code search (heavy; enable with
 #           TELUA_WEB_INSTALL_CHROMADB=1 or install manually)
 # anthropic / openai: only needed for hosted LLM providers. Custom
-#           chat-completions endpoints (e.g. Bosch internal litellm gateways)
+#           chat-completions endpoints (e.g. internal LiteLLM gateways)
 #           work WITHOUT any SDK.
 chromadb>=1.5.0
 anthropic>=0.40.0

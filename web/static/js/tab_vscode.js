@@ -3165,7 +3165,7 @@ const VSCODE_BUILTIN_SUGGESTIONS = {
     { label: "ArrayList", kind: "class", detail: "java.util.ArrayList<T>", insertText: "ArrayList<>()" },
     { label: "HashMap", kind: "class", detail: "java.util.HashMap<K, V>", insertText: "HashMap<>()" },
     { label: "SparseArray", kind: "class", detail: "android.util.SparseArray<E>", insertText: "SparseArray<>()" },
-    { label: "CarAudioManager", kind: "class", detail: "android.car.media.CarAudioManager", insertText: "CarAudioManager" },
+    { label: "ServiceManager", kind: "class", detail: "android.os.ServiceManager", insertText: "ServiceManager" },
     { label: "ServiceManager.getService", kind: "method", detail: "android.os.ServiceManager", insertText: "ServiceManager.getService()" },
     { label: "synchronized", kind: "snippet", detail: "synchronized (mLock) { ... }", insertText: "synchronized (mLock) {\n    \n}" },
     { label: "try-catch", kind: "snippet", detail: "try { } catch (Exception e) { }", insertText: "try {\n    \n} catch (Exception e) {\n    Log.e(TAG, \"Error\", e);\n}" },
@@ -3570,7 +3570,7 @@ function vscodeFindEnclosingClass(text, pos, lang) {
     return { cls, superCls };
   }
   if (lang === "cpp") {
-    // Check out-of-line C++ method definition like "void AudioService::setVolume(...) {"
+    // Check out-of-line C++ method definition like "void CoreService::setConfig(...) {"
     let cls = "";
     let superCls = "";
     let lastPos = -1;
@@ -3791,7 +3791,7 @@ function vscodeTriggerAutocomplete(forceShow = false) {
     } else {
       const varTypes = vscodeExtractVarTypes(val, pos, tab.lang);
       targetClass = varTypes.get(receiver) || "";
-      // Also check if receiver itself is a known class name (static access like Log.d, AudioManager.STREAM_MUSIC)
+      // Also check if receiver itself is a known class name (static access like Log.d, Build.VERSION)
       if (!targetClass && /^[A-Z]/.test(receiver)) {
         targetClass = receiver;
       }

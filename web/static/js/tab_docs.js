@@ -968,7 +968,7 @@ const MERMAID_TEMPLATES = {
   },
   class: {
     title: "Class Diagram",
-    code: `classDiagram\n    class CarAudioManager {\n        +int volume\n        +requestAudioFocus()\n    }\n    class CarAudioService {\n        -List zones\n        +handleVolumeChange()\n    }\n    class IAudioControlHAL {\n        <<interface>>\n        +setAudioPortConfig()\n    }\n    CarAudioManager --> CarAudioService : AIDL IPC\n    CarAudioService ..|> IAudioControlHAL : Controls Hardware`
+    code: `classDiagram\n    class ServiceManager {\n        +int state\n        +requestSession()\n    }\n    class CoreService {\n        -List zones\n        +handleStateChange()\n    }\n    class ISystemControlHAL {\n        <<interface>>\n        +setPortConfig()\n    }\n    ServiceManager --> CoreService : AIDL IPC\n    CoreService ..|> ISystemControlHAL : Controls Hardware`
   },
   usecase: {
     title: "Use Case Diagram",
@@ -991,19 +991,19 @@ const PLANTUML_TEMPLATES = {
   },
   class: {
     title: "Class Diagram",
-    code: `@startuml\nclass CarAudioManager {\n    -int mVolume\n    +requestAudioFocus()\n    +setGroupVolume(int groupId, int volume)\n}\n\nclass CarAudioService {\n    -List<CarAudioZone> mZones\n    +initialize()\n    +handleVolumeChange()\n}\n\ninterface IAudioControlHAL {\n    +setAudioPortConfig()\n    +onVolumeChange(int bus, float gain)\n}\n\nCarAudioManager --> CarAudioService : Binds via AIDL\nCarAudioService ..|> IAudioControlHAL : Controls Hardware\n@enduml`
+    code: `@startuml\nclass ServiceManager {\n    -int mState\n    +requestSession()\n    +updateConfig(int groupId, int value)\n}\n\nclass CoreService {\n    -List<ServiceZone> mZones\n    +initialize()\n    +handleStateChange()\n}\n\ninterface ISystemControlHAL {\n    +setPortConfig()\n    +onStateChange(int channel, float value)\n}\n\nServiceManager --> CoreService : Binds via AIDL\nCoreService ..|> ISystemControlHAL : Controls Hardware\n@enduml`
   },
   usecase: {
     title: "Use Case Diagram",
-    code: `@startuml\nleft to right direction\nactor "Driver / User" as Driver\nactor "ADAS System" as ADAS\n\nrectangle "Audio Management Subsystem" {\n    usecase "Stream Media Playback" as UC1\n    usecase "Arbitrate Audio Focus" as UC2\n    usecase "Adjust Volume Group" as UC3\n    usecase "Broadcast ADAS Warning" as UC4\n}\n\nDriver --> UC1\nDriver --> UC3\nADAS --> UC4\nUC4 ..> UC2 : <<include>>\nUC1 ..> UC2 : <<include>>\n@enduml`
+    code: `@startuml\nleft to right direction\nactor "User / Client" as User\nactor "System Monitor" as Monitor\n\nrectangle "Core Service Subsystem" {\n    usecase "Start Client Session" as UC1\n    usecase "Arbitrate Priority" as UC2\n    usecase "Adjust Profile Setting" as UC3\n    usecase "Broadcast System Alert" as UC4\n}\n\nUser --> UC1\nUser --> UC3\nMonitor --> UC4\nUC4 ..> UC2 : <<include>>\nUC1 ..> UC2 : <<include>>\n@enduml`
   },
   activity: {
     title: "Activity / Workflow Diagram",
-    code: `@startuml\nstart\n:Receive Audio Focus Request;\n\nif (Is Emergency / ADAS Stream?) then (yes)\n    :Preempt Current Focus;\n    :Apply Dynamic Ducking (-20dB);\n    :Route Audio to Driver Speakers;\nelse (no)\n    if (Target Audio Zone Available?) then (yes)\n        :Grant AUDIOFOCUS_REQUEST_GRANTED;\n        :Activate Media Audio Bus;\n    else (no)\n        :Reject AUDIOFOCUS_REQUEST_FAILED;\n        stop\n    endif\nendif\n\n:Notify AudioFocusChange Callback;\nstop\n@enduml`
+    code: `@startuml\nstart\n:Receive Session Request;\n\nif (Is High Priority Alert?) then (yes)\n    :Preempt Current Session;\n    :Apply Priority Policy;\n    :Route to Primary Channel;\nelse (no)\n    if (Target Resource Available?) then (yes)\n        :Grant SESSION_REQUEST_GRANTED;\n        :Activate Default Pipeline;\n    else (no)\n        :Reject SESSION_REQUEST_FAILED;\n        stop\n    endif\nendif\n\n:Notify SessionChange Callback;\nstop\n@enduml`
   },
   component: {
     title: "Component / Block Diagram",
-    code: `@startuml\npackage "Application Layer" {\n    [Media Player App] as Media\n    [Navigation System] as Nav\n}\n\npackage "Car Framework Services" {\n    [CarAudioService] as AudioSvc\n    [CarPowerManagement] as PowerSvc\n}\n\nnode "Hardware Abstraction (HAL)" {\n    [AudioControl HAL] as AudioHAL\n    [Vehicle HAL] as VHAL\n}\n\nMedia --> AudioSvc : AIDL IPC\nNav --> AudioSvc : AIDL IPC\nAudioSvc --> AudioHAL : Audio Routing\nPowerSvc --> VHAL : Power State\n@enduml`
+    code: `@startuml\npackage "Application Layer" {\n    [Client App A] as AppA\n    [Client App B] as AppB\n}\n\npackage "Framework Services" {\n    [CoreService] as CoreSvc\n    [PowerManagement] as PowerSvc\n}\n\nnode "Hardware Abstraction (HAL)" {\n    [Control HAL] as CtrlHAL\n    [Device HAL] as DevHAL\n}\n\nAppA --> CoreSvc : AIDL IPC\nAppB --> CoreSvc : AIDL IPC\nCoreSvc --> CtrlHAL : Hardware Control\nPowerSvc --> DevHAL : Power State\n@enduml`
   },
   state: {
     title: "State Machine Diagram",
@@ -1047,25 +1047,25 @@ function insertMermaidDiagram(diagramType = "flowchart") {
 // ===== JSON → Mermaid Chart converter (mirrors sphinx/scripts/json_to_chart.py) =====
 const JSON_CHART_SAMPLES = {
   combo: {
-    title: "Audio Latency (Bar) vs Drops (Line)",
+    title: "Service Latency (Bar) vs Retries (Line)",
     type: "combo",
     json: {
       x: ["00:00", "04:00", "08:00", "12:00", "16:00", "20:00"],
       bar: [45, 60, 95, 110, 80, 50],
       line: [40, 55, 85, 105, 75, 45],
-      y_label: "Latency (ms) / Drops"
+      y_label: "Latency (ms) / Retries"
     }
   },
   bar: {
     title: "AOSP Module Build Duration (Seconds)",
     type: "bar",
     json: {
-      x: ["OemService", "CarAudio", "VehicleSvc", "dlt-daemon", "Settings"],
+      x: ["OemService", "CoreService", "DeviceSvc", "LogDaemon", "Settings"],
       y: [35, 75, 48, 22, 60]
     }
   },
   line: {
-    title: "CarAudioService RAM Trend (MB)",
+    title: "CoreService RAM Trend (MB)",
     type: "line",
     json: {
       x: ["10m", "20m", "30m", "40m", "50m", "60m"],
@@ -1073,34 +1073,34 @@ const JSON_CHART_SAMPLES = {
     }
   },
   pie: {
-    title: "Audio Routing Context Distribution",
+    title: "Service Request Distribution",
     type: "pie",
     json: {
-      media: 45, navigation: 25, phone_call: 15, assistant: 10, chime: 5
+      media: 45, navigation: 25, voice: 15, assistant: 10, system: 5
     }
   },
   timeline: {
-    title: "Automotive Platform Milestones",
+    title: "Platform Release Milestones",
     type: "timeline",
     json: {
-      "2024 Q3": ["AOSP 13 Baseline", "CarAudio Initial Bringup"],
-      "2024 Q4": ["Qualcomm SA8155 BSP", "Vehicle HAL v2.0"],
-      "2025 Q1": ["COVESA DLT Logging", "Audio Zone Routing"],
+      "2024 Q3": ["AOSP Baseline", "CoreService Bringup"],
+      "2024 Q4": ["BSP Integration", "HAL v2.0"],
+      "2025 Q1": ["Structured Logging", "Multi-Zone Routing"],
       "2025 Q2": ["Production Release", "OTA Firmware Update"]
     }
   },
   flow: {
-    title: "AOSP Audio HAL & CarService Flow",
+    title: "AOSP HAL & System Service Flow",
     type: "flow",
     json: {
       nodes: [
-        "CarAudioService", "OemCarService", "AudioControl HAL", "Audio HW HAL", "DSP Driver"
+        "CoreService", "PolicyService", "Control HAL", "HW HAL", "Kernel Driver"
       ],
       edges: [
-        ["CarAudioService", "OemCarService", "AIDL evaluate"],
-        ["CarAudioService", "AudioControl HAL", "IAudioControl/default"],
-        ["AudioControl HAL", "Audio HW HAL", "setParameters()"],
-        ["Audio HW HAL", "DSP Driver", "ALSA / TinyALSA"]
+        ["CoreService", "PolicyService", "AIDL evaluate"],
+        ["CoreService", "Control HAL", "IControl/default"],
+        ["Control HAL", "HW HAL", "setParameters()"],
+        ["HW HAL", "Kernel Driver", "ioctl / sysfs"]
       ]
     }
   }

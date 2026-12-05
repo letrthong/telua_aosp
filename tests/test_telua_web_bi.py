@@ -38,12 +38,12 @@ class TestTeluaWebBI(unittest.TestCase):
         self.assertEqual(_infer_column_type([True, False, True]), "boolean")
 
     def test_parse_csv_bytes(self):
-        csv_data = b"Module,Build_Time,Passed\ncar_audio,45.2,True\noem_service,120.0,False\n"
+        csv_data = b"Module,Build_Time,Passed\ncore_service,45.2,True\noem_service,120.0,False\n"
         res = parse_excel_or_csv_bytes(csv_data, "test.csv")
         self.assertTrue(res["ok"])
         self.assertEqual(res["rows_count"], 2)
         self.assertEqual(len(res["columns"]), 3)
-        self.assertEqual(res["data"][0]["Module"], "car_audio")
+        self.assertEqual(res["data"][0]["Module"], "core_service")
         self.assertEqual(res["data"][0]["Build_Time"], 45.2)
 
     def test_parse_excel_bytes_multi_sheet(self):

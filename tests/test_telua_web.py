@@ -415,8 +415,8 @@ class TestTeluaWebFlaskRoutes(unittest.TestCase):
             # --- Migration: customized shared file + no overlay -> auto-copy ---
             if overlay_file.exists():
                 overlay_file.unlink()
-            custom = [{"id": "rule-custom", "name": "My Bosch Rule", "enabled": True,
-                       "level": "D", "tag": "BOSCH_CAR_AUDIO", "text": "", "pid": ""}]
+            custom = [{"id": "rule-custom", "name": "My Custom Rule", "enabled": True,
+                       "level": "D", "tag": "MY_APP_SERVICE", "text": "", "pid": ""}]
             shared_file.parent.mkdir(parents=True, exist_ok=True)
             shared_file.write_text(json.dumps(custom), encoding="utf-8")
 
@@ -426,7 +426,7 @@ class TestTeluaWebFlaskRoutes(unittest.TestCase):
             self.assertTrue(data["personal"])
             self.assertEqual(data["path"], "config/overlay/json/logcat_filters.json")
             self.assertTrue(overlay_file.is_file(), "migration should create overlay file")
-            self.assertEqual(data["filters"][0]["name"], "My Bosch Rule")
+            self.assertEqual(data["filters"][0]["name"], "My Custom Rule")
 
             # --- Priority: overlay beats shared when both exist ---
             overlay_rules = [{"id": "rule-ov", "name": "Overlay Rule", "enabled": True,
@@ -578,7 +578,7 @@ class TestTeluaWebFlaskRoutes(unittest.TestCase):
 
         # Test train knowledge into ChromaDB
         res_train = self.client.post("/api/ai/chroma/train", json={
-            "text": "AOSP Automotive IVI architecture note: CarService manages CarAudioService and CarPropertyService.",
+            "text": "AOSP platform architecture note: SystemService manages CoreService and PropertyService.",
             "topic": "aosp_architecture",
             "source": "unittest"
         })
@@ -587,7 +587,7 @@ class TestTeluaWebFlaskRoutes(unittest.TestCase):
 
         # Test query knowledge from ChromaDB
         res_query = self.client.post("/api/ai/chroma/query", json={
-            "query": "CarAudioService",
+            "query": "CoreService",
             "n_results": 2
         })
         self.assertEqual(res_query.status_code, 200)
