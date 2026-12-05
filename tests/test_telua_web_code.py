@@ -135,8 +135,8 @@ class TestFrontendHtmlJsContracts(unittest.TestCase):
     def test_required_vscode_dom_ids_exist_in_index_html(self):
         html = (REPO_ROOT / "web" / "static" / "index.html").read_text(encoding="utf-8")
         required_ids = [
-            "btn-vscode-find", "btn-vscode-outline", "chk-vscode-structure", "btn-vscode-grep",
-            "btn-vscode-preview", "btn-vscode-guide", "chk-vscode-ai-inline",
+            "btn-vscode-find", "btn-vscode-outline", "vscode-cfg-struct-open", "btn-vscode-grep",
+            "btn-vscode-preview", "btn-vscode-guide", "vscode-cfg-ai-inline",
             "vscode-find-bar", "vscode-quick-palette", "vscode-doc-preview", "vscode-inline-suggest",
             "vscode-structure-panel", "modal-vscode-generate", "modal-vscode-guide",
             "btn-vscode-ed-find-refs", "btn-vscode-ed-toggle-comment", "btn-vscode-ed-gen-getset",

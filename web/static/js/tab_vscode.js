@@ -1612,6 +1612,28 @@ function vscodeWireEvents() {
     vscodePasteInto(dstDir);
   });
 
+  $("#btn-vscode-ctx-reload")?.addEventListener("click", async () => {
+    const rel = vscodeState.ctxPath || "";
+    const isDir = vscodeState.ctxIsDir;
+    const dir = vscodeState.ctxDir || "";
+    vscodeHideContextMenu();
+    if (isDir || !rel) {
+      vscodeState.dirCache.delete(dir);
+      await vscodeLoadDir(dir);
+      toast("Reloaded Folder ↺", dir || "/", "info", 1800);
+      return;
+    }
+    const norm = rel.replace(/\\/g, "/").replace(/^\/+/, "");
+    const existing = vscodeState.openTabs.find((t) => t.root === vscodeState.activeRoot && t.path === norm);
+    if (existing) {
+      vscodeState.activeTabKey = existing.key;
+      vscodeActivateTabUI();
+      await vscodeReloadActiveFile();
+    } else {
+      await vscodeOpenFile(vscodeState.activeRoot, norm);
+    }
+  });
+
   $("#btn-vscode-ctx-refresh")?.addEventListener("click", async () => {
     const dir = vscodeState.ctxDir || "";
     vscodeHideContextMenu();
@@ -2470,6 +2492,10 @@ function vscodeShowContextMenu(x, y, targetDir, itemPath = "", isDir = true) {
     const isDocFile = !isDir && /\.(md|markdown|rst)$/i.test(String(itemPath || ""));
     prevBtn.classList.toggle("hidden", !isDocFile);
   }
+  const reloadBtn = $("#btn-vscode-ctx-reload");
+  if (reloadBtn) {
+    reloadBtn.textContent = isDir ? "↺ Reload Folder" : "↺ Reload File from Disk";
+  }
   const renameBtn = $("#btn-vscode-ctx-rename");
   if (renameBtn) renameBtn.disabled = !canModifyTarget;
   const deleteBtn = $("#btn-vscode-ctx-delete");
@@ -3005,7 +3031,6 @@ function vscodeUpdateButtonsAndStatus() {
   const tab = vscodeGetActiveTab();
   const btnSave = $("#btn-vscode-save");
   const btnReload = $("#btn-vscode-reload");
-  const btnGoto = $("#btn-vscode-goto-def");
   const btnFind = $("#btn-vscode-find");
   const btnOutline = $("#btn-vscode-outline");
   const btnBack = $("#btn-vscode-back");
@@ -3015,12 +3040,15 @@ function vscodeUpdateButtonsAndStatus() {
   const sbStats = $("#vscode-sb-stats");
   const sbLang = $("#vscode-sb-lang");
 
-  if (btnBack) btnBack.disabled = vscodeState.navHistory.length === 0;
+  const hasBack = vscodeState.navHistory.length > 0;
+  if (btnBack) {
+    btnBack.classList.toggle("hidden", !hasBack);
+    btnBack.disabled = !hasBack;
+  }
 
   if (!tab) {
     if (btnSave) btnSave.disabled = true;
     if (btnReload) btnReload.disabled = true;
-    if (btnGoto) btnGoto.disabled = true;
     if (btnFind) btnFind.disabled = true;
     if (btnOutline) btnOutline.disabled = true;
     if (btnAskAi) btnAskAi.disabled = true;
@@ -3041,7 +3069,6 @@ function vscodeUpdateButtonsAndStatus() {
 
   if (btnSave) btnSave.disabled = tab.readonly || !isDirty;
   if (btnReload) btnReload.disabled = false;
-  if (btnGoto) btnGoto.disabled = false;
   if (btnFind) btnFind.disabled = false;
   if (btnOutline) btnOutline.disabled = false;
   if (btnAskAi) btnAskAi.disabled = false;
@@ -5313,10 +5340,10 @@ const _vscodeInlineState = {
 };
 
 function vscodeApplyAIInlineFlagUI() {
-  const wrap = $("#vscode-ai-inline-wrap");
-  const chk = $("#chk-vscode-ai-inline");
-  if (wrap) wrap.classList.toggle("hidden", !_vscodeInlineState.aiAvailable);
-  if (chk) chk.checked = Boolean(_vscodeInlineState.enabled);
+  const cfgCard = $("#vscode-cfg-ai-inline-card");
+  const cfgChk = $("#vscode-cfg-ai-inline");
+  if (cfgCard) cfgCard.classList.toggle("hidden", !_vscodeInlineState.aiAvailable);
+  if (cfgChk) cfgChk.checked = Boolean(_vscodeInlineState.enabled);
   if (!_vscodeInlineState.aiAvailable || !_vscodeInlineState.enabled) {
     vscodeDismissAIInlineSuggest();
   }
