@@ -1031,7 +1031,8 @@
     }
     if (!badge) return;
     if (r?.enabled && r?.base_url && r?.has_password) {
-      badge.textContent = `● Active (${r.auth_mode || "jazz_form"})`;
+      const perm = r.allow_comment ? "R/W" : "Read-Only";
+      badge.textContent = `● Active (${r.auth_mode || "jazz_form"} · ${perm})`;
       badge.className = "chip ok";
     } else if (r?.enabled) {
       badge.textContent = "⚠ Incomplete";
@@ -1082,6 +1083,7 @@
         $("#ai-mcp-rtc-only-mine").checked = onlyMine;
         if (cached === null) _setCachedRtcOnlyMyItems(onlyMine);
       }
+      if ($("#ai-mcp-rtc-allow-comment")) $("#ai-mcp-rtc-allow-comment").checked = Boolean(r.allow_comment);
       if ($("#ai-mcp-rtc-url")) $("#ai-mcp-rtc-url").value = r.base_url || "";
       if ($("#ai-mcp-rtc-auth-mode")) $("#ai-mcp-rtc-auth-mode").value = r.auth_mode || "jazz_form";
       if ($("#ai-mcp-rtc-user")) $("#ai-mcp-rtc-user").value = r.username || "";
@@ -1098,6 +1100,7 @@
       enabled: Boolean($("#ai-mcp-rtc-enabled")?.checked),
       verify_ssl: Boolean($("#ai-mcp-rtc-verify-ssl")?.checked),
       only_my_items: Boolean($("#ai-mcp-rtc-only-mine")?.checked),
+      allow_comment: Boolean($("#ai-mcp-rtc-allow-comment")?.checked),
       base_url: ($("#ai-mcp-rtc-url")?.value || "").trim(),
       auth_mode: $("#ai-mcp-rtc-auth-mode")?.value || "jazz_form",
       username: ($("#ai-mcp-rtc-user")?.value || "").trim(),

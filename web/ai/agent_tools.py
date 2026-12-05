@@ -36,6 +36,8 @@ from .ai_gerrit import (
     _tool_gerrit_list_changes,
 )
 from .ai_rtc import (
+    _tool_rtc_add_comment,
+    _tool_rtc_get_comments,
     _tool_rtc_get_work_item,
     _tool_rtc_list_work_items,
 )
@@ -1750,6 +1752,8 @@ TOOL_EXECUTORS = {
     "gerrit_get_file_content": lambda args: _tool_gerrit_get_file_content(args),
     "rtc_list_work_items": lambda args: _tool_rtc_list_work_items(args),
     "rtc_get_work_item": lambda args: _tool_rtc_get_work_item(args),
+    "rtc_get_comments": lambda args: _tool_rtc_get_comments(args),
+    "rtc_add_comment": lambda args: _tool_rtc_add_comment(args),
     "trello_list_cards": lambda args: _tool_trello_list_cards(args),
     "trello_create_card": lambda args: _tool_trello_create_card(args),
     "search_confluence": lambda args: _tool_search_confluence(args),
@@ -2642,13 +2646,43 @@ TOOL_SCHEMAS = [
         "type": "function",
         "function": {
             "name": "rtc_get_work_item",
-            "description": "Fetch full details (title, type, status, priority, owner, description, URL) for a specific IBM RTC Work Item by numeric ID.",
+            "description": "Fetch full details (title, type, status, priority, owner, description, URL, and recent comments) for a specific IBM RTC Work Item by numeric ID.",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "work_item_id": {"type": "string", "description": "Numeric IBM RTC Work Item ID (e.g. '12345')"}
                 },
                 "required": ["work_item_id"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "rtc_get_comments",
+            "description": "Fetch discussion comments from an IBM RTC Work Item via OSLC-CM (/oslc/workitems/<id>/rtc_cm:comments.json).",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "work_item_id": {"type": "string", "description": "Numeric IBM RTC Work Item ID (e.g. '12345')"},
+                    "limit": {"type": "integer", "description": "Max comments to return (default 25, max 100)"}
+                },
+                "required": ["work_item_id"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "rtc_add_comment",
+            "description": "Post a comment directly onto an IBM RTC Work Item (requires 'Allow Comment on RTC' flag to be enabled in AI Config -> MCP & Knowledge -> IBM RTC; disabled by default).",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "work_item_id": {"type": "string", "description": "Numeric IBM RTC Work Item ID (e.g. '12345')"},
+                    "comment": {"type": "string", "description": "Comment text to post on the IBM RTC work item"}
+                },
+                "required": ["work_item_id", "comment"],
             },
         },
     },

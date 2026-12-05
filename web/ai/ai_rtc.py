@@ -25,6 +25,7 @@
 # ==============================================================================
 
 import base64
+import html
 import http.cookiejar
 import json
 import os
@@ -58,6 +59,7 @@ _DEFAULT_RTC_CFG = {
     "password": "",           # Password (for jazz_form/basic), Cookie string (for cookie), or Token (for bearer)
     "default_query": "oslc_cm:closed=false",
     "only_my_items": True,    # Filter work items owned by `username` (rtc_cm:ownedBy / dcterms:contributor)
+    "allow_comment": False,   # Safety flag: default disabled (Read-Only). Must be enabled to post comments to RTC.
     "verify_ssl": True,
 }
 
@@ -98,6 +100,7 @@ def get_ai_rtc_public_config() -> dict:
         "password_masked": masked,
         "default_query": str(cfg.get("default_query") or _DEFAULT_RTC_CFG["default_query"]),
         "only_my_items": bool(cfg.get("only_my_items", True)),
+        "allow_comment": bool(cfg.get("allow_comment", False)),
         "verify_ssl": bool(cfg.get("verify_ssl", True)),
     }
 
@@ -151,6 +154,8 @@ def save_ai_rtc_config(updates: dict) -> dict:
             cfg["default_query"] = str(updates["default_query"]).strip() or _DEFAULT_RTC_CFG["default_query"]
         if "only_my_items" in updates and updates["only_my_items"] is not None:
             cfg["only_my_items"] = bool(updates["only_my_items"])
+        if "allow_comment" in updates and updates["allow_comment"] is not None:
+            cfg["allow_comment"] = bool(updates["allow_comment"])
         if "verify_ssl" in updates:
             cfg["verify_ssl"] = bool(updates["verify_ssl"])
 
@@ -173,6 +178,8 @@ def _resolve_rtc_creds(override: Optional[dict] = None) -> Tuple[Optional[dict],
             cfg["verify_ssl"] = bool(override["verify_ssl"])
         if "only_my_items" in override and override["only_my_items"] is not None:
             cfg["only_my_items"] = bool(override["only_my_items"])
+        if "allow_comment" in override and override["allow_comment"] is not None:
+            cfg["allow_comment"] = bool(override["allow_comment"])
         if "enabled" in override:
             cfg["enabled"] = bool(override["enabled"])
 
@@ -197,6 +204,7 @@ def _resolve_rtc_creds(override: Optional[dict] = None) -> Tuple[Optional[dict],
         "password": password,
         "default_query": str(cfg.get("default_query") or _DEFAULT_RTC_CFG["default_query"]),
         "only_my_items": bool(cfg.get("only_my_items", True)),
+        "allow_comment": bool(cfg.get("allow_comment", False)),
         "verify_ssl": bool(cfg.get("verify_ssl", True)),
     }, ""
 
@@ -337,7 +345,27 @@ def _jazz_form_login(
     )
 
 
-def _rtc_request_json(path_or_url: str, creds: dict, timeout: int = 30) -> Tuple[bool, object, str]:
+def _extract_jazz_csrf(opener: urllib.request.OpenerDirector, creds: dict) -> str:
+    for h in getattr(opener, "handlers", []):
+        cj = getattr(h, "cookiejar", None)
+        if cj is not None:
+            for c in cj:
+                if c.name == "JSESSIONID" and c.value:
+                    return str(c.value)
+    if (creds.get("auth_mode") or "") == "cookie":
+        m = re.search(r"(?:^|;\s*)JSESSIONID=([^;\s]+)", str(creds.get("password") or ""))
+        if m:
+            return m.group(1)
+    return ""
+
+
+def _rtc_request_json(
+    path_or_url: str,
+    creds: dict,
+    timeout: int = 30,
+    method: str = "GET",
+    payload: Optional[dict] = None,
+) -> Tuple[bool, object, str]:
     deadline = time.monotonic() + float(timeout)
     opener = _build_rtc_opener(creds)
     mode = creds.get("auth_mode") or "jazz_form"
@@ -357,8 +385,18 @@ def _rtc_request_json(path_or_url: str, creds: dict, timeout: int = 30) -> Tuple
     else:
         _apply_auth_headers(headers, creds)
 
+    body_bytes = None
+    req_method = str(method or "GET").upper()
+    if payload is not None:
+        body_bytes = json.dumps(payload, ensure_ascii=False).encode("utf-8")
+        headers["Content-Type"] = "application/json; charset=utf-8"
+    if req_method in ("POST", "PUT", "PATCH", "DELETE"):
+        csrf = _extract_jazz_csrf(opener, creds)
+        if csrf:
+            headers["X-Jazz-CSRF-Prevent"] = csrf
+
     try:
-        req = urllib.request.Request(url, headers=headers)
+        req = urllib.request.Request(url, data=body_bytes, headers=headers, method=req_method)
         with opener.open(req, timeout=_remaining_timeout(deadline, float(timeout))) as resp:
             raw = resp.read().decode("utf-8", errors="replace").strip()
             if not raw:
@@ -381,8 +419,12 @@ def _rtc_request_json(path_or_url: str, creds: dict, timeout: int = 30) -> Tuple
 
 
 def _strip_html(val: str) -> str:
-    txt = re.sub(r"<[^>]+>", " ", str(val or ""))
-    return re.sub(r"\s+", " ", txt).strip()
+    txt = re.sub(r"<br\s*/?>", "\n", str(val or ""), flags=re.IGNORECASE)
+    txt = re.sub(r"</p\s*>", "\n", txt, flags=re.IGNORECASE)
+    txt = re.sub(r"<[^>]+>", " ", txt)
+    txt = html.unescape(txt)
+    lines = [re.sub(r"[ \t]+", " ", ln).strip() for ln in txt.splitlines()]
+    return "\n".join(ln for ln in lines if ln).strip()
 
 
 def _extract_oslc_label(val) -> str:
@@ -602,6 +644,116 @@ def fetch_rtc_work_item_detail(work_item_id: str, override: Optional[dict] = Non
     return True, item, ""
 
 
+def _normalize_rtc_comment(raw: dict) -> dict:
+    about = str(raw.get("rdf:about") or raw.get("rdf:resource") or "").strip()
+    cid = str(raw.get("dcterms:identifier") or raw.get("dc:identifier") or raw.get("id") or "").strip()
+    if not cid and about:
+        cid = about.rstrip("/").split("/")[-1]
+    author = _extract_oslc_label(
+        raw.get("dcterms:creator")
+        or raw.get("dc:creator")
+        or raw.get("rtc_cm:creator")
+        or raw.get("creator")
+    )
+    if author.startswith("http"):
+        author = urllib.parse.unquote(author.rstrip("/").split("/")[-1])
+    created = str(raw.get("dcterms:created") or raw.get("dc:created") or raw.get("created") or "").strip()
+    text = _strip_html(
+        raw.get("dcterms:description")
+        or raw.get("dc:description")
+        or raw.get("description")
+        or raw.get("text")
+        or ""
+    )
+    return {
+        "id": cid,
+        "author": author,
+        "created": created,
+        "text": text[:4000],
+        "url": about,
+    }
+
+
+def fetch_rtc_work_item_comments(
+    work_item_id: str,
+    limit: int = 25,
+    override: Optional[dict] = None,
+) -> Tuple[bool, List[dict], str]:
+    """Fetch comments of an IBM RTC work item via OSLC-CM (/oslc/workitems/<id>/rtc_cm:comments.json)."""
+    creds, err = _resolve_rtc_creds(override)
+    if err or not creds:
+        return False, [], err
+    wid = re.sub(r"[^0-9]", "", str(work_item_id or "").strip())
+    if not wid:
+        return False, [], "Invalid IBM RTC work item ID (expected numeric ID, e.g. '12345')."
+
+    limit = max(1, min(int(limit or 25), 100))
+    ok, data, req_err = _rtc_request_json(f"/oslc/workitems/{wid}/rtc_cm:comments.json", creds, timeout=20)
+    if not ok:
+        return False, [], req_err
+
+    raw_items: list = []
+    if isinstance(data, list):
+        raw_items = data
+    elif isinstance(data, dict):
+        for key in ("oslc_cm:results", "oslc:results", "rtc_cm:comments", "rdfs:member", "results", "comments"):
+            val = data.get(key)
+            if isinstance(val, list):
+                raw_items = val
+                break
+            if isinstance(val, dict):
+                raw_items = [val]
+                break
+
+    comments = [_normalize_rtc_comment(it) for it in raw_items if isinstance(it, dict)]
+    comments = [c for c in comments if c.get("text") or c.get("author")]
+    return True, comments[-limit:], ""
+
+
+def post_rtc_work_item_comment(
+    work_item_id: str,
+    comment_text: str,
+    override: Optional[dict] = None,
+) -> Tuple[bool, dict, str]:
+    """Post a new comment onto an IBM RTC work item (guarded by `allow_comment` config flag)."""
+    creds, err = _resolve_rtc_creds(override)
+    if err or not creds:
+        return False, {}, err
+    if not creds.get("allow_comment"):
+        return (
+            False,
+            {},
+            "Posting comments to IBM RTC is disabled (Read-Only). "
+            "Enable 'Allow Comment on RTC' in AI Config → MCP & Knowledge → 🎫 IBM RTC first.",
+        )
+    wid = re.sub(r"[^0-9]", "", str(work_item_id or "").strip())
+    if not wid:
+        return False, {}, "Invalid IBM RTC work item ID (expected numeric ID, e.g. '12345')."
+    text = str(comment_text or "").strip()
+    if not text:
+        return False, {}, "Comment text cannot be empty."
+
+    ok, data, req_err = _rtc_request_json(
+        f"/oslc/workitems/{wid}/rtc_cm:comments",
+        creds,
+        timeout=20,
+        method="POST",
+        payload={"dcterms:description": text},
+    )
+    if not ok:
+        return False, {}, req_err
+    result = _normalize_rtc_comment(data) if isinstance(data, dict) and data else {
+        "id": "",
+        "author": creds.get("username") or "",
+        "created": "",
+        "text": text[:4000],
+        "url": f"{creds['base_url'].rstrip('/')}/oslc/workitems/{wid}/rtc_cm:comments",
+    }
+    if not result.get("text"):
+        result["text"] = text[:4000]
+    return True, result, ""
+
+
 # ------------------------------------------------------------------------------
 # AI Agent Tool Executors
 # ------------------------------------------------------------------------------
@@ -635,11 +787,51 @@ def _tool_rtc_get_work_item(args: dict) -> str:
     ok, it, err = fetch_rtc_work_item_detail(wid)
     if not ok:
         return f"[ERROR] IBM RTC get_work_item failed: {err}"
-    return (
-        f"=== IBM RTC WORK ITEM #{it['id']} ===\n"
-        f"Title: {it['title']}\n"
-        f"Type: {it['type'] or '-'} | Status: {it['status'] or '-'} | Priority: {it['priority'] or '-'}\n"
-        f"Owner: {it['owner'] or '-'} | Updated: {it['updated'] or '-'}\n"
-        f"URL: {it['url']}\n"
-        f"Description:\n{it['description'] or '(no description)'}"
-    )
+    out = [
+        f"=== IBM RTC WORK ITEM #{it['id']} ===",
+        f"Title: {it['title']}",
+        f"Type: {it['type'] or '-'} | Status: {it['status'] or '-'} | Priority: {it['priority'] or '-'}",
+        f"Owner: {it['owner'] or '-'} | Updated: {it['updated'] or '-'}",
+        f"URL: {it['url']}",
+        f"Description:\n{it['description'] or '(no description)'}",
+    ]
+    c_ok, comments, _ = fetch_rtc_work_item_comments(wid, limit=10)
+    if c_ok and comments:
+        out.append(f"\n--- Recent Comments ({len(comments)}) ---")
+        for c in comments:
+            out.append(f"[{c['created'] or '-'}] {c['author'] or 'unknown'}: {c['text']}")
+    return "\n".join(out)
+
+
+def _tool_rtc_get_comments(args: dict) -> str:
+    cfg = get_ai_rtc_config()
+    if not cfg.get("enabled"):
+        return "[ERROR] IBM RTC integration is disabled. Enable it in AI Config → MCP & Knowledge → 🎫 IBM RTC."
+    wid = str(args.get("work_item_id") or args.get("id") or "").strip()
+    limit = int(args.get("limit") or 25)
+    ok, comments, err = fetch_rtc_work_item_comments(wid, limit=limit)
+    if not ok:
+        return f"[ERROR] IBM RTC get_comments failed: {err}"
+    if not comments:
+        return f"=== IBM RTC COMMENTS (Work Item #{wid}) ===\n(No comments found.)"
+    lines = [f"=== IBM RTC COMMENTS (Work Item #{wid}, {len(comments)} comments) ==="]
+    for idx, c in enumerate(comments, 1):
+        lines.append(f"{idx}. [{c['created'] or '-'}] {c['author'] or 'unknown'}:\n   {c['text']}")
+    return "\n".join(lines)
+
+
+def _tool_rtc_add_comment(args: dict) -> str:
+    cfg = get_ai_rtc_config()
+    if not cfg.get("enabled"):
+        return "[ERROR] IBM RTC integration is disabled. Enable it in AI Config → MCP & Knowledge → 🎫 IBM RTC."
+    if not cfg.get("allow_comment"):
+        return (
+            "[ERROR] Posting comments to IBM RTC is disabled (Read-Only). "
+            "Ask the user to enable 'Allow Comment on RTC' in AI Config → MCP & Knowledge → 🎫 IBM RTC."
+        )
+    wid = str(args.get("work_item_id") or args.get("id") or "").strip()
+    text = str(args.get("comment") or args.get("text") or "").strip()
+    ok, res, err = post_rtc_work_item_comment(wid, text)
+    if not ok:
+        return f"[ERROR] IBM RTC add_comment failed: {err}"
+    return f"[SUCCESS] Posted comment to IBM RTC Work Item #{wid} ({res.get('url') or 'ok'})."

@@ -135,6 +135,62 @@ class TestAiRtcModule(unittest.TestCase):
             self.assertEqual(items, [])
             self.assertIn("rtc_cm%3AownedBy%3D%3Chttps%3A%2F%2Frb-alm-20-p.de.bosch.com%2Fccm%2Foslc%2Fusers%2Fetr1hc%3E", captured[0])
 
+    def test_rtc_comments_fetch_and_allow_comment_guard(self):
+        calls = []
+
+        def fake_req(path, creds, timeout=20, method="GET", payload=None):
+            calls.append((method, path, payload))
+            if method == "GET":
+                return True, {
+                    "oslc_cm:results": [
+                        {
+                            "rdf:about": "https://rtc.local/ccm/oslc/workitems/12345/rtc_cm:comments/0",
+                            "dcterms:creator": {"dcterms:title": "Thong Le"},
+                            "dcterms:created": "2026-12-05T10:00:00Z",
+                            "dcterms:description": "<p>Fixed null pointer &amp; added unit test.<br/>Ready for review.</p>",
+                        }
+                    ]
+                }, ""
+            return True, {
+                "rdf:about": "https://rtc.local/ccm/oslc/workitems/12345/rtc_cm:comments/1",
+                "dcterms:description": payload.get("dcterms:description", ""),
+            }, ""
+
+        with patch.object(ai_rtc, "_rtc_cfg_file", return_value=self.cfg_path), \
+             patch.object(ai_rtc, "_rtc_request_json", side_effect=fake_req):
+            ai_rtc.save_ai_rtc_config({
+                "enabled": True,
+                "base_url": "https://rtc.local/ccm",
+                "username": "etr1hc",
+                "password": "secret",
+            })
+            # Default allow_comment must be False
+            pub = ai_rtc.get_ai_rtc_public_config()
+            self.assertFalse(pub["allow_comment"])
+
+            # GET comments works even in Read-Only mode
+            ok, comments, err = ai_rtc.fetch_rtc_work_item_comments("12345")
+            self.assertTrue(ok, err)
+            self.assertEqual(len(comments), 1)
+            self.assertEqual(comments[0]["author"], "Thong Le")
+            self.assertIn("Fixed null pointer & added unit test.", comments[0]["text"])
+            self.assertIn("Ready for review.", comments[0]["text"])
+
+            # POST comment is blocked by default (allow_comment=False)
+            ok_blocked, _, err_blocked = ai_rtc.post_rtc_work_item_comment("12345", "Test comment")
+            self.assertFalse(ok_blocked)
+            self.assertIn("disabled", err_blocked.lower())
+
+            # Enable allow_comment -> POST succeeds with OSLC payload
+            ai_rtc.save_ai_rtc_config({"allow_comment": True})
+            ok_post, res_post, err_post = ai_rtc.post_rtc_work_item_comment("12345", "Verified on AOSP build.")
+            self.assertTrue(ok_post, err_post)
+            self.assertEqual(res_post["text"], "Verified on AOSP build.")
+            post_calls = [c for c in calls if c[0] == "POST"]
+            self.assertEqual(len(post_calls), 1)
+            self.assertEqual(post_calls[0][1], "/oslc/workitems/12345/rtc_cm:comments")
+            self.assertEqual(post_calls[0][2], {"dcterms:description": "Verified on AOSP build."})
+
 
 class TestAiTrelloModule(unittest.TestCase):
     def setUp(self):

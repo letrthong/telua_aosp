@@ -1564,6 +1564,29 @@ def api_ai_rtc_preview():
     return jsonify({"ok": True, "items": items, "count": len(items)})
 
 
+@ai_bp.get("/api/ai/rtc/comments/<work_item_id>")
+def api_ai_rtc_comments_get(work_item_id):
+    """Fetch comments of an IBM RTC Work Item."""
+    from .ai_rtc import fetch_rtc_work_item_comments
+    limit = max(1, min(int(request.args.get("limit") or 25), 100))
+    ok, comments, err = fetch_rtc_work_item_comments(work_item_id, limit=limit)
+    if not ok:
+        return jsonify({"ok": False, "error": err}), 400
+    return jsonify({"ok": True, "comments": comments, "count": len(comments)})
+
+
+@ai_bp.post("/api/ai/rtc/comments/<work_item_id>")
+def api_ai_rtc_comments_post(work_item_id):
+    """Post a comment to an IBM RTC Work Item (requires allow_comment=true in config)."""
+    from .ai_rtc import post_rtc_work_item_comment
+    data = request.get_json(silent=True) or {}
+    text = str(data.get("comment") or data.get("text") or "").strip()
+    ok, res, err = post_rtc_work_item_comment(work_item_id, text)
+    if not ok:
+        return jsonify({"ok": False, "error": err}), 400
+    return jsonify({"ok": True, "comment": res})
+
+
 @ai_bp.post("/api/ai/inline-complete")
 def api_ai_inline_complete():
     """Fast single-turn AI inline code completion for Visual Code (Alt+\\)."""

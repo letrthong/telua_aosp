@@ -3164,8 +3164,8 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
                 </div>
               </div>
               <p class="meta" style="font-size:11px;margin:0 0 10px 0;">
-                Kết nối IBM RTC qua <b>OSLC-CM REST API</b> để AI Agent lấy danh sách Work Items
-                (<code>rtc_list_work_items</code>, <code>rtc_get_work_item</code>) và đồng bộ thẳng vào tab
+                Kết nối IBM RTC qua <b>OSLC-CM REST API</b> để AI Agent lấy danh sách Work Items, đọc/đăng comment
+                (<code>rtc_list_work_items</code>, <code>rtc_get_work_item</code>, <code>rtc_get_comments</code>, <code>rtc_add_comment</code>) và đồng bộ thẳng vào tab
                 <b>Tasks</b>.
                 Lưu riêng trong <code>config/overlay/ai_agent/ai_rtc.json</code> (git-ignored).
               </p>
@@ -3184,6 +3184,11 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
                   title="Chỉ kéo Work Item được gán cho Username của bạn (tự thêm rtc_cm:ownedBy theo UserID, tránh kéo nhầm ticket của người khác)">
                   <input type="checkbox" id="ai-mcp-rtc-only-mine" checked>
                   <span><b>Only My Work Items</b> (Filter by UserID)</span>
+                </label>
+                <label style="display:inline-flex;align-items:center;gap:6px;font-size:11px;cursor:pointer;"
+                  title="Mặc định TẮT (Read-Only) để an toàn. Chỉ bật khi bạn muốn cho phép AI Agent / Telua đăng comment trực tiếp lên ticket IBM RTC">
+                  <input type="checkbox" id="ai-mcp-rtc-allow-comment">
+                  <span><b>Allow Comment on RTC</b> (Write)</span>
                 </label>
               </div>
 
