@@ -11,7 +11,7 @@
   "stage_states": {
     "constitution": "approved",
     "specify": "approved",
-    "plan": "approved",
+    "plan": "draft",
     "tasks": "approved",
     "implement": "approved",
     "verify": "approved",
@@ -23,6 +23,6 @@
   "exported_rst_path": "/mnt/hgfs/code/telua_aosp/sphinx/templates/review/specs/sdsd.rst",
   "exported_rst_at": "2026-12-06T13:34:58Z",
   "created_at": "2026-12-06T13:32:54Z",
-  "updated_at": "2026-12-06T13:34:58Z",
+  "updated_at": "2026-12-06T13:39:52Z",
   "exported_rst_rel": "specs/sdsd.rst"
 }
