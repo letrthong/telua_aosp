@@ -167,6 +167,42 @@ class TestFrontendHtmlJsContracts(unittest.TestCase):
         ):
             self.assertRegex(js, rf"\bfunction\s+{re.escape(fn)}\s*\(", f"Missing JS function: {fn}")
 
+    def test_docs_tree_create_delete_and_traversal_guard(self):
+        from web import telua_web_docs
+        app = Flask(__name__)
+        app.register_blueprint(telua_web_docs.docs_bp)
+        client = app.test_client()
+        with tempfile.TemporaryDirectory() as td:
+            docs_dir = Path(td) / "my_docs"
+            docs_dir.mkdir()
+            # Create folder & file
+            r_dir = client.post("/api/docs/create", json={"dir": str(docs_dir), "path": "review/12-26", "kind": "folder"})
+            self.assertEqual(r_dir.status_code, 200)
+            r_file = client.post("/api/docs/create", json={"dir": str(docs_dir), "path": "review/12-26/cl_100", "kind": "file"})
+            self.assertEqual(r_file.status_code, 200)
+            self.assertEqual(r_file.get_json()["path"], "review/12-26/cl_100.rst")
+            self.assertTrue((docs_dir / "review" / "12-26" / "cl_100.rst").is_file())
+
+            # Tree lists folder & file
+            r_tree = client.get(f"/api/docs/tree?dir={docs_dir}")
+            self.assertEqual(r_tree.status_code, 200)
+            tree = r_tree.get_json()["tree"]
+            self.assertEqual(tree[0]["name"], "review")
+            self.assertEqual(tree[0]["kind"], "dir")
+
+            # Path traversal must be blocked
+            r_esc = client.post("/api/docs/delete", json={"dir": str(docs_dir), "path": "../escape.rst"})
+            self.assertEqual(r_esc.status_code, 400)
+
+            # Delete file & folder
+            r_del_f = client.post("/api/docs/delete", json={"dir": str(docs_dir), "path": "review/12-26/cl_100.rst"})
+            self.assertEqual(r_del_f.status_code, 200)
+            self.assertFalse((docs_dir / "review" / "12-26" / "cl_100.rst").exists())
+
+            r_del_d = client.post("/api/docs/delete", json={"dir": str(docs_dir), "path": "review"})
+            self.assertEqual(r_del_d.status_code, 200)
+            self.assertFalse((docs_dir / "review").exists())
+
 
 if __name__ == "__main__":
     unittest.main()

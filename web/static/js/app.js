@@ -232,6 +232,7 @@ function wire() {
   $("#btn-docs-full-view")?.addEventListener("click", () => {
     if (typeof openDocsFullViewWindow === "function") openDocsFullViewWindow();
   });
+  if (typeof initDocsTreeView === "function") initDocsTreeView();
   $("#btn-docs-copy-path")?.addEventListener("click", async () => {
     const docName = (typeof _currentDoc !== "undefined" && _currentDoc && _currentDoc.name) ? String(_currentDoc.name).trim() : "";
     const baseDir = (typeof _docsActiveDir === "string" && _docsActiveDir.trim())

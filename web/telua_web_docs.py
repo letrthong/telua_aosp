@@ -737,6 +737,176 @@ def api_docs_files():
     return jsonify({"ok": True, "files": files, "dir": effective_dir})
 
 
+_DOCS_TREE_SKIP = {"_build", ".staging", ".git", "__pycache__", ".doctrees", "node_modules", ".venv"}
+
+
+def _resolve_docs_root_dir(root: Path, custom_dir: Optional[str] = None) -> Tuple[Optional[Path], str]:
+    """Resolve the active Docs Root Directory from `custom_dir` (Select Docs Root Directory) or default `docs/`."""
+    if custom_dir and str(custom_dir).strip():
+        raw_path = Path(str(custom_dir).strip())
+        target = raw_path if raw_path.is_absolute() else (root / raw_path)
+        target = target.resolve()
+        if target.is_dir():
+            return target, ""
+        return None, f"Docs directory does not exist: {target.as_posix()}"
+    default_docs = (root / "docs").resolve()
+    if default_docs.is_dir():
+        return default_docs, ""
+    return root.resolve(), ""
+
+
+def _safe_docs_subpath(base_dir: Path, rel_path: str) -> Tuple[Optional[Path], str]:
+    """Validate and resolve a relative path strictly inside `base_dir` (blocks path traversal)."""
+    cleaned = str(rel_path or "").strip().replace("\\", "/").lstrip("/")
+    if not cleaned:
+        return None, "Path cannot be empty."
+    if "\x00" in cleaned:
+        return None, "Invalid path."
+    base_res = base_dir.resolve()
+    target = (base_res / cleaned).resolve()
+    try:
+        target.relative_to(base_res)
+    except ValueError:
+        return None, "Path escapes Docs Root Directory."
+    if target == base_res:
+        return None, "Operation on Docs Root Directory itself is not allowed."
+    return target, ""
+
+
+def _build_docs_tree_nodes(base_dir: Path, cur_dir: Path, depth: int = 0, max_depth: int = 8) -> List[Dict]:
+    if depth > max_depth:
+        return []
+    entries = []
+    try:
+        children = list(cur_dir.iterdir())
+    except OSError:
+        return []
+    # Sort folders first, then files (case-insensitive)
+    children.sort(key=lambda p: (0 if p.is_dir() else 1, p.name.lower()))
+    for p in children:
+        if p.name in _DOCS_TREE_SKIP or (p.name.startswith(".") and p.is_dir()):
+            continue
+        try:
+            rel = p.relative_to(base_dir).as_posix()
+        except ValueError:
+            continue
+        if p.is_dir():
+            entries.append({
+                "name": p.name,
+                "path": rel,
+                "kind": "dir",
+                "children": _build_docs_tree_nodes(base_dir, p, depth + 1, max_depth),
+            })
+        elif p.is_file():
+            entries.append({
+                "name": p.name,
+                "path": rel,
+                "kind": "file",
+                "ext": p.suffix.lower(),
+            })
+    return entries
+
+
+@docs_bp.get("/api/docs/tree")
+def api_docs_tree():
+    """Return nested folder/file tree rooted at the selected Docs Root Directory."""
+    root = get_root()
+    custom_dir = request.args.get("dir", "").strip()
+    base_dir, err = _resolve_docs_root_dir(root, custom_dir or None)
+    if err or base_dir is None:
+        return jsonify({"ok": False, "error": err or "Docs directory not found."}), 400
+    tree = _build_docs_tree_nodes(base_dir, base_dir)
+    return jsonify({
+        "ok": True,
+        "dir": base_dir.as_posix(),
+        "name": base_dir.name or base_dir.as_posix(),
+        "tree": tree,
+    })
+
+
+@docs_bp.post("/api/docs/create")
+def api_docs_create():
+    """Create a new file (default .rst) or folder inside the selected Docs Root Directory."""
+    root = get_root()
+    data = request.get_json(silent=True) or {}
+    custom_dir = str(data.get("dir") or "").strip()
+    rel_path = str(data.get("path") or "").strip()
+    kind = str(data.get("kind") or "file").strip().lower()
+    if kind not in ("file", "folder"):
+        return jsonify({"ok": False, "error": "Invalid kind (expected 'file' or 'folder')."}), 400
+
+    base_dir, err = _resolve_docs_root_dir(root, custom_dir or None)
+    if err or base_dir is None:
+        return jsonify({"ok": False, "error": err or "Docs directory not found."}), 400
+
+    if kind == "file" and rel_path and "." not in Path(rel_path).name:
+        rel_path = rel_path + ".rst"
+
+    target, perr = _safe_docs_subpath(base_dir, rel_path)
+    if perr or target is None:
+        return jsonify({"ok": False, "error": perr or "Invalid path."}), 400
+
+    try:
+        if kind == "folder":
+            target.mkdir(parents=True, exist_ok=True)
+        else:
+            if target.exists():
+                return jsonify({"ok": False, "error": f"File already exists: {rel_path}"}), 409
+            target.parent.mkdir(parents=True, exist_ok=True)
+            if target.suffix.lower() == ".rst":
+                stem_title = target.stem.replace("_", " ").replace("-", " ").strip().title() or "New Document"
+                underline = "=" * max(len(stem_title), 12)
+                target.write_text(f"{stem_title}\n{underline}\n\n", encoding="utf-8")
+            else:
+                target.write_text("", encoding="utf-8")
+    except OSError as exc:
+        return jsonify({"ok": False, "error": f"Failed to create {kind}: {exc}"}), 500
+
+    rel_out = target.relative_to(base_dir.resolve()).as_posix()
+    return jsonify({
+        "ok": True,
+        "kind": kind,
+        "path": rel_out,
+        "full_path": target.as_posix(),
+        "dir": base_dir.as_posix(),
+    })
+
+
+@docs_bp.post("/api/docs/delete")
+def api_docs_delete():
+    """Delete a file or folder inside the selected Docs Root Directory."""
+    root = get_root()
+    data = request.get_json(silent=True) or {}
+    custom_dir = str(data.get("dir") or "").strip()
+    rel_path = str(data.get("path") or "").strip()
+
+    base_dir, err = _resolve_docs_root_dir(root, custom_dir or None)
+    if err or base_dir is None:
+        return jsonify({"ok": False, "error": err or "Docs directory not found."}), 400
+
+    target, perr = _safe_docs_subpath(base_dir, rel_path)
+    if perr or target is None:
+        return jsonify({"ok": False, "error": perr or "Invalid path."}), 400
+
+    if not target.exists():
+        return jsonify({"ok": False, "error": f"Not found: {rel_path}"}), 404
+
+    try:
+        kind = "folder" if target.is_dir() else "file"
+        if target.is_dir():
+            shutil.rmtree(target)
+        else:
+            target.unlink()
+    except OSError as exc:
+        return jsonify({"ok": False, "error": f"Failed to delete: {exc}"}), 500
+
+    return jsonify({
+        "ok": True,
+        "deleted": target.relative_to(base_dir.resolve()).as_posix(),
+        "kind": kind,
+    })
+
+
 def _classify_uml_diagram(code: str) -> str:
     """Classify a PlantUML block body into a diagram kind (sequence, block, class, activity, state, etc.)."""
     low = code.lower()
