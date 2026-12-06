@@ -117,6 +117,9 @@ from ai.telua_web_schedule import (  # noqa: E402
     schedule_bp,
     ensure_scheduler_started as _ensure_ai_scheduler_started,
 )
+from ai.telua_web_flow import (  # noqa: E402
+    flow_bp,
+)
 
 try:
     from flask import Flask, abort, jsonify, request, send_from_directory, send_file
@@ -171,6 +174,7 @@ app.register_blueprint(code_bp)
 app.register_blueprint(ai_bp)
 app.register_blueprint(tasks_bp)
 app.register_blueprint(schedule_bp)
+app.register_blueprint(flow_bp)
 _ensure_ai_scheduler_started()
 try:
     from ai.ai_notify import ensure_telegram_poller_started as _ensure_tg_poller

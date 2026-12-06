@@ -245,3 +245,38 @@ Accessible via a compact **`⚙ Config`** button on the Flow tab header (no extr
 - `auto_sync_days`: `7` (weekly check; `0` = manual only)
 - `auto_inject_to_ai`: `true` (automatically exposes active feature context to AI Agent & Visual Code `Ask AI`)
 - `docs_export_subdir`: `specs` (target folder inside `Active_Docs_Dir` when exporting `.rst`)
+
+---
+
+## 12. Syncing Spec-Kit Markdown (`.md`) to Telua Docs Sphinx (`.rst`)
+
+To avoid two-way Markdown ↔ reStructuredText merge conflicts, Telua uses a **Single Source of Truth + Zero-Token Deterministic Sync** pipeline:
+
+1. **Source of Truth**: `config/overlay/speckit/<slug>/{spec,plan,tasks,verify}.md`.
+2. **Deterministic Python Converter (`POST /api/flow/features/<slug>/export-rst`)**:
+   - Runs locally in < 50ms (0 LLM tokens) and compiles the feature's Markdown artifacts into `<Active_Docs_Dir>/<docs_export_subdir>/<slug>.rst` (default: `specs/<slug>.rst`):
+     - Headings (`#`, `##`, `###`) → RST underlined headings (`===`, `---`, `~~~`)
+     - Fenced `mermaid` blocks → `.. mermaid::` (validated via `_validate_rst_mermaid_blocks()`)
+     - Fenced language code blocks → `.. code-block:: <lang>`
+     - Markdown tables (`| col |`) → `.. list-table::`
+     - Task checklists (`- [x]` / `- [ ]`) → `- ✅` / `- ☐`
+     - Inline code & links → RST `` ``code`` `` and `` `label <url>`_ ``
+   - Automatically registers `<slug>` in `<Active_Docs_Dir>/specs/index.rst` and ensures `specs/index` is linked in `<Active_Docs_Dir>/index.rst` (`.. toctree::`).
+3. **Out-of-Sync Indicator**:
+   - `meta.json` stores `exported_rst_path` and `exported_rst_at`. Whenever any `.md` artifact is updated after `exported_rst_at`, the Flow toolbar shows **`🔄 Re-Sync to Docs (.rst)`**.
+4. **One-Click Jump to Docs Tab**:
+   - Clicking **`📚 Sync & Open in Docs`** exports `.rst`, switches to the **Docs** tab, refreshes **🌲 Tree View**, and opens the file immediately (ready for **Full View → multi-page Print / PDF** with the `🤖 Reviewed by AI Agent` header).
+
+---
+
+## 13. Impact on MCP, VectorDB & Runtime Safety Guardrails
+
+### 13.1 MCP & VectorDB — Minimal Changes Needed
+- **MCP (`AI Config → MCP & Knowledge`)**: **No new MCP sub-tab required.** Spec-Kit lives in its own **🌊 Flow · Spec-Kit** tab with a dedicated **`⚙ Config`** modal, and reuses existing MCP tools (`get_telua_skill`, `search_confluence`, `rtc_get_work_item`, `gerrit_get_change_detail`).
+- **VectorDB (ChromaDB / Weaviate)**: **No schema or shard migration required.**
+  - Each feature's `meta.json` stores `project` and `aosp_version` (defaulting to the active selection) so Stage 02 (`Specify`) and Stage 03 (`Plan`) query the **exact right VectorDB shard** via `search_knowledge(project=..., aosp_version=...)`.
+  - Approved `.rst` exports under `<Active_Docs_Dir>/specs/` are automatically picked up by the existing Docs Knowledge Source on the next VectorDB sync (draft `.md` files are NOT indexed, preventing noisy RAG chunks).
+
+### 13.2 Runtime Safety Guardrails (Stage 06 Build & Verify)
+- **Single-Run Lock + `⏹ Stop` Button**: Prevent concurrent `tel b` / `tel t` executions inside the Flow tab and allow canceling a running build cleanly.
+- **Retry Cap**: Cap AI Auto-Fix retry suggestions at **max 3 attempts per error** to avoid infinite token loops on environment/toolchain failures.

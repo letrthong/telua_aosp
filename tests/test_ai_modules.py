@@ -492,6 +492,74 @@ class TestAgentToolsAndProviders(unittest.TestCase):
         fake_tex_rst = ".. code-block:: tex\n\n   A -> B\n"
         self.assertIsNotNone(agent_tools._validate_rst_mermaid_blocks(fake_tex_rst))
 
+    def test_speckit_flow_lifecycle_outdated_and_export_rst(self):
+        from web.ai import telua_web_flow
+        app = Flask(__name__)
+        app.register_blueprint(telua_web_flow.flow_bp)
+        client = app.test_client()
+        with tempfile.TemporaryDirectory() as td:
+            sk_dir = Path(td) / "speckit"
+            docs_dir = Path(td) / "docs"
+            docs_dir.mkdir()
+            (docs_dir / "index.rst").write_text("Docs\n====\n\n.. toctree::\n   :maxdepth: 2\n", encoding="utf-8")
+
+            with patch.object(telua_web_flow, "_speckit_dir", return_value=sk_dir):
+                # 1. Constitution default & update
+                r_c = client.get("/api/flow/constitution")
+                self.assertEqual(r_c.status_code, 200)
+                self.assertIn("Constitution", r_c.get_json()["content"])
+
+                # 2. Create custom feature
+                r_new = client.post("/api/flow/features", json={
+                    "source_type": "custom",
+                    "title": "Fix timeout retry in CoreService",
+                    "project": "aosp_platform",
+                    "aosp_version": "a16",
+                    "brief": "Add retry guard on init timeout.",
+                })
+                self.assertEqual(r_new.status_code, 200)
+                slug = r_new.get_json()["feature"]["meta"]["slug"]
+
+                # 3. Write plan & tasks via AI tool
+                plan_md = (
+                    "# Plan\n\n"
+                    "```mermaid\n"
+                    "graph LR\n"
+                    "    Client --> CoreService\n"
+                    "```\n\n"
+                    "Modify `src/CoreService.java`.\n"
+                )
+                tasks_md = "- [ ] T1: Update `src/CoreService.java`\n- [ ] T2: Add unit tests\n"
+                self.assertIn("[SUCCESS]", telua_web_flow._tool_speckit_write_artifact({"slug": slug, "stage": "plan", "content": plan_md}))
+                self.assertIn("[SUCCESS]", telua_web_flow._tool_speckit_write_artifact({"slug": slug, "stage": "tasks", "content": tasks_md}))
+
+                # 4. Toggle task checkbox
+                self.assertIn("1/2 done", telua_web_flow._tool_speckit_check_task({"slug": slug, "task_index": 0, "done": True}))
+
+                # 5. Modify spec.md -> plan & tasks must become outdated!
+                r_upd = client.post(f"/api/flow/features/{slug}/artifact", json={
+                    "artifact": "spec",
+                    "content": "# Spec Updated\nNew requirement added.\n",
+                })
+                self.assertEqual(r_upd.status_code, 200)
+                outdated = r_upd.get_json()["feature"]["meta"]["outdated"]
+                self.assertTrue(outdated["plan"])
+                self.assertTrue(outdated["tasks"])
+
+                # 6. Deterministic Markdown -> Sphinx .rst export + toctree link
+                r_exp = client.post(f"/api/flow/features/{slug}/export-rst", json={"docs_dir": str(docs_dir)})
+                self.assertEqual(r_exp.status_code, 200)
+                rst_path = Path(r_exp.get_json()["rst_path"])
+                self.assertTrue(rst_path.is_file())
+                rst_body = rst_path.read_text(encoding="utf-8")
+                self.assertIn(".. mermaid::", rst_body)
+                self.assertIn("✅", rst_body)
+                self.assertIn("specs/index", (docs_dir / "index.rst").read_text(encoding="utf-8"))
+
+                # 7. Delete feature
+                r_del = client.delete(f"/api/flow/features/{slug}")
+                self.assertEqual(r_del.status_code, 200)
+
 
 if __name__ == "__main__":
     unittest.main()

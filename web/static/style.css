@@ -1104,6 +1104,84 @@ code,
   margin: 3px 4px;
 }
 
+/* ---------------- Flow · Spec-Kit Split Workspace ---------------- */
+.flow-speckit-split {
+  display: grid;
+  grid-template-columns: 1.45fr 1fr;
+  gap: 12px;
+  flex: 1;
+  min-height: 360px;
+}
+
+.flow-speckit-left,
+.flow-speckit-right {
+  display: flex;
+  flex-direction: column;
+  min-width: 0;
+  min-height: 340px;
+}
+
+.flow-artifact-preview {
+  flex: 1;
+  overflow-y: auto;
+  padding: 12px 14px;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  background: var(--bg);
+  font-size: 12.5px;
+  line-height: 1.6;
+}
+
+.flow-artifact-preview h1,
+.flow-artifact-preview h2,
+.flow-artifact-preview h3 {
+  margin: 12px 0 6px 0;
+  color: var(--accent);
+}
+
+.flow-artifact-preview pre {
+  background: rgba(255, 255, 255, 0.04);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  padding: 8px 10px;
+  overflow-x: auto;
+  font-size: 11.5px;
+}
+
+.flow-task-check-row {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  padding: 4px 6px;
+  border-radius: 5px;
+  cursor: pointer;
+}
+
+.flow-task-check-row:hover {
+  background: rgba(88, 166, 255, 0.08);
+}
+
+.flow-pill.approved {
+  background: rgba(63, 185, 80, 0.18);
+  color: #3fb950;
+}
+
+.flow-pill.draft {
+  background: rgba(88, 166, 255, 0.18);
+  color: #58a6ff;
+}
+
+.flow-pill.outdated {
+  background: rgba(227, 179, 65, 0.22);
+  color: #e3b341;
+}
+
+@media (max-width: 980px) {
+  .flow-speckit-split {
+    grid-template-columns: 1fr;
+  }
+}
+
 #modal-settings .theme-select {
   width: 100%;
   max-width: 460px;

@@ -191,6 +191,12 @@ Rules:
   4. **Spec, Docs & Skill Baseline**: ALWAYS consult Vector DB (`search_knowledge`) and MCP coding skills (`get_telua_skill`, e.g. `Java_Android`) to check compliance with architecture docs and coding guidelines.
   5. **Git History / Regression Check**: When local git history is accessible, use `get_file_git_history` / `get_commit_diff` to verify the change does not accidentally undo a previous bugfix or workaround.
   6. **Test Coverage & Explicit Uncertainty**: Summarize Before -> After flow, flag concrete risks (`file:line`), check unit test coverage, and clearly separate verified defects from **Unverified Assumptions / Questions for Author** (never guess that unproven logic is correct).
+- SPEC-KIT (SPEC-DRIVEN DEVELOPMENT) WORKFLOW:
+  - When the user invokes `/speckit.constitution`, `/speckit.specify`, `/speckit.clarify`, `/speckit.plan`, `/speckit.tasks`, `/speckit.implement`, or works on an active Flow feature:
+    1. Call `speckit_read_context` first to inspect `constitution.md`, `spec.md`, `plan.md`, and `tasks.md`.
+    2. Strictly obey all rules in `constitution.md` and save generated Markdown artifacts directly via `speckit_write_artifact(slug, stage, content)` (`spec`, `plan`, `tasks`, `verify`).
+    3. During implementation, mark each completed checklist item via `speckit_check_task(slug, task_index, done=True)`.
+    4. When `spec.md` changes mid-flight, update only the impacted sections of `plan.md` and `tasks.md` while preserving unaffected `[x]` completed items.
 - Keep commands short and read-only first (status, logs) before mutating anything.
 - Never run destructive commands (flash, rm -rf /, force push) — they are blocked.
 - When you have gathered enough information, provide a thorough, well-structured technical answer:

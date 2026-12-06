@@ -1516,50 +1516,261 @@
       </div>
     </section>
 
-    <!-- ============ Flowchart Demo tab ============ -->
+    <!-- ============ Flow · Spec-Kit (Spec-Driven Development Engine) ============ -->
     <section class="editor-pane hidden" id="view-flow">
       <div class="editor-head">
-        <div class="editor-title">
-          <span class="mono" style="color:var(--accent);font-weight:700">🔀 Workflow Flowchart</span>
-          <span class="chip" style="font-size:11px;">Demo Mode · No AI Required</span>
-          <span id="flow-status-badge" class="run-badge">Demo Ready</span>
+        <div class="editor-title" style="flex-wrap:wrap;gap:6px;align-items:center;">
+          <span class="mono" style="color:var(--accent);font-weight:700">🌊 Flow · Spec-Kit</span>
+          <a href="https://github.com/github/spec-kit" target="_blank" rel="noopener" class="chip"
+            style="font-size:10.5px;text-decoration:none;color:var(--accent);border-color:rgba(88,166,255,0.4);"
+            title="Powered by GitHub Spec-Kit — Spec-Driven Development (SDD)">GitHub Spec-Kit ↗</a>
+          <select id="flow-feature-select" class="theme-select" style="max-width:290px;font-size:11.5px;"
+            title="Select active Spec-Kit feature workspace">
+            <option value="">— No feature yet (click ➕ New Feature) —</option>
+          </select>
+          <span id="flow-status-badge" class="run-badge">Ready</span>
         </div>
-        <div class="editor-actions" style="display:flex;gap:6px;flex-wrap:wrap;">
-          <button class="btn btn-3d btn-3d-violet" id="btn-flow-random"
-            title="Continuously animate random running steps for live demo">🎲 Random Live</button>
-          <button class="btn btn-3d btn-3d-emerald" id="btn-flow-run-ok" title="Simulate full happy-path flow">▶ Run
-            Demo</button>
-          <button class="btn btn-3d btn-3d-amber" id="btn-flow-run-retry"
-            title="Simulate Build fail -> Auto-Fix loop -> Pass">🔁 Demo Retry Loop</button>
-          <button class="btn" id="btn-flow-step" title="Advance one stage at a time">⏭ Step Next</button>
-          <button class="btn ghost" id="btn-flow-reset" title="Reset flowchart">↺ Reset</button>
+        <div class="editor-actions" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+          <button type="button" class="btn primary" id="btn-flow-new-feature"
+            title="Create a new Spec-Kit feature from IBM RTC, Task, Gerrit CL, or Custom prompt">➕ New Feature</button>
+          <button type="button" class="btn" id="btn-flow-constitution"
+            title="View or edit project-wide Engineering Constitution (constitution.md)">📜 Constitution</button>
+          <button type="button" class="btn" id="btn-flow-export-rst"
+            title="Deterministically export spec/plan/tasks/verify Markdown to Sphinx .rst and open in Docs tab">📚 Sync to Docs (.rst)</button>
+          <button type="button" class="btn ghost" id="btn-flow-config"
+            title="Spec-Kit settings &amp; GitHub upstream template sync">⚙ Config</button>
+          <button type="button" class="btn ghost" id="btn-flow-guide"
+            title="Spec-Kit 7-stage SDD Guide &amp; Requirement Change workflow">📘 Guide</button>
+          <button type="button" class="btn ghost" id="btn-flow-delete-feature" style="color:#f85149;"
+            title="Delete currently selected feature workspace">🗑</button>
+          <button type="button" class="btn ghost" id="btn-flow-refresh" title="Reload Spec-Kit workspace">⟳</button>
         </div>
       </div>
 
-      <div style="padding:14px 16px;overflow-y:auto;flex:1;display:flex;flex-direction:column;gap:14px;">
-        <p class="meta" style="margin:0;">
-          Visual demo of the end-to-end AOSP engineering loop (<b>Requirement → Docs → Code → Build → Run → Unit
-            Test</b>). Click any stage card to inspect its inputs, commands, and future integration hooks.
-        </p>
-
-        <!-- 5-Stage Flowchart Canvas -->
-        <div class="flow-board">
+      <div style="padding:12px 16px;overflow-y:auto;flex:1;display:flex;flex-direction:column;gap:12px;min-height:0;">
+        <!-- 7-Stage Spec-Kit Pipeline Stepper -->
+        <div class="flow-board" style="padding:10px 12px;">
           <div id="flow-canvas" class="flow-canvas"></div>
           <div id="flow-retry-loop" class="flow-retry-loop">
-            <span>↩ Self-Healing Retry Loop: if <b>Build</b> or <b>Unit Test</b> fails → loop back to <b>💻 Code</b> →
-              rebuild &amp; re-verify</span>
+            <span>↩ Verification Retry Loop: if <b>06 Build &amp; Verify</b> fails → send error directly to <b>AI Agent (05 Implement)</b> → rebuild &amp; re-verify (max 3 retries)</span>
           </div>
         </div>
 
-        <!-- Stage Inspector -->
-        <div id="flow-inspector" class="flow-card"></div>
+        <!-- Outdated Spec Banner (shown automatically when spec.md changes after plan/tasks) -->
+        <div id="flow-outdated-banner" class="hidden"
+          style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:8px 12px;border-radius:8px;background:rgba(227,179,65,0.12);border:1px solid rgba(227,179,65,0.45);font-size:12px;flex-wrap:wrap;">
+          <span>⚠️ <b>Requirement Changed:</b> <code>spec.md</code> was modified after <code>plan.md</code> / <code>tasks.md</code> were generated.</span>
+          <button type="button" class="btn btn-xs primary" id="btn-flow-replan-ai"
+            title="Ask AI Agent to update plan.md and tasks.md for the changed spec while preserving completed [x] tasks">🔁 Update Plan &amp; Tasks with AI</button>
+        </div>
 
-        <!-- Simulated Execution Log -->
-        <div class="flow-card" style="flex:1;display:flex;flex-direction:column;min-height:140px;">
-          <div style="font-size:11px;font-weight:700;color:var(--accent);margin-bottom:6px;" class="mono">📟 Demo
-            Execution Trace</div>
-          <div id="flow-demo-log" class="flow-demo-log mono">
-            <div class="meta">(Click ▶ Run Demo, 🔁 Demo Retry Loop, or ⏭ Step Next to preview the pipeline flow.)</div>
+        <!-- Main Split Workspace: Left = Artifact Editor/Preview | Right = Stage Actions & Real Console -->
+        <div class="flow-speckit-split" id="flow-speckit-split">
+          <!-- Left Pane: Markdown Artifact Editor & Rendered Preview -->
+          <div class="flow-card flow-speckit-left">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                <span id="flow-stage-title" style="font-size:13.5px;font-weight:700;color:var(--text);">📋 Step 02: Specify &amp; Clarify</span>
+                <span id="flow-stage-file-chip" class="chip mono" style="font-size:10.5px;">spec.md</span>
+                <span id="flow-stage-state-chip" class="chip" style="font-size:10.5px;">IDLE</span>
+              </div>
+              <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
+                <button type="button" class="btn btn-xs active" id="btn-flow-view-edit" title="Edit Markdown source">✏️ Edit</button>
+                <button type="button" class="btn btn-xs" id="btn-flow-view-preview" title="Rendered Markdown + clickable file links + interactive checklist">👁 Preview</button>
+                <button type="button" class="btn btn-xs primary" id="btn-flow-save-artifact" title="Save current artifact to disk (Ctrl+S)">💾 Save</button>
+                <button type="button" class="btn btn-xs" id="btn-flow-approve-next"
+                  style="background:rgba(63,185,80,0.16);border-color:rgba(63,185,80,0.45);color:#3fb950;"
+                  title="Mark this stage Approved and advance to next stage">✅ Approve &amp; Next</button>
+              </div>
+            </div>
+            <textarea id="flow-artifact-editor" class="editor mono" spellcheck="false"
+              style="flex:1;min-height:280px;width:100%;box-sizing:border-box;font-size:12px;line-height:1.55;resize:none;"
+              placeholder="Select or create a Spec-Kit feature above to begin…"></textarea>
+            <div id="flow-artifact-preview" class="flow-artifact-preview hidden"></div>
+          </div>
+
+          <!-- Right Pane: Stage Actions, AI Launcher & Real Build/Test Console -->
+          <div class="flow-card flow-speckit-right">
+            <div style="font-size:12px;font-weight:700;color:var(--accent);margin-bottom:6px;">⚡ Stage Actions &amp; Integrations</div>
+            <div id="flow-meta-summary" class="meta" style="font-size:11px;margin-bottom:8px;line-height:1.5;">
+              Create or select a feature to run Spec-Kit stages with AI Agent, Visual Code, Docs, and AOSP Build/Test.
+            </div>
+
+            <!-- Dynamic Stage Action Buttons -->
+            <div id="flow-stage-actions" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;"></div>
+
+            <!-- Linked Source Files (click to jump directly into Visual Code) -->
+            <div id="flow-linked-files-wrap" class="hidden" style="margin-bottom:10px;">
+              <div class="meta" style="font-size:10.5px;font-weight:600;margin-bottom:4px;">🧩 Referenced Source Files (click to open in Visual Code):</div>
+              <div id="flow-linked-files" style="display:flex;gap:5px;flex-wrap:wrap;"></div>
+            </div>
+
+            <!-- Real Build / Deploy / Unit Test Runner (visible on Stage 06 Verify, or anytime) -->
+            <div id="flow-verify-runner" class="hidden"
+              style="border:1px solid var(--border);border-radius:6px;padding:8px 10px;background:var(--bg);margin-bottom:10px;">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;margin-bottom:6px;">
+                <span style="font-size:11px;font-weight:700;color:var(--accent);">🔨 Real AOSP Verification Runner</span>
+                <button type="button" class="btn btn-xs danger hidden" id="btn-flow-run-stop">⏹ Stop</button>
+              </div>
+              <div style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:6px;">
+                <button type="button" class="btn btn-xs primary" id="btn-flow-run-build" title="Run: tel b --start-deploy false -y">🔨 Run Build (tel b)</button>
+                <button type="button" class="btn btn-xs" id="btn-flow-run-deploy" title="Run: tel b -n (fast deploy)">🚀 Deploy (tel b -n)</button>
+                <button type="button" class="btn btn-xs" id="btn-flow-run-test" title="Run: tel t (unit tests)">🧪 Run Tests (tel t)</button>
+                <button type="button" class="btn btn-xs hidden" id="btn-flow-autofix-ai"
+                  style="background:rgba(248,81,73,0.16);border-color:rgba(248,81,73,0.5);color:#f85149;"
+                  title="Send build/test failure output + Spec/Plan to AI Agent to fix">🔁 Send Error to AI</button>
+              </div>
+              <pre id="flow-verify-console" class="flow-demo-log mono" style="max-height:200px;margin:0;white-space:pre-wrap;">(Click Build, Deploy, or Run Tests to execute real commands.)</pre>
+            </div>
+
+            <!-- Quick AI Follow-up Box -->
+            <div style="margin-top:auto;border-top:1px solid var(--border);padding-top:8px;">
+              <label class="meta" style="font-size:10.5px;display:block;margin-bottom:4px;">🤖 Custom instruction for AI Agent (with active Spec-Kit context):</label>
+              <div style="display:flex;gap:6px;">
+                <input type="text" id="flow-ai-note" class="term-input" style="flex:1;font-size:11.5px;padding:5px 8px;"
+                  placeholder="e.g. Clarify concurrency edge cases or implement Task #2…">
+                <button type="button" class="btn btn-xs primary" id="btn-flow-send-ai-note">Send → AI</button>
+              </div>
+            </div>
+          </div>
+        </div>
+      </div>
+
+      <!-- Modal: New Spec-Kit Feature -->
+      <div class="modal hidden" id="modal-flow-new-feature" style="z-index:1150;">
+        <div class="modal-box" style="width:min(540px,94vw);">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+            <h3 style="margin:0;">➕ New Spec-Kit Feature</h3>
+            <button type="button" class="btn btn-xs danger" id="btn-flow-new-close"
+              style="background:#da3633;border-color:#f85149;color:#fff;">✕ Close</button>
+          </div>
+          <div class="src-switch" id="flow-new-source-tabs" style="margin-bottom:10px;">
+            <button type="button" class="src-btn active" data-src="rtc">🎫 IBM RTC</button>
+            <button type="button" class="src-btn" data-src="task">📋 Current Task</button>
+            <button type="button" class="src-btn" data-src="gerrit">🔗 Gerrit CL</button>
+            <button type="button" class="src-btn" data-src="custom">✍️ Custom</button>
+          </div>
+          <div id="flow-new-pane-rtc" style="margin-bottom:8px;">
+            <label class="meta" style="font-size:11px;display:block;margin-bottom:3px;">IBM RTC Work Item ID</label>
+            <input type="text" id="flow-new-rtc-id" class="term-input mono" style="width:100%;box-sizing:border-box;"
+              placeholder="e.g. 10042 (auto-fetches title, description &amp; comments from RTC)">
+          </div>
+          <div id="flow-new-pane-task" class="hidden" style="margin-bottom:8px;">
+            <label class="meta" style="font-size:11px;display:block;margin-bottom:3px;">Select Existing Task</label>
+            <select id="flow-new-task-id" class="theme-select" style="width:100%;">
+              <option value="">Loading tasks…</option>
+            </select>
+          </div>
+          <div id="flow-new-pane-gerrit" class="hidden" style="margin-bottom:8px;">
+            <label class="meta" style="font-size:11px;display:block;margin-bottom:3px;">Gerrit CL Number</label>
+            <input type="text" id="flow-new-gerrit-cl" class="term-input mono" style="width:100%;box-sizing:border-box;"
+              placeholder="e.g. 123456 (auto-fetches subject, commit message &amp; linked RTC)">
+          </div>
+          <div style="margin-bottom:8px;">
+            <label class="meta" style="font-size:11px;display:block;margin-bottom:3px;">Feature Title (optional if fetched from RTC/CL/Task)</label>
+            <input type="text" id="flow-new-title" class="term-input" style="width:100%;box-sizing:border-box;"
+              placeholder="e.g. Fix timeout retry guard in CoreService">
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px;">
+            <div>
+              <label class="meta" style="font-size:11px;display:block;margin-bottom:3px;">Project (VectorDB shard)</label>
+              <input type="text" id="flow-new-project" class="term-input mono" style="width:100%;box-sizing:border-box;"
+                placeholder="e.g. aosp_platform">
+            </div>
+            <div>
+              <label class="meta" style="font-size:11px;display:block;margin-bottom:3px;">Target Version</label>
+              <input type="text" id="flow-new-version" class="term-input mono" style="width:100%;box-sizing:border-box;"
+                placeholder="e.g. a16">
+            </div>
+          </div>
+          <div style="margin-bottom:10px;">
+            <label class="meta" style="font-size:11px;display:block;margin-bottom:3px;">Initial Brief / Extra Notes (optional)</label>
+            <textarea id="flow-new-brief" class="term-input" rows="3" style="width:100%;box-sizing:border-box;resize:vertical;"
+              placeholder="Describe the requirement, acceptance criteria, or bug context…"></textarea>
+          </div>
+          <div class="modal-actions">
+            <button type="button" class="btn" id="btn-flow-new-cancel">Cancel</button>
+            <button type="button" class="btn primary" id="btn-flow-new-create">➕ Create Feature</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Modal: Project Constitution -->
+      <div class="modal hidden" id="modal-flow-constitution" style="z-index:1150;">
+        <div class="modal-box wide">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+            <h3 style="margin:0;">📜 Project Engineering Constitution (<code>constitution.md</code>)</h3>
+            <button type="button" class="btn btn-xs danger" id="btn-flow-const-close"
+              style="background:#da3633;border-color:#f85149;color:#fff;">✕ Close</button>
+          </div>
+          <p class="meta" style="margin:0 0 8px 0;font-size:11.5px;">Non-negotiable engineering rules read by AI Agent across all Spec-Kit stages (stored in <code>config/overlay/speckit/constitution.md</code>).</p>
+          <textarea id="flow-const-editor" class="editor mono" rows="16"
+            style="width:100%;box-sizing:border-box;font-size:12px;line-height:1.55;"></textarea>
+          <div class="modal-actions" style="margin-top:10px;">
+            <button type="button" class="btn primary" id="btn-flow-const-save">💾 Save Constitution</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Modal: Spec-Kit Config & Upstream Sync -->
+      <div class="modal hidden" id="modal-flow-config" style="z-index:1150;">
+        <div class="modal-box" style="width:min(540px,94vw);">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+            <h3 style="margin:0;">⚙ Spec-Kit Configuration</h3>
+            <button type="button" class="btn btn-xs danger" id="btn-flow-cfg-close"
+              style="background:#da3633;border-color:#f85149;color:#fff;">✕ Close</button>
+          </div>
+          <div style="margin-bottom:8px;">
+            <label class="meta" style="font-size:11px;display:block;margin-bottom:3px;">Upstream Spec-Kit Repository URL</label>
+            <input type="text" id="flow-cfg-upstream-url" class="term-input mono" style="width:100%;box-sizing:border-box;"
+              value="https://github.com/github/spec-kit.git">
+          </div>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;margin-bottom:8px;">
+            <div>
+              <label class="meta" style="font-size:11px;display:block;margin-bottom:3px;">Sync Cadence (Days, 0 = Manual)</label>
+              <input type="number" id="flow-cfg-sync-days" class="term-input mono" min="0" max="365" value="7"
+                style="width:100%;box-sizing:border-box;">
+            </div>
+            <div>
+              <label class="meta" style="font-size:11px;display:block;margin-bottom:3px;">Docs Export Subfolder</label>
+              <input type="text" id="flow-cfg-docs-subdir" class="term-input mono" value="specs"
+                style="width:100%;box-sizing:border-box;">
+            </div>
+          </div>
+          <label style="display:inline-flex;align-items:center;gap:6px;font-size:11.5px;margin-bottom:10px;cursor:pointer;">
+            <input type="checkbox" id="flow-cfg-auto-inject" checked>
+            <span>Auto-expose active Spec-Kit feature context to AI Agent &amp; Visual Code</span>
+          </label>
+          <div style="border:1px dashed var(--border);border-radius:6px;padding:8px 10px;margin-bottom:10px;display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;">
+            <div class="meta" id="flow-cfg-sync-status" style="font-size:11px;">Upstream templates: not synced yet (offline built-in templates active).</div>
+            <button type="button" class="btn btn-xs" id="btn-flow-sync-upstream">⟳ Sync Spec-Kit</button>
+          </div>
+          <div class="modal-actions">
+            <button type="button" class="btn primary" id="btn-flow-cfg-save">💾 Save Config</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Modal: Spec-Kit Guide -->
+      <div class="modal hidden" id="modal-flow-guide" style="z-index:1150;">
+        <div class="modal-box wide">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+            <h3 style="margin:0;">📘 Telua Flow · Spec-Kit (SDD) Guide</h3>
+            <button type="button" class="btn btn-xs danger" id="btn-flow-guide-close"
+              style="background:#da3633;border-color:#f85149;color:#fff;">✕ Close</button>
+          </div>
+          <div style="font-size:12px;line-height:1.65;">
+            <p><b>Spec-Kit</b> enforces <b>Spec-Driven Development</b>: lock down requirements &amp; architecture in versioned Markdown files before editing code. Reference: <a href="https://github.com/github/spec-kit" target="_blank" rel="noopener">github.com/github/spec-kit ↗</a></p>
+            <ol style="padding-left:20px;">
+              <li><b>01 📜 Constitution</b>: Define project-wide engineering rules once (<code>constitution.md</code>).</li>
+              <li><b>02 📋 Specify &amp; Clarify</b>: Click <b>➕ New Feature</b> (from IBM RTC, Task, Gerrit CL, or Custom), generate <code>spec.md</code>, and resolve ambiguities before planning.</li>
+              <li><b>03 📐 Plan</b>: AI inspects real code + Docs/Confluence and writes <code>plan.md</code> with Mermaid diagrams &amp; target files.</li>
+              <li><b>04 ☑️ Tasks</b>: Break <code>plan.md</code> into ordered <code>- [ ]</code> checklist items in <code>tasks.md</code>.</li>
+              <li><b>05 💻 Implement</b>: AI executes checklist items step by step; click any referenced file to inspect in <b>Visual Code</b>.</li>
+              <li><b>06 🔨 Build &amp; Verify</b>: Run real <code>tel b</code>, <code>tel b -n</code>, <code>tel t</code>. On error, click <b>🔁 Send Error to AI</b> (auto-fix loop, max 3 retries).</li>
+              <li><b>07 📝 Review &amp; Report</b>: Click <b>📚 Sync to Docs (.rst)</b> to deterministically export to Sphinx Docs (with Tree View &amp; multi-page PDF print).</li>
+            </ol>
+            <p class="meta"><b>Handling Requirement Changes:</b> Edit <code>spec.md</code> or click <b>🔄 Re-sync from RTC</b> → downstream stages automatically show <code>⚠ Outdated</code> → click <b>🔁 Update Plan &amp; Tasks with AI</b> (preserves completed <code>[x]</code> tasks).</p>
           </div>
         </div>
       </div>

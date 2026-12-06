@@ -3,8 +3,8 @@
  * Author & Maintainer: Thong Le <letrthong@gmail.com>
  *
  * Contribution History:
- *   - 2026-11: Thong Le <letrthong@gmail.com> (Architecture & Domain Design)
- *   - 2026-11: Gemini 4 Neon (Medium) - Google DeepMind (Implementation & Refactoring)
+ *   - 2026-12: Thong Le <letrthong@gmail.com> (Architecture & Domain Design)
+ *   - 2026-12: Antigravity AI - Google DeepMind (Spec-Kit++ Engine Implementation)
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -13,433 +13,876 @@
  *     http://www.apache.org/licenses/LICENSE-2.0
  * ============================================================================== */
 /* ==============================================================================
-   Telua Web - Flowchart Demo Tab (Vanilla JS, 100% Frontend Demo)
-   Interactive 5-stage pipeline visualization:
-     Docs -> Code -> Build -> Run -> Unit Test (with self-healing Retry Loop)
-   No AI API calls — clean hook points ready for future automation integration.
+   Telua Web - Flow · Spec-Kit (Real Spec-Driven Development Engine)
+   7-Stage SDD Pipeline integrated with:
+     - IBM RTC / Gerrit / Tasks / Custom requirements
+     - AI Agent (speckit_read_context / speckit_write_artifact / speckit_check_task)
+     - Visual Code (1-click jump to referenced source files)
+     - Telua Docs (zero-token deterministic Markdown -> Sphinx .rst export)
+     - Real AOSP Build / Deploy / Unit Test runner (tel b / tel b -n / tel t)
    ============================================================================== */
 "use strict";
 
+const FLOW_ACTIVE_SLUG_KEY = "telua_flow_active_slug";
+const FLOW_MAX_RETRIES = 3;
+
 const FLOW_STAGES = [
-  {
-    id: "requirement",
-    step: 1,
-    icon: "📋",
-    title: "Requirement",
-    subtitle: "User Story / OEM Ticket",
-    cmd: "parse_requirement(ticket, project, aosp_version)",
-    inputs: "Jira/OEM ticket, user prompt, target Android release (A12–A16)",
-    outputs: "Structured acceptance criteria, impacted modules & constraints",
-    hook: "Future hook: ingest Jira / GitHub Issue / user brief into structured spec",
-    demoLogs: [
-      "[Requirement] Received task: Add per-zone volume group ducking for AOSP A16",
-      "[Requirement] Target Project: aosp_aaos | Target Version: a16 (API 36)",
-      "[Requirement] Extracted 3 acceptance criteria & 2 safety constraints",
-      "[Requirement] ✓ Requirement validated and handed off to Docs.",
-    ],
-  },
-  {
-    id: "docs",
-    step: 2,
-    icon: "📚",
-    title: "Docs (Spec)",
-    subtitle: "Read Sphinx .rst & VectorDB",
-    cmd: "read_file(Active_Docs_Dir) + search_knowledge(project, aosp_version)",
-    inputs: "Requirement criteria, Sphinx .rst/.puml specs, VectorDB shard (A12–A16)",
-    outputs: "Design constraints, API contracts, target symbols",
-    hook: "Future hook: auto-load Active_Docs_Dir + shard context",
-    demoLogs: [
-      "[Docs] Resolving Active_Docs_Dir (/home/.../docs)...",
-      "[Docs] Loaded CoreService Architecture spec (ch1_architecture.rst)",
-      "[Docs] Matched 4 design rules from VectorDB shard (aosp_aaos__a16)",
-      "[Docs] ✓ Spec context ready (read-only).",
-    ],
-  },
-  {
-    id: "code",
-    step: 3,
-    icon: "💻",
-    title: "Code",
-    subtitle: "Edit & Refactor Module",
-    cmd: "grep_search + AST read_file + edit_file (AOSP_ROOT_DIR)",
-    inputs: "Target Path + Spec context",
-    outputs: "Modified .java / .aidl / .cpp files + Git checkpoint",
-    hook: "Future hook: AI coding turn with auto Git fix branch",
-    demoLogs: [
-      "[Code] Scanning target directory via grep_search...",
-      "[Code] Extracted CoreService.updateConfigIndex() via AST outline",
-      "[Code] Applied surgical edit to CoreService.java (+18 / -6 lines)",
-      "[Code] ✓ Code changes ready for compilation.",
-    ],
-  },
-  {
-    id: "build",
-    step: 4,
-    icon: "🔨",
-    title: "Build",
-    subtitle: "Compile via tel b -y",
-    cmd: "cd <Target_Path> && tel b --start-deploy false -y",
-    inputs: "AOSP_ROOT_DIR, LUNCH_TARGET, modified source files",
-    outputs: "Compiled APK / binary artifact in out/target/product/...",
-    hook: "Future hook: run_tel('tel b --start-deploy false -y', cwd=target_dir)",
-    demoLogs: [
-      "[Build] cd /home/developer/workspace/android/packages/apps/Car/OemService",
-      "[Build] Running: tel b --start-deploy false -y",
-      "[Build] Soong/Ninja compiling OemService.apk (my_board_in-userdebug)...",
-      "[Build] ✓ Build succeeded (0 errors, OemService.apk generated).",
-    ],
-  },
-  {
-    id: "run",
-    step: 5,
-    icon: "🚀",
-    title: "Run / Deploy",
-    subtitle: "Push & Watch Logcat",
-    cmd: "cd <Target_Path> && tel -y deploy && tel logcat",
-    inputs: "Built APK/binary + connected ADB DUT",
-    outputs: "Running service on board + clean logcat verification",
-    hook: "Future hook: adb remount/push + 15s crash/ANR/SELinux monitor",
-    demoLogs: [
-      "[Run] Connected ADB device detected (userdebug)",
-      "[Run] Pushing OemService.apk -> /system/priv-app/OemService/",
-      "[Run] Restarting runtime framework & watching logcat (10s)...",
-      "[Run] ✓ Service booted cleanly (0 FATAL EXCEPTION, 0 ANR).",
-    ],
-  },
-  {
-    id: "unittest",
-    step: 6,
-    icon: "🧪",
-    title: "Unit Test",
-    subtitle: "Verify via tel t",
-    cmd: "cd <Target_Path> && tel t",
-    inputs: "Deployed module + project test suite",
-    outputs: "Test report (Pass / Fail) + ready for PR",
-    hook: "Future hook: run_tel('tel t', cwd=target_dir) + parse JUnit results",
-    demoLogs: [
-      "[UnitTest] Running: cd <Target_Path> && tel t",
-      "[UnitTest] Executing CoreServiceTest (14 test cases)...",
-      "[UnitTest] 14/14 passed · 0 failed · 0 skipped (1.8s)",
-      "[UnitTest] ✓ All unit tests passed — pipeline complete!",
-    ],
-  },
+  { id: "constitution", step: 1, icon: "📜", title: "Constitution", subtitle: "constitution.md", artifact: "constitution" },
+  { id: "specify",      step: 2, icon: "📋", title: "Specify",      subtitle: "spec.md + Clarify", artifact: "spec" },
+  { id: "plan",         step: 3, icon: "📐", title: "Plan",         subtitle: "plan.md + Mermaid", artifact: "plan" },
+  { id: "tasks",        step: 4, icon: "☑️", title: "Tasks",        subtitle: "tasks.md Checklist", artifact: "tasks" },
+  { id: "implement",    step: 5, icon: "💻", title: "Implement",    subtitle: "AI + Visual Code",  artifact: "tasks" },
+  { id: "verify",       step: 6, icon: "🔨", title: "Build & Verify", subtitle: "tel b / tel t",   artifact: "verify" },
+  { id: "report",       step: 7, icon: "📝", title: "Review & Docs", subtitle: "Sphinx .rst / RTC", artifact: "verify" },
 ];
 
 let _flowInitialized = false;
-let _flowSelectedId = "requirement";
-let _flowStates = {};       // stageId -> "idle" | "running" | "done" | "error"
-let _flowRunning = false;
-let _flowCancelFlag = false;
-let _flowStepCursor = 0;
-let _flowRandomTimer = null;
+let _flowFeatures = [];
+let _flowCurrent = null; // { meta, artifacts }
+let _flowConstitution = "";
+let _flowSelectedStage = "specify";
+let _flowViewMode = "edit"; // "edit" | "preview"
+let _flowNewSource = "rtc";
+let _flowRunningCmd = false;
+let _flowLastVerifyError = "";
+let _flowRetryCounter = 0;
 
 function initFlowTab() {
-  if (_flowInitialized) return;
+  if (_flowInitialized) {
+    loadFlowFeatures(true);
+    return;
+  }
   _flowInitialized = true;
 
-  FLOW_STAGES.forEach(s => { _flowStates[s.id] = "idle"; });
+  $("#flow-feature-select")?.addEventListener("change", (e) => {
+    const slug = e.target.value;
+    if (slug) loadFlowFeatureDetail(slug);
+  });
+  $("#btn-flow-new-feature")?.addEventListener("click", openFlowNewFeatureModal);
+  $("#btn-flow-constitution")?.addEventListener("click", openFlowConstitutionModal);
+  $("#btn-flow-export-rst")?.addEventListener("click", exportFlowFeatureToDocs);
+  $("#btn-flow-config")?.addEventListener("click", openFlowConfigModal);
+  $("#btn-flow-guide")?.addEventListener("click", () => $("#modal-flow-guide")?.classList.remove("hidden"));
+  $("#btn-flow-guide-close")?.addEventListener("click", () => $("#modal-flow-guide")?.classList.add("hidden"));
+  $("#btn-flow-delete-feature")?.addEventListener("click", deleteCurrentFlowFeature);
+  $("#btn-flow-refresh")?.addEventListener("click", () => loadFlowFeatures(true));
 
-  $("#btn-flow-random")?.addEventListener("click", toggleFlowRandomLive);
-  $("#btn-flow-run-ok")?.addEventListener("click", () => { stopFlowRandomLive(); runFlowDemo(false); });
-  $("#btn-flow-run-retry")?.addEventListener("click", () => { stopFlowRandomLive(); runFlowDemo(true); });
-  $("#btn-flow-step")?.addEventListener("click", () => { stopFlowRandomLive(); stepFlowOnce(); });
-  $("#btn-flow-reset")?.addEventListener("click", () => { stopFlowRandomLive(); resetFlowDemo(); });
+  $("#btn-flow-view-edit")?.addEventListener("click", () => setFlowViewMode("edit"));
+  $("#btn-flow-view-preview")?.addEventListener("click", () => setFlowViewMode("preview"));
+  $("#btn-flow-save-artifact")?.addEventListener("click", () => saveCurrentFlowArtifact(false));
+  $("#btn-flow-approve-next")?.addEventListener("click", approveAndAdvanceFlowStage);
+  $("#btn-flow-replan-ai")?.addEventListener("click", () => sendFlowStagePromptToAI("replan"));
 
-  renderFlowDiagram();
-  renderFlowInspector(_flowSelectedId);
-  // Start random live preview automatically on first open for demo
-  startFlowRandomLive();
+  $("#flow-artifact-editor")?.addEventListener("keydown", (e) => {
+    if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
+      e.preventDefault();
+      saveCurrentFlowArtifact(false);
+    }
+  });
+
+  // Real Build / Deploy / Test buttons (Stage 06)
+  $("#btn-flow-run-build")?.addEventListener("click", () => runFlowVerifyCmd("build"));
+  $("#btn-flow-run-deploy")?.addEventListener("click", () => runFlowVerifyCmd("deploy"));
+  $("#btn-flow-run-test")?.addEventListener("click", () => runFlowVerifyCmd("test"));
+  $("#btn-flow-run-stop")?.addEventListener("click", stopFlowVerifyCmd);
+  $("#btn-flow-autofix-ai")?.addEventListener("click", sendFlowVerifyErrorToAI);
+
+  // Quick custom AI instruction
+  $("#btn-flow-send-ai-note")?.addEventListener("click", sendFlowCustomNoteToAI);
+  $("#flow-ai-note")?.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      sendFlowCustomNoteToAI();
+    }
+  });
+
+  // New Feature modal
+  $("#btn-flow-new-close")?.addEventListener("click", () => $("#modal-flow-new-feature")?.classList.add("hidden"));
+  $("#btn-flow-new-cancel")?.addEventListener("click", () => $("#modal-flow-new-feature")?.classList.add("hidden"));
+  $("#btn-flow-new-create")?.addEventListener("click", submitFlowNewFeature);
+  $("#flow-new-source-tabs")?.addEventListener("click", (e) => {
+    const btn = e.target.closest(".src-btn");
+    if (!btn) return;
+    _setFlowNewSourceTab(btn.dataset.src || "rtc");
+  });
+
+  // Constitution modal
+  $("#btn-flow-const-close")?.addEventListener("click", () => $("#modal-flow-constitution")?.classList.add("hidden"));
+  $("#btn-flow-const-save")?.addEventListener("click", saveFlowConstitutionFromModal);
+
+  // Config modal
+  $("#btn-flow-cfg-close")?.addEventListener("click", () => $("#modal-flow-config")?.classList.add("hidden"));
+  $("#btn-flow-cfg-save")?.addEventListener("click", saveFlowConfigFromModal);
+  $("#btn-flow-sync-upstream")?.addEventListener("click", syncFlowUpstreamSpecKit);
+
+  loadFlowFeatures(true);
 }
 
-function _setFlowCurrentBadge(stage, statusText = "") {
-  const badge = $("#flow-status-badge");
-  const tabBtn = $("#tab-flow");
-  if (!badge) return;
-  if (stage) {
-    badge.textContent = statusText || `Running: 0${stage.step} ${stage.icon} ${stage.title}`;
-    badge.className = "run-badge running";
-    tabBtn?.classList.add("tab-streaming");
-  } else {
-    badge.textContent = statusText || "Demo Ready";
-    badge.className = statusText.startsWith("✓") ? "run-badge ok" : "run-badge";
-    tabBtn?.classList.remove("tab-streaming");
-  }
+function _setFlowBadge(text, cls = "") {
+  const b = $("#flow-status-badge");
+  if (!b) return;
+  b.textContent = text;
+  b.className = cls ? `run-badge ${cls}` : "run-badge";
 }
 
-function stopFlowRandomLive() {
-  if (_flowRandomTimer) {
-    clearTimeout(_flowRandomTimer);
-    _flowRandomTimer = null;
-  }
-  const btn = $("#btn-flow-random");
-  if (btn) btn.textContent = "🎲 Random Live";
-  $("#tab-flow")?.classList.remove("tab-streaming");
+function _setFlowNewSourceTab(src) {
+  _flowNewSource = src;
+  document.querySelectorAll("#flow-new-source-tabs .src-btn").forEach(b => {
+    b.classList.toggle("active", b.dataset.src === src);
+  });
+  $("#flow-new-pane-rtc")?.classList.toggle("hidden", src !== "rtc");
+  $("#flow-new-pane-task")?.classList.toggle("hidden", src !== "task");
+  $("#flow-new-pane-gerrit")?.classList.toggle("hidden", src !== "gerrit");
 }
 
-function toggleFlowRandomLive() {
-  if (_flowRandomTimer) {
-    stopFlowRandomLive();
-    _setFlowCurrentBadge(null, "Paused");
-  } else {
-    _flowCancelFlag = true;
-    setFlowButtons(false);
-    startFlowRandomLive();
-  }
-}
+async function loadFlowFeatures(keepSelection = true) {
+  try {
+    const [res, constRes] = await Promise.all([
+      api("/api/flow/features"),
+      api("/api/flow/constitution"),
+    ]);
+    _flowFeatures = Array.isArray(res.features) ? res.features : [];
+    _flowConstitution = String(constRes?.content || "");
+    renderFlowFeatureSelect();
 
-function startFlowRandomLive() {
-  if (_flowRandomTimer) return;
-  const btn = $("#btn-flow-random");
-  if (btn) btn.textContent = "⏹ Stop Random";
-
-  const tick = () => {
-    // Pick a random active stage (0..4); mark earlier stages done, active stage running (or occasional retry)
-    const idx = Math.floor(Math.random() * FLOW_STAGES.length);
-    const active = FLOW_STAGES[idx];
-    const simulateRetry = (active.id === "build" || active.id === "unittest") && Math.random() < 0.25;
-
-    FLOW_STAGES.forEach((s, i) => {
-      if (i < idx) _flowStates[s.id] = "done";
-      else if (i === idx) _flowStates[s.id] = simulateRetry ? "error" : "running";
-      else _flowStates[s.id] = "idle";
-    });
-
-    _flowSelectedId = active.id;
-    renderFlowDiagram(simulateRetry);
-    renderFlowInspector(active.id);
-
-    if (simulateRetry) {
-      _setFlowCurrentBadge(active, `Retry: 0${active.step} ${active.icon} ${active.title} ↩ Code`);
-      flowLog(`[Random Demo] ${active.icon} ${active.title} failed -> looping back to 💻 Code`, "flow-log-warn");
+    let targetSlug = "";
+    if (keepSelection && _flowCurrent?.meta?.slug && _flowFeatures.some(f => f.slug === _flowCurrent.meta.slug)) {
+      targetSlug = _flowCurrent.meta.slug;
     } else {
-      _setFlowCurrentBadge(active, `Running: 0${active.step} ${active.icon} ${active.title}`);
-      const sampleLine = active.demoLogs[Math.floor(Math.random() * active.demoLogs.length)];
-      flowLog(sampleLine, sampleLine.includes("✓") ? "flow-log-ok" : "");
+      let cached = "";
+      try { cached = localStorage.getItem(FLOW_ACTIVE_SLUG_KEY) || ""; } catch { /* ignore */ }
+      if (cached && _flowFeatures.some(f => f.slug === cached)) targetSlug = cached;
+      else if (res.active_slug && _flowFeatures.some(f => f.slug === res.active_slug)) targetSlug = res.active_slug;
+      else if (_flowFeatures.length) targetSlug = _flowFeatures[0].slug;
     }
 
-    const nextDelay = 1400 + Math.floor(Math.random() * 1400);
-    _flowRandomTimer = setTimeout(tick, nextDelay);
-  };
-
-  const logEl = $("#flow-demo-log");
-  if (logEl) logEl.innerHTML = "";
-  flowLog("Random Live Demo active — cycling through pipeline stages...");
-  tick();
-}
-
-function flowLog(line, cls = "") {
-  const el = $("#flow-demo-log");
-  if (!el) return;
-  const ts = new Date().toTimeString().slice(0, 8);
-  const row = document.createElement("div");
-  if (cls) row.className = cls;
-  row.textContent = `[${ts}] ${line}`;
-  el.appendChild(row);
-  el.scrollTop = el.scrollHeight;
-}
-
-function setFlowButtons(running) {
-  _flowRunning = running;
-  const ids = ["#btn-flow-run-ok", "#btn-flow-run-retry", "#btn-flow-step"];
-  ids.forEach(sel => {
-    const b = $(sel);
-    if (b) b.disabled = running;
-  });
-  const badge = $("#flow-status-badge");
-  if (badge) {
-    badge.textContent = running ? "Running Demo..." : "Demo Ready";
-    badge.className = running ? "run-badge running" : "run-badge";
+    if (targetSlug) {
+      await loadFlowFeatureDetail(targetSlug);
+    } else {
+      _flowCurrent = null;
+      renderFlowWorkspace();
+    }
+  } catch (err) {
+    toast("Flow Load Error", err.message, "err", 3500);
   }
 }
 
-function renderFlowDiagram(retryActive = false) {
+function renderFlowFeatureSelect() {
+  const sel = $("#flow-feature-select");
+  if (!sel) return;
+  if (!_flowFeatures.length) {
+    sel.innerHTML = `<option value="">— No feature yet (click ➕ New Feature) —</option>`;
+    return;
+  }
+  const curSlug = _flowCurrent?.meta?.slug || "";
+  sel.innerHTML = _flowFeatures.map(f => {
+    const prog = f.tasks_total ? ` [${f.tasks_done}/${f.tasks_total}]` : "";
+    const out = (f.outdated?.plan || f.outdated?.tasks) ? " ⚠" : "";
+    return `<option value="${esc(f.slug)}" ${f.slug === curSlug ? "selected" : ""}>${esc(f.title || f.slug)}${prog}${out}</option>`;
+  }).join("");
+}
+
+async function loadFlowFeatureDetail(slug) {
+  if (!slug) return;
+  try {
+    const res = await api(`/api/flow/features/${encodeURIComponent(slug)}`);
+    _flowCurrent = res.feature || null;
+    try { localStorage.setItem(FLOW_ACTIVE_SLUG_KEY, slug); } catch { /* ignore */ }
+    renderFlowFeatureSelect();
+    renderFlowWorkspace();
+  } catch (err) {
+    toast("Feature Load Failed", err.message, "err", 3500);
+  }
+}
+
+function _getStageState(stageId) {
+  if (stageId === "constitution") return _flowConstitution.trim() ? "approved" : "idle";
+  if (!_flowCurrent?.meta) return "idle";
+  const states = _flowCurrent.meta.stage_states || {};
+  const outdated = _flowCurrent.meta.outdated || {};
+  if ((stageId === "plan" && outdated.plan) || (stageId === "tasks" && outdated.tasks)) {
+    return "outdated";
+  }
+  return states[stageId] || "idle";
+}
+
+function renderFlowStepper() {
   const canvas = $("#flow-canvas");
   if (!canvas) return;
-
-  const badgeMap = {
+  const pillMap = {
     idle: `<span class="flow-pill idle">Idle</span>`,
+    draft: `<span class="flow-pill draft">Draft</span>`,
+    approved: `<span class="flow-pill approved">✓ Approved</span>`,
+    outdated: `<span class="flow-pill outdated">⚠ Outdated</span>`,
     running: `<span class="flow-pill running">⏳ Running</span>`,
     done: `<span class="flow-pill done">✓ Done</span>`,
-    error: `<span class="flow-pill error">✗ Failed</span>`,
+    failed: `<span class="flow-pill error">✗ Failed</span>`,
   };
 
+  const verifyFailed = _getStageState("verify") === "failed";
   canvas.innerHTML = FLOW_STAGES.map((st, idx) => {
-    const state = _flowStates[st.id] || "idle";
-    const isSelected = st.id === _flowSelectedId;
+    const state = _getStageState(st.id);
+    const visualClass = state === "failed" ? "error" : (state === "approved" || state === "done" ? "done" : state);
+    const selected = st.id === _flowSelectedStage;
     const arrow = idx < FLOW_STAGES.length - 1
-      ? `<div class="flow-arrow ${state === "done" ? "done" : ""}" aria-hidden="true">➜</div>`
+      ? `<div class="flow-arrow ${state === "done" || state === "approved" ? "done" : ""}" aria-hidden="true">➜</div>`
       : "";
     return `
-      <div class="flow-node state-${state} ${isSelected ? "selected" : ""}" data-stage-id="${st.id}" tabindex="0" role="button">
+      <div class="flow-node state-${visualClass} ${selected ? "selected" : ""}" data-stage-id="${st.id}" tabindex="0" role="button" style="min-width:118px;padding:8px 10px;">
         <div class="flow-node-top">
           <span class="flow-step-num">0${st.step}</span>
-          ${badgeMap[state] || badgeMap.idle}
+          ${pillMap[state] || pillMap.idle}
         </div>
-        <div class="flow-node-icon">${st.icon}</div>
-        <div class="flow-node-title">${esc(st.title)}</div>
-        <div class="flow-node-sub">${esc(st.subtitle)}</div>
+        <div class="flow-node-icon" style="font-size:18px;margin:2px 0;">${st.icon}</div>
+        <div class="flow-node-title" style="font-size:12px;">${esc(st.title)}</div>
+        <div class="flow-node-sub" style="font-size:10px;">${esc(st.subtitle)}</div>
       </div>
       ${arrow}
     `;
   }).join("");
 
-  const loopBar = $("#flow-retry-loop");
-  if (loopBar) {
-    loopBar.classList.toggle("active", Boolean(retryActive));
-  }
+  $("#flow-retry-loop")?.classList.toggle("active", verifyFailed);
 
   canvas.querySelectorAll(".flow-node").forEach(node => {
     node.addEventListener("click", () => {
-      _flowSelectedId = node.dataset.stageId;
-      renderFlowDiagram(retryActive);
-      renderFlowInspector(_flowSelectedId);
+      _flowSelectedStage = node.dataset.stageId || "specify";
+      if (_flowCurrent?.meta?.slug) {
+        api("/api/flow/active-context", {
+          method: "POST",
+          body: JSON.stringify({ slug: _flowCurrent.meta.slug, stage: _flowSelectedStage }),
+        }).catch(() => {});
+      }
+      renderFlowWorkspace();
     });
   });
 }
 
-function renderFlowInspector(stageId) {
-  const st = FLOW_STAGES.find(s => s.id === stageId) || FLOW_STAGES[0];
-  const box = $("#flow-inspector");
-  if (!box || !st) return;
-  const state = _flowStates[st.id] || "idle";
-  box.innerHTML = `
-    <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:8px;flex-wrap:wrap;">
-      <div style="font-size:14px;font-weight:700;color:var(--text);">
-        ${st.icon} Step 0${st.step}: ${esc(st.title)}
-        <span class="meta" style="font-weight:400;margin-left:6px;">— ${esc(st.subtitle)}</span>
-      </div>
-      <span class="chip">${esc(state.toUpperCase())}</span>
-    </div>
-    <div class="flow-insp-grid">
-      <div>
-        <div class="meta" style="font-size:10px;text-transform:uppercase;letter-spacing:.4px;">Inputs</div>
-        <div style="font-size:12px;margin-top:2px;">${esc(st.inputs)}</div>
-      </div>
-      <div>
-        <div class="meta" style="font-size:10px;text-transform:uppercase;letter-spacing:.4px;">Outputs</div>
-        <div style="font-size:12px;margin-top:2px;">${esc(st.outputs)}</div>
-      </div>
-      <div>
-        <div class="meta" style="font-size:10px;text-transform:uppercase;letter-spacing:.4px;">Command / Action</div>
-        <code class="mono" style="font-size:11px;color:var(--accent);display:block;margin-top:2px;">${esc(st.cmd)}</code>
-      </div>
-      <div>
-        <div class="meta" style="font-size:10px;text-transform:uppercase;letter-spacing:.4px;">Future Integration Hook</div>
-        <div class="meta" style="font-size:11px;margin-top:2px;">🔌 ${esc(st.hook)}</div>
-      </div>
-    </div>
-  `;
+function setFlowViewMode(mode) {
+  _flowViewMode = mode === "preview" ? "preview" : "edit";
+  $("#btn-flow-view-edit")?.classList.toggle("active", _flowViewMode === "edit");
+  $("#btn-flow-view-preview")?.classList.toggle("active", _flowViewMode === "preview");
+  $("#flow-artifact-editor")?.classList.toggle("hidden", _flowViewMode === "preview");
+  $("#flow-artifact-preview")?.classList.toggle("hidden", _flowViewMode !== "preview");
+  if (_flowViewMode === "preview") renderFlowArtifactPreview();
 }
 
-function _sleep(ms) {
-  return new Promise(r => setTimeout(r, ms));
+function _getActiveArtifactKey() {
+  const st = FLOW_STAGES.find(s => s.id === _flowSelectedStage) || FLOW_STAGES[1];
+  return st.artifact;
 }
 
-function resetFlowDemo() {
-  _flowCancelFlag = true;
-  _flowStepCursor = 0;
-  FLOW_STAGES.forEach(s => { _flowStates[s.id] = "idle"; });
-  setFlowButtons(false);
-  const logEl = $("#flow-demo-log");
-  if (logEl) logEl.innerHTML = `<div class="meta">(Demo log cleared. Click ▶ Run Demo or ⏭ Step Next.)</div>`;
-  renderFlowDiagram(false);
-  renderFlowInspector(_flowSelectedId);
+function _getActiveArtifactContent() {
+  const key = _getActiveArtifactKey();
+  if (key === "constitution") return _flowConstitution || "";
+  if (!_flowCurrent?.artifacts) return "";
+  return String(_flowCurrent.artifacts[key] || "");
 }
 
-async function stepFlowOnce() {
-  if (_flowRunning) return;
-  if (_flowStepCursor >= FLOW_STAGES.length) {
-    resetFlowDemo();
+function _extractReferencedFilePaths(text) {
+  const found = [];
+  const seen = new Set();
+  const re = /`([a-zA-Z0-9_./-]+\.(?:java|kt|cpp|cc|c|h|hpp|py|js|ts|xml|aidl|bp|mk|rst|md|json|sh))`/g;
+  let m;
+  while ((m = re.exec(String(text || ""))) !== null) {
+    const p = m[1].replace(/^\/+/, "");
+    if (!seen.has(p) && p.includes("/")) {
+      seen.add(p);
+      found.push(p);
+    }
   }
-  const st = FLOW_STAGES[_flowStepCursor];
-  _flowSelectedId = st.id;
-  _flowStates[st.id] = "running";
-  renderFlowDiagram(false);
-  renderFlowInspector(st.id);
-  const logEl = $("#flow-demo-log");
-  if (_flowStepCursor === 0 && logEl) logEl.innerHTML = "";
-  for (const line of st.demoLogs) {
-    flowLog(line);
-  }
-  await _sleep(350);
-  _flowStates[st.id] = "done";
-  _flowStepCursor += 1;
-  renderFlowDiagram(false);
-  renderFlowInspector(st.id);
+  return found.slice(0, 16);
 }
 
-async function runFlowDemo(withRetry = false) {
-  if (_flowRunning) return;
-  _flowCancelFlag = false;
-  _flowStepCursor = 0;
-  FLOW_STAGES.forEach(s => { _flowStates[s.id] = "idle"; });
-  const logEl = $("#flow-demo-log");
-  if (logEl) logEl.innerHTML = "";
+function _openFileInVisualCode(relPath) {
+  if (!relPath) return;
+  if (typeof switchTab === "function") switchTab("vscode");
+  setTimeout(() => {
+    if (typeof vscodeOpenFile === "function") {
+      vscodeOpenFile("project", relPath);
+    } else {
+      toast("Visual Code", `Switch to Visual Code and open: ${relPath}`, "info", 3000);
+    }
+  }, 120);
+}
 
-  setFlowButtons(true);
-  flowLog(withRetry
-    ? "Starting Flowchart Demo (with Build Fail -> Auto-Fix Retry Loop)..."
-    : "Starting Flowchart Demo (Requirement -> Docs -> Code -> Build -> Run -> Unit Test)...");
+function renderFlowArtifactPreview() {
+  const box = $("#flow-artifact-preview");
+  if (!box) return;
+  const raw = ($("#flow-artifact-editor")?.value ?? _getActiveArtifactContent()) || "";
+  if (!raw.trim()) {
+    box.innerHTML = `<div class="meta">(Empty artifact — click <b>🤖 Generate with AI</b> on the right panel or switch to <b>✏️ Edit</b>.)</div>`;
+    return;
+  }
 
-  const sequence = withRetry
-    ? ["requirement", "docs", "code", "build:fail", "code:fix", "build", "run", "unittest"]
-    : ["requirement", "docs", "code", "build", "run", "unittest"];
+  const artKey = _getActiveArtifactKey();
+  const lines = raw.split(/\r?\n/);
+  let html = "";
+  let inCode = false;
+  let codeLang = "";
+  let codeBuf = [];
+  let taskIdx = 0;
 
-  for (const token of sequence) {
-    if (_flowCancelFlag) break;
-    const [id, mode] = token.split(":");
-    const st = FLOW_STAGES.find(s => s.id === id);
-    if (!st) continue;
+  const fmtInline = (s) => {
+    let out = esc(s);
+    out = out.replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, `<a href="$2" target="_blank" rel="noopener">$1 ↗</a>`);
+    out = out.replace(/`([^`]+)`/g, (_, code) => {
+      if (/\.(java|kt|cpp|cc|c|h|hpp|py|js|ts|xml|aidl|bp|mk|rst|md|json|sh)$/.test(code) && code.includes("/")) {
+        return `<code class="mono flow-jump-file" data-file="${code}" style="cursor:pointer;color:var(--accent);text-decoration:underline;" title="Open in Visual Code">${code}</code>`;
+      }
+      return `<code class="mono">${code}</code>`;
+    });
+    out = out.replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>");
+    return out;
+  };
 
-    _flowSelectedId = id;
-    _flowStates[id] = "running";
-    renderFlowDiagram(mode === "fix");
-    renderFlowInspector(id);
-
-    if (mode === "fail") {
-      flowLog("[Build] Running: tel b --start-deploy false -y");
-      await _sleep(550);
-      if (_flowCancelFlag) break;
-      _flowStates[id] = "error";
-      flowLog("[Build] ✗ Compile error: cannot find symbol method getZoneId()", "flow-log-err");
-      flowLog("[Retry Loop] ↩ Looping back to 💻 Code to auto-fix compile error...", "flow-log-warn");
-      renderFlowDiagram(true);
-      renderFlowInspector(id);
-      await _sleep(900);
+  for (const ln of lines) {
+    const tr = ln.trim();
+    if (tr.startsWith("```")) {
+      if (!inCode) {
+        inCode = true;
+        codeLang = tr.slice(3).trim();
+        codeBuf = [];
+      } else {
+        inCode = false;
+        html += `<pre class="mono"><code class="lang-${esc(codeLang)}">${esc(codeBuf.join("\n"))}</code></pre>`;
+      }
       continue;
     }
-
-    if (mode === "fix") {
-      flowLog("[Code] Inspecting compile error & fixing method signature...", "flow-log-warn");
-      await _sleep(650);
-      if (_flowCancelFlag) break;
-      _flowStates[id] = "done";
-      flowLog("[Code] ✓ Patch applied — re-triggering Build.", "flow-log-ok");
-      renderFlowDiagram(true);
-      renderFlowInspector(id);
-      await _sleep(450);
+    if (inCode) {
+      codeBuf.push(ln);
       continue;
     }
-
-    for (const line of st.demoLogs) {
-      if (_flowCancelFlag) break;
-      flowLog(line, line.includes("✓") ? "flow-log-ok" : "");
-      await _sleep(320);
+    const mChk = ln.match(/^\s*[-*]\s+\[([ xX])\]\s+(.*)$/);
+    if (mChk && artKey === "tasks" && _flowCurrent?.meta?.slug) {
+      const checked = mChk[1].toLowerCase() === "x";
+      const idx = taskIdx++;
+      html += `<label class="flow-task-check-row"><input type="checkbox" class="flow-task-cb" data-idx="${idx}" ${checked ? "checked" : ""}><span style="${checked ? "text-decoration:line-through;opacity:0.7;" : ""}">${fmtInline(mChk[2])}</span></label>`;
+      continue;
     }
-    if (_flowCancelFlag) break;
-    _flowStates[id] = "done";
-    renderFlowDiagram(false);
-    renderFlowInspector(id);
-    await _sleep(250);
+    const mH = tr.match(/^(#{1,4})\s+(.+)$/);
+    if (mH) {
+      const lvl = mH[1].length;
+      html += `<h${lvl}>${fmtInline(mH[2])}</h${lvl}>`;
+    } else if (!tr) {
+      html += `<div style="height:6px;"></div>`;
+    } else if (tr.startsWith("- ") || tr.startsWith("* ")) {
+      html += `<div style="padding-left:14px;">• ${fmtInline(tr.slice(2))}</div>`;
+    } else {
+      html += `<div>${fmtInline(ln)}</div>`;
+    }
+  }
+  box.innerHTML = html;
+
+  box.querySelectorAll(".flow-jump-file").forEach(el => {
+    el.addEventListener("click", () => _openFileInVisualCode(el.dataset.file || ""));
+  });
+  box.querySelectorAll(".flow-task-cb").forEach(cb => {
+    cb.addEventListener("change", async () => {
+      const idx = parseInt(cb.dataset.idx, 10);
+      if (Number.isNaN(idx) || !_flowCurrent?.meta?.slug) return;
+      try {
+        const res = await api(`/api/flow/features/${encodeURIComponent(_flowCurrent.meta.slug)}/tasks/toggle`, {
+          method: "POST",
+          body: JSON.stringify({ index: idx, done: Boolean(cb.checked) }),
+        });
+        if (res.feature) {
+          _flowCurrent = res.feature;
+          renderFlowWorkspace();
+        }
+      } catch (err) {
+        toast("Toggle Task Failed", err.message, "err");
+      }
+    });
+  });
+}
+
+function renderFlowWorkspace() {
+  renderFlowStepper();
+
+  const meta = _flowCurrent?.meta || null;
+  const st = FLOW_STAGES.find(s => s.id === _flowSelectedStage) || FLOW_STAGES[1];
+  const state = _getStageState(st.id);
+
+  // Outdated spec banner
+  const isOutdated = Boolean(meta?.outdated?.plan || meta?.outdated?.tasks);
+  $("#flow-outdated-banner")?.classList.toggle("hidden", !isOutdated);
+
+  // Export button label indicates Re-Sync if .md changed after export
+  const expBtn = $("#btn-flow-export-rst");
+  if (expBtn) {
+    expBtn.textContent = meta?.rst_out_of_sync ? "🔄 Re-Sync to Docs (.rst)" : "📚 Sync to Docs (.rst)";
+    expBtn.disabled = !meta;
+  }
+  if ($("#btn-flow-delete-feature")) $("#btn-flow-delete-feature").disabled = !meta;
+
+  // Stage header chips
+  if ($("#flow-stage-title")) $("#flow-stage-title").textContent = `${st.icon} Step 0${st.step}: ${st.title}`;
+  if ($("#flow-stage-file-chip")) $("#flow-stage-file-chip").textContent = `${st.artifact}.md`;
+  if ($("#flow-stage-state-chip")) $("#flow-stage-state-chip").textContent = state.toUpperCase();
+
+  // Editor value
+  const editor = $("#flow-artifact-editor");
+  if (editor) {
+    editor.value = _getActiveArtifactContent();
+    editor.disabled = !meta && st.artifact !== "constitution";
+  }
+  if (_flowViewMode === "preview") renderFlowArtifactPreview();
+
+  // Status badge
+  if (meta) {
+    const pct = meta.tasks_total ? ` · ${meta.tasks_done}/${meta.tasks_total} tasks` : "";
+    _setFlowBadge(`${meta.slug}${pct}`, state === "failed" ? "error" : (state === "done" || state === "approved" ? "ok" : ""));
+  } else {
+    _setFlowBadge("No Feature", "");
   }
 
-  _flowStepCursor = FLOW_STAGES.length;
-  setFlowButtons(false);
-  if (!_flowCancelFlag) {
-    const badge = $("#flow-status-badge");
-    if (badge) {
-      badge.textContent = "✓ Demo Passed";
-      badge.className = "run-badge ok";
+  // Right pane metadata summary
+  const sumEl = $("#flow-meta-summary");
+  if (sumEl) {
+    if (!meta) {
+      sumEl.innerHTML = `Click <b>➕ New Feature</b> above to start a Spec-Kit feature from <b>IBM RTC</b>, <b>Task</b>, <b>Gerrit CL</b>, or a <b>Custom</b> requirement.`;
+    } else {
+      const parts = [
+        `<b>Feature:</b> ${esc(meta.title)}`,
+        `<b>Project / Target:</b> <code>${esc(meta.project || "default")}</code> / <code>${esc(meta.aosp_version || "default")}</code>`,
+      ];
+      if (meta.rtc_id) parts.push(`<b>IBM RTC:</b> <code>RTC ${esc(meta.rtc_id)}</code>`);
+      if (meta.gerrit_cl) parts.push(`<b>Gerrit CL:</b> <code>#${esc(meta.gerrit_cl)}</code>`);
+      if (meta.exported_rst_rel) parts.push(`<b>Docs RST:</b> <code>${esc(meta.exported_rst_rel)}</code>`);
+      sumEl.innerHTML = parts.join("<br>");
     }
+  }
+
+  // Dynamic Stage Action Buttons
+  const actEl = $("#flow-stage-actions");
+  if (actEl) {
+    if (!meta && st.id !== "constitution") {
+      actEl.innerHTML = `<button type="button" class="btn btn-xs primary" id="btn-flow-empty-new">➕ New Feature</button>`;
+      $("#btn-flow-empty-new")?.addEventListener("click", openFlowNewFeatureModal);
+    } else {
+      const btns = [];
+      if (st.id === "constitution") {
+        btns.push(`<button type="button" class="btn btn-xs primary" data-flow-ai="constitution">🤖 Refine Constitution with AI</button>`);
+      } else if (st.id === "specify") {
+        btns.push(`<button type="button" class="btn btn-xs primary" data-flow-ai="specify">🤖 Generate Spec with AI</button>`);
+        btns.push(`<button type="button" class="btn btn-xs" data-flow-ai="clarify">❓ Clarify Ambiguities</button>`);
+        if (meta?.rtc_id) {
+          btns.push(`<button type="button" class="btn btn-xs" id="btn-flow-resync-rtc">🔄 Re-sync from RTC #${esc(meta.rtc_id)}</button>`);
+        }
+      } else if (st.id === "plan") {
+        btns.push(`<button type="button" class="btn btn-xs primary" data-flow-ai="plan">🤖 Generate Plan + Mermaid with AI</button>`);
+        btns.push(`<button type="button" class="btn btn-xs" id="btn-flow-stage-export">📚 Sync to Docs (.rst)</button>`);
+      } else if (st.id === "tasks") {
+        btns.push(`<button type="button" class="btn btn-xs primary" data-flow-ai="tasks">🤖 Generate Tasks Checklist with AI</button>`);
+      } else if (st.id === "implement") {
+        btns.push(`<button type="button" class="btn btn-xs primary" data-flow-ai="implement">🤖 Implement Next Task with AI</button>`);
+        btns.push(`<button type="button" class="btn btn-xs" id="btn-flow-open-vscode">🧩 Open Visual Code</button>`);
+      } else if (st.id === "verify") {
+        btns.push(`<button type="button" class="btn btn-xs" data-flow-ai="verify_review">🤖 AI Analyze Verification Output</button>`);
+      } else if (st.id === "report") {
+        btns.push(`<button type="button" class="btn btn-xs primary" id="btn-flow-stage-export">📚 Sync &amp; Open in Docs (.rst)</button>`);
+        if (meta?.rtc_id) {
+          btns.push(`<button type="button" class="btn btn-xs" data-flow-ai="rtc_comment">🎫 Draft / Post RTC Comment</button>`);
+        }
+      }
+      actEl.innerHTML = btns.join("");
+      actEl.querySelectorAll("[data-flow-ai]").forEach(b => {
+        b.addEventListener("click", () => sendFlowStagePromptToAI(b.dataset.flowAi));
+      });
+      $("#btn-flow-resync-rtc")?.addEventListener("click", resyncFlowFromRtc);
+      $("#btn-flow-stage-export")?.addEventListener("click", exportFlowFeatureToDocs);
+      $("#btn-flow-open-vscode")?.addEventListener("click", () => {
+        if (typeof switchTab === "function") switchTab("vscode");
+      });
+    }
+  }
+
+  // Referenced source files (jump to Visual Code)
+  const combinedText = `${_flowCurrent?.artifacts?.plan || ""}\n${_flowCurrent?.artifacts?.tasks || ""}`;
+  const files = _extractReferencedFilePaths(combinedText);
+  const fWrap = $("#flow-linked-files-wrap");
+  const fList = $("#flow-linked-files");
+  if (fWrap && fList) {
+    fWrap.classList.toggle("hidden", !files.length);
+    fList.innerHTML = files.map(p =>
+      `<button type="button" class="term-chip mono flow-file-chip" data-file="${esc(p)}" style="font-size:10.5px;" title="Open ${esc(p)} in Visual Code">📄 ${esc(p.split("/").pop())}</button>`
+    ).join("");
+    fList.querySelectorAll(".flow-file-chip").forEach(b => {
+      b.addEventListener("click", () => _openFileInVisualCode(b.dataset.file || ""));
+    });
+  }
+
+  // Show Real AOSP Verification Runner on Stage 06 (verify) or Stage 05 (implement)
+  $("#flow-verify-runner")?.classList.toggle("hidden", !meta || (_flowSelectedStage !== "verify" && _flowSelectedStage !== "implement"));
+}
+
+async function saveCurrentFlowArtifact(silent = false, extraState = null) {
+  const key = _getActiveArtifactKey();
+  const content = $("#flow-artifact-editor")?.value ?? "";
+  try {
+    if (key === "constitution") {
+      await api("/api/flow/constitution", { method: "POST", body: JSON.stringify({ content }) });
+      _flowConstitution = content;
+      if (!silent) toast("Constitution Saved 📜", "Saved to config/overlay/speckit/constitution.md", "ok", 2200);
+      renderFlowWorkspace();
+      return true;
+    }
+    if (!_flowCurrent?.meta?.slug) return false;
+    const res = await api(`/api/flow/features/${encodeURIComponent(_flowCurrent.meta.slug)}/artifact`, {
+      method: "POST",
+      body: JSON.stringify({
+        artifact: key,
+        content,
+        stage_state: extraState || undefined,
+        stage_name: _flowSelectedStage,
+      }),
+    });
+    if (res.feature) _flowCurrent = res.feature;
+    if (!silent) toast("Saved 💾", `${_flowCurrent.meta.slug}/${key}.md updated.`, "ok", 2200);
+    await loadFlowFeatures(true);
+    return true;
+  } catch (err) {
+    toast("Save Failed", err.message, "err", 4000);
+    return false;
+  }
+}
+
+async function approveAndAdvanceFlowStage() {
+  const saved = await saveCurrentFlowArtifact(true, "approved");
+  if (!saved) return;
+  const idx = FLOW_STAGES.findIndex(s => s.id === _flowSelectedStage);
+  if (idx >= 0 && idx < FLOW_STAGES.length - 1) {
+    _flowSelectedStage = FLOW_STAGES[idx + 1].id;
+  }
+  toast("Stage Approved ✅", `Moved to Step 0${(FLOW_STAGES.find(s => s.id === _flowSelectedStage)?.step || 1)}.`, "ok", 2200);
+  renderFlowWorkspace();
+}
+
+function _dispatchToAIAgent(prompt) {
+  if (typeof askAIAboutTasks === "function") {
+    askAIAboutTasks(prompt);
+    return;
+  }
+  if (typeof switchTab === "function") switchTab("ai");
+  const inp = $("#ai-input");
+  if (inp) {
+    inp.value = prompt;
+    inp.focus();
+  }
+}
+
+async function sendFlowStagePromptToAI(mode) {
+  if (_flowCurrent?.meta?.slug) {
+    await saveCurrentFlowArtifact(true);
+  }
+  const meta = _flowCurrent?.meta;
+  const slug = meta?.slug || "";
+  const activeDocsDir = typeof aiGetActiveDocsDir === "function" ? aiGetActiveDocsDir() : "";
+  let prompt = "";
+
+  if (mode === "constitution") {
+    prompt = `Review and refine our Spec-Kit Engineering Constitution (\`constitution.md\`) by calling \`speckit_read_context()\` and checking VectorDB/MCP coding skills (\`search_knowledge\`, \`get_telua_skill\`). Propose clear, non-negotiable rules for architecture, thread-safety, unit tests, and Sphinx documentation.`;
+  } else if (mode === "specify") {
+    prompt =
+      `/speckit.specify for active feature \`${slug}\` ("${meta?.title || ""}"):\n` +
+      `1. Call \`speckit_read_context(slug="${slug}")\`${meta?.rtc_id ? ` and \`rtc_get_work_item(work_item_id="${meta.rtc_id}")\` + \`rtc_get_comments\`` : ""}${meta?.gerrit_cl ? ` and \`gerrit_get_change_detail(change_id="${meta.gerrit_cl}")\`` : ""}.\n` +
+      `2. Consult VectorDB (\`search_knowledge\`) and Confluence (\`search_confluence\`) for existing constraints.\n` +
+      `3. Write a complete, unambiguous \`spec.md\` (Problem Statement, Functional Requirements, Acceptance Criteria \`- [ ] AC-...\`, Edge Cases, and **Clarification Questions** for any ambiguity) and save it via \`speckit_write_artifact(slug="${slug}", stage="spec", content=...)\`.`;
+  } else if (mode === "clarify") {
+    prompt =
+      `/speckit.clarify for feature \`${slug}\`:\n` +
+      `Call \`speckit_read_context(slug="${slug}")\`, identify every unclear requirement, missing edge case, or hidden dependency, and list concise numbered clarification questions for me to answer before planning.`;
+  } else if (mode === "plan" || mode === "replan") {
+    prompt =
+      `/speckit.plan for feature \`${slug}\` (${mode === "replan" ? "SPEC CHANGED — update impacted sections only" : "initial technical blueprint"}):\n` +
+      `1. Call \`speckit_read_context(slug="${slug}")\` to read \`constitution.md\` and approved \`spec.md\`.\n` +
+      `2. Inspect real target source files using \`grep_search\` and AST \`read_file\`${activeDocsDir ? ` (plus architecture docs in \`${activeDocsDir}\`)` : ""}.\n` +
+      `3. Write a concrete \`plan.md\` containing: Architecture Overview, valid \`mermaid\` sequence/impact diagram, exact list of files & symbols to modify (wrapped in backticks), locking/error-handling design, and test strategy. Save it via \`speckit_write_artifact(slug="${slug}", stage="plan", content=...)\`.` +
+      (mode === "replan" ? `\n4. Also update \`tasks.md\` via \`speckit_write_artifact(slug="${slug}", stage="tasks", content=...)\` while preserving unaffected completed \`[x]\` items.` : "");
+  } else if (mode === "tasks") {
+    prompt =
+      `/speckit.tasks for feature \`${slug}\`:\n` +
+      `Call \`speckit_read_context(slug="${slug}")\`, then break \`plan.md\` into an ordered, bite-sized Markdown checklist (\`- [ ] T1: ...\`, \`- [ ] T2: ...\`) with exact file paths in backticks and dependencies ordered first (unit tests at the end). Save it via \`speckit_write_artifact(slug="${slug}", stage="tasks", content=...)\`.`;
+  } else if (mode === "implement") {
+    prompt =
+      `/speckit.implement for feature \`${slug}\`:\n` +
+      `1. Call \`speckit_read_context(slug="${slug}")\` to load \`constitution.md\`, \`spec.md\`, \`plan.md\`, and \`tasks.md\`.\n` +
+      `2. Pick the next unchecked \`- [ ]\` task in \`tasks.md\`, inspect target files with \`read_file\`, apply surgical edits with \`edit_file\`/\`write_file\`, and mark it done via \`speckit_check_task(slug="${slug}", task_index=<idx>, done=true)\`.\n` +
+      `3. Strictly respect all rules in \`constitution.md\` (never edit production code when writing unit tests).`;
+  } else if (mode === "verify_review") {
+    prompt =
+      `Call \`speckit_read_context(slug="${slug}")\` and inspect the latest build/test output in \`verify.md\`. Summarize pass/fail status and any remaining action items.`;
+  } else if (mode === "rtc_comment") {
+    prompt =
+      `Call \`speckit_read_context(slug="${slug}")\`, draft a concise technical update for IBM RTC #${meta?.rtc_id || ""}, and post it via \`rtc_add_comment\` only if Allow Comment on RTC is enabled (otherwise show the drafted comment for me to copy).`;
+  }
+
+  if (prompt) _dispatchToAIAgent(prompt);
+}
+
+function sendFlowCustomNoteToAI() {
+  const inp = $("#flow-ai-note");
+  const note = (inp?.value || "").trim();
+  if (!note) return;
+  const slug = _flowCurrent?.meta?.slug || "";
+  const prompt = slug
+    ? `[Spec-Kit Feature: \`${slug}\`, Stage: \`${_flowSelectedStage}\`]\nFirst call \`speckit_read_context(slug="${slug}")\` for context, then fulfill:\n${note}`
+    : note;
+  if (inp) inp.value = "";
+  _dispatchToAIAgent(prompt);
+}
+
+async function resyncFlowFromRtc() {
+  if (!_flowCurrent?.meta?.slug) return;
+  const btn = $("#btn-flow-resync-rtc");
+  if (btn) { btn.disabled = true; btn.textContent = "⏳ Syncing RTC…"; }
+  try {
+    const res = await api(`/api/flow/features/${encodeURIComponent(_flowCurrent.meta.slug)}/resync-rtc`, { method: "POST" });
+    if (res.feature) _flowCurrent = res.feature;
+    renderFlowWorkspace();
+    toast("IBM RTC Re-Synced 🔄", "Updated spec.md with latest RTC description & comments.", "ok", 3200);
+  } catch (err) {
+    toast("RTC Re-Sync Failed", err.message, "err", 4000);
+  } finally {
+    if (btn) btn.disabled = false;
+  }
+}
+
+async function exportFlowFeatureToDocs() {
+  if (!_flowCurrent?.meta?.slug) return;
+  await saveCurrentFlowArtifact(true);
+  const activeDocsDir = typeof aiGetActiveDocsDir === "function" ? aiGetActiveDocsDir() : "";
+  try {
+    const res = await api(`/api/flow/features/${encodeURIComponent(_flowCurrent.meta.slug)}/export-rst`, {
+      method: "POST",
+      body: JSON.stringify({ docs_dir: activeDocsDir }),
+    });
+    if (res.feature) _flowCurrent = res.feature;
+    renderFlowWorkspace();
+    toast("Exported to Sphinx Docs 📚", `Saved ${res.rst_rel} (0 AI tokens). Opening in Docs…`, "ok", 3200);
+    if (typeof switchTab === "function") switchTab("docs");
+    setTimeout(() => {
+      if (typeof refreshDocsFiles === "function") refreshDocsFiles(res.rst_rel);
+      if (typeof loadDocsTree === "function") loadDocsTree();
+    }, 150);
+  } catch (err) {
+    toast("Export to Docs Failed", err.message, "err", 4500);
+  }
+}
+
+async function runFlowVerifyCmd(action) {
+  if (_flowRunningCmd || !_flowCurrent?.meta?.slug) return;
+  _flowRunningCmd = true;
+  _flowLastVerifyError = "";
+  const con = $("#flow-verify-console");
+  const stopBtn = $("#btn-flow-run-stop");
+  const fixBtn = $("#btn-flow-autofix-ai");
+  if (stopBtn) stopBtn.classList.remove("hidden");
+  if (fixBtn) fixBtn.classList.add("hidden");
+  ["#btn-flow-run-build", "#btn-flow-run-deploy", "#btn-flow-run-test"].forEach(s => {
+    const b = $(s); if (b) b.disabled = true;
+  });
+  _setFlowBadge(`Running ${action}…`, "running");
+  if (con) con.textContent = `⏳ Executing ${action} for ${_flowCurrent.meta.slug}…\n`;
+
+  try {
+    const res = await api(`/api/flow/features/${encodeURIComponent(_flowCurrent.meta.slug)}/run`, {
+      method: "POST",
+      body: JSON.stringify({ action }),
+    });
+    if (res.feature) _flowCurrent = res.feature;
+    if (con) con.textContent = `$ ${res.cmd}\n(exit code: ${res.exit_code})\n\n${res.output || "(no output)"}`;
+    if (res.passed) {
+      _flowRetryCounter = 0;
+      toast("Verification Passed ✅", `${res.cmd} succeeded (exit 0).`, "ok", 3200);
+    } else {
+      _flowLastVerifyError = `${res.cmd} failed (exit ${res.exit_code}):\n${(res.output || "").slice(-2000)}`;
+      if (fixBtn) fixBtn.classList.remove("hidden");
+      toast("Verification Failed ❌", `${res.cmd} exited with ${res.exit_code}. Click 'Send Error to AI' to auto-fix.`, "err", 4500);
+    }
+    renderFlowWorkspace();
+  } catch (err) {
+    if (con) con.textContent = `✕ Error: ${err.message}`;
+    toast("Run Failed", err.message, "err", 4000);
+  } finally {
+    _flowRunningCmd = false;
+    if (stopBtn) stopBtn.classList.add("hidden");
+    ["#btn-flow-run-build", "#btn-flow-run-deploy", "#btn-flow-run-test"].forEach(s => {
+      const b = $(s); if (b) b.disabled = false;
+    });
+  }
+}
+
+async function stopFlowVerifyCmd() {
+  try {
+    await api("/api/flow/run/stop", { method: "POST" });
+    toast("Stop Signal Sent ⏹", "Stopping active verification command…", "info", 2500);
+  } catch { /* ignore */ }
+}
+
+function sendFlowVerifyErrorToAI() {
+  if (!_flowCurrent?.meta?.slug) return;
+  if (_flowRetryCounter >= FLOW_MAX_RETRIES) {
+    toast("Retry Limit Reached", `Reached max ${FLOW_MAX_RETRIES} auto-fix retries. Please inspect the error manually to avoid token loops.`, "err", 4500);
+    return;
+  }
+  _flowRetryCounter += 1;
+  const slug = _flowCurrent.meta.slug;
+  const errSnippet = _flowLastVerifyError || (_flowCurrent.artifacts?.verify || "").slice(-2000);
+  const prompt =
+    `[Spec-Kit Auto-Fix Retry ${_flowRetryCounter}/${FLOW_MAX_RETRIES} for \`${slug}\`]\n` +
+    `1. Call \`speckit_read_context(slug="${slug}")\` to review \`constitution.md\`, \`spec.md\`, and \`plan.md\`.\n` +
+    `2. Diagnose and fix the following build/test failure with a surgical code patch:\n\n\`\`\`text\n${errSnippet}\n\`\`\``;
+  _dispatchToAIAgent(prompt);
+}
+
+/* ---------------- Modals: New Feature / Constitution / Config ---------------- */
+
+async function openFlowNewFeatureModal() {
+  _setFlowNewSourceTab("rtc");
+  ["#flow-new-rtc-id", "#flow-new-gerrit-cl", "#flow-new-title", "#flow-new-brief"].forEach(s => {
+    const el = $(s); if (el) el.value = "";
+  });
+  // Populate Current Tasks dropdown
+  const tSel = $("#flow-new-task-id");
+  if (tSel) {
+    tSel.innerHTML = `<option value="">Loading tasks…</option>`;
+    try {
+      const res = await api("/api/tasks?category=current&horizon=all&include_done=0");
+      const tasks = res.tasks || [];
+      tSel.innerHTML = tasks.length
+        ? tasks.map(t => `<option value="${esc(t.id)}">${esc(t.title)}</option>`).join("")
+        : `<option value="">(No active current tasks)</option>`;
+    } catch {
+      tSel.innerHTML = `<option value="">(Failed to load tasks)</option>`;
+    }
+  }
+  $("#modal-flow-new-feature")?.classList.remove("hidden");
+}
+
+async function submitFlowNewFeature() {
+  const btn = $("#btn-flow-new-create");
+  if (btn) { btn.disabled = true; btn.textContent = "⏳ Creating…"; }
+  try {
+    const payload = {
+      source_type: _flowNewSource,
+      rtc_id: ($("#flow-new-rtc-id")?.value || "").trim(),
+      task_id: ($("#flow-new-task-id")?.value || "").trim(),
+      gerrit_cl: ($("#flow-new-gerrit-cl")?.value || "").trim(),
+      title: ($("#flow-new-title")?.value || "").trim(),
+      project: ($("#flow-new-project")?.value || "").trim(),
+      aosp_version: ($("#flow-new-version")?.value || "").trim(),
+      brief: ($("#flow-new-brief")?.value || "").trim(),
+    };
+    const res = await api("/api/flow/features", {
+      method: "POST",
+      body: JSON.stringify(payload),
+    });
+    $("#modal-flow-new-feature")?.classList.add("hidden");
+    _flowCurrent = res.feature || null;
+    _flowSelectedStage = "specify";
+    if (_flowCurrent?.meta?.slug) {
+      try { localStorage.setItem(FLOW_ACTIVE_SLUG_KEY, _flowCurrent.meta.slug); } catch { /* ignore */ }
+    }
+    await loadFlowFeatures(true);
+    toast("Spec-Kit Feature Created 🌊", _flowCurrent?.meta?.title || "Ready to specify!", "ok", 3000);
+  } catch (err) {
+    toast("Create Feature Failed", err.message, "err", 4000);
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = "➕ Create Feature"; }
+  }
+}
+
+async function deleteCurrentFlowFeature() {
+  const slug = _flowCurrent?.meta?.slug;
+  if (!slug) return;
+  if (!confirm(`Delete Spec-Kit feature "${slug}" and all its Markdown artifacts?`)) return;
+  try {
+    await api(`/api/flow/features/${encodeURIComponent(slug)}`, { method: "DELETE" });
+    _flowCurrent = null;
+    try { localStorage.removeItem(FLOW_ACTIVE_SLUG_KEY); } catch { /* ignore */ }
+    await loadFlowFeatures(false);
+    toast("Feature Deleted 🗑", slug, "ok", 2500);
+  } catch (err) {
+    toast("Delete Failed", err.message, "err", 3500);
+  }
+}
+
+async function openFlowConstitutionModal() {
+  try {
+    const res = await api("/api/flow/constitution");
+    _flowConstitution = String(res?.content || "");
+    if ($("#flow-const-editor")) $("#flow-const-editor").value = _flowConstitution;
+    $("#modal-flow-constitution")?.classList.remove("hidden");
+  } catch (err) {
+    toast("Load Constitution Failed", err.message, "err");
+  }
+}
+
+async function saveFlowConstitutionFromModal() {
+  const txt = $("#flow-const-editor")?.value ?? "";
+  try {
+    await api("/api/flow/constitution", { method: "POST", body: JSON.stringify({ content: txt }) });
+    _flowConstitution = txt;
+    $("#modal-flow-constitution")?.classList.add("hidden");
+    renderFlowWorkspace();
+    toast("Constitution Saved 📜", "Saved to config/overlay/speckit/constitution.md", "ok", 2500);
+  } catch (err) {
+    toast("Save Failed", err.message, "err");
+  }
+}
+
+async function openFlowConfigModal() {
+  try {
+    const res = await api("/api/flow/config");
+    const c = res?.config || {};
+    if ($("#flow-cfg-upstream-url")) $("#flow-cfg-upstream-url").value = c.upstream_url || "https://github.com/github/spec-kit.git";
+    if ($("#flow-cfg-sync-days")) $("#flow-cfg-sync-days").value = String(c.auto_sync_days ?? 7);
+    if ($("#flow-cfg-docs-subdir")) $("#flow-cfg-docs-subdir").value = c.docs_export_subdir || "specs";
+    if ($("#flow-cfg-auto-inject")) $("#flow-cfg-auto-inject").checked = c.auto_inject_to_ai !== false;
+    const stEl = $("#flow-cfg-sync-status");
+    if (stEl) {
+      stEl.textContent = c.last_synced_at
+        ? `Upstream synced at ${c.last_synced_at} (${c.upstream_cloned ? "cloned locally" : "fallback active"}).`
+        : "Upstream templates: not synced yet (offline built-in templates active).";
+    }
+    $("#modal-flow-config")?.classList.remove("hidden");
+  } catch (err) {
+    toast("Load Config Failed", err.message, "err");
+  }
+}
+
+async function saveFlowConfigFromModal() {
+  try {
+    await api("/api/flow/config", {
+      method: "POST",
+      body: JSON.stringify({
+        upstream_url: ($("#flow-cfg-upstream-url")?.value || "").trim(),
+        auto_sync_days: parseInt($("#flow-cfg-sync-days")?.value || "7", 10),
+        docs_export_subdir: ($("#flow-cfg-docs-subdir")?.value || "specs").trim(),
+        auto_inject_to_ai: Boolean($("#flow-cfg-auto-inject")?.checked),
+      }),
+    });
+    $("#modal-flow-config")?.classList.add("hidden");
+    toast("Spec-Kit Config Saved ⚙", "Saved to config/overlay/speckit/config.json", "ok", 2500);
+  } catch (err) {
+    toast("Save Config Failed", err.message, "err");
+  }
+}
+
+async function syncFlowUpstreamSpecKit() {
+  const btn = $("#btn-flow-sync-upstream");
+  const stEl = $("#flow-cfg-sync-status");
+  if (btn) { btn.disabled = true; btn.textContent = "⏳ Syncing…"; }
+  if (stEl) stEl.textContent = "Shallow-cloning / pulling github/spec-kit (--depth 1)…";
+  try {
+    const res = await api("/api/flow/sync-upstream", { method: "POST" });
+    if (stEl) stEl.textContent = `✓ Synced (${res.action}) at ${res.synced_at} · ${res.templates_count || 0} template(s).`;
+    toast("Spec-Kit Synced ⟳", `Synced upstream templates (${res.templates_count || 0} files).`, "ok", 3500);
+  } catch (err) {
+    if (stEl) stEl.textContent = `✕ ${err.message}`;
+    toast("Upstream Sync Failed", err.message, "err", 4500);
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = "⟳ Sync Spec-Kit"; }
   }
 }

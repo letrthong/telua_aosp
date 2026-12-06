@@ -1,0 +1,1145 @@
+#!/usr/bin/env python3
+# ==============================================================================
+# Copyright (C) 2026 Thong Le <letrthong@gmail.com>
+# Author & Maintainer: Thong Le <letrthong@gmail.com>
+#
+# Contribution History:
+#   - 2026-12: Thong Le <letrthong@gmail.com> (Architecture & Domain Design)
+#   - 2026-12: Antigravity AI - Google DeepMind (Implementation & Refactoring)
+#
+# Licensed under the Apache License, Version 2.0 (the "License");
+# you may not use this file except in compliance with the License.
+# You may obtain a copy of the License at
+#
+#     http://www.apache.org/licenses/LICENSE-2.0
+# ==============================================================================
+#
+# telua_web_flow.py — Spec-Kit++ (Spec-Driven Development) Backend for Tab Flow
+#   - Storage: config/overlay/speckit/ (private, git-ignored)
+#       * config.json              : Spec-Kit settings (upstream_url, auto_sync_days, ...)
+#       * constitution.md          : Project-wide non-negotiable engineering rules
+#       * upstream/                : Optional shallow clone of github/spec-kit (--depth 1)
+#       * <feature-slug>/
+#           - meta.json            : Feature metadata, stage states, spec_hash, export info
+#           - spec.md              : Stage 02 — Functional specification & clarifications
+#           - plan.md              : Stage 03 — Technical architecture & Mermaid diagrams
+#           - tasks.md             : Stage 04 — Ordered executable checklist (- [ ] / - [x])
+#           - verify.md            : Stage 06 — Build / Deploy / Unit Test logs & verdict
+#   - Deterministic zero-token Markdown -> Sphinx .rst exporter (+ toctree auto-link)
+#   - Real tel b / tel b -n / tel t runner with single-run lock & stop control
+# ==============================================================================
+
+import hashlib
+import json
+import os
+import re
+import shutil
+import subprocess
+import threading
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Dict, List, Optional, Tuple
+
+from flask import Blueprint, jsonify, request
+
+flow_bp = Blueprint("flow", __name__)
+
+_FLOW_LOCK = threading.Lock()
+_RUN_LOCK = threading.Lock()
+_ACTIVE_RUN_PROC: Optional[subprocess.Popen] = None
+_ACTIVE_RUN_META: Dict[str, str] = {}
+_ACTIVE_CONTEXT: Dict[str, str] = {"slug": "", "stage": "specify"}
+
+VALID_ARTIFACTS = ("spec", "plan", "tasks", "verify")
+VALID_STAGES = ("constitution", "specify", "plan", "tasks", "implement", "verify", "report")
+VALID_STAGE_STATES = ("idle", "draft", "approved", "running", "done", "failed")
+
+_DEFAULT_FLOW_CFG = {
+    "upstream_url": "https://github.com/github/spec-kit.git",
+    "auto_sync_days": 7,
+    "last_synced_at": "",
+    "auto_inject_to_ai": True,
+    "docs_export_subdir": "specs",
+}
+
+_DEFAULT_CONSTITUTION = """# Project Engineering Constitution (Spec-Kit)
+
+> Non-negotiable engineering principles enforced across all Specs, Plans, Tasks, and Implementations.
+
+## 1. Architecture & Code Quality
+- Follow existing module boundaries, AIDL/HAL contracts, and thread-safety/locking conventions.
+- Always inspect surrounding class context (lifecycle, locks, error paths) before editing code.
+- Prefer small, surgical, reviewable diffs over broad unrelated rewrites.
+
+## 2. Spec-Driven Workflow Discipline
+- Never jump straight into code before requirements and edge cases are documented in `spec.md`.
+- Explicitly list open ambiguities under **Clarification Questions** rather than guessing.
+- When requirements change mid-flight, update `spec.md` first, then re-align `plan.md` and `tasks.md`.
+
+## 3. Unit Testing & Safety
+- When writing or expanding Unit Tests, **never modify production source code** just to make tests pass.
+- Verify changes with real build (`tel b`) and unit tests (`tel t`) before marking a feature Done.
+- Never commit secrets, credentials, or internal host URLs into shared repository files.
+
+## 4. Documentation & Traceability
+- Keep Mermaid diagrams valid for Sphinx (`.. mermaid::`, quote labels containing `()` or `&`).
+- Link every feature/fix back to its source ticket (IBM RTC / Gerrit CL / Task ID).
+"""
+
+
+def _repo_root() -> Path:
+    return Path(__file__).resolve().parent.parent.parent
+
+
+def _speckit_dir() -> Path:
+    d = _repo_root() / "config" / "overlay" / "speckit"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _now_iso() -> str:
+    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+
+
+def _sha1_short(text: str) -> str:
+    return hashlib.sha1(str(text or "").encode("utf-8", errors="replace")).hexdigest()[:12]
+
+
+def _slugify(raw: str) -> str:
+    s = re.sub(r"[^a-zA-Z0-9_-]+", "_", str(raw or "").strip().lower()).strip("_-")
+    if not s:
+        s = "feature_" + datetime.now().strftime("%Y%m%d_%H%M%S")
+    return s[:64]
+
+
+def _safe_feature_dir(slug: str) -> Tuple[Optional[Path], str]:
+    clean = re.sub(r"[^a-zA-Z0-9_-]", "", str(slug or "").strip())
+    if not clean or clean in ("upstream", ".", ".."):
+        return None, "Invalid feature slug."
+    base = _speckit_dir().resolve()
+    target = (base / clean).resolve()
+    try:
+        target.relative_to(base)
+    except ValueError:
+        return None, "Invalid feature path."
+    return target, ""
+
+
+# ------------------------------------------------------------------------------
+# Config & Constitution
+# ------------------------------------------------------------------------------
+
+def get_flow_config() -> dict:
+    with _FLOW_LOCK:
+        cfg = dict(_DEFAULT_FLOW_CFG)
+        p = _speckit_dir() / "config.json"
+        if p.is_file():
+            try:
+                raw = json.loads(p.read_text(encoding="utf-8"))
+                if isinstance(raw, dict):
+                    cfg.update(raw)
+            except Exception:
+                pass
+        upstream_dir = _speckit_dir() / "upstream"
+        cfg["upstream_cloned"] = (upstream_dir / ".git").exists() or upstream_dir.is_dir()
+        return cfg
+
+
+def save_flow_config(updates: dict) -> dict:
+    if not isinstance(updates, dict):
+        return get_flow_config()
+    with _FLOW_LOCK:
+        cfg = dict(_DEFAULT_FLOW_CFG)
+        p = _speckit_dir() / "config.json"
+        if p.is_file():
+            try:
+                raw = json.loads(p.read_text(encoding="utf-8"))
+                if isinstance(raw, dict):
+                    cfg.update(raw)
+            except Exception:
+                pass
+        if "upstream_url" in updates and str(updates["upstream_url"] or "").strip():
+            cfg["upstream_url"] = str(updates["upstream_url"]).strip()
+        if "auto_sync_days" in updates:
+            try:
+                cfg["auto_sync_days"] = max(0, min(int(updates["auto_sync_days"]), 365))
+            except (TypeError, ValueError):
+                pass
+        if "auto_inject_to_ai" in updates:
+            cfg["auto_inject_to_ai"] = bool(updates["auto_inject_to_ai"])
+        if "docs_export_subdir" in updates:
+            sub = re.sub(r"[^a-zA-Z0-9/_-]", "", str(updates["docs_export_subdir"] or "").strip()).strip("/")
+            cfg["docs_export_subdir"] = sub or "specs"
+        if "last_synced_at" in updates:
+            cfg["last_synced_at"] = str(updates["last_synced_at"] or "")
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps(cfg, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        return cfg
+
+
+def get_constitution() -> str:
+    with _FLOW_LOCK:
+        p = _speckit_dir() / "constitution.md"
+        if not p.is_file():
+            p.parent.mkdir(parents=True, exist_ok=True)
+            p.write_text(_DEFAULT_CONSTITUTION, encoding="utf-8")
+            return _DEFAULT_CONSTITUTION
+        return p.read_text(encoding="utf-8", errors="replace")
+
+
+def save_constitution(content: str) -> str:
+    with _FLOW_LOCK:
+        p = _speckit_dir() / "constitution.md"
+        p.parent.mkdir(parents=True, exist_ok=True)
+        txt = str(content or "")
+        p.write_text(txt, encoding="utf-8")
+        return txt
+
+
+def sync_upstream_speckit() -> Tuple[bool, dict, str]:
+    """Shallow-clone or fast-forward pull github/spec-kit into config/overlay/speckit/upstream/."""
+    cfg = get_flow_config()
+    url = str(cfg.get("upstream_url") or _DEFAULT_FLOW_CFG["upstream_url"]).strip()
+    if not url.startswith(("https://", "http://", "git@")):
+        return False, {}, "Invalid upstream_url (expected https:// or git@ URL)."
+
+    upstream = _speckit_dir() / "upstream"
+    try:
+        if (upstream / ".git").exists():
+            proc = subprocess.run(
+                ["git", "-C", str(upstream), "pull", "--ff-only", "--depth", "1"],
+                capture_output=True,
+                text=True,
+                timeout=45,
+            )
+            action = "pull"
+        else:
+            if upstream.exists():
+                shutil.rmtree(upstream, ignore_errors=True)
+            proc = subprocess.run(
+                ["git", "clone", "--depth", "1", url, str(upstream)],
+                capture_output=True,
+                text=True,
+                timeout=60,
+            )
+            action = "clone"
+    except FileNotFoundError:
+        return False, {}, "git binary not found in PATH."
+    except subprocess.TimeoutExpired:
+        return False, {}, "Timed out syncing upstream Spec-Kit repository (check network/proxy)."
+    except Exception as exc:
+        return False, {}, str(exc)
+
+    if proc.returncode != 0:
+        err = (proc.stderr or proc.stdout or "git command failed").strip()[:400]
+        return False, {}, f"Spec-Kit upstream {action} failed: {err}"
+
+    # List discovered template files
+    tpls = []
+    for p in sorted(upstream.rglob("*.md")):
+        if ".git" in p.parts:
+            continue
+        rel = p.relative_to(upstream).as_posix()
+        if "template" in rel.lower() or "memory" in rel.lower():
+            tpls.append(rel)
+    now = _now_iso()
+    save_flow_config({"last_synced_at": now})
+    return True, {
+        "action": action,
+        "synced_at": now,
+        "templates_count": len(tpls),
+        "templates": tpls[:20],
+    }, ""
+
+
+# ------------------------------------------------------------------------------
+# Feature Workspaces CRUD
+# ------------------------------------------------------------------------------
+
+def _read_feature_unlocked(fdir: Path) -> Optional[dict]:
+    meta_file = fdir / "meta.json"
+    if not meta_file.is_file():
+        return None
+    try:
+        meta = json.loads(meta_file.read_text(encoding="utf-8"))
+        if not isinstance(meta, dict):
+            return None
+    except Exception:
+        return None
+
+    artifacts = {}
+    for art in VALID_ARTIFACTS:
+        p = fdir / f"{art}.md"
+        artifacts[art] = p.read_text(encoding="utf-8", errors="replace") if p.is_file() else ""
+
+    spec_hash = _sha1_short(artifacts["spec"])
+    plan_spec_hash = str(meta.get("plan_spec_hash") or "")
+    tasks_spec_hash = str(meta.get("tasks_spec_hash") or "")
+
+    outdated = {
+        "plan": bool(artifacts["plan"].strip() and plan_spec_hash and plan_spec_hash != spec_hash),
+        "tasks": bool(artifacts["tasks"].strip() and tasks_spec_hash and tasks_spec_hash != spec_hash),
+    }
+
+    # Count checklist progress in tasks.md
+    done_cnt = len(re.findall(r"^\s*[-*]\s+\[[xX]\]", artifacts["tasks"], flags=re.MULTILINE))
+    todo_cnt = len(re.findall(r"^\s*[-*]\s+\[ \]", artifacts["tasks"], flags=re.MULTILINE))
+    total_cnt = done_cnt + todo_cnt
+
+    # Check if exported .rst is out of sync with latest artifact edit
+    exported_at = str(meta.get("exported_rst_at") or "")
+    updated_at = str(meta.get("updated_at") or "")
+    rst_out_of_sync = bool(exported_at and updated_at and updated_at > exported_at)
+
+    meta["slug"] = fdir.name
+    meta["spec_hash"] = spec_hash
+    meta["outdated"] = outdated
+    meta["tasks_done"] = done_cnt
+    meta["tasks_total"] = total_cnt
+    meta["rst_out_of_sync"] = rst_out_of_sync
+    return {"meta": meta, "artifacts": artifacts}
+
+
+def list_features() -> List[dict]:
+    with _FLOW_LOCK:
+        base = _speckit_dir()
+        items = []
+        for p in sorted(base.iterdir()):
+            if not p.is_dir() or p.name == "upstream":
+                continue
+            data = _read_feature_unlocked(p)
+            if data:
+                items.append(data["meta"])
+        items.sort(key=lambda m: str(m.get("updated_at") or ""), reverse=True)
+        return items
+
+
+def get_feature(slug: str) -> Tuple[Optional[dict], str]:
+    fdir, err = _safe_feature_dir(slug)
+    if err or fdir is None:
+        return None, err
+    with _FLOW_LOCK:
+        data = _read_feature_unlocked(fdir)
+        if not data:
+            return None, f"Feature '{slug}' not found."
+        return data, ""
+
+
+def create_feature(payload: dict) -> Tuple[Optional[dict], str]:
+    source_type = str(payload.get("source_type") or "custom").strip().lower()
+    title = str(payload.get("title") or "").strip()
+    brief = str(payload.get("brief") or "").strip()
+    rtc_id = re.sub(r"[^0-9]", "", str(payload.get("rtc_id") or "").strip())
+    gerrit_cl = re.sub(r"[^0-9]", "", str(payload.get("gerrit_cl") or "").strip())
+    task_id = str(payload.get("task_id") or "").strip()
+    project = str(payload.get("project") or "").strip()
+    aosp_version = str(payload.get("aosp_version") or "").strip()
+    source_url = ""
+    extra_context = ""
+
+    # Auto-ingest from IBM RTC
+    if source_type == "rtc" and rtc_id:
+        try:
+            from .ai_rtc import fetch_rtc_work_item_detail, fetch_rtc_work_item_comments
+            ok, item, err = fetch_rtc_work_item_detail(rtc_id)
+            if ok and item:
+                title = title or f"RTC {rtc_id}: {item.get('title') or '(untitled)'}"
+                source_url = str(item.get("url") or "")
+                desc = str(item.get("description") or "").strip()
+                meta_lines = [
+                    f"- **IBM RTC Work Item**: `RTC {rtc_id}`" + (f" ({source_url})" if source_url else ""),
+                    f"- **Type / Status / Priority**: {item.get('type') or '-'} | {item.get('status') or '-'} | {item.get('priority') or '-'}",
+                    f"- **Owner**: {item.get('owner') or '-'}",
+                ]
+                extra_context = "\n".join(meta_lines)
+                if desc:
+                    brief = f"{brief}\n\n{desc}".strip() if brief else desc
+                c_ok, comments, _ = fetch_rtc_work_item_comments(rtc_id, limit=8)
+                if c_ok and comments:
+                    cmt_lines = ["\n### Recent IBM RTC Comments"]
+                    for c in comments:
+                        cmt_lines.append(f"- **[{c.get('created') or '-'}] {c.get('author') or 'user'}**: {c.get('text') or ''}")
+                    extra_context += "\n" + "\n".join(cmt_lines)
+            elif not title:
+                title = f"RTC {rtc_id}"
+                if err:
+                    extra_context = f"- **RTC Fetch Note**: {err}"
+        except Exception as exc:
+            if not title:
+                title = f"RTC {rtc_id}"
+            extra_context = f"- **RTC Fetch Note**: {exc}"
+
+    # Auto-ingest from Gerrit CL
+    elif source_type == "gerrit" and gerrit_cl:
+        try:
+            from .ai_gerrit import fetch_gerrit_change_detail
+            ok, d, err = fetch_gerrit_change_detail(gerrit_cl)
+            if ok and d:
+                title = title or f"CL {gerrit_cl}: {d.get('subject') or '(no subject)'}"
+                project = project or str(d.get("project") or "")
+                cmsg = str(d.get("commit_message") or "").strip()
+                rtc_list = d.get("rtc_ids") or []
+                if rtc_list and not rtc_id:
+                    rtc_id = str(rtc_list[0])
+                extra_context = (
+                    f"- **Gerrit CL**: `CL #{gerrit_cl}` (Branch: `{d.get('branch') or '-'}` · Owner: `{d.get('owner') or '-'}`)\n"
+                    f"- **Changed Files**: {', '.join((d.get('files') or [])[:15]) or '(none)'}"
+                )
+                if cmsg:
+                    brief = f"{brief}\n\n{cmsg}".strip() if brief else cmsg
+            elif not title:
+                title = f"CL {gerrit_cl}"
+        except Exception:
+            if not title:
+                title = f"CL {gerrit_cl}"
+
+    # Auto-ingest from existing Telua Task
+    elif source_type == "task" and task_id:
+        try:
+            from .telua_web_tasks import list_tasks
+            tasks, _ = list_tasks(horizon="all", include_done=True)
+            matched = next((t for t in tasks if t.get("id") == task_id), None)
+            if matched:
+                title = title or str(matched.get("title") or task_id)
+                project = project or str(matched.get("project") or "")
+                rtc_id = rtc_id or str(matched.get("rtc_id") or "")
+                gerrit_cl = gerrit_cl or str(matched.get("gerrit_change_id") or "")
+                source_url = str(matched.get("rtc_url") or matched.get("gerrit_url") or "")
+                notes = str(matched.get("notes") or "").strip()
+                if notes:
+                    brief = f"{brief}\n\n{notes}".strip() if brief else notes
+        except Exception:
+            pass
+
+    if not title:
+        return None, "Feature title is required."
+
+    base_slug = _slugify(
+        (f"rtc_{rtc_id}_" if rtc_id else (f"cl_{gerrit_cl}_" if gerrit_cl else "")) + title[:40]
+    )
+    with _FLOW_LOCK:
+        base = _speckit_dir()
+        slug = base_slug
+        suffix = 2
+        while (base / slug).exists():
+            slug = f"{base_slug[:56]}_{suffix}"
+            suffix += 1
+        fdir = base / slug
+        fdir.mkdir(parents=True, exist_ok=True)
+
+        now = _now_iso()
+        spec_lines = [
+            f"# Spec: {title}",
+            "",
+            "## Source Metadata",
+            f"- **Feature Slug**: `{slug}`",
+            f"- **Source Type**: `{source_type}`",
+            f"- **Project / Target**: `{project or 'default'}` / `{aosp_version or 'default'}`",
+        ]
+        if extra_context:
+            spec_lines.append(extra_context)
+        spec_lines.extend([
+            "",
+            "## Problem Statement & Requirement (What & Why)",
+            brief or "_(Describe the user requirement, bug symptoms, or expected behavior here, then click **Generate Spec with AI**.)_",
+            "",
+            "## Acceptance Criteria",
+            "- [ ] AC-1: _(To be defined / generated from requirement)_",
+            "",
+            "## Edge Cases & Constraints",
+            "- _(List boundary conditions, concurrency/lifecycle constraints, backward compatibility)_",
+            "",
+            "## Clarification Questions (Open Ambiguities)",
+            "- _(None yet — click **Clarify** to ask AI Agent to surface ambiguities before planning)_",
+            "",
+        ])
+        spec_text = "\n".join(spec_lines)
+        (fdir / "spec.md").write_text(spec_text, encoding="utf-8")
+        (fdir / "plan.md").write_text("", encoding="utf-8")
+        (fdir / "tasks.md").write_text("", encoding="utf-8")
+        (fdir / "verify.md").write_text("", encoding="utf-8")
+
+        meta = {
+            "slug": slug,
+            "title": title[:200],
+            "source_type": source_type,
+            "rtc_id": rtc_id,
+            "gerrit_cl": gerrit_cl,
+            "task_id": task_id,
+            "source_url": source_url,
+            "project": project[:80],
+            "aosp_version": aosp_version[:40],
+            "stage_states": {
+                "constitution": "approved",
+                "specify": "draft",
+                "plan": "idle",
+                "tasks": "idle",
+                "implement": "idle",
+                "verify": "idle",
+                "report": "idle",
+            },
+            "plan_spec_hash": "",
+            "tasks_spec_hash": "",
+            "retry_count": 0,
+            "exported_rst_path": "",
+            "exported_rst_at": "",
+            "created_at": now,
+            "updated_at": now,
+        }
+        (fdir / "meta.json").write_text(json.dumps(meta, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        _ACTIVE_CONTEXT["slug"] = slug
+        _ACTIVE_CONTEXT["stage"] = "specify"
+        return _read_feature_unlocked(fdir), ""
+
+
+def save_feature_artifact(
+    slug: str,
+    artifact: str,
+    content: Optional[str] = None,
+    stage_state: Optional[str] = None,
+    stage_name: Optional[str] = None,
+) -> Tuple[Optional[dict], str]:
+    fdir, err = _safe_feature_dir(slug)
+    if err or fdir is None:
+        return None, err
+    art = str(artifact or "").strip().lower()
+    if art and art not in VALID_ARTIFACTS:
+        return None, f"Invalid artifact '{art}' (expected one of {', '.join(VALID_ARTIFACTS)})."
+
+    with _FLOW_LOCK:
+        meta_file = fdir / "meta.json"
+        if not meta_file.is_file():
+            return None, f"Feature '{slug}' not found."
+        meta = json.loads(meta_file.read_text(encoding="utf-8"))
+        now = _now_iso()
+
+        if art and content is not None:
+            (fdir / f"{art}.md").write_text(str(content), encoding="utf-8")
+
+        spec_text = (fdir / "spec.md").read_text(encoding="utf-8", errors="replace") if (fdir / "spec.md").is_file() else ""
+        spec_hash = _sha1_short(spec_text)
+
+        if art == "plan" and content is not None and str(content).strip():
+            meta["plan_spec_hash"] = spec_hash
+        if art == "tasks" and content is not None and str(content).strip():
+            meta["tasks_spec_hash"] = spec_hash
+
+        # Map artifact -> stage key
+        art_to_stage = {"spec": "specify", "plan": "plan", "tasks": "tasks", "verify": "verify"}
+        st_key = stage_name if stage_name in VALID_STAGES else art_to_stage.get(art, "")
+        if st_key:
+            states = meta.setdefault("stage_states", {})
+            if stage_state in VALID_STAGE_STATES:
+                states[st_key] = stage_state
+            elif content is not None and str(content).strip() and states.get(st_key) in (None, "", "idle"):
+                states[st_key] = "draft"
+
+        meta["updated_at"] = now
+        meta_file.write_text(json.dumps(meta, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        return _read_feature_unlocked(fdir), ""
+
+
+def toggle_task_checkbox(slug: str, task_index: int, done: Optional[bool] = None) -> Tuple[Optional[dict], str]:
+    fdir, err = _safe_feature_dir(slug)
+    if err or fdir is None:
+        return None, err
+    with _FLOW_LOCK:
+        p = fdir / "tasks.md"
+        if not p.is_file():
+            return None, f"tasks.md not found for '{slug}'."
+        lines = p.read_text(encoding="utf-8", errors="replace").splitlines()
+        cur_idx = 0
+        matched = False
+        for i, ln in enumerate(lines):
+            m = re.match(r"^(\s*[-*]\s+\[)([ xX])(\]\s*.*)$", ln)
+            if m:
+                if cur_idx == int(task_index):
+                    cur_done = m.group(2).lower() == "x"
+                    new_done = (not cur_done) if done is None else bool(done)
+                    lines[i] = f"{m.group(1)}{'x' if new_done else ' '}{m.group(3)}"
+                    matched = True
+                    break
+                cur_idx += 1
+        if not matched:
+            return None, f"Task checkbox index {task_index} not found."
+        p.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+        meta_file = fdir / "meta.json"
+        if meta_file.is_file():
+            meta = json.loads(meta_file.read_text(encoding="utf-8"))
+            meta["updated_at"] = _now_iso()
+            meta_file.write_text(json.dumps(meta, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        return _read_feature_unlocked(fdir), ""
+
+
+def delete_feature(slug: str) -> Tuple[bool, str]:
+    fdir, err = _safe_feature_dir(slug)
+    if err or fdir is None:
+        return False, err
+    with _FLOW_LOCK:
+        if not fdir.is_dir():
+            return False, f"Feature '{slug}' not found."
+        shutil.rmtree(fdir)
+        if _ACTIVE_CONTEXT.get("slug") == slug:
+            _ACTIVE_CONTEXT["slug"] = ""
+        return True, ""
+
+
+# ------------------------------------------------------------------------------
+# Deterministic Markdown -> Sphinx .rst Converter (0 LLM Tokens)
+# ------------------------------------------------------------------------------
+
+def _md_inline_to_rst(text: str) -> str:
+    s = str(text or "")
+    # Markdown links [label](url) -> `label <url>`_
+    s = re.sub(r"\[([^\]]+)\]\((https?://[^)\s]+)\)", r"`\1 <\2>`_", s)
+    # Inline code `code` -> ``code`` (avoid doubling existing ``code``)
+    s = re.sub(r"(?<!`)`([^`\n]+)`(?!`)", r"``\1``", s)
+    return s
+
+
+def _markdown_to_rst_body(md_text: str) -> str:
+    """Convert Spec-Kit Markdown (headings, mermaid/code blocks, tables, checklists) into valid Sphinx RST."""
+    lines = str(md_text or "").splitlines()
+    out: List[str] = []
+    i = 0
+    heading_chars = {1: "=", 2: "-", 3: "~", 4: "^"}
+
+    while i < len(lines):
+        ln = lines[i]
+        stripped = ln.strip()
+
+        # Fenced code / mermaid blocks
+        m_fence = re.match(r"^```(\S*)\s*$", stripped)
+        if m_fence:
+            lang = m_fence.group(1).strip().lower()
+            i += 1
+            block_lines: List[str] = []
+            while i < len(lines) and not lines[i].strip().startswith("```"):
+                block_lines.append(lines[i])
+                i += 1
+            if i < len(lines):
+                i += 1  # consume closing ```
+            if lang == "mermaid":
+                out.append(".. mermaid::")
+                out.append("")
+                for bl in block_lines:
+                    out.append(f"   {bl}" if bl.strip() else "")
+                out.append("")
+            else:
+                cb_lang = lang if lang and lang not in ("tex", "ascii") else "text"
+                out.append(f".. code-block:: {cb_lang}")
+                out.append("")
+                for bl in block_lines:
+                    out.append(f"   {bl}" if bl.strip() else "")
+                out.append("")
+            continue
+
+        # Markdown headings (# / ## / ### / ####)
+        m_head = re.match(r"^(#{1,4})\s+(.+?)\s*#*$", stripped)
+        if m_head:
+            lvl = len(m_head.group(1))
+            title = m_head.group(2).strip()
+            ch = heading_chars.get(lvl, "~")
+            out.append(title)
+            out.append(ch * max(len(title), 6))
+            out.append("")
+            i += 1
+            continue
+
+        # Markdown tables (| a | b |)
+        if stripped.startswith("|") and "|" in stripped[1:] and i + 1 < len(lines) and re.match(r"^\s*\|[\s:|-]+\|\s*$", lines[i + 1]):
+            headers = [c.strip() for c in stripped.strip("|").split("|")]
+            i += 2  # skip header + separator
+            rows: List[List[str]] = []
+            while i < len(lines) and lines[i].strip().startswith("|"):
+                cols = [c.strip() for c in lines[i].strip().strip("|").split("|")]
+                while len(cols) < len(headers):
+                    cols.append("")
+                rows.append(cols[:len(headers)])
+                i += 1
+            out.append(".. list-table::")
+            out.append("   :header-rows: 1")
+            out.append("")
+            for r_idx, row in enumerate([headers] + rows):
+                for c_idx, cell in enumerate(row):
+                    prefix = "   * - " if c_idx == 0 else "     - "
+                    out.append(f"{prefix}{_md_inline_to_rst(cell)}")
+            out.append("")
+            continue
+
+        # Checklists (- [x] / - [ ])
+        m_chk = re.match(r"^(\s*)[-*]\s+\[([ xX])\]\s+(.*)$", ln)
+        if m_chk:
+            indent = m_chk.group(1)
+            mark = "✅" if m_chk.group(2).lower() == "x" else "☐"
+            out.append(f"{indent}- {mark} {_md_inline_to_rst(m_chk.group(3))}")
+            i += 1
+            continue
+
+        # Blockquote (> ...)
+        if stripped.startswith(">"):
+            out.append("   " + _md_inline_to_rst(stripped.lstrip(">").strip()))
+            i += 1
+            continue
+
+        out.append(_md_inline_to_rst(ln))
+        i += 1
+
+    return "\n".join(out).strip() + "\n"
+
+
+def _ensure_toctree_entry(index_path: Path, entry: str, title: str) -> None:
+    if not index_path.is_file():
+        index_path.parent.mkdir(parents=True, exist_ok=True)
+        underline = "=" * max(len(title), 10)
+        index_path.write_text(
+            f"{title}\n{underline}\n\n.. toctree::\n   :maxdepth: 2\n\n   {entry}\n",
+            encoding="utf-8",
+        )
+        return
+    txt = index_path.read_text(encoding="utf-8", errors="replace")
+    if re.search(rf"^\s*{re.escape(entry)}\s*$", txt, flags=re.MULTILINE):
+        return
+    m = re.search(r"(^\.\.\s+toctree::.*(?:\n[ \t]+:[^\n]+)*\n)", txt, flags=re.MULTILINE)
+    if m:
+        pos = m.end()
+        new_txt = txt[:pos] + f"\n   {entry}\n" + txt[pos:].lstrip("\n")
+    else:
+        new_txt = txt.rstrip() + f"\n\n.. toctree::\n   :maxdepth: 2\n\n   {entry}\n"
+    index_path.write_text(new_txt, encoding="utf-8")
+
+
+def export_feature_to_rst(slug: str, docs_dir: Optional[str] = None) -> Tuple[Optional[dict], str]:
+    """Deterministically compile spec.md + plan.md + tasks.md + verify.md into Sphinx .rst."""
+    data, err = get_feature(slug)
+    if err or not data:
+        return None, err
+
+    cfg = get_flow_config()
+    subdir = str(cfg.get("docs_export_subdir") or "specs").strip("/") or "specs"
+
+    root = _repo_root()
+    if docs_dir and str(docs_dir).strip():
+        raw_d = Path(str(docs_dir).strip())
+        base_docs = raw_d if raw_d.is_absolute() else (root / raw_d)
+    else:
+        base_docs = root / "docs"
+    base_docs = base_docs.resolve()
+    if not base_docs.is_dir():
+        return None, f"Active Docs Directory does not exist: {base_docs.as_posix()}"
+
+    meta = data["meta"]
+    arts = data["artifacts"]
+    title = str(meta.get("title") or slug)
+    underline = "=" * max(len(title), 12)
+
+    sections = [
+        f"{title}\n{underline}\n",
+        ".. list-table:: Spec-Kit Metadata\n"
+        "   :widths: 24 76\n"
+        "   :header-rows: 1\n\n"
+        "   * - Field\n"
+        "     - Value\n"
+        f"   * - **Feature Slug**\n     - ``{slug}``\n"
+        f"   * - **Project / Target**\n     - ``{meta.get('project') or '-'}`` / ``{meta.get('aosp_version') or '-'}``\n"
+        f"   * - **IBM RTC / Gerrit**\n     - ``RTC {meta.get('rtc_id') or '-'}`` · ``CL #{meta.get('gerrit_cl') or '-'}``\n"
+        f"   * - **Tasks Progress**\n     - ``{meta.get('tasks_done', 0)}/{meta.get('tasks_total', 0)}``\n"
+        f"   * - **Exported At**\n     - ``{_now_iso()}``\n",
+    ]
+
+    for sec_title, key in (
+        ("Specification (What & Why)", "spec"),
+        ("Technical Plan (Architecture & Impact)", "plan"),
+        ("Execution Checklist (Tasks)", "tasks"),
+        ("Build & Verification Report", "verify"),
+    ):
+        body = (arts.get(key) or "").strip()
+        if not body:
+            continue
+        # Demote top-level # heading inside artifact so page has one H1
+        body_demoted = re.sub(r"^#\s+", "## ", body, flags=re.MULTILINE)
+        sections.append(f"{sec_title}\n{'-' * len(sec_title)}\n\n{_markdown_to_rst_body(body_demoted)}")
+
+    rst_text = "\n\n".join(sections).strip() + "\n"
+
+    # Validate Mermaid blocks using agent_tools guardrail
+    try:
+        from .agent_tools import _validate_rst_mermaid_blocks
+        m_err = _validate_rst_mermaid_blocks(rst_text)
+        if m_err:
+            return None, m_err
+    except Exception:
+        pass
+
+    target_rst = base_docs / subdir / f"{slug}.rst"
+    target_rst.parent.mkdir(parents=True, exist_ok=True)
+    target_rst.write_text(rst_text, encoding="utf-8")
+
+    # Auto-link into specs/index.rst and root index.rst
+    _ensure_toctree_entry(base_docs / subdir / "index.rst", slug, "Spec-Kit Specifications")
+    root_idx = base_docs / "index.rst"
+    if root_idx.is_file():
+        _ensure_toctree_entry(root_idx, f"{subdir}/index", "Documentation")
+
+    rel_rst = target_rst.relative_to(base_docs).as_posix()
+    now = _now_iso()
+    fdir, _ = _safe_feature_dir(slug)
+    if fdir:
+        with _FLOW_LOCK:
+            mf = fdir / "meta.json"
+            if mf.is_file():
+                m_obj = json.loads(mf.read_text(encoding="utf-8"))
+                m_obj["exported_rst_path"] = target_rst.as_posix()
+                m_obj["exported_rst_rel"] = rel_rst
+                m_obj["exported_rst_at"] = now
+                m_obj.setdefault("stage_states", {})["report"] = "done"
+                mf.write_text(json.dumps(m_obj, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+    return {
+        "rst_path": target_rst.as_posix(),
+        "rst_rel": rel_rst,
+        "docs_dir": base_docs.as_posix(),
+        "exported_at": now,
+    }, ""
+
+
+# ------------------------------------------------------------------------------
+# Real Build / Deploy / Unit Test Runner (Stage 06)
+# ------------------------------------------------------------------------------
+
+def run_feature_verification_cmd(slug: str, action: str) -> Tuple[bool, dict, str]:
+    """Run real `tel b`, `tel b -n`, or `tel t` for Stage 06 with single-run lock."""
+    global _ACTIVE_RUN_PROC, _ACTIVE_RUN_META
+    cmd_map = {
+        "build": "tel b --start-deploy false -y",
+        "deploy": "tel b -n",
+        "test": "tel t",
+    }
+    act = str(action or "").strip().lower()
+    if act not in cmd_map:
+        return False, {}, "Invalid action (expected 'build', 'deploy', or 'test')."
+
+    data, err = get_feature(slug)
+    if err or not data:
+        return False, {}, err
+
+    with _RUN_LOCK:
+        if _ACTIVE_RUN_PROC is not None and _ACTIVE_RUN_PROC.poll() is None:
+            return False, {}, "Another verification command is already running. Click Stop first."
+
+        shell_cmd = cmd_map[act]
+        root = _repo_root()
+        bash_bin = shutil.which("bash") or "bash"
+        try:
+            proc = subprocess.Popen(
+                [bash_bin, "-lc", shell_cmd],
+                cwd=str(root),
+                stdout=subprocess.PIPE,
+                stderr=subprocess.STDOUT,
+                text=True,
+                encoding="utf-8",
+                errors="replace",
+            )
+            _ACTIVE_RUN_PROC = proc
+            _ACTIVE_RUN_META = {"slug": slug, "action": act, "cmd": shell_cmd}
+        except Exception as exc:
+            return False, {}, f"Failed to launch `{shell_cmd}`: {exc}"
+
+    try:
+        out, _ = proc.communicate(timeout=300)
+        rc = proc.returncode
+    except subprocess.TimeoutExpired:
+        proc.kill()
+        out, _ = proc.communicate()
+        rc = -1
+        out = (out or "") + "\n[TIMEOUT] Command exceeded 300s limit and was terminated."
+    finally:
+        with _RUN_LOCK:
+            _ACTIVE_RUN_PROC = None
+            _ACTIVE_RUN_META = {}
+
+    tail = (out or "").strip()[-4000:]
+    passed = rc == 0
+    now = _now_iso()
+    entry = (
+        f"\n## [{now}] `{shell_cmd}` — {'PASS ✅' if passed else f'FAIL ❌ (exit {rc})'}\n\n"
+        f"```text\n{tail or '(no output)'}\n```\n"
+    )
+    prev_verify = data["artifacts"].get("verify") or "# Verification Report\n"
+    new_verify = (prev_verify.rstrip() + "\n" + entry).strip() + "\n"
+    save_feature_artifact(
+        slug,
+        "verify",
+        content=new_verify,
+        stage_state="done" if passed else "failed",
+        stage_name="verify",
+    )
+    return True, {
+        "action": act,
+        "cmd": shell_cmd,
+        "exit_code": rc,
+        "passed": passed,
+        "output": tail,
+    }, ""
+
+
+def stop_active_verification_cmd() -> Tuple[bool, str]:
+    global _ACTIVE_RUN_PROC
+    with _RUN_LOCK:
+        if _ACTIVE_RUN_PROC is None or _ACTIVE_RUN_PROC.poll() is not None:
+            return False, "No verification command is currently running."
+        try:
+            _ACTIVE_RUN_PROC.terminate()
+        except Exception:
+            pass
+        return True, "Termination signal sent to running command."
+
+
+# ------------------------------------------------------------------------------
+# AI Agent Tools (speckit_read_context / speckit_write_artifact / speckit_check_task)
+# ------------------------------------------------------------------------------
+
+def _tool_speckit_read_context(args: dict) -> str:
+    slug = str(args.get("slug") or _ACTIVE_CONTEXT.get("slug") or "").strip()
+    const_txt = get_constitution()
+    if not slug:
+        feats = list_features()
+        if feats:
+            slug = feats[0]["slug"]
+        else:
+            return f"=== SPEC-KIT CONSTITUTION ===\n{const_txt[:2500]}\n\n(No active Spec-Kit feature workspace found yet.)"
+
+    data, err = get_feature(slug)
+    if err or not data:
+        return f"[ERROR] {err}"
+    meta = data["meta"]
+    arts = data["artifacts"]
+    out = [
+        f"=== SPEC-KIT FEATURE: {slug} ({meta.get('title')}) ===",
+        f"Project: {meta.get('project') or '-'} | Target: {meta.get('aosp_version') or '-'} | RTC: {meta.get('rtc_id') or '-'} | Gerrit CL: {meta.get('gerrit_cl') or '-'}",
+        f"Stage States: {json.dumps(meta.get('stage_states') or {})}",
+        f"Outdated Flags: {json.dumps(meta.get('outdated') or {})}",
+        "",
+        "--- constitution.md ---",
+        const_txt[:2200],
+        "",
+        "--- spec.md ---",
+        (arts.get("spec") or "(empty)")[:3500],
+        "",
+        "--- plan.md ---",
+        (arts.get("plan") or "(empty)")[:3500],
+        "",
+        "--- tasks.md ---",
+        (arts.get("tasks") or "(empty)")[:2500],
+    ]
+    return "\n".join(out)
+
+
+def _tool_speckit_write_artifact(args: dict) -> str:
+    slug = str(args.get("slug") or _ACTIVE_CONTEXT.get("slug") or "").strip()
+    stage = str(args.get("stage") or args.get("artifact") or "").strip().lower()
+    stage_alias = {"specify": "spec", "spec": "spec", "plan": "plan", "tasks": "tasks", "verify": "verify"}
+    art = stage_alias.get(stage, "")
+    content = args.get("content")
+    if not slug:
+        return "[ERROR] Missing feature `slug` (no active Spec-Kit feature selected)."
+    if not art:
+        return "[ERROR] Invalid `stage` (expected 'spec', 'plan', 'tasks', or 'verify')."
+    if content is None or not str(content).strip():
+        return "[ERROR] `content` cannot be empty."
+    data, err = save_feature_artifact(slug, art, content=str(content), stage_state="draft")
+    if err or not data:
+        return f"[ERROR] {err}"
+    return f"[SUCCESS] Updated Spec-Kit `{slug}/{art}.md` ({len(str(content))} chars). User can review & approve in the Flow tab."
+
+
+def _tool_speckit_check_task(args: dict) -> str:
+    slug = str(args.get("slug") or _ACTIVE_CONTEXT.get("slug") or "").strip()
+    if not slug:
+        return "[ERROR] Missing feature `slug`."
+    try:
+        idx = int(args.get("task_index", 0))
+    except (TypeError, ValueError):
+        return "[ERROR] `task_index` must be an integer (0-based)."
+    done = bool(args.get("done", True))
+    data, err = toggle_task_checkbox(slug, idx, done=done)
+    if err or not data:
+        return f"[ERROR] {err}"
+    m = data["meta"]
+    return f"[SUCCESS] Marked task #{idx} as {'DONE [x]' if done else 'TODO [ ]'} in `{slug}/tasks.md` ({m['tasks_done']}/{m['tasks_total']} done)."
+
+
+# ------------------------------------------------------------------------------
+# Flask Routes (/api/flow/*)
+# ------------------------------------------------------------------------------
+
+@flow_bp.get("/api/flow/config")
+def api_flow_config_get():
+    return jsonify({"ok": True, "config": get_flow_config()})
+
+
+@flow_bp.post("/api/flow/config")
+def api_flow_config_post():
+    data = request.get_json(silent=True) or {}
+    cfg = save_flow_config(data)
+    return jsonify({"ok": True, "config": cfg})
+
+
+@flow_bp.post("/api/flow/sync-upstream")
+def api_flow_sync_upstream():
+    ok, info, err = sync_upstream_speckit()
+    if not ok:
+        return jsonify({"ok": False, "error": err}), 400
+    return jsonify({"ok": True, **info, "config": get_flow_config()})
+
+
+@flow_bp.get("/api/flow/constitution")
+def api_flow_constitution_get():
+    return jsonify({"ok": True, "content": get_constitution()})
+
+
+@flow_bp.post("/api/flow/constitution")
+def api_flow_constitution_post():
+    data = request.get_json(silent=True) or {}
+    txt = save_constitution(str(data.get("content") or ""))
+    return jsonify({"ok": True, "content": txt})
+
+
+@flow_bp.get("/api/flow/active-context")
+def api_flow_active_context_get():
+    return jsonify({"ok": True, **_ACTIVE_CONTEXT})
+
+
+@flow_bp.post("/api/flow/active-context")
+def api_flow_active_context_post():
+    data = request.get_json(silent=True) or {}
+    if "slug" in data:
+        _ACTIVE_CONTEXT["slug"] = str(data.get("slug") or "").strip()
+    if "stage" in data:
+        _ACTIVE_CONTEXT["stage"] = str(data.get("stage") or "specify").strip()
+    return jsonify({"ok": True, **_ACTIVE_CONTEXT})
+
+
+@flow_bp.get("/api/flow/features")
+def api_flow_features_list():
+    return jsonify({
+        "ok": True,
+        "features": list_features(),
+        "active_slug": _ACTIVE_CONTEXT.get("slug") or "",
+        "config": get_flow_config(),
+    })
+
+
+@flow_bp.post("/api/flow/features")
+def api_flow_features_create():
+    data = request.get_json(silent=True) or {}
+    feat, err = create_feature(data)
+    if err or not feat:
+        return jsonify({"ok": False, "error": err or "Failed to create feature."}), 400
+    return jsonify({"ok": True, "feature": feat})
+
+
+@flow_bp.get("/api/flow/features/<slug>")
+def api_flow_feature_get(slug):
+    feat, err = get_feature(slug)
+    if err or not feat:
+        return jsonify({"ok": False, "error": err}), 404
+    _ACTIVE_CONTEXT["slug"] = slug
+    return jsonify({"ok": True, "feature": feat})
+
+
+@flow_bp.delete("/api/flow/features/<slug>")
+def api_flow_feature_delete(slug):
+    ok, err = delete_feature(slug)
+    if not ok:
+        return jsonify({"ok": False, "error": err}), 404
+    return jsonify({"ok": True, "deleted": slug})
+
+
+@flow_bp.post("/api/flow/features/<slug>/artifact")
+def api_flow_feature_artifact(slug):
+    data = request.get_json(silent=True) or {}
+    feat, err = save_feature_artifact(
+        slug,
+        artifact=str(data.get("artifact") or ""),
+        content=data.get("content"),
+        stage_state=data.get("stage_state"),
+        stage_name=data.get("stage_name"),
+    )
+    if err or not feat:
+        return jsonify({"ok": False, "error": err}), 400
+    return jsonify({"ok": True, "feature": feat})
+
+
+@flow_bp.post("/api/flow/features/<slug>/tasks/toggle")
+def api_flow_feature_task_toggle(slug):
+    data = request.get_json(silent=True) or {}
+    try:
+        idx = int(data.get("index", 0))
+    except (TypeError, ValueError):
+        return jsonify({"ok": False, "error": "Invalid task index."}), 400
+    done = data.get("done")
+    feat, err = toggle_task_checkbox(slug, idx, done=None if done is None else bool(done))
+    if err or not feat:
+        return jsonify({"ok": False, "error": err}), 400
+    return jsonify({"ok": True, "feature": feat})
+
+
+@flow_bp.post("/api/flow/features/<slug>/resync-rtc")
+def api_flow_feature_resync_rtc(slug):
+    feat, err = get_feature(slug)
+    if err or not feat:
+        return jsonify({"ok": False, "error": err}), 404
+    rtc_id = str(feat["meta"].get("rtc_id") or "").strip()
+    if not rtc_id:
+        return jsonify({"ok": False, "error": "This feature has no linked IBM RTC Work Item ID."}), 400
+    from .ai_rtc import fetch_rtc_work_item_detail, fetch_rtc_work_item_comments
+    ok, item, rerr = fetch_rtc_work_item_detail(rtc_id)
+    if not ok:
+        return jsonify({"ok": False, "error": rerr}), 400
+    c_ok, comments, _ = fetch_rtc_work_item_comments(rtc_id, limit=10)
+    sync_block = [
+        f"\n---\n## 🔄 IBM RTC Re-Sync ({_now_iso()}) — RTC {rtc_id}",
+        f"- **Title**: {item.get('title') or '-'}",
+        f"- **Status / Priority / Owner**: {item.get('status') or '-'} | {item.get('priority') or '-'} | {item.get('owner') or '-'}",
+        "",
+        item.get("description") or "(no description)",
+    ]
+    if c_ok and comments:
+        sync_block.append("\n### Latest Comments")
+        for c in comments:
+            sync_block.append(f"- **[{c.get('created') or '-'}] {c.get('author') or 'user'}**: {c.get('text') or ''}")
+    new_spec = (feat["artifacts"].get("spec") or "").rstrip() + "\n" + "\n".join(sync_block) + "\n"
+    upd, uerr = save_feature_artifact(slug, "spec", content=new_spec, stage_state="draft", stage_name="specify")
+    if uerr or not upd:
+        return jsonify({"ok": False, "error": uerr}), 400
+    return jsonify({"ok": True, "feature": upd})
+
+
+@flow_bp.post("/api/flow/features/<slug>/export-rst")
+def api_flow_feature_export_rst(slug):
+    data = request.get_json(silent=True) or {}
+    docs_dir = str(data.get("docs_dir") or "").strip() or None
+    res, err = export_feature_to_rst(slug, docs_dir=docs_dir)
+    if err or not res:
+        return jsonify({"ok": False, "error": err}), 400
+    feat, _ = get_feature(slug)
+    return jsonify({"ok": True, **res, "feature": feat})
+
+
+@flow_bp.post("/api/flow/features/<slug>/run")
+def api_flow_feature_run(slug):
+    data = request.get_json(silent=True) or {}
+    action = str(data.get("action") or "build").strip().lower()
+    ok, res, err = run_feature_verification_cmd(slug, action)
+    if not ok:
+        return jsonify({"ok": False, "error": err}), 400
+    feat, _ = get_feature(slug)
+    return jsonify({"ok": True, **res, "feature": feat})
+
+
+@flow_bp.post("/api/flow/run/stop")
+def api_flow_run_stop():
+    ok, msg = stop_active_verification_cmd()
+    return jsonify({"ok": ok, "message": msg})

@@ -41,6 +41,11 @@ from .ai_rtc import (
     _tool_rtc_get_work_item,
     _tool_rtc_list_work_items,
 )
+from .telua_web_flow import (
+    _tool_speckit_check_task,
+    _tool_speckit_read_context,
+    _tool_speckit_write_artifact,
+)
 from .ai_trello import (
     _tool_trello_create_card,
     _tool_trello_list_cards,
@@ -1788,6 +1793,9 @@ TOOL_EXECUTORS = {
     "rtc_get_work_item": lambda args: _tool_rtc_get_work_item(args),
     "rtc_get_comments": lambda args: _tool_rtc_get_comments(args),
     "rtc_add_comment": lambda args: _tool_rtc_add_comment(args),
+    "speckit_read_context": lambda args: _tool_speckit_read_context(args),
+    "speckit_write_artifact": lambda args: _tool_speckit_write_artifact(args),
+    "speckit_check_task": lambda args: _tool_speckit_check_task(args),
     "trello_list_cards": lambda args: _tool_trello_list_cards(args),
     "trello_create_card": lambda args: _tool_trello_create_card(args),
     "search_confluence": lambda args: _tool_search_confluence(args),
@@ -2717,6 +2725,51 @@ TOOL_SCHEMAS = [
                     "comment": {"type": "string", "description": "Comment text to post on the IBM RTC work item"}
                 },
                 "required": ["work_item_id", "comment"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "speckit_read_context",
+            "description": "Read the active Spec-Kit feature workspace (constitution.md, spec.md, plan.md, tasks.md, stage states & outdated flags) from the Flow · Spec-Kit tab.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "slug": {"type": "string", "description": "Optional feature slug (defaults to the currently active feature in the Flow tab)"}
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "speckit_write_artifact",
+            "description": "Write or update a Spec-Kit Markdown artifact ('spec', 'plan', 'tasks', or 'verify') in the Flow · Spec-Kit feature workspace.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "slug": {"type": "string", "description": "Feature slug (defaults to active feature if omitted)"},
+                    "stage": {"type": "string", "enum": ["spec", "plan", "tasks", "verify"], "description": "Target Spec-Kit artifact: 'spec' (spec.md), 'plan' (plan.md), 'tasks' (tasks.md), or 'verify' (verify.md)"},
+                    "content": {"type": "string", "description": "Full Markdown content to write into the artifact"}
+                },
+                "required": ["stage", "content"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "speckit_check_task",
+            "description": "Check or uncheck a specific checklist item (0-based index) in a Spec-Kit feature's tasks.md as implementation progresses.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "slug": {"type": "string", "description": "Feature slug (defaults to active feature if omitted)"},
+                    "task_index": {"type": "integer", "description": "0-based index of the checklist item in tasks.md"},
+                    "done": {"type": "boolean", "description": "True to mark [x] done, False to mark [ ] todo (default True)"}
+                },
+                "required": ["task_index"],
             },
         },
     },
