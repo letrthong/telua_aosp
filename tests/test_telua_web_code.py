@@ -194,10 +194,20 @@ class TestFrontendHtmlJsContracts(unittest.TestCase):
             r_esc = client.post("/api/docs/delete", json={"dir": str(docs_dir), "path": "../escape.rst"})
             self.assertEqual(r_esc.status_code, 400)
 
+            # Rename file
+            r_ren = client.post("/api/docs/rename", json={
+                "dir": str(docs_dir),
+                "path": "review/12-26/cl_100.rst",
+                "new_name": "cl_100_v2.rst",
+            })
+            self.assertEqual(r_ren.status_code, 200)
+            self.assertEqual(r_ren.get_json()["new_path"], "review/12-26/cl_100_v2.rst")
+            self.assertTrue((docs_dir / "review" / "12-26" / "cl_100_v2.rst").is_file())
+
             # Delete file & folder
-            r_del_f = client.post("/api/docs/delete", json={"dir": str(docs_dir), "path": "review/12-26/cl_100.rst"})
+            r_del_f = client.post("/api/docs/delete", json={"dir": str(docs_dir), "path": "review/12-26/cl_100_v2.rst"})
             self.assertEqual(r_del_f.status_code, 200)
-            self.assertFalse((docs_dir / "review" / "12-26" / "cl_100.rst").exists())
+            self.assertFalse((docs_dir / "review" / "12-26" / "cl_100_v2.rst").exists())
 
             r_del_d = client.post("/api/docs/delete", json={"dir": str(docs_dir), "path": "review"})
             self.assertEqual(r_del_d.status_code, 200)

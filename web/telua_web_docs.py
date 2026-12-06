@@ -907,6 +907,50 @@ def api_docs_delete():
     })
 
 
+@docs_bp.post("/api/docs/rename")
+def api_docs_rename():
+    """Rename a file or folder inside the selected Docs Root Directory."""
+    root = get_root()
+    data = request.get_json(silent=True) or {}
+    custom_dir = str(data.get("dir") or "").strip()
+    rel_path = str(data.get("path") or "").strip()
+    new_name = str(data.get("new_name") or "").strip().replace("\\", "/")
+
+    if not new_name or "/" in new_name or new_name in (".", ".."):
+        return jsonify({"ok": False, "error": "Invalid new name (must be a single file/folder name)."}), 400
+
+    base_dir, err = _resolve_docs_root_dir(root, custom_dir or None)
+    if err or base_dir is None:
+        return jsonify({"ok": False, "error": err or "Docs directory not found."}), 400
+
+    src, perr = _safe_docs_subpath(base_dir, rel_path)
+    if perr or src is None:
+        return jsonify({"ok": False, "error": perr or "Invalid source path."}), 400
+    if not src.exists():
+        return jsonify({"ok": False, "error": f"Not found: {rel_path}"}), 404
+
+    parent_rel = src.parent.relative_to(base_dir.resolve()).as_posix()
+    dst_rel = f"{parent_rel}/{new_name}" if parent_rel and parent_rel != "." else new_name
+    dst, derr = _safe_docs_subpath(base_dir, dst_rel)
+    if derr or dst is None:
+        return jsonify({"ok": False, "error": derr or "Invalid target name."}), 400
+    if dst.exists():
+        return jsonify({"ok": False, "error": f"Target already exists: {dst_rel}"}), 409
+
+    try:
+        kind = "folder" if src.is_dir() else "file"
+        src.rename(dst)
+    except OSError as exc:
+        return jsonify({"ok": False, "error": f"Failed to rename: {exc}"}), 500
+
+    return jsonify({
+        "ok": True,
+        "kind": kind,
+        "old_path": src.relative_to(base_dir.resolve()).as_posix(),
+        "new_path": dst.relative_to(base_dir.resolve()).as_posix(),
+    })
+
+
 def _classify_uml_diagram(code: str) -> str:
     """Classify a PlantUML block body into a diagram kind (sequence, block, class, activity, state, etc.)."""
     low = code.lower()

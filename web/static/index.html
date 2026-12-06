@@ -890,20 +890,46 @@
         <!-- Collapsible Docs Tree Sidebar (enabled via Tree View checkbox, default hidden) -->
         <aside class="docs-tree-sidebar hidden" id="docs-tree-sidebar">
           <div class="docs-tree-head">
-            <span class="docs-tree-root mono" id="docs-tree-root-path" title="Docs Root Directory">📁 docs</span>
+            <span class="docs-tree-root mono" id="docs-tree-root-path" title="Docs Root Directory (right-click items for New / Rename / Delete)">📁 docs</span>
             <div class="docs-tree-head-actions">
-              <button type="button" class="btn btn-xs ghost" id="btn-docs-tree-new-file"
-                title="Create new .rst file in Docs Root">📄+</button>
-              <button type="button" class="btn btn-xs ghost" id="btn-docs-tree-new-folder"
-                title="Create new folder in Docs Root">📁+</button>
               <button type="button" class="btn btn-xs ghost" id="btn-docs-tree-refresh"
                 title="Refresh folder tree">⟳</button>
             </div>
           </div>
-          <div class="docs-tree-body" id="docs-tree-body">
+          <div class="docs-tree-body" id="docs-tree-body" title="Right-click to add, rename, or delete files &amp; folders">
             <div class="meta" style="padding:10px;font-size:11px;">Loading tree…</div>
           </div>
         </aside>
+
+        <!-- Docs Tree Right-Click Context Menu -->
+        <div id="docs-tree-ctx-menu" class="docs-tree-ctx-menu hidden" role="menu">
+          <button type="button" class="docs-tree-ctx-item" data-action="new_file">📄 New File…</button>
+          <button type="button" class="docs-tree-ctx-item" data-action="new_folder">📁 New Folder…</button>
+          <div class="docs-tree-ctx-sep" data-item-only="1"></div>
+          <button type="button" class="docs-tree-ctx-item" data-action="rename" data-item-only="1">✏️ Rename…</button>
+          <button type="button" class="docs-tree-ctx-item" data-action="copy_path" data-item-only="1">📋 Copy Path</button>
+          <button type="button" class="docs-tree-ctx-item danger" data-action="delete" data-item-only="1">🗑 Delete…</button>
+          <div class="docs-tree-ctx-sep"></div>
+          <button type="button" class="docs-tree-ctx-item" data-action="refresh">⟳ Refresh Tree</button>
+        </div>
+
+        <!-- Docs Tree Action Dialog (New File / New Folder / Rename / Delete) -->
+        <div class="modal hidden" id="modal-docs-tree-action" style="z-index:1150;">
+          <div class="modal-box" style="width:min(440px,92vw);">
+            <h3 id="docs-tree-dlg-title" style="margin:0 0 6px 0;">📄 New File</h3>
+            <p class="meta mono" id="docs-tree-dlg-path" style="font-size:11px;margin:0 0 10px 0;"></p>
+            <div id="docs-tree-dlg-input-wrap">
+              <input type="text" id="docs-tree-dlg-input" class="term-input mono"
+                style="width:100%;box-sizing:border-box;font-size:12px;padding:7px 9px;" autocomplete="off">
+            </div>
+            <p id="docs-tree-dlg-warn" class="hidden"
+              style="margin:6px 0 0 0;font-size:11.5px;color:#f85149;line-height:1.5;"></p>
+            <div class="modal-actions" style="margin-top:14px;">
+              <button type="button" class="btn" id="btn-docs-tree-dlg-cancel">Cancel</button>
+              <button type="button" class="btn primary" id="btn-docs-tree-dlg-ok">Confirm</button>
+            </div>
+          </div>
+        </div>
         <!-- WYSIWYG Pane (Quill.js) -->
         <div class="docs-pane" id="docs-pane-wysiwyg">
           <div id="quill-editor" class="quill-container"></div>

@@ -2166,6 +2166,9 @@ function _isDocsTreeActiveFile(relPath) {
   return cur === rel || cur.endsWith("/" + rel) || rel.endsWith("/" + cur);
 }
 
+let _docsTreeCtxTarget = { path: "", kind: "root", name: "" };
+let _docsTreeDlgState = null;
+
 function _renderDocsTreeNodes(nodes, depth) {
   if (!Array.isArray(nodes) || !nodes.length) return "";
   let html = "";
@@ -2174,15 +2177,10 @@ function _renderDocsTreeNodes(nodes, depth) {
     if (n.kind === "dir") {
       const open = _docsTreeExpanded.has(n.path);
       html += `
-        <div class="docs-tree-row docs-tree-dir" data-path="${esc(n.path)}" style="padding-left:${pad}px;" title="${esc(n.path)}">
+        <div class="docs-tree-row docs-tree-dir" data-path="${esc(n.path)}" data-name="${esc(n.name)}" style="padding-left:${pad}px;" title="${esc(n.path)} (Right-click for options)">
           <span style="width:12px;text-align:center;font-size:10px;opacity:0.75;">${open ? "▾" : "▸"}</span>
           <span>${open ? "📂" : "📁"}</span>
           <span class="docs-tree-label">${esc(n.name)}</span>
-          <span class="docs-tree-row-actions">
-            <button type="button" class="docs-tree-act-btn docs-tree-btn-new-file" data-path="${esc(n.path)}" title="New file in ${esc(n.name)}">📄+</button>
-            <button type="button" class="docs-tree-act-btn docs-tree-btn-new-dir" data-path="${esc(n.path)}" title="New subfolder in ${esc(n.name)}">📁+</button>
-            <button type="button" class="docs-tree-act-btn danger docs-tree-btn-del" data-path="${esc(n.path)}" data-kind="folder" title="Delete folder ${esc(n.name)}">🗑</button>
-          </span>
         </div>`;
       if (open) {
         html += _renderDocsTreeNodes(n.children || [], depth + 1);
@@ -2192,43 +2190,206 @@ function _renderDocsTreeNodes(nodes, depth) {
       const active = _isDocsTreeActiveFile(n.path);
       const icon = isRst ? "📄" : (n.ext === ".md" ? "📝" : "📃");
       html += `
-        <div class="docs-tree-row docs-tree-file${active ? " active" : ""}" data-path="${esc(n.path)}" data-rst="${isRst ? "1" : "0"}" style="padding-left:${pad + 14}px;" title="${esc(n.path)}">
+        <div class="docs-tree-row docs-tree-file${active ? " active" : ""}" data-path="${esc(n.path)}" data-name="${esc(n.name)}" data-rst="${isRst ? "1" : "0"}" style="padding-left:${pad + 14}px;" title="${esc(n.path)} (Right-click for options)">
           <span>${icon}</span>
           <span class="docs-tree-label">${esc(n.name)}</span>
-          <span class="docs-tree-row-actions">
-            <button type="button" class="docs-tree-act-btn danger docs-tree-btn-del" data-path="${esc(n.path)}" data-kind="file" title="Delete file ${esc(n.name)}">🗑</button>
-          </span>
         </div>`;
     }
   }
   return html;
 }
 
+function hideDocsTreeCtxMenu() {
+  $("#docs-tree-ctx-menu")?.classList.add("hidden");
+}
+
+function showDocsTreeCtxMenu(x, y, target) {
+  const menu = $("#docs-tree-ctx-menu");
+  if (!menu) return;
+  _docsTreeCtxTarget = target || { path: "", kind: "root", name: "" };
+  const isRoot = _docsTreeCtxTarget.kind === "root" || !_docsTreeCtxTarget.path;
+  menu.querySelectorAll("[data-item-only='1']").forEach(el => {
+    el.classList.toggle("hidden", isRoot);
+  });
+  menu.classList.remove("hidden");
+  const mw = menu.offsetWidth || 185;
+  const mh = menu.offsetHeight || 220;
+  const left = Math.max(6, Math.min(x, window.innerWidth - mw - 8));
+  const top = Math.max(6, Math.min(y, window.innerHeight - mh - 8));
+  menu.style.left = `${left}px`;
+  menu.style.top = `${top}px`;
+}
+
+function closeDocsTreeActionDialog() {
+  $("#modal-docs-tree-action")?.classList.add("hidden");
+  _docsTreeDlgState = null;
+}
+
+function openDocsTreeActionDialog(action, target) {
+  const modal = $("#modal-docs-tree-action");
+  const titleEl = $("#docs-tree-dlg-title");
+  const pathEl = $("#docs-tree-dlg-path");
+  const inputWrap = $("#docs-tree-dlg-input-wrap");
+  const inputEl = $("#docs-tree-dlg-input");
+  const warnEl = $("#docs-tree-dlg-warn");
+  const okBtn = $("#btn-docs-tree-dlg-ok");
+  if (!modal) return;
+
+  const tPath = (target?.path || "").trim();
+  const tKind = target?.kind || "root";
+  const tName = target?.name || (tPath ? tPath.split("/").pop() : "");
+  // For new_file / new_folder on a file, create inside its parent folder
+  const parentDir = tKind === "file"
+    ? (tPath.includes("/") ? tPath.slice(0, tPath.lastIndexOf("/")) : "")
+    : tPath;
+
+  _docsTreeDlgState = { action, targetPath: tPath, targetKind: tKind, parentDir };
+  warnEl?.classList.add("hidden");
+  inputWrap?.classList.remove("hidden");
+  if (okBtn) {
+    okBtn.className = "btn primary";
+    okBtn.disabled = false;
+  }
+
+  if (action === "new_file") {
+    if (titleEl) titleEl.textContent = "📄 New File";
+    if (pathEl) pathEl.textContent = `Location: ${parentDir || _docsTreeRootDir || "Docs Root"}`;
+    if (inputEl) { inputEl.value = "new_doc.rst"; inputEl.placeholder = "e.g. guide.rst"; }
+    if (okBtn) okBtn.textContent = "Create File";
+  } else if (action === "new_folder") {
+    if (titleEl) titleEl.textContent = "📁 New Folder";
+    if (pathEl) pathEl.textContent = `Location: ${parentDir || _docsTreeRootDir || "Docs Root"}`;
+    if (inputEl) { inputEl.value = "new_folder"; inputEl.placeholder = "e.g. review"; }
+    if (okBtn) okBtn.textContent = "Create Folder";
+  } else if (action === "rename") {
+    if (titleEl) titleEl.textContent = tKind === "dir" ? "✏️ Rename Folder" : "✏️ Rename File";
+    if (pathEl) pathEl.textContent = `Target: ${tPath}`;
+    if (inputEl) { inputEl.value = tName; inputEl.placeholder = "Enter new name"; }
+    if (okBtn) okBtn.textContent = "Rename";
+  } else if (action === "delete") {
+    if (titleEl) titleEl.textContent = tKind === "dir" ? "🗑 Delete Folder" : "🗑 Delete File";
+    if (pathEl) pathEl.textContent = `Target: ${tPath}`;
+    inputWrap?.classList.add("hidden");
+    if (warnEl) {
+      warnEl.textContent = tKind === "dir"
+        ? `Are you sure you want to permanently delete folder "${tPath}" and ALL files inside it?`
+        : `Are you sure you want to permanently delete file "${tPath}"?`;
+      warnEl.classList.remove("hidden");
+    }
+    if (okBtn) {
+      okBtn.className = "btn danger";
+      okBtn.textContent = "Delete";
+    }
+  }
+
+  modal.classList.remove("hidden");
+  if (action !== "delete" && inputEl) {
+    setTimeout(() => { inputEl.focus(); inputEl.select(); }, 20);
+  }
+}
+
+async function submitDocsTreeActionDialog() {
+  if (!_docsTreeDlgState) return;
+  const { action, targetPath, targetKind, parentDir } = _docsTreeDlgState;
+  const inputEl = $("#docs-tree-dlg-input");
+  const okBtn = $("#btn-docs-tree-dlg-ok");
+  const val = (inputEl?.value || "").trim();
+
+  if (action !== "delete" && !val) {
+    toast("Missing Name", "Please enter a valid name.", "err", 2500);
+    return;
+  }
+
+  if (okBtn) okBtn.disabled = true;
+  try {
+    if (action === "new_file" || action === "new_folder") {
+      const kind = action === "new_folder" ? "folder" : "file";
+      const relPath = parentDir ? `${parentDir}/${val.replace(/^\/+/, "")}` : val.replace(/^\/+/, "");
+      const res = await api("/api/docs/create", {
+        method: "POST",
+        body: JSON.stringify({ dir: _docsCustomDir || "", path: relPath, kind }),
+      });
+      if (parentDir) _docsTreeExpanded.add(parentDir);
+      if (kind === "folder" && res.path) _docsTreeExpanded.add(res.path);
+      closeDocsTreeActionDialog();
+      await loadDocsFiles(_docsCustomDir);
+      await loadDocsTree();
+      toast(kind === "folder" ? "Folder Created 📁" : "File Created 📄", res.path || relPath, "ok", 2600);
+      if (kind === "file" && res.path && res.path.toLowerCase().endsWith(".rst")) {
+        const matched = (_docsFiles || []).find(f => f.name === res.path || f.name.endsWith("/" + res.path));
+        if (matched) await loadDocFile(matched.name);
+        renderDocsTree();
+      }
+    } else if (action === "rename") {
+      const res = await api("/api/docs/rename", {
+        method: "POST",
+        body: JSON.stringify({ dir: _docsCustomDir || "", path: targetPath, new_name: val }),
+      });
+      const wasActive = _isDocsTreeActiveFile(targetPath);
+      if (targetKind === "dir" && _docsTreeExpanded.has(targetPath)) {
+        _docsTreeExpanded.delete(targetPath);
+        if (res.new_path) _docsTreeExpanded.add(res.new_path);
+      }
+      closeDocsTreeActionDialog();
+      await loadDocsFiles(_docsCustomDir);
+      await loadDocsTree();
+      toast("Renamed ✏️", `${targetPath} → ${res.new_path || val}`, "ok", 2600);
+      if (wasActive && res.new_path && res.new_path.toLowerCase().endsWith(".rst")) {
+        const matched = (_docsFiles || []).find(f => f.name === res.new_path || f.name.endsWith("/" + res.new_path));
+        if (matched) await loadDocFile(matched.name);
+        renderDocsTree();
+      }
+    } else if (action === "delete") {
+      await api("/api/docs/delete", {
+        method: "POST",
+        body: JSON.stringify({ dir: _docsCustomDir || "", path: targetPath }),
+      });
+      if (_isDocsTreeActiveFile(targetPath)) {
+        _currentDoc = null;
+        setDocsDirty(false);
+      }
+      closeDocsTreeActionDialog();
+      await loadDocsFiles(_docsCustomDir);
+      await loadDocsTree();
+      toast(targetKind === "dir" ? "Folder Deleted 🗑" : "File Deleted 🗑", targetPath, "ok", 2600);
+    }
+  } catch (err) {
+    toast("Action Failed", err.message, "err", 4000);
+    if (okBtn) okBtn.disabled = false;
+  }
+}
+
 function renderDocsTree() {
   const bodyEl = $("#docs-tree-body");
   if (!bodyEl) return;
   if (!_docsTreeData.length) {
-    bodyEl.innerHTML = `<div class="meta" style="padding:10px;font-size:11px;">(Empty directory — click 📄+ or 📁+ above to create)</div>`;
+    bodyEl.innerHTML = `<div class="meta" style="padding:10px;font-size:11px;">(Empty directory — right-click here to create a file or folder)</div>`;
     return;
   }
   bodyEl.innerHTML = _renderDocsTreeNodes(_docsTreeData, 0);
 
   bodyEl.querySelectorAll(".docs-tree-dir").forEach(row => {
-    row.addEventListener("click", (e) => {
-      if (e.target.closest(".docs-tree-act-btn")) return;
+    row.addEventListener("click", () => {
       const p = row.dataset.path;
       if (_docsTreeExpanded.has(p)) _docsTreeExpanded.delete(p);
       else _docsTreeExpanded.add(p);
       renderDocsTree();
     });
+    row.addEventListener("contextmenu", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      showDocsTreeCtxMenu(e.clientX, e.clientY, {
+        path: row.dataset.path || "",
+        kind: "dir",
+        name: row.dataset.name || "",
+      });
+    });
   });
 
   bodyEl.querySelectorAll(".docs-tree-file").forEach(row => {
-    row.addEventListener("click", async (e) => {
-      if (e.target.closest(".docs-tree-act-btn")) return;
+    row.addEventListener("click", async () => {
       const p = row.dataset.path;
       if (!p) return;
-      // Find matching entry in _docsFiles or pass relative path directly
       const matched = (_docsFiles || []).find(f => {
         const fn = String(f.name || "").replace(/\\/g, "/");
         return fn === p || fn.endsWith("/" + p);
@@ -2236,75 +2397,16 @@ function renderDocsTree() {
       await loadDocFile(matched ? matched.name : p);
       renderDocsTree();
     });
-  });
-
-  bodyEl.querySelectorAll(".docs-tree-btn-new-file").forEach(btn => {
-    btn.addEventListener("click", (e) => {
+    row.addEventListener("contextmenu", (e) => {
+      e.preventDefault();
       e.stopPropagation();
-      createDocsTreeItem(btn.dataset.path || "", "file");
+      showDocsTreeCtxMenu(e.clientX, e.clientY, {
+        path: row.dataset.path || "",
+        kind: "file",
+        name: row.dataset.name || "",
+      });
     });
   });
-  bodyEl.querySelectorAll(".docs-tree-btn-new-dir").forEach(btn => {
-    btn.addEventListener("click", (e) => {
-      e.stopPropagation();
-      createDocsTreeItem(btn.dataset.path || "", "folder");
-    });
-  });
-  bodyEl.querySelectorAll(".docs-tree-btn-del").forEach(btn => {
-    btn.addEventListener("click", (e) => {
-      e.stopPropagation();
-      deleteDocsTreeItem(btn.dataset.path || "", btn.dataset.kind || "file");
-    });
-  });
-}
-
-async function createDocsTreeItem(parentRelPath = "", kind = "file") {
-  const prefix = parentRelPath ? `${parentRelPath}/` : "";
-  const label = kind === "folder" ? "New folder name" : "New file name (default .rst)";
-  const input = prompt(`${label} inside "${parentRelPath || _docsTreeRootDir || "Docs Root"}":`, kind === "folder" ? "new_folder" : "new_doc.rst");
-  if (!input || !input.trim()) return;
-  const relPath = `${prefix}${input.trim().replace(/^\/+/, "")}`;
-  try {
-    const res = await api("/api/docs/create", {
-      method: "POST",
-      body: JSON.stringify({ dir: _docsCustomDir || "", path: relPath, kind }),
-    });
-    if (parentRelPath) _docsTreeExpanded.add(parentRelPath);
-    if (kind === "folder" && res.path) _docsTreeExpanded.add(res.path);
-    await loadDocsFiles(_docsCustomDir);
-    await loadDocsTree();
-    toast(kind === "folder" ? "Folder Created 📁" : "File Created 📄", res.path || relPath, "ok", 2600);
-    if (kind === "file" && res.path && res.path.toLowerCase().endsWith(".rst")) {
-      const matched = (_docsFiles || []).find(f => f.name === res.path || f.name.endsWith("/" + res.path));
-      if (matched) await loadDocFile(matched.name);
-      renderDocsTree();
-    }
-  } catch (err) {
-    toast(`Create ${kind} Failed`, err.message, "err", 4000);
-  }
-}
-
-async function deleteDocsTreeItem(relPath, kind = "file") {
-  if (!relPath) return;
-  const warn = kind === "folder"
-    ? `Delete folder "${relPath}" and ALL files inside it?\nThis cannot be undone.`
-    : `Delete file "${relPath}"?\nThis cannot be undone.`;
-  if (!confirm(warn)) return;
-  try {
-    await api("/api/docs/delete", {
-      method: "POST",
-      body: JSON.stringify({ dir: _docsCustomDir || "", path: relPath }),
-    });
-    if (_isDocsTreeActiveFile(relPath)) {
-      _currentDoc = null;
-      setDocsDirty(false);
-    }
-    await loadDocsFiles(_docsCustomDir);
-    await loadDocsTree();
-    toast(kind === "folder" ? "Folder Deleted 🗑" : "File Deleted 🗑", relPath, "ok", 2600);
-  } catch (err) {
-    toast("Delete Failed", err.message, "err", 4000);
-  }
 }
 
 function initDocsTreeView() {
@@ -2316,8 +2418,56 @@ function initDocsTreeView() {
     $("#docs-tree-sidebar")?.classList.add("hidden");
     cb.addEventListener("change", () => toggleDocsTreeView(cb.checked));
   }
-  $("#btn-docs-tree-new-file")?.addEventListener("click", () => createDocsTreeItem("", "file"));
-  $("#btn-docs-tree-new-folder")?.addEventListener("click", () => createDocsTreeItem("", "folder"));
   $("#btn-docs-tree-refresh")?.addEventListener("click", () => loadDocsTree());
+
+  // Right-click on empty area or header of Docs Tree opens root context menu
+  const openRootCtx = (e) => {
+    if (e.target.closest(".docs-tree-row")) return;
+    e.preventDefault();
+    showDocsTreeCtxMenu(e.clientX, e.clientY, { path: "", kind: "root", name: "" });
+  };
+  $("#docs-tree-body")?.addEventListener("contextmenu", openRootCtx);
+  $("#docs-tree-root-path")?.addEventListener("contextmenu", openRootCtx);
+
+  // Context menu actions
+  $("#docs-tree-ctx-menu")?.addEventListener("click", (e) => {
+    const btn = e.target.closest(".docs-tree-ctx-item");
+    if (!btn) return;
+    const action = btn.dataset.action;
+    const target = { ..._docsTreeCtxTarget };
+    hideDocsTreeCtxMenu();
+    if (action === "refresh") {
+      loadDocsTree();
+    } else if (action === "copy_path" && target.path) {
+      const full = _docsTreeRootDir ? `${_docsTreeRootDir.replace(/\/+$/, "")}/${target.path}` : target.path;
+      navigator.clipboard?.writeText(full).then(
+        () => toast("Copied 📋", full, "ok", 2200),
+        () => toast("Path", full, "info", 2500)
+      );
+    } else if (action === "new_file" || action === "new_folder" || action === "rename" || action === "delete") {
+      openDocsTreeActionDialog(action, target);
+    }
+  });
+
+  // Dismiss context menu on outside click or Escape
+  document.addEventListener("click", (e) => {
+    if (!e.target.closest("#docs-tree-ctx-menu")) hideDocsTreeCtxMenu();
+  });
+  document.addEventListener("keydown", (e) => {
+    if (e.key === "Escape") {
+      hideDocsTreeCtxMenu();
+      closeDocsTreeActionDialog();
+    }
+  });
+
+  // Action dialog buttons & Enter submit
+  $("#btn-docs-tree-dlg-cancel")?.addEventListener("click", closeDocsTreeActionDialog);
+  $("#btn-docs-tree-dlg-ok")?.addEventListener("click", submitDocsTreeActionDialog);
+  $("#docs-tree-dlg-input")?.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      submitDocsTreeActionDialog();
+    }
+  });
 }
 
