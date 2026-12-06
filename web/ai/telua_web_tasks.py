@@ -587,6 +587,8 @@ def update_task(task_id: str, payload: dict) -> Tuple[Optional[dict], str, dict]
             target["project"] = str(payload["project"]).strip()[:120]
         if "notes" in payload and payload["notes"] is not None:
             target["notes"] = str(payload["notes"]).strip()[:2000]
+        if "flow_slug" in payload and payload["flow_slug"] is not None:
+            target["flow_slug"] = str(payload["flow_slug"]).strip()[:80]
         if "category" in payload and payload["category"] is not None:
             target["category"] = _normalize_category(payload["category"], default=target.get("category", "current"))
         if "gerrit_change_id" in payload and payload["gerrit_change_id"] is not None:

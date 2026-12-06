@@ -256,6 +256,52 @@ def sync_upstream_speckit() -> Tuple[bool, dict, str]:
 # Feature Workspaces CRUD
 # ------------------------------------------------------------------------------
 
+def _sync_feature_progress_to_task(meta: dict, link_only: bool = False) -> None:
+    """Opt-in 2-way sync: if a feature is linked to a Current Task (`task_id`), update its flow_slug, progress & status."""
+    tid = str((meta or {}).get("task_id") or "").strip()
+    slug = str((meta or {}).get("slug") or "").strip()
+    if not tid or not slug:
+        return
+    try:
+        from .telua_web_tasks import update_task
+        patch = {"flow_slug": slug}
+        if not link_only:
+            states = meta.get("stage_states") or {}
+            total = int(meta.get("tasks_total") or 0)
+            done = int(meta.get("tasks_done") or 0)
+            if states.get("report") == "done" or states.get("verify") == "done":
+                patch["progress"] = 100
+                patch["status"] = "done"
+            elif total > 0:
+                pct = max(0, min(100, int(round((done * 100.0) / total))))
+                patch["progress"] = pct
+                if pct >= 100:
+                    patch["status"] = "done"
+                elif pct > 0:
+                    patch["status"] = "in_progress"
+        update_task(tid, patch)
+    except Exception:
+        pass
+
+
+def open_or_create_feature_for_task(task_id: str) -> Tuple[Optional[dict], bool, str]:
+    """Find existing Spec-Kit feature linked to `task_id`, or create & link a new one."""
+    tid = str(task_id or "").strip()
+    if not tid:
+        return None, False, "Missing task_id."
+    feats, _, _ = list_features()
+    for m in feats:
+        if str(m.get("task_id") or "").strip() == tid:
+            feat, err = get_feature(m["slug"])
+            if feat:
+                _sync_feature_progress_to_task(feat["meta"], link_only=True)
+                return feat, False, ""
+    feat, err = create_feature({"source_type": "task", "task_id": tid})
+    if err or not feat:
+        return None, False, err
+    return feat, True, ""
+
+
 def _read_feature_unlocked(fdir: Path) -> Optional[dict]:
     meta_file = fdir / "meta.json"
     if not meta_file.is_file():
@@ -591,7 +637,10 @@ def create_feature(payload: dict) -> Tuple[Optional[dict], str]:
         (fdir / "meta.json").write_text(json.dumps(meta, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
         _ACTIVE_CONTEXT["slug"] = slug
         _ACTIVE_CONTEXT["stage"] = "specify"
-        return _read_feature_unlocked(fdir), ""
+        created = _read_feature_unlocked(fdir)
+    if created and created.get("meta"):
+        _sync_feature_progress_to_task(created["meta"], link_only=True)
+    return created, ""
 
 
 def save_feature_artifact(
@@ -638,7 +687,10 @@ def save_feature_artifact(
 
         meta["updated_at"] = now
         meta_file.write_text(json.dumps(meta, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-        return _read_feature_unlocked(fdir), ""
+        updated = _read_feature_unlocked(fdir)
+    if updated and updated.get("meta") and (art in ("tasks", "verify") or stage_state in ("done", "approved")):
+        _sync_feature_progress_to_task(updated["meta"], link_only=False)
+    return updated, ""
 
 
 def toggle_task_checkbox(slug: str, task_index: int, done: Optional[bool] = None) -> Tuple[Optional[dict], str]:
@@ -671,7 +723,10 @@ def toggle_task_checkbox(slug: str, task_index: int, done: Optional[bool] = None
             meta = json.loads(meta_file.read_text(encoding="utf-8"))
             meta["updated_at"] = _now_iso()
             meta_file.write_text(json.dumps(meta, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
-        return _read_feature_unlocked(fdir), ""
+        updated = _read_feature_unlocked(fdir)
+    if updated and updated.get("meta"):
+        _sync_feature_progress_to_task(updated["meta"], link_only=False)
+    return updated, ""
 
 
 def delete_feature(slug: str) -> Tuple[bool, str]:
@@ -1178,6 +1233,14 @@ def api_flow_feature_meta(slug):
     if err or not feat:
         return jsonify({"ok": False, "error": err}), 404
     return jsonify({"ok": True, "feature": feat})
+
+
+@flow_bp.post("/api/flow/open-for-task/<task_id>")
+def api_flow_open_for_task(task_id):
+    feat, created, err = open_or_create_feature_for_task(task_id)
+    if err or not feat:
+        return jsonify({"ok": False, "error": err or "Failed to open Flow feature for task."}), 400
+    return jsonify({"ok": True, "feature": feat, "created": created})
 
 
 @flow_bp.post("/api/flow/features")

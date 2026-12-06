@@ -340,6 +340,9 @@ function renderTasksList() {
         ? `<a href="${esc(t.trello_url)}" target="_blank" rel="noopener" class="chip mono" style="font-size:10px;padding:1px 6px;background:rgba(56,189,248,0.16);color:#38bdf8;text-decoration:none;" title="Open Trello Card" onclick="event.stopPropagation();">📌 Trello ↗</a>`
         : `<span class="chip mono" style="font-size:10px;padding:1px 6px;background:rgba(56,189,248,0.16);color:#38bdf8;">📌 Trello</span>`)
       : "";
+    const flowChip = !isReview && t.flow_slug
+      ? `<button type="button" class="chip mono task-btn-open-flow" data-id="${esc(t.id)}" data-slug="${esc(t.flow_slug)}" style="font-size:10px;padding:1px 6px;background:rgba(88,166,255,0.16);color:#58a6ff;border:1px solid rgba(88,166,255,0.4);cursor:pointer;" title="Open linked Spec-Kit feature in Flow tab: ${esc(t.flow_slug)}" onclick="event.stopPropagation();">🌊 Spec-Kit ↗</button>`
+      : "";
     const branchChip = isReview && t.gerrit_branch
       ? `<span class="chip mono" style="font-size:10px;padding:1px 6px;background:rgba(139,148,158,0.16);color:var(--text);" title="Gerrit Branch: ${esc(t.gerrit_branch)}">🌿 ${esc(t.gerrit_branch)}</span>`
       : "";
@@ -393,7 +396,10 @@ function renderTasksList() {
             style="font-size:11px;padding:3px 6px;" title="Task status">${statusOpts}</select>
           <button class="btn ghost task-btn-edit" data-id="${esc(t.id)}" style="font-size:11px;padding:3px 7px;" title="Edit review ticket">✎</button>
           <button class="btn ghost task-btn-del" data-id="${esc(t.id)}" style="font-size:11px;padding:3px 7px;color:#f85149;" title="Delete review ticket">🗑</button>`
-      : `<button class="btn task-btn-today" data-id="${esc(t.id)}" data-today="${isToday ? "1" : "0"}"
+      : `<button class="btn ghost task-btn-open-flow" data-id="${esc(t.id)}" data-slug="${esc(t.flow_slug || "")}"
+            style="font-size:11px;padding:3px 7px;"
+            title="${t.flow_slug ? "Open linked Spec-Kit feature in Flow tab" : "Start Spec-Kit workflow in Flow tab (for coding/feature tasks)"}">🌊</button>
+          <button class="btn task-btn-today" data-id="${esc(t.id)}" data-today="${isToday ? "1" : "0"}"
             style="font-size:11px;padding:3px 8px;${isToday ? "background:rgba(227,179,65,0.2);border-color:rgba(227,179,65,0.55);color:#e3b341;" : ""}"
             title="Pin/unpin to Today Focus">☀ Today</button>
           <select class="theme-select task-status-select" data-id="${esc(t.id)}"
@@ -419,6 +425,7 @@ function renderTasksList() {
               ${rtcChip}
               ${rtcMineBadge}
               ${trelloChip}
+              ${flowChip}
               ${ownerChip}
               ${crChip}
               ${docChip}
@@ -493,6 +500,13 @@ function renderTasksList() {
   container.querySelectorAll(".task-btn-open-rst").forEach(btn => {
     btn.addEventListener("click", () => {
       openReviewDocInDocsTab(btn.dataset.docPath || "");
+    });
+  });
+
+  container.querySelectorAll(".task-btn-open-flow").forEach(btn => {
+    btn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      openOrStartTaskInFlow(btn.dataset.id, btn.dataset.slug || "");
     });
   });
 
@@ -1131,6 +1145,29 @@ function openReviewDocInDocsTab(docPath) {
       openDocFile(p);
     }
   }, 120);
+}
+
+async function openOrStartTaskInFlow(taskId, existingSlug = "") {
+  if (!taskId) return;
+  try {
+    let targetSlug = String(existingSlug || "").trim();
+    if (!targetSlug) {
+      const res = await api(`/api/flow/open-for-task/${encodeURIComponent(taskId)}`, { method: "POST" });
+      targetSlug = res?.feature?.meta?.slug || "";
+      if (res?.created) {
+        toast("Linked to Flow · Spec-Kit 🌊", `Created feature '${targetSlug}' — progress will auto-sync back to Tasks.`, "ok", 3200);
+      }
+      await loadTasks();
+    }
+    if (typeof switchTab === "function") switchTab("flow");
+    if (targetSlug) {
+      setTimeout(() => {
+        if (typeof loadFlowFeatureDetail === "function") loadFlowFeatureDetail(targetSlug);
+      }, 150);
+    }
+  } catch (err) {
+    toast("Open in Flow Failed", err.message, "err", 4000);
+  }
 }
 
 async function askAIReviewToRst(task) {
