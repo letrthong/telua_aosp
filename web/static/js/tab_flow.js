@@ -735,7 +735,10 @@ async function runFlowVerifyCmd(action) {
       body: JSON.stringify({ action }),
     });
     if (res.feature) _flowCurrent = res.feature;
-    if (con) con.textContent = `$ ${res.cmd}\n(exit code: ${res.exit_code})\n\n${res.output || "(no output)"}`;
+    if (con) {
+      const cwdPrefix = res.cwd ? `(cd ${res.cwd} && ${res.cmd})` : res.cmd;
+      con.textContent = `$ ${cwdPrefix}\n(exit code: ${res.exit_code})\n\n${res.output || "(no output)"}`;
+    }
     if (res.passed) {
       _flowRetryCounter = 0;
       toast("Verification Passed ✅", `${res.cmd} succeeded (exit 0).`, "ok", 3200);

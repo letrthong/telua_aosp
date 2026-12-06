@@ -988,20 +988,33 @@ def run_feature_verification_cmd(slug: str, action: str) -> Tuple[bool, dict, st
         shell_cmd = cmd_map[act]
         root = _repo_root()
         build_script = str(root / "build_apk.sh").replace("\\", "/")
-        # Resolve active AOSP project source directory (same as AI Agent / AOSP tab)
+        # Resolve active AOSP project source directory (AOSP config -> Visual Code project root -> toolkit root)
         run_cwd = str(root)
         try:
             from .agent_tools import _get_aosp_build_info, _resolve_aosp_source_dir
             info = _get_aosp_build_info()
-            for cand in (_resolve_aosp_source_dir(info), str(info.get("aosp_root_dir") or "").strip()):
+            candidates = [
+                _resolve_aosp_source_dir(info),
+                str(info.get("aosp_root_dir") or "").strip(),
+            ]
+            try:
+                from telua_web_code import get_code_roots
+                for r in get_code_roots():
+                    if r.get("id") == "project" and r.get("exists") and r.get("path"):
+                        candidates.append(str(r["path"]).strip())
+            except Exception:
+                pass
+            for cand in candidates:
                 if cand and Path(cand).is_dir():
                     run_cwd = cand
                     break
         except Exception:
             pass
+        safe_cwd = run_cwd.replace('"', '\\"')
         wrapped_cmd = (
             f'tel() {{ bash "{build_script}" "$@"; }}\n'
             f'telua() {{ bash "{build_script}" "$@"; }}\n'
+            f'cd "{safe_cwd}" || exit 1\n'
             f"{shell_cmd}\n"
         )
         bash_bin = shutil.which("bash") or "bash"
@@ -1052,6 +1065,7 @@ def run_feature_verification_cmd(slug: str, action: str) -> Tuple[bool, dict, st
     return True, {
         "action": act,
         "cmd": shell_cmd,
+        "cwd": run_cwd,
         "exit_code": rc,
         "passed": passed,
         "output": tail,
