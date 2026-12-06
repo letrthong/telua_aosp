@@ -1002,15 +1002,41 @@ def stop_active_verification_cmd() -> Tuple[bool, str]:
 # AI Agent Tools (speckit_read_context / speckit_write_artifact / speckit_check_task)
 # ------------------------------------------------------------------------------
 
+def _load_upstream_template_hint(stage: str = "") -> str:
+    """If github/spec-kit was cloned into config/overlay/speckit/upstream/, return its path & matching template excerpt."""
+    upstream = _speckit_dir() / "upstream"
+    if not upstream.is_dir():
+        return ""
+    st = str(stage or _ACTIVE_CONTEXT.get("stage") or "").strip().lower()
+    key_map = {"specify": "spec", "spec": "spec", "plan": "plan", "tasks": "tasks", "constitution": "constitution"}
+    target_key = key_map.get(st, "spec")
+    chosen: Optional[Path] = None
+    for p in sorted(upstream.rglob("*.md")):
+        if ".git" in p.parts:
+            continue
+        low = p.name.lower()
+        if target_key in low and ("template" in low or "templates" in p.as_posix().lower()):
+            chosen = p
+            break
+    lines = [f"Upstream Spec-Kit Repo: {upstream.as_posix()}"]
+    if chosen and chosen.is_file():
+        excerpt = chosen.read_text(encoding="utf-8", errors="replace")[:1800]
+        lines.append(f"--- Upstream Template ({chosen.relative_to(upstream).as_posix()}) ---")
+        lines.append(excerpt)
+    return "\n".join(lines)
+
+
 def _tool_speckit_read_context(args: dict) -> str:
     slug = str(args.get("slug") or _ACTIVE_CONTEXT.get("slug") or "").strip()
     const_txt = get_constitution()
+    upstream_hint = _load_upstream_template_hint(str(args.get("stage") or ""))
     if not slug:
         feats, _, _ = list_features(status_filter="active")
         if feats:
             slug = feats[0]["slug"]
         else:
-            return f"=== SPEC-KIT CONSTITUTION ===\n{const_txt[:2500]}\n\n(No active Spec-Kit feature workspace found yet.)"
+            extra = f"\n\n{upstream_hint}" if upstream_hint else ""
+            return f"=== SPEC-KIT CONSTITUTION ===\n{const_txt[:2500]}{extra}\n\n(No active Spec-Kit feature workspace found yet.)"
 
     data, err = get_feature(slug)
     if err or not data:
@@ -1035,6 +1061,8 @@ def _tool_speckit_read_context(args: dict) -> str:
         "--- tasks.md ---",
         (arts.get("tasks") or "(empty)")[:2500],
     ]
+    if upstream_hint:
+        out.extend(["", upstream_hint])
     return "\n".join(out)
 
 

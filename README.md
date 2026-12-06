@@ -1208,13 +1208,23 @@ Built-in enterprise integrations stored privately under `config/overlay/ai_agent
   - Configure in **⚙ Config → 📦 MCP & Knowledge → 🔧 Gerrit** (supports internal corporate CAs via the **Verify SSL** checkbox).
   - **Review without local checkout:** AI Agent combines `gerrit_list_changes` (e.g., `status:open reviewer:self -owner:self`), `gerrit_get_change_detail`, **`gerrit_get_change_diff`** (unified Before/After hunks), and **`gerrit_get_file_content`** (fetches full file at the CL patchset, `parent=true`, or any unmodified related file via `project` + `branch` over HTTPS).
   - **Skill-Guided Review:** Automatically cross-references Java / Android / C++ skills in VectorDB (`search_knowledge` / `get_telua_skill`) to flag concurrency, null-safety, lifecycle, and architecture issues.
-  - **📝 Allow Review Docs (`.rst` + Sequence):** Enabled by default (`allow_review_docs: true`) — permits AI Agent to write Sphinx `.rst` review reports with PlantUML sequence diagrams (`.. uml::`) inside the `review/` chapter while keeping all other docs strictly read-only.
+  - **📝 Allow Review Docs (`.rst` + Mermaid + RTC Traceability):** Enabled by default (`allow_review_docs: true`) — generates Sphinx `.rst` review reports in `<Active_Docs_Dir>/review/<MM-YY>/` using validated `.. mermaid::` diagrams (auto-blocking syntax errors and fake ASCII `.. code-block:: text` diagrams), auto-detects `RTC-<id>` in Gerrit commit messages to verify implementation against IBM RTC requirements, and maps Gerrit votes accurately (`Pending (0)`, `Reviewing (+1)`, `Changes Req (-1/-2)`, `Approved (+2)`, `Merged`).
+* **🌊 Flow · Spec-Kit (Spec-Driven Development Engine, `web/ai/telua_web_flow.py`):**
+  - Powered by [GitHub Spec-Kit](https://github.com/github/spec-kit) with a 7-stage real pipeline (**01 Constitution → 02 Specify & Clarify → 03 Plan → 04 Tasks → 05 Implement → 06 Build & Verify → 07 Review & Docs**) stored privately in `config/overlay/speckit/` (git-ignored).
+  - Create features from **IBM RTC**, **Current Tasks**, **Gerrit CL**, or **Custom** requirements; scales to 100+ features with **📂 All (N) Full-Text Search**, Status/Project filters, **`⭐ Pin`**, and **`📦 Archive`**.
+  - Automatic **`⚠ Outdated`** detection via `spec_hash` when requirements change mid-flight (`🔁 Update Plan & Tasks with AI` preserves completed `[x]` tasks), real `tel b` / `tel b -n` / `tel t` runner with 3-retry AI Auto-Fix guard, 1-click file jump to **Visual Code**, optional shallow-clone sync of upstream `github/spec-kit` templates, and zero-token deterministic **`.md` → Sphinx `.rst`** export into **Docs**.
+* **🎫 IBM RTC (OSLC-CM) & 📌 Trello Integrations (`web/ai/ai_rtc.py`, `web/ai/ai_trello.py`):**
+  - IBM RTC supports Jazz Form (with Basic fallback), Basic, Session Cookie, and Bearer auth, `Verify SSL` (default enabled), `Only My Work Items` (default enabled, persisted in browser cache, pinned & highlighted at the top of **Tasks → Current Tasks**), comment reading (`rtc_get_comments`), and guarded comment posting (`Allow Comment on RTC`, default disabled).
+  - Trello syncs open cards into **Current Tasks** with Read-Only guard (`allow_write`, default disabled).
 * **🔐 GitHub Private Repo Access (PAT):**
   - Configure Fine-Grained PAT (`Contents: Read-only`) in **📦 MCP & Knowledge → 🔐 Git / GitHub** (`config/overlay/github_token.json`).
   - Passes credentials ephemerally via `http.extraHeader` during `⬇ Clone` / `🔄 Pull` — never written to `.git/config` or logs.
-* **📚 Confluence Wiki Cache (`web/ai/ai_confluence.py`):**
-  - Configure in **📦 MCP & Knowledge → 📚 Confluence** with optional CQL filter and **Cache TTL** (default **7 days / 168h**, selectable `6h / 1d / 3d / 7d / 30d`).
+* **📚 Confluence Wiki Cache & Multi-Project Filters (`web/ai/ai_confluence.py`):**
+  - Configure in **📦 MCP & Knowledge → 📚 Confluence** with **Multi-Project Filters** (OR-combined Space, Root Page ID/URL `ancestor`, Title/Prefix, Label — ideal when projects share no common prefix) and **Cache TTL** (default **7 days / 168h**, selectable `6h / 1d / 3d / 7d / 30d`).
   - **⬇ Sync Cache** automatically prunes expired markdown files older than the configured TTL, mirrors fresh pages to `ai_agent/data/confluence_cache/`, and indexes them into ChromaDB / Weaviate (with **🗑 Clear Cache** for manual reset and live `search_confluence` / `get_confluence_page` tools for real-time lookup).
+* **📚 Sphinx Docs Tree View & Multi-Page PDF Print (`web/telua_web_docs.py`, `web/static/docs_preview.html`):**
+  - Optional **`🌲 Tree View`** checkbox (default off, persisted in `localStorage`) with clean `2:4:4` (Tree + Edit + Split) / `5:5` (Edit + Split) ratios and VS Code–style right-click context menu (**New File**, **New Folder**, **Rename**, **Copy Path**, **Delete**).
+  - **Full View → Print / PDF** supports full multi-page pagination with an optional **`🤖 Reviewed by AI Agent`** print header.
 * **💬 MS Teams & 🏢 Corporate Outlook (2-Way Graph Token Sync):**
   - **Notify → MS Teams** provides a **Connection Mode** selector (**Incoming Webhook / Workflow**, **Microsoft Graph API**, or **Both**).
   - Saving a Microsoft Graph Access Token in either **Email → Outlook** or **Notify → MS Teams** automatically syncs it 2-way to the other when **Auto-sync Graph Token** is enabled.
