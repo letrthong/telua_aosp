@@ -987,11 +987,28 @@ def run_feature_verification_cmd(slug: str, action: str) -> Tuple[bool, dict, st
 
         shell_cmd = cmd_map[act]
         root = _repo_root()
+        build_script = str(root / "build_apk.sh").replace("\\", "/")
+        # Resolve active AOSP project source directory (same as AI Agent / AOSP tab)
+        run_cwd = str(root)
+        try:
+            from .agent_tools import _get_aosp_build_info, _resolve_aosp_source_dir
+            info = _get_aosp_build_info()
+            for cand in (_resolve_aosp_source_dir(info), str(info.get("aosp_root_dir") or "").strip()):
+                if cand and Path(cand).is_dir():
+                    run_cwd = cand
+                    break
+        except Exception:
+            pass
+        wrapped_cmd = (
+            f'tel() {{ bash "{build_script}" "$@"; }}\n'
+            f'telua() {{ bash "{build_script}" "$@"; }}\n'
+            f"{shell_cmd}\n"
+        )
         bash_bin = shutil.which("bash") or "bash"
         try:
             proc = subprocess.Popen(
-                [bash_bin, "-lc", shell_cmd],
-                cwd=str(root),
+                [bash_bin, "-c", wrapped_cmd],
+                cwd=run_cwd,
                 stdout=subprocess.PIPE,
                 stderr=subprocess.STDOUT,
                 text=True,
@@ -999,7 +1016,7 @@ def run_feature_verification_cmd(slug: str, action: str) -> Tuple[bool, dict, st
                 errors="replace",
             )
             _ACTIVE_RUN_PROC = proc
-            _ACTIVE_RUN_META = {"slug": slug, "action": act, "cmd": shell_cmd}
+            _ACTIVE_RUN_META = {"slug": slug, "action": act, "cmd": shell_cmd, "cwd": run_cwd}
         except Exception as exc:
             return False, {}, f"Failed to launch `{shell_cmd}`: {exc}"
 

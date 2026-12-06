@@ -213,14 +213,28 @@ def _tool_run_tel(args: dict) -> str:
                 run_cwd = cand_dir
                 break
 
+    build_script = str(_repo_root() / "build_apk.sh").replace("\\", "/")
+    wrapped_cmd = (
+        f'tel() {{ bash "{build_script}" "$@"; }}\n'
+        f'telua() {{ bash "{build_script}" "$@"; }}\n'
+        f"{cmd}\n"
+    )
     try:
         proc = subprocess.run(
-            ["bash", "-c", cmd],
+            ["bash", "-c", wrapped_cmd],
             cwd=run_cwd,
             capture_output=True, text=True, errors="replace", timeout=300,
         )
         out = ((proc.stdout or "") + (proc.stderr or "")).strip()
-        return out[:DEFAULT_MAX_TOOL_OUTPUT] or f"(exit code {proc.returncode}, no output)"
+        header = f"[cwd: {run_cwd}] [exit_code: {proc.returncode}]"
+        if not out:
+            return f"{header}\n(no output)"
+        if len(out) > DEFAULT_MAX_TOOL_OUTPUT:
+            # Keep head + tail so compiler/test errors at the end are never truncated!
+            head_len = min(800, DEFAULT_MAX_TOOL_OUTPUT // 4)
+            tail_len = max(500, DEFAULT_MAX_TOOL_OUTPUT - head_len - 80)
+            out = f"{out[:head_len]}\n... [truncated {len(out) - head_len - tail_len} chars] ...\n{out[-tail_len:]}"
+        return f"{header}\n{out}"
     except subprocess.TimeoutExpired:
         return "[ERROR] command timed out after 300s"
     except Exception as exc:
