@@ -102,10 +102,87 @@
       font-size: 13.5px;
       line-height: 1.7;
     }
+    .dv-print-header {
+      display: none;
+    }
+    @page {
+      size: A4;
+      margin: 15mm 14mm 16mm 14mm;
+    }
     @media print {
-      .dv-header { display: none !important; }
-      .dv-scroll { padding: 0; overflow: visible; }
-      .dv-paper { border: none; box-shadow: none; max-width: 100%; padding: 0; }
+      html, body {
+        display: block !important;
+        height: auto !important;
+        min-height: 0 !important;
+        overflow: visible !important;
+        background: #ffffff !important;
+        color: #111827 !important;
+        -webkit-print-color-adjust: exact;
+        print-color-adjust: exact;
+      }
+      .dv-header {
+        display: none !important;
+      }
+      .dv-scroll {
+        display: block !important;
+        flex: none !important;
+        height: auto !important;
+        overflow: visible !important;
+        padding: 0 !important;
+      }
+      .dv-paper {
+        display: block !important;
+        height: auto !important;
+        min-height: 0 !important;
+        border: none !important;
+        border-radius: 0 !important;
+        box-shadow: none !important;
+        max-width: 100% !important;
+        margin: 0 !important;
+        padding: 0 !important;
+        background: #ffffff !important;
+        color: #111827 !important;
+      }
+      .dv-paper .docs-preview-body {
+        display: block !important;
+        height: auto !important;
+        overflow: visible !important;
+        color: #111827 !important;
+      }
+      body.print-ai-header .dv-print-header {
+        display: flex !important;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+        padding: 0 0 8px 0;
+        margin: 0 0 14px 0;
+        border-bottom: 2px solid #2563eb;
+        font-size: 11px;
+        color: #374151;
+      }
+      .dv-print-header-badge {
+        font-weight: 700;
+        color: #1d4ed8;
+        letter-spacing: 0.2px;
+      }
+      .dv-print-header-meta {
+        font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+        font-size: 10px;
+        color: #6b7280;
+        text-align: right;
+      }
+      h1, h2, h3, h4 {
+        break-after: avoid;
+        page-break-after: avoid;
+      }
+      pre, blockquote, table, tr, svg, img, .mermaid-block, .plantuml-block {
+        break-inside: avoid;
+        page-break-inside: avoid;
+      }
+      svg {
+        max-width: 100% !important;
+        height: auto !important;
+      }
     }
   </style>
 </head>
@@ -121,13 +198,22 @@
       <button type="button" class="btn btn-xs" id="btn-dv-zoom-out" title="Giảm cỡ chữ">A-</button>
       <span id="dv-zoom-val" class="mono meta" style="font-size:11px;min-width:38px;text-align:center;">100%</span>
       <button type="button" class="btn btn-xs" id="btn-dv-zoom-in" title="Tăng cỡ chữ">A+</button>
-      <button type="button" class="btn btn-xs active" id="btn-dv-sync-scroll" title="Đồng bộ cuộn với trình soạn thảo">🔗 Sync Scroll</button>
-      <button type="button" class="btn btn-xs" id="btn-dv-print" title="In hoặc lưu PDF">🖨 Print / PDF</button>
+      <button type="button" class="btn btn-xs active" id="btn-dv-sync-scroll" title="Sync scroll with Docs editor">🔗 Sync Scroll</button>
+      <label style="display:inline-flex;align-items:center;gap:4px;font-size:11px;cursor:pointer;color:var(--text-dim);"
+        title="Include 'Reviewed by AI Agent' header when printing or saving as PDF">
+        <input type="checkbox" id="dv-print-ai-header-cb" checked>
+        <span>🤖 AI Header</span>
+      </label>
+      <button type="button" class="btn btn-xs" id="btn-dv-print" title="Print or Save as PDF (multi-page)">🖨 Print / PDF</button>
     </div>
   </header>
 
   <main class="dv-scroll" id="dv-scroll">
     <article class="dv-paper">
+      <div class="dv-print-header" id="dv-print-header">
+        <div class="dv-print-header-badge">🤖 Reviewed by AI Agent · Telua Docs</div>
+        <div class="dv-print-header-meta" id="dv-print-header-meta"></div>
+      </div>
       <div id="dv-content" class="docs-preview-body">
         <div class="dv-empty">
           <div style="font-size:34px;margin-bottom:8px;">🖥</div>
@@ -148,6 +234,20 @@
       const updatedEl = document.getElementById("dv-updated");
       const zoomValEl = document.getElementById("dv-zoom-val");
       const syncScrollBtn = document.getElementById("btn-dv-sync-scroll");
+      const printAiHeaderCb = document.getElementById("dv-print-ai-header-cb");
+      const printHeaderMetaEl = document.getElementById("dv-print-header-meta");
+
+      function syncPrintHeader() {
+        const show = !printAiHeaderCb || printAiHeaderCb.checked;
+        document.body.classList.toggle("print-ai-header", show);
+        if (printHeaderMetaEl) {
+          const fname = (filenameEl?.textContent || "").trim();
+          const nowStr = new Date().toLocaleString();
+          printHeaderMetaEl.textContent = fname && fname !== "Waiting for Docs…"
+            ? `${fname} · ${nowStr}`
+            : nowStr;
+        }
+      }
 
       let syncScroll = true;
       let zoomPct = Number(localStorage.getItem(ZOOM_KEY) || "100") || 100;
@@ -197,7 +297,13 @@
 
       document.getElementById("btn-dv-zoom-out")?.addEventListener("click", () => applyZoom(zoomPct - 10));
       document.getElementById("btn-dv-zoom-in")?.addEventListener("click", () => applyZoom(zoomPct + 10));
-      document.getElementById("btn-dv-print")?.addEventListener("click", () => window.print());
+      printAiHeaderCb?.addEventListener("change", syncPrintHeader);
+      window.addEventListener("beforeprint", syncPrintHeader);
+      document.getElementById("btn-dv-print")?.addEventListener("click", () => {
+        syncPrintHeader();
+        window.print();
+      });
+      syncPrintHeader();
       syncScrollBtn?.addEventListener("click", () => {
         syncScroll = !syncScroll;
         syncScrollBtn.classList.toggle("active", syncScroll);
