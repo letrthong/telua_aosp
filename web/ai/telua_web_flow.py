@@ -292,6 +292,8 @@ def _read_feature_unlocked(fdir: Path) -> Optional[dict]:
     rst_out_of_sync = bool(exported_at and updated_at and updated_at > exported_at)
 
     meta["slug"] = fdir.name
+    meta["pinned"] = bool(meta.get("pinned", False))
+    meta["archived"] = bool(meta.get("archived", False))
     meta["spec_hash"] = spec_hash
     meta["outdated"] = outdated
     meta["tasks_done"] = done_cnt
@@ -300,18 +302,118 @@ def _read_feature_unlocked(fdir: Path) -> Optional[dict]:
     return {"meta": meta, "artifacts": artifacts}
 
 
-def list_features() -> List[dict]:
+def list_features(
+    query: str = "",
+    status_filter: str = "",
+    project_filter: str = "",
+) -> Tuple[List[dict], dict, List[str]]:
+    """List Spec-Kit features with optional full-text search (title/RTC/CL/spec/plan/tasks), status & project filters."""
+    q = str(query or "").strip().lower()
+    st_f = str(status_filter or "").strip().lower()
+    proj_f = str(project_filter or "").strip().lower()
+
+    counts = {"total": 0, "active": 0, "pinned": 0, "outdated": 0, "failed": 0, "done": 0, "archived": 0}
+    projects_set = set()
+    matched: List[dict] = []
+
     with _FLOW_LOCK:
         base = _speckit_dir()
-        items = []
         for p in sorted(base.iterdir()):
             if not p.is_dir() or p.name == "upstream":
                 continue
             data = _read_feature_unlocked(p)
-            if data:
-                items.append(data["meta"])
-        items.sort(key=lambda m: str(m.get("updated_at") or ""), reverse=True)
-        return items
+            if not data:
+                continue
+            m = data["meta"]
+            arts = data["artifacts"]
+            states = m.get("stage_states") or {}
+            is_arch = bool(m.get("archived"))
+            is_pin = bool(m.get("pinned"))
+            is_out = bool((m.get("outdated") or {}).get("plan") or (m.get("outdated") or {}).get("tasks"))
+            is_fail = states.get("verify") == "failed"
+            is_done = states.get("report") == "done" or states.get("verify") == "done"
+
+            counts["total"] += 1
+            if is_arch:
+                counts["archived"] += 1
+            else:
+                counts["active"] += 1
+                if is_pin:
+                    counts["pinned"] += 1
+                if is_out:
+                    counts["outdated"] += 1
+                if is_fail:
+                    counts["failed"] += 1
+                if is_done:
+                    counts["done"] += 1
+            if m.get("project"):
+                projects_set.add(str(m["project"]))
+
+            # Apply filters
+            if st_f == "active" and is_arch:
+                continue
+            if st_f == "archived" and not is_arch:
+                continue
+            if st_f == "pinned" and (is_arch or not is_pin):
+                continue
+            if st_f == "outdated" and (is_arch or not is_out):
+                continue
+            if st_f == "failed" and (is_arch or not is_fail):
+                continue
+            if st_f == "done" and (is_arch or not is_done):
+                continue
+            if proj_f and str(m.get("project") or "").lower() != proj_f:
+                continue
+
+            if q:
+                meta_hay = " ".join([
+                    str(m.get("slug") or ""),
+                    str(m.get("title") or ""),
+                    str(m.get("rtc_id") or ""),
+                    str(m.get("gerrit_cl") or ""),
+                    str(m.get("project") or ""),
+                    str(m.get("aosp_version") or ""),
+                ]).lower()
+                if q not in meta_hay:
+                    body_hay = f"{arts.get('spec', '')}\n{arts.get('plan', '')}\n{arts.get('tasks', '')}".lower()
+                    if q not in body_hay:
+                        continue
+
+            matched.append(m)
+
+    # Sort: non-archived first, then pinned first, then most recently updated
+    matched.sort(
+        key=lambda x: (
+            1 if x.get("archived") else 0,
+            0 if x.get("pinned") else 1,
+            str(x.get("updated_at") or ""),
+        ),
+        reverse=False,
+    )
+    # Within same (archived, pinned) bucket, sort updated_at descending
+    matched.sort(key=lambda x: str(x.get("updated_at") or ""), reverse=True)
+    matched.sort(key=lambda x: (1 if x.get("archived") else 0, 0 if x.get("pinned") else 1))
+    return matched, counts, sorted(projects_set)
+
+
+def update_feature_meta_flags(slug: str, pinned: Optional[bool] = None, archived: Optional[bool] = None) -> Tuple[Optional[dict], str]:
+    fdir, err = _safe_feature_dir(slug)
+    if err or fdir is None:
+        return None, err
+    with _FLOW_LOCK:
+        mf = fdir / "meta.json"
+        if not mf.is_file():
+            return None, f"Feature '{slug}' not found."
+        meta = json.loads(mf.read_text(encoding="utf-8"))
+        if pinned is not None:
+            meta["pinned"] = bool(pinned)
+        if archived is not None:
+            meta["archived"] = bool(archived)
+            if meta["archived"]:
+                meta["pinned"] = False
+        meta["updated_at"] = _now_iso()
+        mf.write_text(json.dumps(meta, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        return _read_feature_unlocked(fdir), ""
 
 
 def get_feature(slug: str) -> Tuple[Optional[dict], str]:
@@ -904,7 +1006,7 @@ def _tool_speckit_read_context(args: dict) -> str:
     slug = str(args.get("slug") or _ACTIVE_CONTEXT.get("slug") or "").strip()
     const_txt = get_constitution()
     if not slug:
-        feats = list_features()
+        feats, _, _ = list_features(status_filter="active")
         if feats:
             slug = feats[0]["slug"]
         else:
@@ -1023,12 +1125,31 @@ def api_flow_active_context_post():
 
 @flow_bp.get("/api/flow/features")
 def api_flow_features_list():
+    q = request.args.get("q", "").strip()
+    st_f = request.args.get("status", "").strip()
+    proj_f = request.args.get("project", "").strip()
+    feats, counts, projects = list_features(query=q, status_filter=st_f, project_filter=proj_f)
     return jsonify({
         "ok": True,
-        "features": list_features(),
+        "features": feats,
+        "counts": counts,
+        "projects": projects,
         "active_slug": _ACTIVE_CONTEXT.get("slug") or "",
         "config": get_flow_config(),
     })
+
+
+@flow_bp.post("/api/flow/features/<slug>/meta")
+def api_flow_feature_meta(slug):
+    data = request.get_json(silent=True) or {}
+    feat, err = update_feature_meta_flags(
+        slug,
+        pinned=data.get("pinned") if "pinned" in data else None,
+        archived=data.get("archived") if "archived" in data else None,
+    )
+    if err or not feat:
+        return jsonify({"ok": False, "error": err}), 404
+    return jsonify({"ok": True, "feature": feat})
 
 
 @flow_bp.post("/api/flow/features")

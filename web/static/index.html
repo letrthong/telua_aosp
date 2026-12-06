@@ -1524,10 +1524,12 @@
           <a href="https://github.com/github/spec-kit" target="_blank" rel="noopener" class="chip"
             style="font-size:10.5px;text-decoration:none;color:var(--accent);border-color:rgba(88,166,255,0.4);"
             title="Powered by GitHub Spec-Kit — Spec-Driven Development (SDD)">GitHub Spec-Kit ↗</a>
-          <select id="flow-feature-select" class="theme-select" style="max-width:290px;font-size:11.5px;"
+          <select id="flow-feature-select" class="theme-select" style="max-width:260px;font-size:11.5px;"
             title="Select active Spec-Kit feature workspace">
             <option value="">— No feature yet (click ➕ New Feature) —</option>
           </select>
+          <button type="button" class="btn btn-xs" id="btn-flow-browse"
+            title="Search, filter, pin &amp; archive across all Spec-Kit features (scales to 100+ requirements)">📂 All (<span id="flow-total-count">0</span>)</button>
           <span id="flow-status-badge" class="run-badge">Ready</span>
         </div>
         <div class="editor-actions" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
@@ -1747,6 +1749,38 @@
           </div>
           <div class="modal-actions">
             <button type="button" class="btn primary" id="btn-flow-cfg-save">💾 Save Config</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Modal: Spec-Kit Features Browser & Full-Text Search (100+ features) -->
+      <div class="modal hidden" id="modal-flow-browser" style="z-index:1150;">
+        <div class="modal-box wide" style="width:min(960px,95vw);max-height:88vh;display:flex;flex-direction:column;">
+          <div style="display:flex;justify-content:space-between;align-items:center;gap:10px;margin-bottom:8px;">
+            <h3 style="margin:0;">📂 Spec-Kit Features Manager &amp; Search</h3>
+            <button type="button" class="btn btn-xs danger" id="btn-flow-browser-close"
+              style="background:#da3633;border-color:#f85149;color:#fff;">✕ Close</button>
+          </div>
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:8px;">
+            <input type="text" id="flow-browser-search" class="term-input" style="flex:1;min-width:220px;font-size:12px;padding:6px 9px;"
+              placeholder="🔍 Search title, RTC ID, Gerrit CL, project, or text inside spec/plan/tasks…" autocomplete="off">
+            <select id="flow-browser-project" class="theme-select" style="font-size:11.5px;max-width:190px;" title="Filter by Project">
+              <option value="">All Projects</option>
+            </select>
+            <button type="button" class="btn btn-xs primary" id="btn-flow-browser-new">➕ New Feature</button>
+          </div>
+          <div class="src-switch" id="flow-browser-status-bar" style="margin-bottom:10px;flex-wrap:wrap;">
+            <button type="button" class="src-btn active" data-st="active">📋 Active (<span id="flow-cnt-active">0</span>)</button>
+            <button type="button" class="src-btn" data-st="pinned">⭐ Pinned (<span id="flow-cnt-pinned">0</span>)</button>
+            <button type="button" class="src-btn" data-st="outdated">⚠ Outdated (<span id="flow-cnt-outdated">0</span>)</button>
+            <button type="button" class="src-btn" data-st="failed">❌ Failed (<span id="flow-cnt-failed">0</span>)</button>
+            <button type="button" class="src-btn" data-st="done">✅ Done (<span id="flow-cnt-done">0</span>)</button>
+            <button type="button" class="src-btn" data-st="archived">📦 Archived (<span id="flow-cnt-archived">0</span>)</button>
+            <button type="button" class="src-btn" data-st="">🌐 All (<span id="flow-cnt-total">0</span>)</button>
+          </div>
+          <div id="flow-browser-list"
+            style="flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:6px;min-height:220px;padding-right:2px;">
+            <div class="meta" style="padding:16px;text-align:center;">Loading features…</div>
           </div>
         </div>
       </div>

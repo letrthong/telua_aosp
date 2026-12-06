@@ -46,6 +46,12 @@ let _flowNewSource = "rtc";
 let _flowRunningCmd = false;
 let _flowLastVerifyError = "";
 let _flowRetryCounter = 0;
+let _flowBrowserStatus = "active";
+let _flowBrowserProject = "";
+let _flowBrowserQuery = "";
+let _flowBrowserSearchTimer = null;
+let _flowCounts = { total: 0, active: 0, pinned: 0, outdated: 0, failed: 0, done: 0, archived: 0 };
+let _flowProjects = [];
 
 function initFlowTab() {
   if (_flowInitialized) {
@@ -59,6 +65,30 @@ function initFlowTab() {
     if (slug) loadFlowFeatureDetail(slug);
   });
   $("#btn-flow-new-feature")?.addEventListener("click", openFlowNewFeatureModal);
+  $("#btn-flow-browse")?.addEventListener("click", openFlowBrowserModal);
+  $("#btn-flow-browser-close")?.addEventListener("click", () => $("#modal-flow-browser")?.classList.add("hidden"));
+  $("#btn-flow-browser-new")?.addEventListener("click", () => {
+    $("#modal-flow-browser")?.classList.add("hidden");
+    openFlowNewFeatureModal();
+  });
+  $("#flow-browser-search")?.addEventListener("input", (e) => {
+    _flowBrowserQuery = e.target.value || "";
+    if (_flowBrowserSearchTimer) clearTimeout(_flowBrowserSearchTimer);
+    _flowBrowserSearchTimer = setTimeout(loadFlowBrowserList, 180);
+  });
+  $("#flow-browser-project")?.addEventListener("change", (e) => {
+    _flowBrowserProject = e.target.value || "";
+    loadFlowBrowserList();
+  });
+  $("#flow-browser-status-bar")?.addEventListener("click", (e) => {
+    const btn = e.target.closest(".src-btn");
+    if (!btn) return;
+    _flowBrowserStatus = btn.dataset.st ?? "";
+    document.querySelectorAll("#flow-browser-status-bar .src-btn").forEach(b => {
+      b.classList.toggle("active", (b.dataset.st ?? "") === _flowBrowserStatus);
+    });
+    loadFlowBrowserList();
+  });
   $("#btn-flow-constitution")?.addEventListener("click", openFlowConstitutionModal);
   $("#btn-flow-export-rst")?.addEventListener("click", exportFlowFeatureToDocs);
   $("#btn-flow-config")?.addEventListener("click", openFlowConfigModal);
@@ -142,6 +172,9 @@ async function loadFlowFeatures(keepSelection = true) {
       api("/api/flow/constitution"),
     ]);
     _flowFeatures = Array.isArray(res.features) ? res.features : [];
+    _flowCounts = res.counts || { total: _flowFeatures.length, active: _flowFeatures.length };
+    _flowProjects = Array.isArray(res.projects) ? res.projects : [];
+    if ($("#flow-total-count")) $("#flow-total-count").textContent = String(_flowCounts.total ?? _flowFeatures.length);
     _flowConstitution = String(constRes?.content || "");
     renderFlowFeatureSelect();
 
@@ -170,15 +203,19 @@ async function loadFlowFeatures(keepSelection = true) {
 function renderFlowFeatureSelect() {
   const sel = $("#flow-feature-select");
   if (!sel) return;
-  if (!_flowFeatures.length) {
-    sel.innerHTML = `<option value="">— No feature yet (click ➕ New Feature) —</option>`;
+  const curSlug = _flowCurrent?.meta?.slug || "";
+  // Keep dropdown focused on Active features (plus currently selected even if archived)
+  const shown = _flowFeatures.filter(f => !f.archived || f.slug === curSlug);
+  if (!shown.length) {
+    sel.innerHTML = `<option value="">— No active feature (click 📂 All or ➕ New Feature) —</option>`;
     return;
   }
-  const curSlug = _flowCurrent?.meta?.slug || "";
-  sel.innerHTML = _flowFeatures.map(f => {
+  sel.innerHTML = shown.map(f => {
+    const pin = f.pinned ? "⭐ " : "";
+    const arch = f.archived ? "[Archived] " : "";
     const prog = f.tasks_total ? ` [${f.tasks_done}/${f.tasks_total}]` : "";
     const out = (f.outdated?.plan || f.outdated?.tasks) ? " ⚠" : "";
-    return `<option value="${esc(f.slug)}" ${f.slug === curSlug ? "selected" : ""}>${esc(f.title || f.slug)}${prog}${out}</option>`;
+    return `<option value="${esc(f.slug)}" ${f.slug === curSlug ? "selected" : ""}>${pin}${arch}${esc(f.title || f.slug)}${prog}${out}</option>`;
   }).join("");
 }
 
@@ -356,7 +393,14 @@ function renderFlowArtifactPreview() {
     if (mChk && artKey === "tasks" && _flowCurrent?.meta?.slug) {
       const checked = mChk[1].toLowerCase() === "x";
       const idx = taskIdx++;
-      html += `<label class="flow-task-check-row"><input type="checkbox" class="flow-task-cb" data-idx="${idx}" ${checked ? "checked" : ""}><span style="${checked ? "text-decoration:line-through;opacity:0.7;" : ""}">${fmtInline(mChk[2])}</span></label>`;
+      const isNextActive = !checked && !html.includes("flow-next-task-badge");
+      const nextBadge = isNextActive
+        ? `<span class="chip flow-next-task-badge" style="font-size:10px;padding:1px 6px;background:rgba(88,166,255,0.2);color:#58a6ff;border-color:rgba(88,166,255,0.5);font-weight:600;margin-left:4px;">▶ Doing / Next</span>`
+        : "";
+      const rowStyle = isNextActive
+        ? `background:rgba(88,166,255,0.08);border-left:3px solid #58a6ff;padding-left:8px;`
+        : "";
+      html += `<label class="flow-task-check-row" style="${rowStyle}"><input type="checkbox" class="flow-task-cb" data-idx="${idx}" ${checked ? "checked" : ""}><span style="${checked ? "text-decoration:line-through;opacity:0.7;" : ""}">${fmtInline(mChk[2])}${nextBadge}</span></label>`;
       continue;
     }
     const mH = tr.match(/^(#{1,4})\s+(.+)$/);
@@ -428,10 +472,10 @@ function renderFlowWorkspace() {
   }
   if (_flowViewMode === "preview") renderFlowArtifactPreview();
 
-  // Status badge
+  // Status badge: clearly shows which stage & task progress is currently active
   if (meta) {
-    const pct = meta.tasks_total ? ` · ${meta.tasks_done}/${meta.tasks_total} tasks` : "";
-    _setFlowBadge(`${meta.slug}${pct}`, state === "failed" ? "error" : (state === "done" || state === "approved" ? "ok" : ""));
+    const pct = meta.tasks_total ? ` · ☑ ${meta.tasks_done}/${meta.tasks_total}` : "";
+    _setFlowBadge(`▶ Step 0${st.step} ${st.title}${pct}`, state === "failed" ? "error" : (state === "done" || state === "approved" ? "ok" : "running"));
   } else {
     _setFlowBadge("No Feature", "");
   }
@@ -884,5 +928,153 @@ async function syncFlowUpstreamSpecKit() {
     toast("Upstream Sync Failed", err.message, "err", 4500);
   } finally {
     if (btn) { btn.disabled = false; btn.textContent = "⟳ Sync Spec-Kit"; }
+  }
+}
+
+/* ---------------- Spec-Kit Features Browser, Search, Pin & Archive ---------------- */
+
+function _updateFlowBrowserCounts(counts, projects) {
+  const c = counts || _flowCounts || {};
+  const map = {
+    "#flow-total-count": c.total ?? 0,
+    "#flow-cnt-total": c.total ?? 0,
+    "#flow-cnt-active": c.active ?? 0,
+    "#flow-cnt-pinned": c.pinned ?? 0,
+    "#flow-cnt-outdated": c.outdated ?? 0,
+    "#flow-cnt-failed": c.failed ?? 0,
+    "#flow-cnt-done": c.done ?? 0,
+    "#flow-cnt-archived": c.archived ?? 0,
+  };
+  for (const [sel, val] of Object.entries(map)) {
+    const el = $(sel);
+    if (el) el.textContent = String(val);
+  }
+  const pSel = $("#flow-browser-project");
+  if (pSel && Array.isArray(projects)) {
+    const prev = _flowBrowserProject;
+    pSel.innerHTML = `<option value="">All Projects (${projects.length})</option>` +
+      projects.map(p => `<option value="${esc(p)}" ${p === prev ? "selected" : ""}>${esc(p)}</option>`).join("");
+  }
+}
+
+async function openFlowBrowserModal() {
+  $("#modal-flow-browser")?.classList.remove("hidden");
+  const inp = $("#flow-browser-search");
+  if (inp) {
+    inp.value = _flowBrowserQuery;
+    setTimeout(() => inp.focus(), 20);
+  }
+  await loadFlowBrowserList();
+}
+
+async function loadFlowBrowserList() {
+  const listEl = $("#flow-browser-list");
+  if (!listEl) return;
+  try {
+    const params = new URLSearchParams();
+    if (_flowBrowserQuery.trim()) params.set("q", _flowBrowserQuery.trim());
+    if (_flowBrowserStatus) params.set("status", _flowBrowserStatus);
+    if (_flowBrowserProject) params.set("project", _flowBrowserProject);
+    const res = await api(`/api/flow/features?${params.toString()}`);
+    const items = Array.isArray(res.features) ? res.features : [];
+    _flowCounts = res.counts || _flowCounts;
+    _flowProjects = Array.isArray(res.projects) ? res.projects : _flowProjects;
+    _updateFlowBrowserCounts(_flowCounts, _flowProjects);
+
+    if (!items.length) {
+      listEl.innerHTML = `<div class="meta" style="padding:24px;text-align:center;">No matching Spec-Kit features found.</div>`;
+      return;
+    }
+
+    const curSlug = _flowCurrent?.meta?.slug || "";
+    listEl.innerHTML = items.map(f => {
+      const states = f.stage_states || {};
+      const isOut = Boolean(f.outdated?.plan || f.outdated?.tasks);
+      const isFail = states.verify === "failed";
+      const isDone = states.report === "done" || states.verify === "done";
+      const badges = [];
+      if (f.slug === curSlug) badges.push(`<span class="chip" style="font-size:10px;background:rgba(88,166,255,0.22);color:#58a6ff;border-color:rgba(88,166,255,0.55);font-weight:700;">▶ Active Now</span>`);
+      if (f.archived) badges.push(`<span class="chip" style="font-size:10px;">📦 Archived</span>`);
+      if (isOut && !f.archived) badges.push(`<span class="chip" style="font-size:10px;color:#e3b341;border-color:rgba(227,179,65,0.5);">⚠ Outdated</span>`);
+      if (isFail && !f.archived) badges.push(`<span class="chip" style="font-size:10px;color:#f85149;border-color:rgba(248,81,73,0.5);">❌ Failed</span>`);
+      if (isDone && !f.archived) badges.push(`<span class="chip ok" style="font-size:10px;">✅ Done</span>`);
+      if (f.rtc_id) badges.push(`<span class="chip mono" style="font-size:10px;color:#e3b341;">🎫 RTC ${esc(f.rtc_id)}</span>`);
+      if (f.gerrit_cl) badges.push(`<span class="chip mono" style="font-size:10px;color:#58a6ff;">🔗 CL #${esc(f.gerrit_cl)}</span>`);
+      if (f.project) badges.push(`<span class="chip mono" style="font-size:10px;">#${esc(f.project)}${f.aosp_version ? "/" + esc(f.aosp_version) : ""}</span>`);
+      if (f.tasks_total) badges.push(`<span class="chip mono" style="font-size:10px;">☑ ${f.tasks_done}/${f.tasks_total}</span>`);
+
+      const isCurrent = f.slug === curSlug;
+      return `
+        <div class="flow-card flow-browser-item" data-slug="${esc(f.slug)}"
+          style="padding:9px 12px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;cursor:pointer;${isCurrent ? "border-color:var(--accent);" : ""}${f.archived ? "opacity:0.7;" : ""}">
+          <div style="flex:1;min-width:220px;">
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:3px;">
+              <span style="font-weight:600;font-size:12.5px;">${f.pinned ? "⭐ " : ""}${esc(f.title || f.slug)}</span>
+              ${badges.join(" ")}
+            </div>
+            <div class="meta mono" style="font-size:10.5px;">${esc(f.slug)} · Updated ${esc((f.updated_at || "").replace("T", " ").replace("Z", ""))}</div>
+          </div>
+          <div style="display:flex;align-items:center;gap:4px;flex-shrink:0;">
+            <button type="button" class="btn btn-xs ghost flow-br-pin" data-slug="${esc(f.slug)}" data-pin="${f.pinned ? "1" : "0"}"
+              title="${f.pinned ? "Unpin" : "Pin to top"}" ${f.archived ? "disabled" : ""}>${f.pinned ? "⭐" : "☆"}</button>
+            <button type="button" class="btn btn-xs ghost flow-br-arch" data-slug="${esc(f.slug)}" data-arch="${f.archived ? "1" : "0"}"
+              title="${f.archived ? "Restore to Active" : "Archive feature"}">${f.archived ? "♻️ Restore" : "📦 Archive"}</button>
+            <button type="button" class="btn btn-xs ghost flow-br-del" data-slug="${esc(f.slug)}" style="color:#f85149;" title="Delete feature">🗑</button>
+          </div>
+        </div>`;
+    }).join("");
+
+    listEl.querySelectorAll(".flow-browser-item").forEach(row => {
+      row.addEventListener("click", async (e) => {
+        if (e.target.closest("button")) return;
+        const slug = row.dataset.slug;
+        if (!slug) return;
+        $("#modal-flow-browser")?.classList.add("hidden");
+        await loadFlowFeatureDetail(slug);
+      });
+    });
+
+    listEl.querySelectorAll(".flow-br-pin").forEach(btn => {
+      btn.addEventListener("click", async (e) => {
+        e.stopPropagation();
+        const slug = btn.dataset.slug;
+        const nextPin = btn.dataset.pin !== "1";
+        await api(`/api/flow/features/${encodeURIComponent(slug)}/meta`, {
+          method: "POST",
+          body: JSON.stringify({ pinned: nextPin }),
+        });
+        await loadFlowFeatures(true);
+        await loadFlowBrowserList();
+      });
+    });
+
+    listEl.querySelectorAll(".flow-br-arch").forEach(btn => {
+      btn.addEventListener("click", async (e) => {
+        e.stopPropagation();
+        const slug = btn.dataset.slug;
+        const nextArch = btn.dataset.arch !== "1";
+        await api(`/api/flow/features/${encodeURIComponent(slug)}/meta`, {
+          method: "POST",
+          body: JSON.stringify({ archived: nextArch }),
+        });
+        toast(nextArch ? "Feature Archived 📦" : "Feature Restored ♻️", slug, "ok", 2200);
+        await loadFlowFeatures(true);
+        await loadFlowBrowserList();
+      });
+    });
+
+    listEl.querySelectorAll(".flow-br-del").forEach(btn => {
+      btn.addEventListener("click", async (e) => {
+        e.stopPropagation();
+        const slug = btn.dataset.slug;
+        if (!confirm(`Delete Spec-Kit feature "${slug}" permanently?`)) return;
+        await api(`/api/flow/features/${encodeURIComponent(slug)}`, { method: "DELETE" });
+        if (_flowCurrent?.meta?.slug === slug) _flowCurrent = null;
+        await loadFlowFeatures(true);
+        await loadFlowBrowserList();
+      });
+    });
+  } catch (err) {
+    listEl.innerHTML = `<div class="meta" style="padding:16px;color:#f85149;">✕ ${esc(err.message)}</div>`;
   }
 }

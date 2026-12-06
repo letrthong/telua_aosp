@@ -556,7 +556,22 @@ class TestAgentToolsAndProviders(unittest.TestCase):
                 self.assertIn("✅", rst_body)
                 self.assertIn("specs/index", (docs_dir / "index.rst").read_text(encoding="utf-8"))
 
-                # 7. Delete feature
+                # 7. Pin, Archive & Full-Text Search
+                r_pin = client.post(f"/api/flow/features/{slug}/meta", json={"pinned": True})
+                self.assertEqual(r_pin.status_code, 200)
+                self.assertTrue(r_pin.get_json()["feature"]["meta"]["pinned"])
+
+                r_search = client.get("/api/flow/features?q=CoreService.java&status=pinned")
+                self.assertEqual(r_search.status_code, 200)
+                self.assertEqual(len(r_search.get_json()["features"]), 1)
+
+                r_arch = client.post(f"/api/flow/features/{slug}/meta", json={"archived": True})
+                self.assertEqual(r_arch.status_code, 200)
+                self.assertTrue(r_arch.get_json()["feature"]["meta"]["archived"])
+                self.assertEqual(len(client.get("/api/flow/features?status=active").get_json()["features"]), 0)
+                self.assertEqual(len(client.get("/api/flow/features?status=archived").get_json()["features"]), 1)
+
+                # 8. Delete feature
                 r_del = client.delete(f"/api/flow/features/{slug}")
                 self.assertEqual(r_del.status_code, 200)
 
