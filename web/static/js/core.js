@@ -57,7 +57,8 @@ function applyTheme(theme) {
 /* ---------------- Settings: tab visibility (default: all visible) -------- */
 const TABS_VISIBLE_KEY = "telua_web_tabs_visible";   // JSON { tabId: bool } — missing = visible (default)
 const SETTINGS_TABS = [
-  { id: "tasks", icon: "📋", label: "Tasks", desc: "Today, 1–2w Sprint & 3M Roadmap" },
+  { id: "tasks", icon: "📋", label: "Tasks", desc: "Today, 1–2w Sprint, RTC & Gerrit Reviews" },
+  { id: "flow", icon: "🌊", label: "Flow", desc: "Spec-Kit (Spec-Driven Development)" },
   { id: "ai", icon: "🤖", label: "AI Agent", desc: "LLM chat + tel/adb tools" },
   { id: "vscode", icon: "🧩", label: "Visual Code", desc: "AOSP folder explorer & syntax editor" },
   { id: "docs", icon: "📚", label: "Docs", desc: "Sphinx Doc-as-Code" },
@@ -70,7 +71,6 @@ const SETTINGS_TABS = [
   { id: "files", icon: "📄", label: "Files", desc: "Browse & edit config files" },
   { id: "system", icon: "🖥", label: "System", desc: "System & Docker CLI pipelines" },
   { id: "pipelines", icon: "⚡", label: "Pipelines", desc: "MY_CMD_* / MULTI / CAR / DUMP" },
-  { id: "flow", icon: "🔀", label: "Flow", desc: "Requirement → Docs → Code → Build → Run → UnitTest demo" },
 ];
 
 function loadTabsVisible() {
