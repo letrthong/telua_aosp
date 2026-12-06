@@ -2117,6 +2117,7 @@ async function handleDocsFileUpload(file) {
 }
 
 /* ---------------- Docs Tab Tree View & File/Folder CRUD ---------------- */
+const DOCS_TREE_VIEW_KEY = "telua_docs_tree_view";
 let _docsTreeEnabled = false;
 let _docsTreeData = [];
 let _docsTreeRootDir = "";
@@ -2125,6 +2126,9 @@ let _docsTreeInitialExpanded = false;
 
 function toggleDocsTreeView(enabled) {
   _docsTreeEnabled = Boolean(enabled);
+  try {
+    localStorage.setItem(DOCS_TREE_VIEW_KEY, _docsTreeEnabled ? "true" : "false");
+  } catch { /* ignore */ }
   const cb = $("#docs-tree-view-cb");
   if (cb) cb.checked = _docsTreeEnabled;
   const sidebar = $("#docs-tree-sidebar");
@@ -2412,10 +2416,15 @@ function renderDocsTree() {
 function initDocsTreeView() {
   const cb = $("#docs-tree-view-cb");
   if (cb) {
-    // Default disabled (unchecked) on load
-    cb.checked = false;
-    _docsTreeEnabled = false;
-    $("#docs-tree-sidebar")?.classList.add("hidden");
+    // Default disabled (false) on first visit; restore saved choice from localStorage on reload
+    let saved = false;
+    try {
+      saved = localStorage.getItem(DOCS_TREE_VIEW_KEY) === "true";
+    } catch { /* ignore */ }
+    _docsTreeEnabled = saved;
+    cb.checked = saved;
+    $("#docs-tree-sidebar")?.classList.toggle("hidden", !saved);
+    if (saved) loadDocsTree();
     cb.addEventListener("change", () => toggleDocsTreeView(cb.checked));
   }
   $("#btn-docs-tree-refresh")?.addEventListener("click", () => loadDocsTree());
