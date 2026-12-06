@@ -200,7 +200,7 @@ def _tool_run_tel(args: dict) -> str:
         else:
             return f"[ERROR] cwd directory not found: {req_cwd}"
     elif _TEL_NEEDS_PROJECT_CWD_RE.match(cmd):
-        # Fallback chain: active Target Path dir -> resolved AOSP source dir -> AOSP_ROOT_DIR
+        # Fallback chain: active Target Path dir -> resolved AOSP source dir -> AOSP_ROOT_DIR -> Visual Code project root
         info = _get_aosp_build_info()
         aosp_root = str(info.get("aosp_root_dir") or "").strip().rstrip("/\\")
         candidates = [
@@ -208,6 +208,13 @@ def _tool_run_tel(args: dict) -> str:
             _resolve_aosp_source_dir(info),
             aosp_root,
         ]
+        try:
+            from telua_web_code import get_code_roots
+            for r in get_code_roots():
+                if r.get("id") == "project" and r.get("exists") and r.get("path"):
+                    candidates.append(str(r["path"]).strip())
+        except Exception:
+            pass
         for cand_dir in candidates:
             if cand_dir and Path(cand_dir).is_dir():
                 run_cwd = cand_dir
@@ -220,12 +227,32 @@ def _tool_run_tel(args: dict) -> str:
         f"{cmd}\n"
     )
     try:
-        proc = subprocess.run(
-            ["bash", "-c", wrapped_cmd],
-            cwd=run_cwd,
-            capture_output=True, text=True, errors="replace", timeout=300,
-        )
-        out = ((proc.stdout or "") + (proc.stderr or "")).strip()
+        popen_kwargs = {
+            "cwd": run_cwd,
+            "stdin": subprocess.DEVNULL,
+            "stdout": subprocess.PIPE,
+            "stderr": subprocess.STDOUT,
+            "text": True,
+            "errors": "replace",
+        }
+        if os.name != "nt":
+            popen_kwargs["start_new_session"] = True
+        proc = subprocess.Popen(["bash", "-c", wrapped_cmd], **popen_kwargs)
+        try:
+            raw_out, _ = proc.communicate(timeout=300)
+        except subprocess.TimeoutExpired:
+            try:
+                if os.name != "nt" and hasattr(os, "killpg"):
+                    os.killpg(proc.pid, 9)
+                else:
+                    proc.kill()
+            except Exception:
+                proc.kill()
+            raw_out, _ = proc.communicate()
+            return f"[ERROR] command timed out after 300s in {run_cwd}"
+
+        # Strip ANSI escape sequences so LLM gateways & chat UI never choke on control chars
+        out = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", raw_out or "").strip()
         header = f"[cwd: {run_cwd}] [exit_code: {proc.returncode}]"
         if not out:
             return f"{header}\n(no output)"
@@ -234,9 +261,9 @@ def _tool_run_tel(args: dict) -> str:
             head_len = min(800, DEFAULT_MAX_TOOL_OUTPUT // 4)
             tail_len = max(500, DEFAULT_MAX_TOOL_OUTPUT - head_len - 80)
             out = f"{out[:head_len]}\n... [truncated {len(out) - head_len - tail_len} chars] ...\n{out[-tail_len:]}"
+        if proc.returncode != 0:
+            return f"{header}\n{out}\n\n[NOTE] Command failed (exit_code={proc.returncode}). Diagnose the root cause and report clearly without blindly repeating the identical command."
         return f"{header}\n{out}"
-    except subprocess.TimeoutExpired:
-        return "[ERROR] command timed out after 300s"
     except Exception as exc:
         return f"[ERROR] {exc}"
 

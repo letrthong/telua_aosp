@@ -1019,15 +1019,18 @@ def run_feature_verification_cmd(slug: str, action: str) -> Tuple[bool, dict, st
         )
         bash_bin = shutil.which("bash") or "bash"
         try:
-            proc = subprocess.Popen(
-                [bash_bin, "-c", wrapped_cmd],
-                cwd=run_cwd,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.STDOUT,
-                text=True,
-                encoding="utf-8",
-                errors="replace",
-            )
+            popen_kwargs = {
+                "cwd": run_cwd,
+                "stdin": subprocess.DEVNULL,
+                "stdout": subprocess.PIPE,
+                "stderr": subprocess.STDOUT,
+                "text": True,
+                "encoding": "utf-8",
+                "errors": "replace",
+            }
+            if os.name != "nt":
+                popen_kwargs["start_new_session"] = True
+            proc = subprocess.Popen([bash_bin, "-c", wrapped_cmd], **popen_kwargs)
             _ACTIVE_RUN_PROC = proc
             _ACTIVE_RUN_META = {"slug": slug, "action": act, "cmd": shell_cmd, "cwd": run_cwd}
         except Exception as exc:
@@ -1037,7 +1040,13 @@ def run_feature_verification_cmd(slug: str, action: str) -> Tuple[bool, dict, st
         out, _ = proc.communicate(timeout=300)
         rc = proc.returncode
     except subprocess.TimeoutExpired:
-        proc.kill()
+        try:
+            if os.name != "nt" and hasattr(os, "killpg"):
+                os.killpg(proc.pid, 9)
+            else:
+                proc.kill()
+        except Exception:
+            proc.kill()
         out, _ = proc.communicate()
         rc = -1
         out = (out or "") + "\n[TIMEOUT] Command exceeded 300s limit and was terminated."
@@ -1046,7 +1055,8 @@ def run_feature_verification_cmd(slug: str, action: str) -> Tuple[bool, dict, st
             _ACTIVE_RUN_PROC = None
             _ACTIVE_RUN_META = {}
 
-    tail = (out or "").strip()[-4000:]
+    clean_out = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", out or "").strip()
+    tail = clean_out[-4000:]
     passed = rc == 0
     now = _now_iso()
     entry = (

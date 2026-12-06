@@ -126,6 +126,7 @@ start_ram_sampler() {
 # Stop the background sampler (safe to call multiple times)
 stop_ram_sampler() {
     if [ -n "$RAM_SAMPLER_PID" ]; then
+        pkill -P "$RAM_SAMPLER_PID" 2>/dev/null || true
         kill "$RAM_SAMPLER_PID" 2>/dev/null || true
         wait "$RAM_SAMPLER_PID" 2>/dev/null || true
         RAM_SAMPLER_PID=""
