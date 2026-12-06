@@ -16,5 +16,6 @@ with Mermaid diagrams (``.. mermaid::``) and direct Gerrit CL verification links
    :caption: Review Workspace:
    :numbered:
 
+   specs/index
    guidelines
    review/index
