@@ -165,7 +165,14 @@ Gerrit CL URL: Gerrit CL #1326445
 Trạng thái Review Task (tsk_755f976b): APPROVED / DONE (100%).
 Bạn có thể mở lại trang tài liệu Sphinx hoặc file .rst trên để kiểm tra hiển thị sơ đồ Mermaid!
  
-
+ ---------------------------------------------------------------------
+Export to Docs Failed
+✕
+[ERROR] Mermaid syntax error(s) detected in `.. mermaid::` block (file NOT saved — fix and retry):
+- Line 102: Mermaid edge label `|Validates min < max|` contains unquoted `<`. Wrap it in quotes `|"Validates min < max"|` or remove `()` / `&` (e.g. `|Calls setup and release|`).Export to Docs Failed
+✕
+[ERROR] Mermaid syntax error(s) detected in `.. mermaid::` block (file NOT saved — fix and retry):
+- Line 102: Mermaid edge label `|Validates min < max|` contains unquoted `<`. Wrap it in quotes `|"Validates min < max"|` or remove `()` / `&` (e.g. `|Calls setup and release|`).
 --------------------------------------------------------------------------------
 TESTING GAPS (cross-cutting) — updated 2026-12-01
 --------------------------------------------------------------------------------
