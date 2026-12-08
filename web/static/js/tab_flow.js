@@ -274,23 +274,47 @@ function renderFlowStepper() {
     const visualClass = state === "failed" ? "error" : (state === "approved" || state === "done" ? "done" : state);
     const selected = st.id === _flowSelectedStage;
     const arrow = idx < FLOW_STAGES.length - 1
-      ? `<div class="flow-arrow ${state === "done" || state === "approved" ? "done" : ""}" aria-hidden="true">➜</div>`
+      ? `<div class="flow-arrow ${state === "done" || state === "approved" ? "done" : ""}" aria-hidden="true">→</div>`
       : "";
+    const artFile = st.artifact ? `${st.artifact}.md` : "";
     return `
-      <div class="flow-node state-${visualClass} ${selected ? "selected" : ""}" data-stage-id="${st.id}" tabindex="0" role="button" style="min-width:118px;padding:8px 10px;">
-        <div class="flow-node-top">
-          <span class="flow-step-num">0${st.step}</span>
-          ${pillMap[state] || pillMap.idle}
+      <div class="flow-node state-${visualClass} ${selected ? "selected" : ""}" data-stage-id="${st.id}" tabindex="0" role="button">
+        <span class="flow-step-num">0${st.step}</span>
+        <span style="font-size:13px;line-height:1;">${st.icon}</span>
+        <span class="flow-node-title" style="font-size:11.5px;margin:0;">${esc(st.title)}</span>
+        <span class="flow-status-dot state-${visualClass}" aria-hidden="true"></span>
+        <div class="flow-node-tip" role="tooltip">
+          <div class="flow-node-tip-head">
+            <span>Step 0${st.step} · ${esc(st.title)}</span>
+            ${pillMap[state] || pillMap.idle}
+          </div>
+          <div class="flow-node-tip-sub">${esc(st.subtitle)}${artFile ? ` · <code>${esc(artFile)}</code>` : ""}</div>
         </div>
-        <div class="flow-node-icon" style="font-size:18px;margin:2px 0;">${st.icon}</div>
-        <div class="flow-node-title" style="font-size:12px;">${esc(st.title)}</div>
-        <div class="flow-node-sub" style="font-size:10px;">${esc(st.subtitle)}</div>
       </div>
       ${arrow}
     `;
   }).join("");
 
   $("#flow-retry-loop")?.classList.toggle("active", verifyFailed);
+
+  // Update slim progress bar underneath the stage buttons
+  const totalStages = FLOW_STAGES.length;
+  let doneStages = 0;
+  let hasOutdated = false;
+  for (const st of FLOW_STAGES) {
+    const s = _getStageState(st.id);
+    if (s === "approved" || s === "done") doneStages += 1;
+    if (s === "outdated") hasOutdated = true;
+  }
+  const pct = totalStages ? Math.round((doneStages / totalStages) * 100) : 0;
+  const pFill = $("#flow-progress-fill");
+  const pLbl = $("#flow-progress-label");
+  if (pFill) {
+    pFill.style.width = `${pct}%`;
+    pFill.classList.toggle("has-error", verifyFailed);
+    pFill.classList.toggle("has-outdated", !verifyFailed && hasOutdated);
+  }
+  if (pLbl) pLbl.textContent = `${doneStages}/${totalStages} · ${pct}%`;
 
   canvas.querySelectorAll(".flow-node").forEach(node => {
     node.addEventListener("click", () => {

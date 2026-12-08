@@ -1525,10 +1525,12 @@
     <section class="editor-pane hidden" id="view-flow">
       <div class="editor-head">
         <div class="editor-title" style="flex-wrap:wrap;gap:6px;align-items:center;">
-          <span class="mono" style="color:var(--accent);font-weight:700">🌊 Flow · Spec-Kit</span>
-          <a href="https://github.com/github/spec-kit" target="_blank" rel="noopener" class="chip"
-            style="font-size:10.5px;text-decoration:none;color:var(--accent);border-color:rgba(88,166,255,0.4);"
-            title="Powered by GitHub Spec-Kit — Spec-Driven Development (SDD)">GitHub Spec-Kit ↗</a>
+          <div style="display:inline-flex;flex-direction:column;align-items:flex-start;gap:2px;line-height:1.15;">
+            <span class="mono" style="color:var(--accent);font-weight:700;font-size:13px;">🌊 Flow · Spec-Kit</span>
+            <a href="https://github.com/github/spec-kit" target="_blank" rel="noopener" class="chip"
+              style="font-size:9.5px;padding:0 6px;line-height:1.45;text-decoration:none;color:var(--accent);border-color:rgba(88,166,255,0.4);"
+              title="Powered by GitHub Spec-Kit — Spec-Driven Development (SDD)">GitHub Spec-Kit ↗</a>
+          </div>
           <fieldset class="flow-spec-selector-box"
             style="position:relative;margin:0 0 4px 0;min-width:0;padding:3px 8px 9px;border:1px solid rgba(88,166,255,0.45);border-radius:8px;background:rgba(88,166,255,0.06);"
             title="Select the active Spec-Kit feature/requirement workspace to edit, plan, implement, and verify">
@@ -1570,12 +1572,14 @@
       </div>
 
       <div style="padding:12px 16px;overflow-y:auto;flex:1;display:flex;flex-direction:column;gap:12px;min-height:0;">
-        <!-- 7-Stage Spec-Kit Pipeline Stepper -->
-        <div class="flow-board" style="padding:10px 12px;">
+        <!-- 7-Stage Spec-Kit Pipeline Stepper (compact pills + hover tooltips + slim progress bar) -->
+        <div class="flow-board" style="padding:6px 10px;">
           <div id="flow-canvas" class="flow-canvas"></div>
-          <div id="flow-retry-loop" class="flow-retry-loop">
-            <span>↩ Verification Retry Loop: if <b>06 Build &amp; Verify</b> fails → send error directly to <b>AI Agent
-                (05 Implement)</b> → rebuild &amp; re-verify (max 3 retries)</span>
+          <div class="flow-progress-wrap" id="flow-progress-wrap" title="Overall Spec-Kit stage completion">
+            <div class="flow-progress-track">
+              <div class="flow-progress-fill" id="flow-progress-fill" style="width:0%;"></div>
+            </div>
+            <span class="flow-progress-label mono" id="flow-progress-label">0/7 · 0%</span>
           </div>
         </div>
 
@@ -1633,6 +1637,17 @@
             <!-- Dynamic Stage Action Buttons -->
             <div id="flow-stage-actions" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;"></div>
 
+            <!-- Quick AI Follow-up Box (directly below Generate Spec/Plan/Tasks buttons) -->
+            <div style="border-top:1px solid var(--border);padding-top:8px;margin-bottom:10px;">
+              <label class="meta" style="font-size:10.5px;display:block;margin-bottom:4px;">🤖 Custom instruction for AI
+                Agent (with active Spec-Kit context):</label>
+              <div style="display:flex;gap:6px;">
+                <input type="text" id="flow-ai-note" class="term-input" style="flex:1;font-size:11.5px;padding:5px 8px;"
+                  placeholder="e.g. Clarify concurrency edge cases or implement Task #2…">
+                <button type="button" class="btn btn-xs primary" id="btn-flow-send-ai-note">Send → AI</button>
+              </div>
+            </div>
+
             <!-- Linked Source Files (click to jump directly into Visual Code) -->
             <div id="flow-linked-files-wrap" class="hidden" style="margin-bottom:10px;">
               <div class="meta" style="font-size:10.5px;font-weight:600;margin-bottom:4px;">🧩 Referenced Source Files
@@ -1664,15 +1679,9 @@
                 style="max-height:200px;margin:0;white-space:pre-wrap;">(Click Build, Deploy, or Run Tests to execute real commands.)</pre>
             </div>
 
-            <!-- Quick AI Follow-up Box -->
-            <div style="margin-top:auto;border-top:1px solid var(--border);padding-top:8px;">
-              <label class="meta" style="font-size:10.5px;display:block;margin-bottom:4px;">🤖 Custom instruction for AI
-                Agent (with active Spec-Kit context):</label>
-              <div style="display:flex;gap:6px;">
-                <input type="text" id="flow-ai-note" class="term-input" style="flex:1;font-size:11.5px;padding:5px 8px;"
-                  placeholder="e.g. Clarify concurrency edge cases or implement Task #2…">
-                <button type="button" class="btn btn-xs primary" id="btn-flow-send-ai-note">Send → AI</button>
-              </div>
+            <div id="flow-retry-loop" class="flow-retry-loop" style="margin-top:auto;font-size:10.5px;">
+              <span>↩ Verification Retry Loop: if <b>06 Build &amp; Verify</b> fails → send error directly to <b>AI Agent
+                  (05 Implement)</b> → rebuild &amp; re-verify (max 3 retries)</span>
             </div>
           </div>
         </div>
@@ -5715,7 +5724,7 @@ RANK,FASKey,BRAND,Vehicle Series,Vehicle Type,Latest Popul.,MY,% of VIO,MVP,Bran
   <script src="/static/js/ai/ai_mcp.js"></script>
   <script src="/static/js/ai/ai_init.js"></script>
   <script src="/static/js/tab_tasks.js"></script>
-  <script src="/static/js/tab_flow.js?v=20261208_4"></script>
+  <script src="/static/js/tab_flow.js?v=20261208_6"></script>
   <script src="/static/js/tab_vscode.js"></script>
   <script src="/static/js/app.js"></script>
 </body>

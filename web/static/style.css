@@ -5290,56 +5290,173 @@ code,
   border-color: var(--accent);
 }
 
-/* ---------------- Flowchart Demo Tab ---------------- */
+/* ---------------- Flow · Spec-Kit Compact Stepper ---------------- */
 .flow-board {
   background: rgba(255, 255, 255, 0.02);
   border: 1px solid var(--border);
-  border-radius: 12px;
-  padding: 18px 14px 12px;
+  border-radius: 10px;
+  padding: 6px 10px;
+  overflow: visible;
 }
 
 .flow-canvas {
   display: flex;
   align-items: center;
-  justify-content: center;
-  gap: 10px;
+  justify-content: flex-start;
+  gap: 5px;
   flex-wrap: wrap;
+  overflow: visible;
 }
 
 .flow-node {
-  flex: 1 1 145px;
-  max-width: 195px;
-  min-width: 135px;
+  position: relative;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
   background: var(--bg);
-  border: 2px solid var(--border);
-  border-radius: 10px;
-  padding: 10px 12px;
+  border: 1.5px solid var(--border);
+  border-radius: 8px;
+  padding: 4px 9px;
   cursor: pointer;
-  transition: transform 0.15s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+  white-space: nowrap;
+  transition: transform 0.12s ease, border-color 0.18s ease, box-shadow 0.18s ease, background 0.18s ease;
 }
 
 .flow-node:hover {
-  transform: translateY(-2px);
+  transform: translateY(-1px);
   border-color: var(--accent);
+  z-index: 40;
 }
 
 .flow-node.selected {
-  box-shadow: 0 0 0 2px rgba(88, 166, 255, 0.35);
+  background: rgba(88, 166, 255, 0.12);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 2px rgba(88, 166, 255, 0.28);
 }
 
 .flow-node.state-running {
   border-color: #3b82f6;
-  box-shadow: 0 0 14px rgba(59, 130, 246, 0.35);
+  box-shadow: 0 0 10px rgba(59, 130, 246, 0.3);
 }
 
 .flow-node.state-done {
-  border-color: #22c55e;
-  box-shadow: 0 0 10px rgba(34, 197, 94, 0.2);
+  border-color: rgba(34, 197, 94, 0.65);
+}
+
+.flow-node.state-outdated {
+  border-color: rgba(227, 179, 65, 0.8);
 }
 
 .flow-node.state-error {
   border-color: #ef4444;
-  box-shadow: 0 0 12px rgba(239, 68, 68, 0.35);
+  box-shadow: 0 0 10px rgba(239, 68, 68, 0.3);
+}
+
+.flow-status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: var(--text-dim);
+  opacity: 0.55;
+}
+.flow-status-dot.state-draft { background: #58a6ff; opacity: 1; }
+.flow-status-dot.state-done { background: #22c55e; opacity: 1; }
+.flow-status-dot.state-outdated { background: #e3b341; opacity: 1; }
+.flow-status-dot.state-running { background: #3b82f6; opacity: 1; }
+.flow-status-dot.state-error { background: #ef4444; opacity: 1; }
+
+.flow-node-tip {
+  position: absolute;
+  left: 50%;
+  top: calc(100% + 7px);
+  transform: translateX(-50%) translateY(3px);
+  min-width: 195px;
+  max-width: 260px;
+  padding: 7px 10px;
+  border-radius: 8px;
+  background: var(--bg-panel, #1c2333);
+  border: 1px solid rgba(88, 166, 255, 0.5);
+  box-shadow: 0 8px 22px rgba(0, 0, 0, 0.45);
+  color: var(--text);
+  font-size: 11px;
+  line-height: 1.4;
+  white-space: normal;
+  text-align: left;
+  opacity: 0;
+  visibility: hidden;
+  pointer-events: none;
+  z-index: 80;
+  transition: opacity 0.14s ease, transform 0.14s ease, visibility 0.14s ease;
+}
+
+.flow-node:hover .flow-node-tip,
+.flow-node:focus-visible .flow-node-tip {
+  opacity: 1;
+  visibility: visible;
+  transform: translateX(-50%) translateY(0);
+}
+
+.flow-node-tip-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 3px;
+  font-weight: 700;
+  color: var(--accent);
+}
+
+.flow-node-tip-sub {
+  color: var(--text-dim);
+  font-size: 10.5px;
+}
+
+.flow-arrow {
+  font-size: 11px;
+  opacity: 0.45;
+  user-select: none;
+}
+
+.flow-progress-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-top: 6px;
+}
+
+.flow-progress-track {
+  flex: 1;
+  height: 4px;
+  border-radius: 999px;
+  background: rgba(128, 128, 128, 0.2);
+  overflow: hidden;
+}
+
+.flow-progress-fill {
+  height: 100%;
+  width: 0%;
+  border-radius: 999px;
+  background: linear-gradient(90deg, var(--accent), #22c55e);
+  transition: width 0.35s ease, background 0.25s ease;
+}
+
+.flow-progress-fill.has-outdated {
+  background: linear-gradient(90deg, var(--accent), #e3b341);
+}
+
+.flow-progress-fill.has-error {
+  background: linear-gradient(90deg, #f97316, #ef4444);
+}
+
+.flow-progress-label {
+  font-size: 10px;
+  color: var(--text-dim);
+  white-space: nowrap;
+  flex-shrink: 0;
 }
 
 .flow-node-top {
