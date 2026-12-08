@@ -126,6 +126,17 @@
     .dv-paper .mermaid-block svg,
     .dv-paper .mermaid svg {
       background: #ffffff !important;
+      max-width: 100%;
+      height: auto !important;
+      overflow: visible !important;
+    }
+    .dv-paper .mermaid-block svg foreignObject,
+    .dv-paper .mermaid svg foreignObject {
+      overflow: visible !important;
+    }
+    .dv-paper .mermaid-block svg .nodeLabel,
+    .dv-paper .mermaid svg .nodeLabel {
+      line-height: 1.35 !important;
     }
     .dv-paper .mermaid-block svg text,
     .dv-paper .mermaid-block svg tspan,
@@ -178,10 +189,14 @@
       fill: #fff8c5 !important;
       stroke: #9a6700 !important;
     }
+    .dv-paper .mermaid-block svg .labelBox,
+    .dv-paper .mermaid-block svg polygon.labelBox,
     .dv-paper .mermaid-block svg rect.labelBox,
+    .dv-paper .mermaid svg .labelBox,
+    .dv-paper .mermaid svg polygon.labelBox,
     .dv-paper .mermaid svg rect.labelBox {
-      fill: #ffffff !important;
-      stroke: #1f2328 !important;
+      fill: #dbeafe !important;
+      stroke: #2563eb !important;
     }
     .dv-paper .mermaid-block svg rect.activation0,
     .dv-paper .mermaid-block svg rect.activation1,
@@ -368,11 +383,52 @@
         if (t) document.documentElement.setAttribute("data-theme", t);
       }
 
+      function fitMermaidNodeHeights() {
+        if (!contentEl) return;
+        requestAnimationFrame(() => {
+          contentEl.querySelectorAll(".mermaid-block svg, .mermaid svg").forEach((svg) => {
+            let maxExtraBottom = 0;
+            svg.querySelectorAll("g.node").forEach((node) => {
+              const rect = node.querySelector("rect.basic, rect.label-container, rect");
+              const fo = node.querySelector("foreignObject");
+              if (!rect || !fo) return;
+              const inner = fo.firstElementChild || fo;
+              const contentH = Math.max(inner.scrollHeight || 0, inner.offsetHeight || 0);
+              const curH = parseFloat(rect.getAttribute("height") || "0");
+              if (!contentH || !curH) return;
+              const neededH = Math.ceil(contentH + 22);
+              if (neededH > curH) {
+                const delta = neededH - curH;
+                const curY = parseFloat(rect.getAttribute("y") || "0");
+                rect.setAttribute("height", String(neededH));
+                rect.setAttribute("y", String(curY - delta / 2));
+                const foH = parseFloat(fo.getAttribute("height") || "0");
+                const foY = parseFloat(fo.getAttribute("y") || "0");
+                const newFoH = Math.max(foH, contentH + 4);
+                fo.setAttribute("height", String(newFoH));
+                if (!Number.isNaN(foY)) {
+                  fo.setAttribute("y", String(foY - (newFoH - foH) / 2));
+                }
+                if (delta / 2 > maxExtraBottom) maxExtraBottom = delta / 2;
+              }
+            });
+            if (maxExtraBottom > 0) {
+              const vb = (svg.getAttribute("viewBox") || "").trim().split(/\s+/).map(Number);
+              if (vb.length === 4 && vb.every((n) => !Number.isNaN(n))) {
+                const pad = Math.ceil(maxExtraBottom + 8);
+                svg.setAttribute("viewBox", `${vb[0]} ${vb[1] - pad} ${vb[2]} ${vb[3] + pad * 2}`);
+              }
+            }
+          });
+        });
+      }
+
       function applyZoom(pct) {
         zoomPct = Math.max(70, Math.min(160, Math.round(pct)));
         try { localStorage.setItem(ZOOM_KEY, String(zoomPct)); } catch {}
         if (contentEl) contentEl.style.fontSize = `${zoomPct}%`;
         if (zoomValEl) zoomValEl.textContent = `${zoomPct}%`;
+        fitMermaidNodeHeights();
       }
 
       function renderPayload(data) {
@@ -392,6 +448,7 @@
         if (typeof data.html === "string") {
           const prevScroll = scrollEl ? scrollEl.scrollTop : 0;
           contentEl.innerHTML = data.html || '<div class="dv-empty">(Empty document)</div>';
+          fitMermaidNodeHeights();
           if (scrollEl) {
             if (syncScroll && typeof data.scrollRatio === "number" && data.scrollRatio > 0) {
               const maxS = scrollEl.scrollHeight - scrollEl.clientHeight;
