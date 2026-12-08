@@ -556,20 +556,47 @@ function aiAppendMsg(role, html, persist = true) {
   return div;
 }
 
+function aiColorizeLogHtml(rawText) {
+  const txt = String(rawText || "");
+  if (!txt) return "";
+  return txt.split("\n").map((line) => {
+    const safe = esc(line);
+    const hasExitZero = /\[exit_code:\s*0\]/i.test(line);
+    const hasExitNonZero = /\[exit_code:\s*[1-9]\d*\]/i.test(line);
+    if (
+      hasExitNonZero ||
+      /(?:\[ERROR\]|\[TIMEOUT\]|\[BLOCKED\]|\bERROR\b|\bFAILED\b|\bFATAL\b|\bException\b|Traceback \(most recent|AssertionError|NullPointerException|Compilation failed|✗|❌)/i.test(line) &&
+      !/\b0\s+errors?\b/i.test(line)
+    ) {
+      return `<span style="color:#f85149;font-weight:600;">${safe}</span>`;
+    }
+    if (/(?:\[WARN(?:ING)?\]|\[NOTE\]|\bWARNING\b|\bWARN\b|⚠)/i.test(line)) {
+      return `<span style="color:#e3b341;">${safe}</span>`;
+    }
+    if (hasExitZero || /(?:\[SUCCESS\]|\[OK\]|\bPASSED\b|\bBUILD SUCCESSFUL\b|✓|✅)/i.test(line)) {
+      return `<span style="color:#3fb950;">${safe}</span>`;
+    }
+    if (/^\s*(?:\[INFO\]|\[cwd:|\$\s+)/i.test(line)) {
+      return `<span style="color:#58a6ff;">${safe}</span>`;
+    }
+    return safe;
+  }).join("\n");
+}
+
 function aiAppendToolTrace(tool, args, output, persist = true) {
   const log = $("#ai-chat-log");
   if (!log) return;
   const div = document.createElement("div");
   div.className = "ai-msg ai-msg-tool";
   const argStr = Object.entries(args || {}).map(([k, v]) => `${k}=${v}`).join(" ");
-  const outEsc = esc(String(output || "")).slice(0, 1200);
+  const outClipped = String(output || "").slice(0, 1200);
   div.innerHTML =
     `<div class="ai-tool-head">🔧 <b>${esc(tool)}</b> <span class="mono">${esc(argStr)}</span></div>` +
-    `<pre class="ai-tool-out">${outEsc || "(no output)"}</pre>`;
+    `<pre class="ai-tool-out">${outClipped ? aiColorizeLogHtml(outClipped) : "(no output)"}</pre>`;
   log.appendChild(div);
   log.scrollTop = log.scrollHeight;
   if (persist) {
-    _aiChatLog.push({ type: "tool", tool, args, output: String(output || "").slice(0, 1200) });
+    _aiChatLog.push({ type: "tool", tool, args, output: outClipped });
     saveAIChatCache();
   }
 }
@@ -787,8 +814,10 @@ async function aiSend() {
           }
           const pre = liveToolCard.querySelector(".ai-live-tool-out");
           if (pre) {
-            const nextTxt = (pre.textContent || "") + String(evt.chunk);
-            pre.textContent = nextTxt.length > 14000 ? nextTxt.slice(-14000) : nextTxt;
+            const nextTxt = (pre._rawLog || "") + String(evt.chunk);
+            const clipped = nextTxt.length > 14000 ? nextTxt.slice(-14000) : nextTxt;
+            pre._rawLog = clipped;
+            pre.innerHTML = aiColorizeLogHtml(clipped);
             pre.scrollTop = pre.scrollHeight;
           }
           log.scrollTop = log.scrollHeight;
