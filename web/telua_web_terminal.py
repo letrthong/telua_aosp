@@ -23,6 +23,8 @@ import shutil
 import signal
 import subprocess
 import threading
+import time
+from collections import deque
 from pathlib import Path
 from typing import Tuple
 
@@ -119,6 +121,99 @@ def _resolve_terminal_exec(cmd: str, cwd: str = ""):
     return cmd, True
 
 
+def run_with_idle_timeout(
+    exec_args,
+    *,
+    shell: bool = False,
+    cwd: str,
+    env: dict = None,
+    idle_timeout_s: float = 300.0,
+    max_total_s: float = 7200.0,
+) -> Tuple[str, int]:
+    """Run a subprocess with a sliding idle timeout (resets to idle_timeout_s on every output line)."""
+    popen_kwargs = {
+        "shell": shell,
+        "cwd": cwd,
+        "stdin": subprocess.DEVNULL,
+        "stdout": subprocess.PIPE,
+        "stderr": subprocess.STDOUT,
+        "text": True,
+        "errors": "replace",
+        "bufsize": 1,
+        "env": env,
+    }
+    if os.name != "nt":
+        popen_kwargs["start_new_session"] = True
+    proc = subprocess.Popen(exec_args, **popen_kwargs)
+    with _ACTIVE_TERM_LOCK:
+        _ACTIVE_TERM_PROCS.add(proc)
+
+    head_lines = []
+    tail_lines = deque(maxlen=1500)
+    start_t = time.monotonic()
+    last_activity = [start_t]
+
+    def _reader() -> None:
+        try:
+            assert proc.stdout is not None
+            for line in proc.stdout:
+                last_activity[0] = time.monotonic()
+                if len(head_lines) < 100:
+                    head_lines.append(line)
+                else:
+                    tail_lines.append(line)
+        except Exception:
+            pass
+
+    t_read = threading.Thread(target=_reader, daemon=True)
+    t_read.start()
+
+    timeout_reason = ""
+    try:
+        while proc.poll() is None:
+            now_t = time.monotonic()
+            if (now_t - last_activity[0]) >= idle_timeout_s:
+                timeout_reason = f"no output for {int(idle_timeout_s)}s (idle timeout)"
+                break
+            if (now_t - start_t) >= max_total_s:
+                timeout_reason = f"exceeded max runtime ({int(max_total_s // 60)}m)"
+                break
+            time.sleep(0.15)
+
+        if timeout_reason:
+            _kill_term_proc(proc)
+            try:
+                if proc.stdout:
+                    proc.stdout.close()
+            except Exception:
+                pass
+            t_read.join(timeout=1.0)
+            partial = "".join(head_lines) + "".join(tail_lines)
+            return f"{partial}\n[ERROR] Command timed out ({timeout_reason}).".strip(), 124
+
+        t_read.join(timeout=0.6)
+        if t_read.is_alive():
+            _kill_term_proc(proc)
+            try:
+                if proc.stdout:
+                    proc.stdout.close()
+            except Exception:
+                pass
+            t_read.join(timeout=0.5)
+        else:
+            try:
+                if proc.stdout:
+                    proc.stdout.close()
+            except Exception:
+                pass
+        return "".join(head_lines) + "".join(tail_lines), (proc.returncode if proc.returncode is not None else 1)
+    finally:
+        with _ACTIVE_TERM_LOCK:
+            _ACTIVE_TERM_PROCS.discard(proc)
+        if proc.poll() is None:
+            _kill_term_proc(proc)
+
+
 @terminal_bp.post("/api/terminal/run")
 def api_terminal_run():
     """Execute an ad-hoc shell / telua CLI command from the Web UI Terminal tab."""
@@ -134,21 +229,14 @@ def api_terminal_run():
     exec_args, use_shell = _resolve_terminal_exec(cmd, cwd)
     run_cwd = cwd if Path(cwd).is_dir() else str(get_root())
     try:
-        proc = subprocess.run(
+        output, code = run_with_idle_timeout(
             exec_args,
             shell=use_shell,
             cwd=run_cwd,
-            stdin=subprocess.DEVNULL,
-            capture_output=True,
-            text=True,
-            errors="replace",
-            timeout=300,
             env=env,
+            idle_timeout_s=300.0,
+            max_total_s=7200.0,
         )
-        output = (proc.stdout or "") + (proc.stderr or "")
-        code = proc.returncode
-    except subprocess.TimeoutExpired:
-        output, code = "[ERROR] Command timed out after 300s.", 124
     except Exception as exc:  # pragma: no cover
         output, code = "[ERROR] Failed to execute command: %s" % exc, 1
     return jsonify({"ok": code == 0, "exit_code": code, "output": output, "cwd": run_cwd})

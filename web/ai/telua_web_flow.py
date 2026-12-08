@@ -34,8 +34,11 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import threading
+import time
+from collections import deque
 from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
@@ -1077,20 +1080,76 @@ def run_feature_verification_cmd(slug: str, action: str) -> Tuple[bool, dict, st
         except Exception as exc:
             return False, {}, f"Failed to launch `{shell_cmd}`: {exc}"
 
-    try:
-        out, _ = proc.communicate(timeout=300)
-        rc = proc.returncode
-    except subprocess.TimeoutExpired:
+    def _kill_tree(p: subprocess.Popen) -> None:
         try:
             if os.name != "nt" and hasattr(os, "killpg"):
-                os.killpg(proc.pid, 9)
+                os.killpg(p.pid, signal.SIGKILL)
             else:
-                proc.kill()
+                p.kill()
         except Exception:
-            proc.kill()
-        out, _ = proc.communicate()
-        rc = -1
-        out = (out or "") + "\n[TIMEOUT] Command exceeded 300s limit and was terminated."
+            try:
+                p.kill()
+            except Exception:
+                pass
+
+    tail_buf: "deque[str]" = deque(maxlen=1500)
+    start_t = time.monotonic()
+    last_activity = [start_t]
+
+    def _reader() -> None:
+        try:
+            assert proc.stdout is not None
+            for line in proc.stdout:
+                last_activity[0] = time.monotonic()
+                tail_buf.append(line)
+        except Exception:
+            pass
+
+    t_read = threading.Thread(target=_reader, daemon=True)
+    t_read.start()
+
+    idle_timeout_s = 300.0
+    max_total_s = 7200.0
+    timeout_reason = ""
+    try:
+        while proc.poll() is None:
+            now_t = time.monotonic()
+            if (now_t - last_activity[0]) >= idle_timeout_s:
+                timeout_reason = f"no output for {int(idle_timeout_s)}s (idle timeout)"
+                break
+            if (now_t - start_t) >= max_total_s:
+                timeout_reason = f"exceeded max runtime ({int(max_total_s // 60)}m)"
+                break
+            time.sleep(0.15)
+
+        if timeout_reason:
+            _kill_tree(proc)
+            try:
+                if proc.stdout:
+                    proc.stdout.close()
+            except Exception:
+                pass
+            t_read.join(timeout=1.0)
+            out = "".join(tail_buf) + f"\n[TIMEOUT] Command terminated ({timeout_reason})."
+            rc = -1
+        else:
+            t_read.join(timeout=0.6)
+            if t_read.is_alive():
+                _kill_tree(proc)
+                try:
+                    if proc.stdout:
+                        proc.stdout.close()
+                except Exception:
+                    pass
+                t_read.join(timeout=0.5)
+            else:
+                try:
+                    if proc.stdout:
+                        proc.stdout.close()
+                except Exception:
+                    pass
+            out = "".join(tail_buf)
+            rc = proc.returncode if proc.returncode is not None else -1
     finally:
         with _RUN_LOCK:
             _ACTIVE_RUN_PROC = None
@@ -1129,9 +1188,15 @@ def stop_active_verification_cmd() -> Tuple[bool, str]:
         if _ACTIVE_RUN_PROC is None or _ACTIVE_RUN_PROC.poll() is not None:
             return False, "No verification command is currently running."
         try:
-            _ACTIVE_RUN_PROC.terminate()
+            if os.name != "nt" and hasattr(os, "killpg"):
+                os.killpg(_ACTIVE_RUN_PROC.pid, signal.SIGTERM)
+            else:
+                _ACTIVE_RUN_PROC.terminate()
         except Exception:
-            pass
+            try:
+                _ACTIVE_RUN_PROC.terminate()
+            except Exception:
+                pass
         return True, "Termination signal sent to running command."
 
 

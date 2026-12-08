@@ -299,13 +299,16 @@ def api_pipeline_run():
         abort(404, description="build_apk.sh not found in %s" % root)
     subcommand = {"my": "my", "multi": "run", "docker": "system", "system": "system", "car": "car", "dump": "dump"}[key]
     try:
-        proc = subprocess.run(
+        from telua_web_terminal import run_with_idle_timeout
+        env = dict(os.environ)
+        env["PYTHONUNBUFFERED"] = "1"
+        output, code = run_with_idle_timeout(
             ["bash", str(script), subcommand, name],
-            cwd=str(root), stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=300)
-        output = (proc.stdout or "") + (proc.stderr or "")
-        code = proc.returncode
-    except subprocess.TimeoutExpired:
-        output, code = "[ERROR] Pipeline '%s' timed out after 300s." % name, 124
+            cwd=str(root),
+            env=env,
+            idle_timeout_s=300.0,
+            max_total_s=7200.0,
+        )
     except Exception as exc:  # pragma: no cover
         output, code = "[ERROR] Failed to run pipeline: %s" % exc, 1
     return jsonify({"ok": code == 0, "exit_code": code, "output": output})

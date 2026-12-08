@@ -268,15 +268,24 @@ def _tool_run_tel(args: dict) -> str:
             popen_kwargs["start_new_session"] = True
         proc = subprocess.Popen(["bash", "-c", wrapped_cmd], **popen_kwargs)
 
-        collected: List[str] = []
+        from collections import deque
+        head_lines: List[str] = []
+        tail_lines: "deque[str]" = deque(maxlen=1200)
+        head_cap = 80
         log_cb = getattr(_CHAT_CTX, "tool_log_cb", None)
+        start_t = time.monotonic()
+        last_activity = [start_t]
 
         def _reader() -> None:
             try:
                 assert proc.stdout is not None
                 for line in proc.stdout:
                     clean = _ANSI_ESCAPE_RE.sub("", line)
-                    collected.append(clean)
+                    last_activity[0] = time.monotonic()
+                    if len(head_lines) < head_cap:
+                        head_lines.append(clean)
+                    else:
+                        tail_lines.append(clean)
                     if callable(log_cb):
                         try:
                             log_cb(clean)
@@ -288,16 +297,22 @@ def _tool_run_tel(args: dict) -> str:
         t_read = threading.Thread(target=_reader, daemon=True)
         t_read.start()
 
-        timeout_s = 300.0
-        start_t = time.monotonic()
-        timed_out = False
+        # Sliding idle timeout: resets to 300s every time new log output arrives so
+        # real 30-60 min AOSP builds/tests are NEVER killed while making progress.
+        idle_timeout_s = 300.0
+        max_total_s = 7200.0  # 2h hard safety cap against infinite-print loops
+        timeout_reason = ""
         while proc.poll() is None:
-            if (time.monotonic() - start_t) >= timeout_s:
-                timed_out = True
+            now_t = time.monotonic()
+            if (now_t - last_activity[0]) >= idle_timeout_s:
+                timeout_reason = f"no output for {int(idle_timeout_s)}s (idle timeout)"
+                break
+            if (now_t - start_t) >= max_total_s:
+                timeout_reason = f"exceeded max runtime limit ({int(max_total_s // 60)}m)"
                 break
             time.sleep(0.15)
 
-        if timed_out:
+        if timeout_reason:
             _kill_proc_tree(proc)
             try:
                 if proc.stdout:
@@ -305,9 +320,9 @@ def _tool_run_tel(args: dict) -> str:
             except Exception:
                 pass
             t_read.join(timeout=1.0)
-            partial = "".join(collected).strip()
+            partial = ("".join(head_lines) + "".join(tail_lines)).strip()
             tail = partial[-1500:] if partial else "(no output)"
-            return f"[ERROR] command timed out after {int(timeout_s)}s in {run_cwd}\n--- Last output ---\n{tail}"
+            return f"[ERROR] command timed out ({timeout_reason}) in {run_cwd}\n--- Last output ---\n{tail}"
 
         # Main bash process exited — drain remaining buffered output briefly, then kill any
         # orphaned background children (e.g. RAM sampler / adb daemon) that inherited stdout pipe
@@ -328,7 +343,7 @@ def _tool_run_tel(args: dict) -> str:
             except Exception:
                 pass
 
-        out = "".join(collected).strip()
+        out = ("".join(head_lines) + "".join(tail_lines)).strip()
         header = f"[cwd: {run_cwd}] [exit_code: {proc.returncode}]"
         if not out:
             return f"{header}\n(no output)"
