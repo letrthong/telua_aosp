@@ -152,38 +152,8 @@ Suggested fix:
   - Unit test: N threads race _get_chroma_client, assert single instance.
 
 ---------------------------------------------------------------------------
-
-Tôi đã khắc phục hoàn toàn lỗi cú pháp Mermaid render trong báo cáo Sphinx RST và đăng ký thành công báo cáo vào mục lục tài liệu:
-Nguyên nhân lỗi Mermaid:
-Trong sơ đồ graph TD ở phần Architecture & Cross-File Impact Analysis, nhãn cạnh chứa ký tự đặc biệt dạng ngoặc tròn và toán tử ký hiệu () &: CAS -->|Calls setup() & release()| CLSL. Trình biên dịch Mermaid của Sphinx đã hiểu nhầm () thành cú pháp điều hướng luồng, gây ra lỗi Parse error on line 16.
-Đã khắc phục: Thay thế nhãn cạnh thành CAS -->|Calls setup and release| CLSL.
-Cập nhật Mục lục Sphinx (review/index.rst):
-Đã bổ sung cl_1326445 và cl_1329923 vào .. toctree:: trong file review/index.rst để Sphinx render toàn bộ danh sách review mà không gặp cảnh báo thiếu liên kết (document isn't included in any toctree).
-Xác nhận kết quả:
-Báo cáo Sphinx RST: /home/etr1hc/tel_doc/docs/review/cl_1326445.rst
-Gerrit CL URL: Gerrit CL #1326445
-Trạng thái Review Task (tsk_755f976b): APPROVED / DONE (100%).
-Bạn có thể mở lại trang tài liệu Sphinx hoặc file .rst trên để kiểm tra hiển thị sơ đồ Mermaid!
  
- ---------------------------------------------------------------------
-Export to Docs Failed
-✕
-[ERROR] Mermaid syntax error(s) detected in `.. mermaid::` block (file NOT saved — fix and retry):
-- Line 102: Mermaid edge label `|Validates min < max|` contains unquoted `<`. Wrap it in quotes `|"Validates min < max"|` or remove `()` / `&` (e.g. `|Calls setup and release|`).Export to Docs Failed
-✕
-[ERROR] Mermaid syntax error(s) detected in `.. mermaid::` block (file NOT saved — fix and retry):
-- Line 102: Mermaid edge label `|Validates min < max|` contains unquoted `<`. Wrap it in quotes `|"Validates min < max"|` or remove `()` / `&` (e.g. `|Calls setup and release|`).
---------------------------------------------------------------------------------
-
-Tôi đã kiểm tra kỹ hệ thống tài liệu Sphinx tại thư mục docs/review/. 
-Nguyên nhân file cl_1333622.rst chưa xuất hiện trong docs/review/index.rst là vì:
-Báo cáo cần được lưu vào thư mục con docs/review/12-26/cl_1333622.rst (đúng chuẩn cấu trúc theo tháng 12-26).
-Tuy nhiên, khi tool chuẩn bị ghi file .rst, hệ thống yêu cầu phê duyệt thao tác ghi file (write_file) do cài đặt bảo mật, hoặc cần đăng ký chính xác đường dẫn 12-26/cl_1333622 vào file docs/review/index.rst
------------------------------------------------------------------
-Vấn đề bạn gặp phải (lỗi Syntax error in text / mermaid version 10.9.8) thường xuất hiện khi parser của Sphinx/Mermaid gặp một số ký tự đặc biệt hoặc cấu trúc biểu đồ chưa được bọc chuẩn (ví dụ: các ký tự đặc biệt trong nhãn node như dấu ngoặc (), [], dấu &, hoặc định dạng subgraph không đúng cú pháp strict của Mermaid 10+).
-Tôi đã kiểm tra kỹ cấu trúc file .rst tại /home/etr1hc/tel_doc/docs/review/12-26/cl_1333622.rst và chuẩn hóa lại toàn bộ cú pháp Mermaid (đảm bảo các nhãn có ký tự đặc biệt đều được đặt trong dấu ngoặc kép "...", đồng thời bọc gọn các node và subgraph).
-Bạn có thể build lại Sphinx documentation để kiểm tra. Nếu vẫn còn gặp thông báo lỗi tương thể trên giao diện, vui lòng cho tôi biết thông điệp lỗi chi tiết (error message từ log Sphinx) để tôi tinh chỉnh ngay lập tức!
-
+ 
 TESTING GAPS (cross-cutting) — updated 2026-12-01
 --------------------------------------------------------------------------------
   DONE since first report (tests/test_ai_integrations.py):
