@@ -102,6 +102,8 @@ function initFlowTab() {
   $("#btn-flow-view-preview")?.addEventListener("click", () => setFlowViewMode("preview"));
   $("#btn-flow-full-view")?.addEventListener("click", openFlowFullViewWindow);
   $("#btn-flow-save-artifact")?.addEventListener("click", () => saveCurrentFlowArtifact(false));
+  $("#btn-flow-reopen")?.addEventListener("click", reopenFlowFinalStage);
+  $("#btn-flow-reject-prev")?.addEventListener("click", rejectAndReturnPrevFlowStage);
   $("#btn-flow-approve-next")?.addEventListener("click", approveAndAdvanceFlowStage);
   $("#btn-flow-replan-ai")?.addEventListener("click", () => sendFlowStagePromptToAI("replan"));
 
@@ -245,7 +247,11 @@ async function loadFlowFeatureDetail(slug) {
 }
 
 function _getStageState(stageId) {
-  if (stageId === "constitution") return _flowConstitution.trim() ? "approved" : "idle";
+  if (stageId === "constitution") {
+    const featState = _flowCurrent?.meta?.stage_states?.constitution;
+    if (featState) return featState;
+    return _flowConstitution.trim() ? "approved" : "idle";
+  }
   if (!_flowCurrent?.meta) return "idle";
   const states = _flowCurrent.meta.stage_states || {};
   const outdated = _flowCurrent.meta.outdated || {};
@@ -253,6 +259,29 @@ function _getStageState(stageId) {
     return "outdated";
   }
   return states[stageId] || "idle";
+}
+
+function _isStageApprovedOrDone(stageId) {
+  const st = _getStageState(stageId);
+  return st === "approved" || st === "done";
+}
+
+function _getBlockingStageBefore(stageId) {
+  const idx = FLOW_STAGES.findIndex(s => s.id === stageId);
+  if (idx <= 0) return null;
+  for (let i = 0; i < idx; i++) {
+    if (!_isStageApprovedOrDone(FLOW_STAGES[i].id)) {
+      return FLOW_STAGES[i];
+    }
+  }
+  return null;
+}
+
+function _ensureUnlockedSelectedStage() {
+  const blocker = _getBlockingStageBefore(_flowSelectedStage);
+  if (blocker) {
+    _flowSelectedStage = blocker.id;
+  }
 }
 
 function renderFlowStepper() {
@@ -268,27 +297,37 @@ function renderFlowStepper() {
     failed: `<span class="flow-pill error">✗ Failed</span>`,
   };
 
+  _ensureUnlockedSelectedStage();
   const verifyFailed = _getStageState("verify") === "failed";
   canvas.innerHTML = FLOW_STAGES.map((st, idx) => {
     const state = _getStageState(st.id);
+    const blocker = _getBlockingStageBefore(st.id);
+    const isLocked = Boolean(blocker);
     const visualClass = state === "failed" ? "error" : (state === "approved" || state === "done" ? "done" : state);
     const selected = st.id === _flowSelectedStage;
     const arrow = idx < FLOW_STAGES.length - 1
       ? `<div class="flow-arrow ${state === "done" || state === "approved" ? "done" : ""}" aria-hidden="true">→</div>`
       : "";
     const artFile = st.artifact ? `${st.artifact}.md` : "";
+    const statusIndicator = isLocked
+      ? `<span style="font-size:10px;line-height:1;" aria-hidden="true">🔒</span>`
+      : `<span class="flow-status-dot state-${visualClass}" aria-hidden="true"></span>`;
+    const lockNote = isLocked
+      ? `<div style="margin-top:4px;color:#e3b341;font-size:10px;font-weight:600;">🔒 Locked — Approve Step 0${blocker.step} (${esc(blocker.title)}) first</div>`
+      : "";
     return `
-      <div class="flow-node state-${visualClass} ${selected ? "selected" : ""}" data-stage-id="${st.id}" tabindex="0" role="button">
+      <div class="flow-node state-${visualClass} ${selected ? "selected" : ""} ${isLocked ? "locked" : ""}" data-stage-id="${st.id}" tabindex="0" role="button" aria-disabled="${isLocked ? "true" : "false"}">
         <span class="flow-step-num">0${st.step}</span>
         <span style="font-size:13px;line-height:1;">${st.icon}</span>
         <span class="flow-node-title" style="font-size:11.5px;margin:0;">${esc(st.title)}</span>
-        <span class="flow-status-dot state-${visualClass}" aria-hidden="true"></span>
+        ${statusIndicator}
         <div class="flow-node-tip" role="tooltip">
           <div class="flow-node-tip-head">
             <span>Step 0${st.step} · ${esc(st.title)}</span>
             ${pillMap[state] || pillMap.idle}
           </div>
           <div class="flow-node-tip-sub">${esc(st.subtitle)}${artFile ? ` · <code>${esc(artFile)}</code>` : ""}</div>
+          ${lockNote}
         </div>
       </div>
       ${arrow}
@@ -318,7 +357,19 @@ function renderFlowStepper() {
 
   canvas.querySelectorAll(".flow-node").forEach(node => {
     node.addEventListener("click", () => {
-      _flowSelectedStage = node.dataset.stageId || "specify";
+      const targetId = node.dataset.stageId || "specify";
+      const blocker = _getBlockingStageBefore(targetId);
+      if (blocker) {
+        const targetStage = FLOW_STAGES.find(s => s.id === targetId);
+        toast(
+          "Stage Locked 🔒",
+          `Cannot jump to Step 0${targetStage?.step || "?"} (${targetStage?.title || targetId}). Please approve Step 0${blocker.step} (${blocker.title}) first.`,
+          "warn",
+          3500
+        );
+        return;
+      }
+      _flowSelectedStage = targetId;
       if (_flowCurrent?.meta?.slug) {
         api("/api/flow/active-context", {
           method: "POST",
@@ -507,20 +558,88 @@ function renderFlowWorkspace() {
     expBtn.textContent = meta?.rst_out_of_sync ? "🔄 Re-Sync to Docs (.rst)" : "📚 Sync to Docs (.rst)";
     expBtn.disabled = !meta;
   }
+  const isStageReadOnly = Boolean(meta && (state === "approved" || state === "done"));
+
+  // Reject reason banner (visible when viewing the stage that was rejected back)
+  const rejBanner = $("#flow-reject-banner");
+  const rejText = $("#flow-reject-banner-text");
+  const lastRej = meta?.last_reject || null;
+  if (rejBanner && rejText) {
+    const showRej = Boolean(lastRej && lastRej.to_stage === st.id && !isStageReadOnly);
+    rejBanner.classList.toggle("hidden", !showRej);
+    if (showRej) {
+      const fromSt = FLOW_STAGES.find(s => s.id === lastRej.from_stage);
+      const fromLbl = fromSt ? `Step 0${fromSt.step} (${fromSt.title})` : lastRej.from_stage;
+      const reasonPart = lastRej.reason ? ` — <b>Reason:</b> ${esc(lastRej.reason)}` : " — Please revise and re-approve.";
+      rejText.innerHTML = `↩ <b>Rejected from ${esc(fromLbl)}</b>${reasonPart}`;
+    }
+  }
+
+  const reopenBtn = $("#btn-flow-reopen");
+  if (reopenBtn) {
+    const canReopen = Boolean(meta && st.id === "report" && isStageReadOnly);
+    reopenBtn.classList.toggle("hidden", !canReopen);
+  }
+
   if ($("#btn-flow-delete-feature")) $("#btn-flow-delete-feature").disabled = !meta;
+  const rejBtn = $("#btn-flow-reject-prev");
+  if (rejBtn) {
+    const canReject = Boolean(meta && st.step > 1 && !isStageReadOnly);
+    rejBtn.classList.toggle("hidden", !canReject);
+    if (canReject) {
+      const prevSt = FLOW_STAGES[st.step - 2];
+      rejBtn.title = `Reject Step 0${st.step} (${st.title}) and return to Step 0${prevSt.step} (${prevSt.title}) for revision`;
+    }
+  }
+  const editViewBtn = $("#btn-flow-view-edit");
+  if (editViewBtn) {
+    editViewBtn.classList.toggle("hidden", isStageReadOnly);
+  }
+  const saveBtn = $("#btn-flow-save-artifact");
+  if (saveBtn) {
+    saveBtn.classList.toggle("hidden", isStageReadOnly);
+    saveBtn.disabled = isStageReadOnly || (!meta && st.artifact !== "constitution");
+    saveBtn.title = "Save current artifact to disk (Ctrl+S)";
+  }
+  const appBtn = $("#btn-flow-approve-next");
+  if (appBtn) {
+    appBtn.classList.toggle("hidden", isStageReadOnly);
+    appBtn.disabled = isStageReadOnly || (!meta && st.artifact !== "constitution");
+    appBtn.title = "Mark this stage Approved and advance to next stage";
+  }
 
   // Stage header chips
   if ($("#flow-stage-title")) $("#flow-stage-title").textContent = `${st.icon} Step 0${st.step}: ${st.title}`;
   if ($("#flow-stage-file-chip")) $("#flow-stage-file-chip").textContent = `${st.artifact}.md`;
-  if ($("#flow-stage-state-chip")) $("#flow-stage-state-chip").textContent = state.toUpperCase();
+  if ($("#flow-stage-state-chip")) {
+    $("#flow-stage-state-chip").textContent = isStageReadOnly ? `🔒 ${state.toUpperCase()} (READ-ONLY)` : state.toUpperCase();
+  }
 
-  // Editor value
+  // Editor value (lock editing & force rendered Preview on already-Approved stages)
   const editor = $("#flow-artifact-editor");
   if (editor) {
     editor.value = _getActiveArtifactContent();
     editor.disabled = !meta && st.artifact !== "constitution";
+    editor.readOnly = isStageReadOnly;
+    editor.style.opacity = isStageReadOnly ? "0.82" : "1";
+    editor.title = isStageReadOnly
+      ? "This stage is Approved (Read-Only). To edit it, go to the next stage and click ↩ Reject ← Prev."
+      : "";
   }
-  if (_flowViewMode === "preview") renderFlowArtifactPreview();
+  if (isStageReadOnly && _flowViewMode !== "preview") {
+    setFlowViewMode("preview");
+  } else if (_flowViewMode === "preview") {
+    renderFlowArtifactPreview();
+  }
+  const aiNoteInp = $("#flow-ai-note");
+  const aiNoteBtn = $("#btn-flow-send-ai-note");
+  if (aiNoteInp) {
+    aiNoteInp.disabled = isStageReadOnly;
+    aiNoteInp.placeholder = isStageReadOnly
+      ? "🔒 Stage is Approved (Read-Only) — switch to the active stage to edit or reject…"
+      : "e.g. Clarify concurrency edge cases or implement Task #2…";
+  }
+  if (aiNoteBtn) aiNoteBtn.disabled = isStageReadOnly;
 
   // Status badge: clearly shows which stage & task progress is currently active
   if (meta) {
@@ -581,9 +700,22 @@ function renderFlowWorkspace() {
       }
       actEl.innerHTML = btns.join("");
       actEl.querySelectorAll("[data-flow-ai]").forEach(b => {
-        b.addEventListener("click", () => sendFlowStagePromptToAI(b.dataset.flowAi));
+        if (isStageReadOnly) {
+          b.disabled = true;
+          b.title = "Stage is Approved (Read-Only) — use ↩ Reject ← Prev from the next stage to revise";
+        } else {
+          b.addEventListener("click", () => sendFlowStagePromptToAI(b.dataset.flowAi));
+        }
       });
-      $("#btn-flow-resync-rtc")?.addEventListener("click", resyncFlowFromRtc);
+      const resyncBtn = $("#btn-flow-resync-rtc");
+      if (resyncBtn) {
+        if (isStageReadOnly) {
+          resyncBtn.disabled = true;
+          resyncBtn.title = "Stage is Approved (Read-Only)";
+        } else {
+          resyncBtn.addEventListener("click", resyncFlowFromRtc);
+        }
+      }
       $("#btn-flow-stage-export")?.addEventListener("click", exportFlowFeatureToDocs);
       $("#btn-flow-open-vscode")?.addEventListener("click", () => {
         if (typeof switchTab === "function") switchTab("vscode");
@@ -752,11 +884,29 @@ async function openFlowFullViewWindow() {
 
 async function saveCurrentFlowArtifact(silent = false, extraState = null) {
   const key = _getActiveArtifactKey();
+  const curState = _getStageState(_flowSelectedStage);
+  if (_flowCurrent?.meta?.slug && (curState === "approved" || curState === "done") && !extraState) {
+    if (!silent) {
+      toast("Read-Only Stage 🔒", "This stage is already Approved. Go to the next stage and click ↩ Reject ← Prev to revise it.", "warn", 3500);
+    }
+    return false;
+  }
   const content = $("#flow-artifact-editor")?.value ?? "";
   try {
     if (key === "constitution") {
       await api("/api/flow/constitution", { method: "POST", body: JSON.stringify({ content }) });
       _flowConstitution = content;
+      if (_flowCurrent?.meta?.slug && extraState) {
+        const res = await api(`/api/flow/features/${encodeURIComponent(_flowCurrent.meta.slug)}/artifact`, {
+          method: "POST",
+          body: JSON.stringify({
+            artifact: "",
+            stage_state: extraState,
+            stage_name: "constitution",
+          }),
+        });
+        if (res.feature) _flowCurrent = res.feature;
+      }
       if (!silent) toast("Constitution Saved 📜", "Saved to config/overlay/speckit/constitution.md", "ok", 2200);
       renderFlowWorkspace();
       return true;
@@ -790,6 +940,55 @@ async function approveAndAdvanceFlowStage() {
   }
   toast("Stage Approved ✅", `Moved to Step 0${(FLOW_STAGES.find(s => s.id === _flowSelectedStage)?.step || 1)}.`, "ok", 2200);
   renderFlowWorkspace();
+}
+
+async function reopenFlowFinalStage() {
+  if (!_flowCurrent?.meta?.slug) return;
+  try {
+    const res = await api(`/api/flow/features/${encodeURIComponent(_flowCurrent.meta.slug)}/reopen`, {
+      method: "POST",
+    });
+    if (res.feature) _flowCurrent = res.feature;
+    _flowSelectedStage = "report";
+    await loadFlowFeatures(true);
+    toast("Feature Re-opened 🔓", "Step 07 (Review & Docs) is now editable — you can revise or reject backward.", "ok", 3200);
+  } catch (err) {
+    toast("Re-open Failed", err.message, "err", 4000);
+  }
+}
+
+async function rejectAndReturnPrevFlowStage() {
+  if (!_flowCurrent?.meta?.slug) return;
+  const idx = FLOW_STAGES.findIndex(s => s.id === _flowSelectedStage);
+  if (idx <= 0) {
+    toast("First Stage", "Step 01 Constitution has no previous stage.", "warn", 2500);
+    return;
+  }
+  const curStage = FLOW_STAGES[idx];
+  const prevStage = FLOW_STAGES[idx - 1];
+  const reason = window.prompt(
+    `Reject Step 0${curStage.step} (${curStage.title}) and return to Step 0${prevStage.step} (${prevStage.title})?\n\nOptional reason (leave blank to skip, Cancel to abort):`,
+    ""
+  );
+  if (reason === null) return; // user clicked Cancel
+  await saveCurrentFlowArtifact(true);
+  try {
+    const res = await api(`/api/flow/features/${encodeURIComponent(_flowCurrent.meta.slug)}/reject-stage`, {
+      method: "POST",
+      body: JSON.stringify({ stage_name: _flowSelectedStage, reason: String(reason || "").trim() }),
+    });
+    if (res.feature) _flowCurrent = res.feature;
+    _flowSelectedStage = res.prev_stage || prevStage.id;
+    await loadFlowFeatures(true);
+    toast(
+      "Stage Rejected ↩",
+      `Returned to Step 0${prevStage.step} (${prevStage.title}) for revision${reason.trim() ? `: ${reason.trim()}` : "."}`,
+      "warn",
+      3500
+    );
+  } catch (err) {
+    toast("Reject Failed", err.message, "err", 4000);
+  }
 }
 
 function _dispatchToAIAgent(prompt) {

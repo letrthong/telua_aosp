@@ -1593,6 +1593,12 @@
             Update Plan &amp; Tasks with AI</button>
         </div>
 
+        <!-- Reject Reason Banner (shown when previous stage was rejected back for revision) -->
+        <div id="flow-reject-banner" class="hidden"
+          style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 12px;border-radius:8px;background:rgba(248,81,73,0.11);border:1px solid rgba(248,81,73,0.45);font-size:11.5px;flex-wrap:wrap;">
+          <span id="flow-reject-banner-text"></span>
+        </div>
+
         <!-- Main Split Workspace: Left = Artifact Editor/Preview | Right = Stage Actions & Real Console -->
         <div class="flow-speckit-split" id="flow-speckit-split">
           <!-- Left Pane: Markdown Artifact Editor & Rendered Preview -->
@@ -1615,6 +1621,12 @@
                   View</button>
                 <button type="button" class="btn btn-xs primary" id="btn-flow-save-artifact"
                   title="Save current artifact to disk (Ctrl+S)">💾 Save</button>
+                <button type="button" class="btn btn-xs hidden" id="btn-flow-reopen"
+                  style="background:rgba(227,179,65,0.16);border-color:rgba(227,179,65,0.5);color:#e3b341;"
+                  title="Re-open completed Step 07 (Review &amp; Docs) so you can revise or reject backward">🔓 Re-open</button>
+                <button type="button" class="btn btn-xs" id="btn-flow-reject-prev"
+                  style="background:rgba(248,81,73,0.14);border-color:rgba(248,81,73,0.45);color:#f85149;"
+                  title="Reject current stage and return to previous stage for revision">↩ Reject ← Prev</button>
                 <button type="button" class="btn btn-xs" id="btn-flow-approve-next"
                   style="background:rgba(63,185,80,0.16);border-color:rgba(63,185,80,0.45);color:#3fb950;"
                   title="Mark this stage Approved and advance to next stage">✅ Approve &amp; Next</button>
@@ -5724,7 +5736,7 @@ RANK,FASKey,BRAND,Vehicle Series,Vehicle Type,Latest Popul.,MY,% of VIO,MVP,Bran
   <script src="/static/js/ai/ai_mcp.js"></script>
   <script src="/static/js/ai/ai_init.js"></script>
   <script src="/static/js/tab_tasks.js"></script>
-  <script src="/static/js/tab_flow.js?v=20261208_6"></script>
+  <script src="/static/js/tab_flow.js?v=20261208_10"></script>
   <script src="/static/js/tab_vscode.js"></script>
   <script src="/static/js/app.js"></script>
 </body>

@@ -685,6 +685,10 @@ def save_feature_artifact(
             states = meta.setdefault("stage_states", {})
             if stage_state in VALID_STAGE_STATES:
                 states[st_key] = stage_state
+                if stage_state in ("approved", "done"):
+                    lr = meta.get("last_reject") or {}
+                    if lr.get("to_stage") == st_key:
+                        meta["last_reject"] = None
             elif content is not None and str(content).strip() and states.get(st_key) in (None, "", "idle"):
                 states[st_key] = "draft"
 
@@ -693,6 +697,65 @@ def save_feature_artifact(
         updated = _read_feature_unlocked(fdir)
     if updated and updated.get("meta") and (art in ("tasks", "verify") or stage_state in ("done", "approved")):
         _sync_feature_progress_to_task(updated["meta"], link_only=False)
+    return updated, ""
+
+
+def reject_feature_stage(slug: str, stage_name: str, reason: str = "") -> Tuple[Optional[dict], str, str]:
+    """Reject a stage and roll back to the previous stage (marking previous stage as 'draft' for revision)."""
+    st = str(stage_name or "").strip().lower()
+    if st not in VALID_STAGES:
+        return None, "", f"Invalid stage '{stage_name}'."
+    idx = VALID_STAGES.index(st)
+    if idx <= 0:
+        return None, "", "Step 01 (Constitution) has no previous stage to return to."
+    prev_stage = VALID_STAGES[idx - 1]
+    clean_reason = str(reason or "").strip()[:500]
+    fdir, err = _safe_feature_dir(slug)
+    if err or fdir is None:
+        return None, "", err
+    with _FLOW_LOCK:
+        meta_file = fdir / "meta.json"
+        if not meta_file.is_file():
+            return None, "", f"Feature '{slug}' not found."
+        meta = json.loads(meta_file.read_text(encoding="utf-8"))
+        states = meta.setdefault("stage_states", {})
+        # Re-open previous stage as draft so it must be revised & re-approved
+        states[prev_stage] = "draft"
+        # Reset current & downstream stages so forward gate enforces re-approval
+        stage_to_art = {"specify": "spec", "plan": "plan", "tasks": "tasks", "verify": "verify"}
+        for s_key in VALID_STAGES[idx:]:
+            art_name = stage_to_art.get(s_key)
+            has_content = bool(art_name and (fdir / f"{art_name}.md").is_file() and (fdir / f"{art_name}.md").read_text(encoding="utf-8", errors="replace").strip())
+            states[s_key] = "draft" if has_content else "idle"
+        now = _now_iso()
+        rec = {"from_stage": st, "to_stage": prev_stage, "reason": clean_reason, "at": now}
+        meta["last_reject"] = rec
+        hist = meta.get("reject_history") if isinstance(meta.get("reject_history"), list) else []
+        hist.append(rec)
+        meta["reject_history"] = hist[-20:]
+        meta["updated_at"] = now
+        meta_file.write_text(json.dumps(meta, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        _ACTIVE_CONTEXT["stage"] = prev_stage
+        updated = _read_feature_unlocked(fdir)
+    return updated, prev_stage, ""
+
+
+def reopen_feature_final_stage(slug: str) -> Tuple[Optional[dict], str]:
+    """Re-open Step 07 (report) on a completed feature so the user can revise or reject backward."""
+    fdir, err = _safe_feature_dir(slug)
+    if err or fdir is None:
+        return None, err
+    with _FLOW_LOCK:
+        meta_file = fdir / "meta.json"
+        if not meta_file.is_file():
+            return None, f"Feature '{slug}' not found."
+        meta = json.loads(meta_file.read_text(encoding="utf-8"))
+        states = meta.setdefault("stage_states", {})
+        states["report"] = "draft"
+        meta["updated_at"] = _now_iso()
+        meta_file.write_text(json.dumps(meta, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        _ACTIVE_CONTEXT["stage"] = "report"
+        updated = _read_feature_unlocked(fdir)
     return updated, ""
 
 
@@ -1387,11 +1450,21 @@ def _tool_speckit_read_context(args: dict) -> str:
         return f"[ERROR] {err}"
     meta = data["meta"]
     arts = data["artifacts"]
+    last_rej = meta.get("last_reject") or {}
+    rej_line = (
+        f"Last Reject Note: rejected from `{last_rej.get('from_stage')}` -> `{last_rej.get('to_stage')}` "
+        f"at {last_rej.get('at')} — Reason: {last_rej.get('reason') or '(none provided)'}"
+        if last_rej else ""
+    )
     out = [
         f"=== SPEC-KIT FEATURE: {slug} ({meta.get('title')}) ===",
         f"Project: {meta.get('project') or '-'} | Target: {meta.get('aosp_version') or '-'} | RTC: {meta.get('rtc_id') or '-'} | Gerrit CL: {meta.get('gerrit_cl') or '-'}",
         f"Stage States: {json.dumps(meta.get('stage_states') or {})}",
         f"Outdated Flags: {json.dumps(meta.get('outdated') or {})}",
+    ]
+    if rej_line:
+        out.append(rej_line)
+    out.extend([
         "",
         "--- constitution.md ---",
         const_txt[:2200],
@@ -1404,7 +1477,7 @@ def _tool_speckit_read_context(args: dict) -> str:
         "",
         "--- tasks.md ---",
         (arts.get("tasks") or "(empty)")[:2500],
-    ]
+    ])
     if template_hint:
         out.extend(["", template_hint])
     return "\n".join(out)
@@ -1596,6 +1669,25 @@ def api_flow_feature_artifact(slug):
         stage_state=data.get("stage_state"),
         stage_name=data.get("stage_name"),
     )
+    if err or not feat:
+        return jsonify({"ok": False, "error": err}), 400
+    return jsonify({"ok": True, "feature": feat})
+
+
+@flow_bp.post("/api/flow/features/<slug>/reject-stage")
+def api_flow_feature_reject_stage(slug):
+    data = request.get_json(silent=True) or {}
+    stage_name = str(data.get("stage_name") or "").strip()
+    reason = str(data.get("reason") or "").strip()
+    feat, prev_stage, err = reject_feature_stage(slug, stage_name, reason=reason)
+    if err or not feat:
+        return jsonify({"ok": False, "error": err}), 400
+    return jsonify({"ok": True, "prev_stage": prev_stage, "feature": feat})
+
+
+@flow_bp.post("/api/flow/features/<slug>/reopen")
+def api_flow_feature_reopen(slug):
+    feat, err = reopen_feature_final_stage(slug)
     if err or not feat:
         return jsonify({"ok": False, "error": err}), 400
     return jsonify({"ok": True, "feature": feat})
