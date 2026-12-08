@@ -217,7 +217,7 @@ def _tool_run_tel(args: dict) -> str:
         proc = subprocess.run(
             ["bash", "-c", cmd],
             cwd=str(Path(__file__).resolve().parent.parent),
-            capture_output=True, text=True, errors="replace", timeout=300,
+            capture_output=True, text=True, errors="replace", timeout=3600,
         )
         out = ((proc.stdout or "") + (proc.stderr or "")).strip()
         return out[:DEFAULT_MAX_TOOL_OUTPUT] or f"(exit code {proc.returncode}, no output)"
