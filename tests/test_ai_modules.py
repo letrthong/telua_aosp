@@ -492,6 +492,59 @@ class TestAgentToolsAndProviders(unittest.TestCase):
         fake_tex_rst = ".. code-block:: tex\n\n   A -> B\n"
         self.assertIsNotNone(agent_tools._validate_rst_mermaid_blocks(fake_tex_rst))
 
+        # Mermaid 10.9.8 strict checks: unquoted subgraph title, unclosed subgraph, unclosed sequenceDiagram alt
+        bad_subgraph = (
+            ".. mermaid::\n\n"
+            "   flowchart TD\n"
+            "       subgraph Core Service (v2)\n"
+            "           A --> B\n"
+        )
+        err_sub = agent_tools._validate_rst_mermaid_blocks(bad_subgraph)
+        self.assertIsNotNone(err_sub)
+        self.assertIn("subgraph", err_sub)
+
+        good_subgraph = (
+            ".. mermaid::\n\n"
+            "   flowchart TD\n"
+            '       subgraph sg_1["Core Service (v2)"]\n'
+            '           A{"min < max"} --> B\n'
+            "       end\n"
+        )
+        self.assertIsNone(agent_tools._validate_rst_mermaid_blocks(good_subgraph))
+
+        bad_seq = (
+            ".. mermaid::\n\n"
+            "   sequenceDiagram\n"
+            "       alt valid\n"
+            "           A->>B: ok\n"
+        )
+        err_seq = agent_tools._validate_rst_mermaid_blocks(bad_seq)
+        self.assertIsNotNone(err_seq)
+        self.assertIn("sequenceDiagram", err_seq)
+
+    def test_auto_register_rst_in_toctree(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            rev_dir = Path(tmp) / "review"
+            month_dir = rev_dir / "12-26"
+            month_dir.mkdir(parents=True)
+            idx_file = rev_dir / "index.rst"
+            idx_file.write_text(
+                "Reviews\n=======\n\n.. toctree::\n   :maxdepth: 2\n\n   12-26/cl_100001\n",
+                encoding="utf-8",
+            )
+            cl_file = month_dir / "cl_1333622.rst"
+            cl_file.write_text("CL 1333622\n==========\n", encoding="utf-8")
+
+            note1 = agent_tools._auto_register_rst_in_toctree(cl_file)
+            self.assertIn("12-26/cl_1333622", note1)
+            txt = idx_file.read_text(encoding="utf-8")
+            self.assertIn("   12-26/cl_1333622", txt)
+
+            # Re-running must NOT duplicate entry
+            note2 = agent_tools._auto_register_rst_in_toctree(cl_file)
+            self.assertEqual(note2, "")
+            self.assertEqual(idx_file.read_text(encoding="utf-8").count("12-26/cl_1333622"), 1)
+
     def test_speckit_flow_lifecycle_outdated_and_export_rst(self):
         from web.ai import telua_web_flow
         app = Flask(__name__)

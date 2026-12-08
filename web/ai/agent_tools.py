@@ -659,36 +659,115 @@ def _validate_rst_mermaid_blocks(new_text: str) -> Optional[str]:
 
             if not block_lines:
                 continue
-            header_low = block_lines[0][1].lower()
-            is_graph = header_low.startswith("graph ") or header_low.startswith("flowchart ")
-            if not is_graph:
+            # Skip leading %%{init:...}%% directive lines when checking diagram type
+            first_idx = 0
+            while first_idx < len(block_lines) and block_lines[first_idx][1].startswith("%%"):
+                first_idx += 1
+            if first_idx >= len(block_lines):
+                continue
+            header_raw = block_lines[first_idx][1]
+            header_low = header_raw.lower()
+            valid_headers = (
+                "graph ", "flowchart ", "sequencediagram", "classdiagram",
+                "statediagram", "erdiagram", "gantt", "pie", "mindmap",
+                "timeline", "gitgraph", "journey", "quadrantchart",
+                "xychart-beta", "block-beta", "c4",
+            )
+            if not any(header_low.startswith(h) for h in valid_headers):
+                errors.append(
+                    f"Line {block_lines[first_idx][0]}: Invalid Mermaid 10.9.8 diagram header `{header_raw[:60]}`. "
+                    "Start with e.g. `graph TD`, `flowchart LR`, `sequenceDiagram`, or `classDiagram`."
+                )
                 continue
 
-            for lineno, s in block_lines[1:]:
-                if s.startswith("%%"):
-                    continue
-                # 1. Check edge labels `|...|`: unquoted (), [], {}, &, <, > break Mermaid parser
-                for m in re.finditer(r"\|([^|\n]+)\|", s):
-                    lbl = m.group(1).strip()
-                    if lbl.startswith('"') and lbl.endswith('"'):
+            is_graph = header_low.startswith("graph ") or header_low.startswith("flowchart ")
+            is_seq = header_low.startswith("sequencediagram")
+
+            if is_graph:
+                subgraph_depth = 0
+                for lineno, s in block_lines[first_idx + 1:]:
+                    if s.startswith("%%"):
                         continue
-                    bad = re.search(r"[()\[\]{}&<>]", lbl)
-                    if bad:
-                        errors.append(
-                            f"Line {lineno}: Mermaid edge label `|{lbl}|` contains unquoted `{bad.group(0)}`. "
-                            f'Wrap it in quotes `|"{lbl}"|` or remove `()` / `&` (e.g. `|Calls setup and release|`).'
-                        )
-                # 2. Check square-bracket node labels `id[...]` containing unquoted `(` or `)` or `&`
-                for m in re.finditer(r"\b[A-Za-z_]\w*\[([^\[\]\n]+)\]", s):
-                    nlbl = m.group(1).strip()
-                    if nlbl.startswith('"') and nlbl.endswith('"'):
+                    # Track subgraph / end balance & strict Mermaid 10.9.8 subgraph title syntax
+                    m_sub = re.match(r"^subgraph\s+(.+)$", s, flags=re.IGNORECASE)
+                    if m_sub:
+                        subgraph_depth += 1
+                        sub_arg = m_sub.group(1).strip()
+                        # Valid forms: `subgraph id`, `subgraph "Title"`, `subgraph id["Title"]`
+                        is_id_bracket_quoted = bool(re.match(r'^[A-Za-z_][\w-]*\s*\[\s*".*"\s*\]$', sub_arg))
+                        is_plain_quoted = sub_arg.startswith('"') and sub_arg.endswith('"')
+                        is_simple_id = bool(re.match(r"^[A-Za-z_][\w-]*$", sub_arg))
+                        if not (is_id_bracket_quoted or is_plain_quoted or is_simple_id):
+                            bad_sub = re.search(r"[()\[\]{}&<>:;]", sub_arg)
+                            if bad_sub:
+                                errors.append(
+                                    f"Line {lineno}: Mermaid 10.9.8 `subgraph {sub_arg}` contains unquoted `{bad_sub.group(0)}`. "
+                                    f'Use `subgraph sg_{subgraph_depth}["{sub_arg.replace(chr(34), chr(39))}"]`.'
+                                )
                         continue
-                    bad = re.search(r"[(){}&<>]", nlbl)
-                    if bad:
+                    if s.lower() == "end":
+                        subgraph_depth -= 1
+                        if subgraph_depth < 0:
+                            errors.append(f"Line {lineno}: Unexpected `end` without matching `subgraph`.")
+                        continue
+                    # 1. Check edge labels `|...|`: unquoted (), [], {}, &, <, >, ; break Mermaid 10.9.8 parser
+                    for m in re.finditer(r"\|([^|\n]+)\|", s):
+                        lbl = m.group(1).strip()
+                        if lbl.startswith('"') and lbl.endswith('"'):
+                            continue
+                        bad = re.search(r"[()\[\]{}&<>;]", lbl)
+                        if bad:
+                            errors.append(
+                                f"Line {lineno}: Mermaid edge label `|{lbl}|` contains unquoted `{bad.group(0)}`. "
+                                f'Wrap it in quotes `|"{lbl}"|` or remove `()` / `&` (e.g. `|Calls setup and release|`).'
+                            )
+                    # 2. Check square-bracket node labels `id[...]` containing unquoted (), {}, &, <, >, ;
+                    for m in re.finditer(r"\b[A-Za-z_]\w*\[([^\[\]\n]+)\]", s):
+                        nlbl = m.group(1).strip()
+                        if nlbl.startswith('"') and nlbl.endswith('"'):
+                            continue
+                        bad = re.search(r"[(){}&<>;]", nlbl)
+                        if bad:
+                            errors.append(
+                                f"Line {lineno}: Mermaid node label `[{nlbl}]` contains unquoted `{bad.group(0)}`. "
+                                f'Wrap it in quotes: `["{nlbl}"]`.'
+                            )
+                    # 3. Check diamond/decision node labels `id{...}` containing unquoted (), [], &, <, >, ;
+                    for m in re.finditer(r"\b[A-Za-z_]\w*\{([^{}\n]+)\}", s):
+                        dlbl = m.group(1).strip()
+                        if dlbl.startswith('"') and dlbl.endswith('"'):
+                            continue
+                        bad = re.search(r"[()\[\]&<>;]", dlbl)
+                        if bad:
+                            errors.append(
+                                f"Line {lineno}: Mermaid decision label `{{{dlbl}}}` contains unquoted `{bad.group(0)}`. "
+                                f'Wrap it in quotes: `{{"{dlbl}"}}`.'
+                            )
+                if subgraph_depth > 0:
+                    errors.append(
+                        f"Line {block_lines[-1][0]}: Unclosed Mermaid `subgraph` ({subgraph_depth} missing `end` statement(s))."
+                    )
+            elif is_seq:
+                seq_depth = 0
+                for lineno, s in block_lines[first_idx + 1:]:
+                    if s.startswith("%%"):
+                        continue
+                    low_s = s.lower()
+                    if re.match(r"^subgraph\b", low_s):
                         errors.append(
-                            f"Line {lineno}: Mermaid node label `[{nlbl}]` contains unquoted `{bad.group(0)}`. "
-                            f'Wrap it in quotes: `["{nlbl}"]`.'
+                            f"Line {lineno}: `subgraph` is not valid inside `sequenceDiagram` (use `box` or `rect`)."
                         )
+                        continue
+                    if re.match(r"^(?:alt|opt|loop|par|critical|break|rect|box)\b", low_s):
+                        seq_depth += 1
+                    elif low_s == "end":
+                        seq_depth -= 1
+                        if seq_depth < 0:
+                            errors.append(f"Line {lineno}: Unexpected `end` in `sequenceDiagram` without matching block opener.")
+                if seq_depth > 0:
+                    errors.append(
+                        f"Line {block_lines[-1][0]}: Unclosed block in `sequenceDiagram` ({seq_depth} missing `end` statement(s))."
+                    )
         else:
             i += 1
 
@@ -910,6 +989,77 @@ def _validate_test_vs_source_target(path: Path, content: str) -> str:
     return ""
 
 
+def _auto_register_rst_in_toctree(path: Path) -> str:
+    """Automatically register a newly written .rst file into its enclosing index.rst `.. toctree::` if missing.
+
+    Covers nested folders like `docs/review/12-26/cl_1333622.rst` -> `docs/review/index.rst` (`12-26/cl_1333622`).
+    """
+    if path.suffix.lower() != ".rst" or path.name.lower() == "index.rst":
+        return ""
+    try:
+        resolved = path.resolve()
+        # Look up to 2 ancestor levels (same folder, then parent folder e.g. review/12-26 -> review/)
+        cand_indices = [resolved.parent / "index.rst", resolved.parent.parent / "index.rst"]
+        idx_file: Optional[Path] = None
+        for cand in cand_indices:
+            if cand.is_file():
+                txt = cand.read_text(encoding="utf-8", errors="replace")
+                if ".. toctree::" in txt:
+                    idx_file = cand
+                    break
+        if idx_file is None:
+            return ""
+
+        entry = resolved.relative_to(idx_file.parent).with_suffix("").as_posix()
+        txt = idx_file.read_text(encoding="utf-8", errors="replace")
+        lines = txt.splitlines()
+
+        # Check if entry is already registered (plain or `Title <entry>`)
+        for ln in lines:
+            st = ln.strip()
+            if st == entry or st == f"{entry}.rst" or f"<{entry}>" in st or f"<{entry}.rst>" in st:
+                return ""
+
+        # Locate the last `.. toctree::` block and append `entry` at the end of its body
+        toc_idx = -1
+        for idx, ln in enumerate(lines):
+            if re.match(r"^\s*\.\.\s+toctree::\s*$", ln):
+                toc_idx = idx
+        if toc_idx < 0:
+            return ""
+
+        toc_indent = len(lines[toc_idx]) - len(lines[toc_idx].lstrip(" \t"))
+        entry_indent = " " * (toc_indent + 3)
+        insert_at = toc_idx + 1
+        saw_blank = False
+        while insert_at < len(lines):
+            ln = lines[insert_at]
+            st = ln.strip()
+            if not st:
+                saw_blank = True
+                insert_at += 1
+                continue
+            cur_indent = len(ln) - len(ln.lstrip(" \t"))
+            if cur_indent <= toc_indent:
+                break
+            if not st.startswith(":"):
+                entry_indent = ln[:cur_indent]
+            insert_at += 1
+
+        # Back up over trailing blank lines so entry sits cleanly at the bottom of the toctree block
+        while insert_at > toc_idx + 1 and not lines[insert_at - 1].strip():
+            insert_at -= 1
+
+        if not saw_blank:
+            lines.insert(insert_at, "")
+            insert_at += 1
+        lines.insert(insert_at, f"{entry_indent}{entry}")
+        idx_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
+        return f" (auto-registered '{entry}' in {idx_file.parent.name}/{idx_file.name})"
+    except Exception:
+        return ""
+
+
 def _tool_write_file(args: dict) -> str:
     """Create a new file or overwrite an existing file in the workspace or Active_Docs_Dir."""
     rel = str(args.get("path", "")).strip()
@@ -929,8 +1079,9 @@ def _tool_write_file(args: dict) -> str:
         existed = path.is_file()
         path.parent.mkdir(parents=True, exist_ok=True)
         path.write_text(content, encoding="utf-8")
+        toc_note = _auto_register_rst_in_toctree(path)
         verb = "overwrote" if existed else "wrote"
-        return f"[SUCCESS] {verb} {len(content)} characters to {path.as_posix()}"
+        return f"[SUCCESS] {verb} {len(content)} characters to {path.as_posix()}{toc_note}"
     except Exception as exc:
         return f"[ERROR] failed to write file: {exc}"
 
