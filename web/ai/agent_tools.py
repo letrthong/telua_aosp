@@ -1330,6 +1330,30 @@ def _filter_rag_records(records: list, allow_private: bool, limit: int) -> list:
 
 
 def _tool_search_knowledge(args: dict) -> str:
+    """Timeout-guarded wrapper around VectorDB search so cold-start embedding loads never hang the agent."""
+    ctx_snapshot = dict(getattr(_CHAT_CTX, "__dict__", {}))
+    holder: dict = {}
+
+    def _worker() -> None:
+        try:
+            for k, v in ctx_snapshot.items():
+                setattr(_CHAT_CTX, k, v)
+            holder["out"] = _tool_search_knowledge_impl(args)
+        except Exception as exc:
+            holder["out"] = f"[ERROR searching knowledge] {exc}"
+
+    t = threading.Thread(target=_worker, daemon=True)
+    t.start()
+    t.join(timeout=30.0)
+    if t.is_alive():
+        return (
+            "[TIMEOUT] search_knowledge exceeded 30s (local embedding model cold-start or VectorDB busy). "
+            "Proceed using grep_search, read_file, get_aosp_project_info, or run_tel instead."
+        )
+    return holder.get("out") or "(No knowledge results.)"
+
+
+def _tool_search_knowledge_impl(args: dict) -> str:
     """Search sharded VectorDB knowledge base with automatic project / aosp_version(s) / source_id isolation.
 
     Pass `aosp_versions: ["a12", "a14", "a16"]` to compare multiple Android versions in a single call.
