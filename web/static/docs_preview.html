@@ -105,6 +105,117 @@
     .dv-print-header {
       display: none;
     }
+    /* Always render Mermaid / Sequence diagrams on pure white paper with black text regardless of theme */
+    .dv-paper .mermaid-block,
+    .dv-paper .mermaid-diagram-wrap,
+    .dv-paper .mermaid {
+      background: #ffffff !important;
+      color: #111827 !important;
+      border-radius: 8px;
+    }
+    .dv-paper .mermaid-block {
+      border: 1px solid #d0d7de !important;
+      padding: 12px 14px !important;
+      overflow-x: auto;
+    }
+    .dv-paper .mermaid-block .mermaid-header {
+      background: #f6f8fa !important;
+      color: #111827 !important;
+      border-bottom: 1px solid #d0d7de !important;
+    }
+    .dv-paper .mermaid-block svg,
+    .dv-paper .mermaid svg {
+      background: #ffffff !important;
+    }
+    .dv-paper .mermaid-block svg text,
+    .dv-paper .mermaid-block svg tspan,
+    .dv-paper .mermaid-block svg .messageText,
+    .dv-paper .mermaid-block svg .labelText,
+    .dv-paper .mermaid-block svg .loopText,
+    .dv-paper .mermaid-block svg .noteText,
+    .dv-paper .mermaid-block svg text.actor,
+    .dv-paper .mermaid-block svg .nodeLabel,
+    .dv-paper .mermaid-block svg .nodeLabel p,
+    .dv-paper .mermaid-block svg .nodeLabel span,
+    .dv-paper .mermaid-block svg .nodeLabel div,
+    .dv-paper .mermaid-block svg foreignObject div,
+    .dv-paper .mermaid-block svg .edgeLabel,
+    .dv-paper .mermaid-block svg .edgeLabel span,
+    .dv-paper .mermaid-block svg .edgeLabel p,
+    .dv-paper .mermaid-block svg .cluster-label,
+    .dv-paper .mermaid-block svg .cluster-label span,
+    .dv-paper .mermaid svg text,
+    .dv-paper .mermaid svg tspan {
+      fill: #0f172a !important;
+      color: #0f172a !important;
+    }
+    /* Crisp light-blue node blocks & light-slate subgraphs on white paper (overrides dark-theme Mermaid fills) */
+    .dv-paper .mermaid-block svg .node rect:not([style*="fill"]),
+    .dv-paper .mermaid-block svg .node circle:not([style*="fill"]),
+    .dv-paper .mermaid-block svg .node ellipse:not([style*="fill"]),
+    .dv-paper .mermaid-block svg .node polygon:not([style*="fill"]),
+    .dv-paper .mermaid-block svg .node path:not([style*="fill"]),
+    .dv-paper .mermaid-block svg .basic.label-container:not([style*="fill"]),
+    .dv-paper .mermaid svg .node rect:not([style*="fill"]),
+    .dv-paper .mermaid svg .node polygon:not([style*="fill"]) {
+      fill: #eef6ff !important;
+      stroke: #2563eb !important;
+      stroke-width: 1.5px !important;
+    }
+    .dv-paper .mermaid-block svg .cluster rect:not([style*="fill"]),
+    .dv-paper .mermaid svg .cluster rect:not([style*="fill"]) {
+      fill: #f8fafc !important;
+      stroke: #94a3b8 !important;
+      stroke-width: 1.2px !important;
+    }
+    .dv-paper .mermaid-block svg rect.actor,
+    .dv-paper .mermaid svg rect.actor {
+      fill: #f6f8fa !important;
+      stroke: #1f2328 !important;
+    }
+    .dv-paper .mermaid-block svg rect.note,
+    .dv-paper .mermaid svg rect.note {
+      fill: #fff8c5 !important;
+      stroke: #9a6700 !important;
+    }
+    .dv-paper .mermaid-block svg rect.labelBox,
+    .dv-paper .mermaid svg rect.labelBox {
+      fill: #ffffff !important;
+      stroke: #1f2328 !important;
+    }
+    .dv-paper .mermaid-block svg rect.activation0,
+    .dv-paper .mermaid-block svg rect.activation1,
+    .dv-paper .mermaid-block svg rect.activation2,
+    .dv-paper .mermaid svg rect.activation0,
+    .dv-paper .mermaid svg rect.activation1,
+    .dv-paper .mermaid svg rect.activation2 {
+      fill: #eaeef2 !important;
+      stroke: #1f2328 !important;
+    }
+    .dv-paper .mermaid-block svg .actor-line,
+    .dv-paper .mermaid-block svg .messageLine0,
+    .dv-paper .mermaid-block svg .messageLine1,
+    .dv-paper .mermaid-block svg .loopLine,
+    .dv-paper .mermaid-block svg .flowchart-link,
+    .dv-paper .mermaid svg .actor-line,
+    .dv-paper .mermaid svg .messageLine0,
+    .dv-paper .mermaid svg .messageLine1,
+    .dv-paper .mermaid svg .loopLine,
+    .dv-paper .mermaid svg .flowchart-link {
+      stroke: #1f2328 !important;
+    }
+    .dv-paper .mermaid-block svg marker path,
+    .dv-paper .mermaid svg marker path {
+      fill: #1f2328 !important;
+      stroke: #1f2328 !important;
+    }
+    .dv-paper .mermaid-block svg .edgeLabel rect,
+    .dv-paper .mermaid-block svg .labelBkg,
+    .dv-paper .mermaid svg .edgeLabel rect,
+    .dv-paper .mermaid svg .labelBkg {
+      fill: #ffffff !important;
+      background-color: #ffffff !important;
+    }
     @page {
       size: A4;
       margin: 15mm 14mm 16mm 14mm;

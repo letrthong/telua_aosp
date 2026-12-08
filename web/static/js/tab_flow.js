@@ -604,18 +604,14 @@ function _flowPopoutIsOpen() {
 }
 
 async function _buildFlowFullViewHtml() {
-  // Temporarily render via hidden helper or reuse preview container so Mermaid SVGs are fully rendered!
   const raw = ($("#flow-artifact-editor")?.value ?? _getActiveArtifactContent()) || "";
   if (!raw.trim()) return '<div class="dv-empty">(Empty Spec-Kit artifact)</div>';
-  const temp = document.createElement("div");
-  temp.style.cssText = "position:fixed;left:-99999px;top:0;width:960px;visibility:hidden;";
-  const prevBox = $("#flow-artifact-preview");
-  // Build clean HTML matching renderFlowArtifactPreview
   const lines = raw.split(/\r?\n/);
   let html = "";
   let inCode = false;
   let codeLang = "";
   let codeBuf = [];
+  const mermaidJobs = [];
   const fmtInline = (s) => {
     let out = esc(s);
     out = out.replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, `<a href="$2" target="_blank" rel="noopener">$1 ↗</a>`);
@@ -633,7 +629,10 @@ async function _buildFlowFullViewHtml() {
       } else {
         inCode = false;
         if (codeLang.toLowerCase() === "mermaid") {
-          html += `<div class="mermaid-block" style="margin:12px 0;"><div class="mermaid">${esc(codeBuf.join("\n"))}</div></div>`;
+          const idx = mermaidJobs.length;
+          const mmdSrc = codeBuf.join("\n").trim();
+          mermaidJobs.push(mmdSrc);
+          html += `<div class="mermaid-block flow-mmd-white" data-mmd-slot="${idx}" style="margin:12px 0;padding:14px 16px;background:#ffffff;color:#111827;border:1px solid #d0d7de;border-radius:8px;overflow-x:auto;"><div class="mermaid-diagram-wrap"></div></div>`;
         } else {
           html += `<pre class="mono"><code>${esc(codeBuf.join("\n"))}</code></pre>`;
         }
@@ -658,19 +657,26 @@ async function _buildFlowFullViewHtml() {
       html += `<div>${fmtInline(ln)}</div>`;
     }
   }
+  const temp = document.createElement("div");
   temp.innerHTML = html;
-  document.body.appendChild(temp);
-  if (window.mermaid && temp.querySelector(".mermaid")) {
+  if (window.mermaid && mermaidJobs.length) {
     try {
-      const nodes = Array.from(temp.querySelectorAll(".mermaid"));
-      if (typeof window.mermaid.run === "function") {
-        await window.mermaid.run({ nodes });
-      }
+      window.mermaid.initialize({ startOnLoad: false, theme: "default", securityLevel: "loose" });
     } catch { /* ignore */ }
+    for (let i = 0; i < mermaidJobs.length; i++) {
+      const slot = temp.querySelector(`[data-mmd-slot="${i}"] .mermaid-diagram-wrap`);
+      if (!slot) continue;
+      const src = mermaidJobs[i];
+      try {
+        const uid = `flow_fv_mmd_${Date.now()}_${i}`;
+        const res = await window.mermaid.render(uid, src);
+        slot.innerHTML = res?.svg || `<pre class="mono">${esc(src)}</pre>`;
+      } catch {
+        slot.innerHTML = `<pre class="mono" style="color:#111827;background:#f6f8fa;padding:8px;border-radius:4px;">${esc(src)}</pre>`;
+      }
+    }
   }
-  const finalHtml = temp.innerHTML;
-  temp.remove();
-  return finalHtml;
+  return temp.innerHTML;
 }
 
 async function broadcastFlowFullView() {
