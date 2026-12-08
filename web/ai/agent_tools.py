@@ -17,10 +17,12 @@ import json
 import os
 import re
 import shutil
+import signal
 import subprocess
 import sys
 import tempfile
 import threading
+import time
 import uuid
 from datetime import datetime
 from pathlib import Path
@@ -183,6 +185,31 @@ def _resolve_target_project_dir(raw_target: str = "") -> str:
     return _resolve_aosp_source_dir()
 
 
+_ANSI_ESCAPE_RE = re.compile(r"\x1b\[[0-9;?]*[A-Za-z]")
+
+
+def _emit_tool_log(chunk: str) -> None:
+    cb = getattr(_CHAT_CTX, "tool_log_cb", None)
+    if callable(cb) and chunk:
+        try:
+            cb(chunk)
+        except Exception:
+            pass
+
+
+def _kill_proc_tree(proc: subprocess.Popen) -> None:
+    try:
+        if os.name != "nt" and hasattr(os, "killpg"):
+            os.killpg(proc.pid, signal.SIGKILL)
+        else:
+            proc.kill()
+    except Exception:
+        try:
+            proc.kill()
+        except Exception:
+            pass
+
+
 def _tool_run_tel(args: dict) -> str:
     cmd = str(args.get("cmd", "")).strip()
     if not cmd:
@@ -226,6 +253,7 @@ def _tool_run_tel(args: dict) -> str:
         f'telua() {{ bash "{build_script}" "$@"; }}\n'
         f"{cmd}\n"
     )
+    _emit_tool_log(f"$ {cmd}\n[cwd: {run_cwd}]\n")
     try:
         popen_kwargs = {
             "cwd": run_cwd,
@@ -234,25 +262,73 @@ def _tool_run_tel(args: dict) -> str:
             "stderr": subprocess.STDOUT,
             "text": True,
             "errors": "replace",
+            "bufsize": 1,
         }
         if os.name != "nt":
             popen_kwargs["start_new_session"] = True
         proc = subprocess.Popen(["bash", "-c", wrapped_cmd], **popen_kwargs)
-        try:
-            raw_out, _ = proc.communicate(timeout=300)
-        except subprocess.TimeoutExpired:
-            try:
-                if os.name != "nt" and hasattr(os, "killpg"):
-                    os.killpg(proc.pid, 9)
-                else:
-                    proc.kill()
-            except Exception:
-                proc.kill()
-            raw_out, _ = proc.communicate()
-            return f"[ERROR] command timed out after 300s in {run_cwd}"
 
-        # Strip ANSI escape sequences so LLM gateways & chat UI never choke on control chars
-        out = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", raw_out or "").strip()
+        collected: List[str] = []
+        log_cb = getattr(_CHAT_CTX, "tool_log_cb", None)
+
+        def _reader() -> None:
+            try:
+                assert proc.stdout is not None
+                for line in proc.stdout:
+                    clean = _ANSI_ESCAPE_RE.sub("", line)
+                    collected.append(clean)
+                    if callable(log_cb):
+                        try:
+                            log_cb(clean)
+                        except Exception:
+                            pass
+            except Exception:
+                pass
+
+        t_read = threading.Thread(target=_reader, daemon=True)
+        t_read.start()
+
+        timeout_s = 300.0
+        start_t = time.monotonic()
+        timed_out = False
+        while proc.poll() is None:
+            if (time.monotonic() - start_t) >= timeout_s:
+                timed_out = True
+                break
+            time.sleep(0.15)
+
+        if timed_out:
+            _kill_proc_tree(proc)
+            try:
+                if proc.stdout:
+                    proc.stdout.close()
+            except Exception:
+                pass
+            t_read.join(timeout=1.0)
+            partial = "".join(collected).strip()
+            tail = partial[-1500:] if partial else "(no output)"
+            return f"[ERROR] command timed out after {int(timeout_s)}s in {run_cwd}\n--- Last output ---\n{tail}"
+
+        # Main bash process exited — drain remaining buffered output briefly, then kill any
+        # orphaned background children (e.g. RAM sampler / adb daemon) that inherited stdout pipe
+        # so we NEVER hang waiting for EOF on a leaked pipe FD!
+        t_read.join(timeout=0.6)
+        if t_read.is_alive():
+            _kill_proc_tree(proc)
+            try:
+                if proc.stdout:
+                    proc.stdout.close()
+            except Exception:
+                pass
+            t_read.join(timeout=0.5)
+        else:
+            try:
+                if proc.stdout:
+                    proc.stdout.close()
+            except Exception:
+                pass
+
+        out = "".join(collected).strip()
         header = f"[cwd: {run_cwd}] [exit_code: {proc.returncode}]"
         if not out:
             return f"{header}\n(no output)"
@@ -2786,12 +2862,12 @@ TOOL_SCHEMAS = [
         "type": "function",
         "function": {
             "name": "speckit_write_artifact",
-            "description": "Write or update a Spec-Kit Markdown artifact ('spec', 'plan', 'tasks', or 'verify') in the Flow · Spec-Kit feature workspace.",
+            "description": "Write or update a Spec-Kit Markdown artifact ('constitution', 'spec', 'plan', 'tasks', or 'verify') in the Flow · Spec-Kit workspace.",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "slug": {"type": "string", "description": "Feature slug (defaults to active feature if omitted)"},
-                    "stage": {"type": "string", "enum": ["spec", "plan", "tasks", "verify"], "description": "Target Spec-Kit artifact: 'spec' (spec.md), 'plan' (plan.md), 'tasks' (tasks.md), or 'verify' (verify.md)"},
+                    "slug": {"type": "string", "description": "Feature slug (defaults to active feature if omitted; optional when stage='constitution')"},
+                    "stage": {"type": "string", "enum": ["constitution", "spec", "plan", "tasks", "verify"], "description": "Target Spec-Kit artifact: 'constitution' (constitution.md), 'spec' (spec.md), 'plan' (plan.md), 'tasks' (tasks.md), or 'verify' (verify.md)"},
                     "content": {"type": "string", "description": "Full Markdown content to write into the artifact"}
                 },
                 "required": ["stage", "content"],

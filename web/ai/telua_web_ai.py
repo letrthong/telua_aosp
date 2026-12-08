@@ -913,10 +913,51 @@ def _iter_ai_chat_stream_events(data: dict):
                 else:
                     fn = TOOL_EXECUTORS.get(tool_name)
                     if fn:
-                        try:
-                            result = fn(args)
-                        except Exception as exc:
-                            result = f"[ERROR executing {tool_name}] {exc}"
+                        if tool_name == "run_tel":
+                            import queue as _q
+                            log_q: "_q.Queue[str]" = _q.Queue()
+                            ctx_snapshot = dict(getattr(_CHAT_CTX, "__dict__", {}))
+                            holder = {"result": ""}
+
+                            def _run_streaming_tool() -> None:
+                                try:
+                                    for k, v in ctx_snapshot.items():
+                                        setattr(_CHAT_CTX, k, v)
+                                    _CHAT_CTX.tool_log_cb = lambda chunk: log_q.put(str(chunk))
+                                    holder["result"] = fn(args)
+                                except Exception as exc:
+                                    holder["result"] = f"[ERROR executing {tool_name}] {exc}"
+                                finally:
+                                    _CHAT_CTX.tool_log_cb = None
+
+                            t_worker = threading.Thread(target=_run_streaming_tool, daemon=True)
+                            t_worker.start()
+                            while t_worker.is_alive() or not log_q.empty():
+                                batch_parts = []
+                                try:
+                                    first = log_q.get(timeout=0.2)
+                                    batch_parts.append(first)
+                                    while len(batch_parts) < 40:
+                                        try:
+                                            batch_parts.append(log_q.get_nowait())
+                                        except _q.Empty:
+                                            break
+                                except _q.Empty:
+                                    pass
+                                if batch_parts:
+                                    yield {
+                                        "type": "tool_log",
+                                        "step": step_idx,
+                                        "tool": tool_name,
+                                        "chunk": "".join(batch_parts),
+                                    }
+                            t_worker.join(timeout=1.0)
+                            result = holder["result"]
+                        else:
+                            try:
+                                result = fn(args)
+                            except Exception as exc:
+                                result = f"[ERROR executing {tool_name}] {exc}"
                     else:
                         result = f"[ERROR] unknown tool: {tool_name}"
 

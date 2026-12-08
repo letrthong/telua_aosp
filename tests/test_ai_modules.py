@@ -520,12 +520,12 @@ class TestAgentToolsAndProviders(unittest.TestCase):
                 self.assertEqual(r_new.status_code, 200)
                 slug = r_new.get_json()["feature"]["meta"]["slug"]
 
-                # 3. Write plan & tasks via AI tool
+                # 3. Write plan & tasks via AI tool (include unquoted Mermaid < and () to verify auto-sanitize on export!)
                 plan_md = (
                     "# Plan\n\n"
                     "```mermaid\n"
                     "graph LR\n"
-                    "    Client --> CoreService\n"
+                    "    Client[Client (v2)] -->|Validates min < max| CoreService\n"
                     "```\n\n"
                     "Modify `src/CoreService.java`.\n"
                 )

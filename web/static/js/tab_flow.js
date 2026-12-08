@@ -99,6 +99,7 @@ function initFlowTab() {
 
   $("#btn-flow-view-edit")?.addEventListener("click", () => setFlowViewMode("edit"));
   $("#btn-flow-view-preview")?.addEventListener("click", () => setFlowViewMode("preview"));
+  $("#btn-flow-full-view")?.addEventListener("click", openFlowFullViewWindow);
   $("#btn-flow-save-artifact")?.addEventListener("click", () => saveCurrentFlowArtifact(false));
   $("#btn-flow-approve-next")?.addEventListener("click", approveAndAdvanceFlowStage);
   $("#btn-flow-replan-ai")?.addEventListener("click", () => sendFlowStagePromptToAI("replan"));
@@ -381,7 +382,11 @@ function renderFlowArtifactPreview() {
         codeBuf = [];
       } else {
         inCode = false;
-        html += `<pre class="mono"><code class="lang-${esc(codeLang)}">${esc(codeBuf.join("\n"))}</code></pre>`;
+        if (codeLang.toLowerCase() === "mermaid") {
+          html += `<div class="mermaid-block" style="margin:10px 0;"><div class="mermaid">${esc(codeBuf.join("\n"))}</div></div>`;
+        } else {
+          html += `<pre class="mono"><code class="lang-${esc(codeLang)}">${esc(codeBuf.join("\n"))}</code></pre>`;
+        }
       }
       continue;
     }
@@ -416,6 +421,16 @@ function renderFlowArtifactPreview() {
     }
   }
   box.innerHTML = html;
+
+  // Render Mermaid diagrams inline if mermaid.js is loaded
+  if (window.mermaid && box.querySelector(".mermaid")) {
+    try {
+      const nodes = Array.from(box.querySelectorAll(".mermaid"));
+      if (typeof window.mermaid.run === "function") {
+        window.mermaid.run({ nodes }).catch(() => {});
+      }
+    } catch { /* ignore */ }
+  }
 
   box.querySelectorAll(".flow-jump-file").forEach(el => {
     el.addEventListener("click", () => _openFileInVisualCode(el.dataset.file || ""));
@@ -558,6 +573,140 @@ function renderFlowWorkspace() {
 
   // Show Real AOSP Verification Runner on Stage 06 (verify) or Stage 05 (implement)
   $("#flow-verify-runner")?.classList.toggle("hidden", !meta || (_flowSelectedStage !== "verify" && _flowSelectedStage !== "implement"));
+
+  // Live-sync if Flow Full View pop-out window is open
+  if (_flowPopoutIsOpen()) {
+    broadcastFlowFullView();
+  }
+}
+
+/* ---------------- Flow Full View (Pop-out Window + Live Sync + Print/PDF) ---------------- */
+let _flowPopoutWin = null;
+let _flowPopoutWatchdog = null;
+
+function _flowPopoutIsOpen() {
+  try {
+    return Boolean(_flowPopoutWin && !_flowPopoutWin.closed);
+  } catch {
+    return false;
+  }
+}
+
+async function _buildFlowFullViewHtml() {
+  // Temporarily render via hidden helper or reuse preview container so Mermaid SVGs are fully rendered!
+  const raw = ($("#flow-artifact-editor")?.value ?? _getActiveArtifactContent()) || "";
+  if (!raw.trim()) return '<div class="dv-empty">(Empty Spec-Kit artifact)</div>';
+  const temp = document.createElement("div");
+  temp.style.cssText = "position:fixed;left:-99999px;top:0;width:960px;visibility:hidden;";
+  const prevBox = $("#flow-artifact-preview");
+  // Build clean HTML matching renderFlowArtifactPreview
+  const lines = raw.split(/\r?\n/);
+  let html = "";
+  let inCode = false;
+  let codeLang = "";
+  let codeBuf = [];
+  const fmtInline = (s) => {
+    let out = esc(s);
+    out = out.replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, `<a href="$2" target="_blank" rel="noopener">$1 ↗</a>`);
+    out = out.replace(/`([^`]+)`/g, `<code class="mono">$1</code>`);
+    out = out.replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>");
+    return out;
+  };
+  for (const ln of lines) {
+    const tr = ln.trim();
+    if (tr.startsWith("```")) {
+      if (!inCode) {
+        inCode = true;
+        codeLang = tr.slice(3).trim();
+        codeBuf = [];
+      } else {
+        inCode = false;
+        if (codeLang.toLowerCase() === "mermaid") {
+          html += `<div class="mermaid-block" style="margin:12px 0;"><div class="mermaid">${esc(codeBuf.join("\n"))}</div></div>`;
+        } else {
+          html += `<pre class="mono"><code>${esc(codeBuf.join("\n"))}</code></pre>`;
+        }
+      }
+      continue;
+    }
+    if (inCode) { codeBuf.push(ln); continue; }
+    const mChk = ln.match(/^\s*[-*]\s+\[([ xX])\]\s+(.*)$/);
+    if (mChk) {
+      const done = mChk[1].toLowerCase() === "x";
+      html += `<div style="padding:3px 0;">${done ? "✅" : "☐"} <span style="${done ? "text-decoration:line-through;opacity:0.75;" : ""}">${fmtInline(mChk[2])}</span></div>`;
+      continue;
+    }
+    const mH = tr.match(/^(#{1,4})\s+(.+)$/);
+    if (mH) {
+      html += `<h${mH[1].length}>${fmtInline(mH[2])}</h${mH[1].length}>`;
+    } else if (!tr) {
+      html += `<div style="height:6px;"></div>`;
+    } else if (tr.startsWith("- ") || tr.startsWith("* ")) {
+      html += `<div style="padding-left:14px;">• ${fmtInline(tr.slice(2))}</div>`;
+    } else {
+      html += `<div>${fmtInline(ln)}</div>`;
+    }
+  }
+  temp.innerHTML = html;
+  document.body.appendChild(temp);
+  if (window.mermaid && temp.querySelector(".mermaid")) {
+    try {
+      const nodes = Array.from(temp.querySelectorAll(".mermaid"));
+      if (typeof window.mermaid.run === "function") {
+        await window.mermaid.run({ nodes });
+      }
+    } catch { /* ignore */ }
+  }
+  const finalHtml = temp.innerHTML;
+  temp.remove();
+  return finalHtml;
+}
+
+async function broadcastFlowFullView() {
+  const key = _getActiveArtifactKey();
+  const slug = _flowCurrent?.meta?.slug || "speckit";
+  const filename = key === "constitution" ? "constitution.md" : `${slug}/${key}.md`;
+  const html = await _buildFlowFullViewHtml();
+  const payload = {
+    type: "render",
+    filename,
+    html,
+    theme: document.documentElement.getAttribute("data-theme") || "",
+    updatedAt: new Date().toTimeString().slice(0, 8),
+  };
+  try { localStorage.setItem("telua_docs_preview_snapshot", JSON.stringify(payload)); } catch { /* ignore */ }
+  try {
+    const bc = new BroadcastChannel("telua_docs_preview");
+    bc.postMessage(payload);
+    bc.close();
+  } catch { /* ignore */ }
+}
+
+async function openFlowFullViewWindow() {
+  await broadcastFlowFullView();
+  if (_flowPopoutIsOpen()) {
+    _flowPopoutWin.focus();
+    return;
+  }
+  _flowPopoutWin = window.open(
+    "/static/docs_preview.html",
+    "telua_flow_full_view",
+    "width=1180,height=820,left=120,top=60"
+  );
+  if (!_flowPopoutWin) {
+    toast("Popup Blocked", "Please allow popups for this site to open Flow Full View.", "warn", 4000);
+    return;
+  }
+  $("#btn-flow-full-view")?.classList.add("active");
+  setTimeout(() => broadcastFlowFullView(), 500);
+  if (_flowPopoutWatchdog) clearInterval(_flowPopoutWatchdog);
+  _flowPopoutWatchdog = setInterval(() => {
+    if (!_flowPopoutIsOpen()) {
+      clearInterval(_flowPopoutWatchdog);
+      _flowPopoutWatchdog = null;
+      $("#btn-flow-full-view")?.classList.remove("active");
+    }
+  }, 600);
 }
 
 async function saveCurrentFlowArtifact(silent = false, extraState = null) {
@@ -625,13 +774,18 @@ async function sendFlowStagePromptToAI(mode) {
   let prompt = "";
 
   if (mode === "constitution") {
-    prompt = `Review and refine our Spec-Kit Engineering Constitution (\`constitution.md\`) by calling \`speckit_read_context()\` and checking VectorDB/MCP coding skills (\`search_knowledge\`, \`get_telua_skill\`). Propose clear, non-negotiable rules for architecture, thread-safety, unit tests, and Sphinx documentation.`;
+    prompt =
+      `/speckit.constitution — Review and refine our Spec-Kit Engineering Constitution (\`constitution.md\`)${slug ? ` (active feature: \`${slug}\`, project: \`${meta?.project || "default"}\`)` : ""}:\n` +
+      `1. Call \`speckit_read_context(${slug ? `slug="${slug}"` : ""})\` and check VectorDB/MCP coding skills (\`search_knowledge\`, \`get_telua_skill\`) to understand the current \`constitution.md\` and existing project rules.\n` +
+      `2. **CLARIFY FIRST (MANDATORY):** If the user's specific requirements, target platform/language, architecture boundaries, thread-safety/error-handling standards, test/build policy, or documentation rules are unclear or not yet specified, **DO NOT guess, invent rules, or overwrite \`constitution.md\` yet**. Instead, briefly summarize what is currently in \`constitution.md\`, ask 3–5 concise numbered clarification questions (with short recommended defaults) to understand what the user wants to enforce, and wait for their reply.\n` +
+      `3. Only after the requirements are clear (or the user confirms/answers), save the refined \`constitution.md\` via \`speckit_write_artifact(stage="constitution", content=...)\`.`;
   } else if (mode === "specify") {
     prompt =
       `/speckit.specify for active feature \`${slug}\` ("${meta?.title || ""}"):\n` +
       `1. Call \`speckit_read_context(slug="${slug}")\`${meta?.rtc_id ? ` and \`rtc_get_work_item(work_item_id="${meta.rtc_id}")\` + \`rtc_get_comments\`` : ""}${meta?.gerrit_cl ? ` and \`gerrit_get_change_detail(change_id="${meta.gerrit_cl}")\`` : ""}.\n` +
       `2. Consult VectorDB (\`search_knowledge\`) and Confluence (\`search_confluence\`) for existing constraints.\n` +
-      `3. Write a complete, unambiguous \`spec.md\` (Problem Statement, Functional Requirements, Acceptance Criteria \`- [ ] AC-...\`, Edge Cases, and **Clarification Questions** for any ambiguity) and save it via \`speckit_write_artifact(slug="${slug}", stage="spec", content=...)\`.`;
+      `3. **CLARIFY FIRST (MANDATORY):** Check whether the gathered requirement/brief is clear and complete enough (problem statement, scope, expected behavior, inputs/outputs, acceptance criteria, edge cases). If the requirement is empty, too brief/vague, ambiguous, or missing critical details, **DO NOT fabricate requirements or overwrite \`spec.md\` yet** — briefly summarize what you found and ask 3–5 concise numbered clarification questions (with recommended options/defaults), then wait for the user's reply.\n` +
+      `4. Only when the requirement is sufficiently clear (either already well-defined or after the user answers), write a complete, unambiguous \`spec.md\` (Problem Statement, Functional Requirements, Acceptance Criteria \`- [ ] AC-...\`, Edge Cases, and any minor Open Questions) and save it via \`speckit_write_artifact(slug="${slug}", stage="spec", content=...)\`.`;
   } else if (mode === "clarify") {
     prompt =
       `/speckit.clarify for feature \`${slug}\`:\n` +
@@ -639,14 +793,17 @@ async function sendFlowStagePromptToAI(mode) {
   } else if (mode === "plan" || mode === "replan") {
     prompt =
       `/speckit.plan for feature \`${slug}\` (${mode === "replan" ? "SPEC CHANGED — update impacted sections only" : "initial technical blueprint"}):\n` +
-      `1. Call \`speckit_read_context(slug="${slug}")\` to read \`constitution.md\` and approved \`spec.md\`.\n` +
+      `1. Call \`speckit_read_context(slug="${slug}")\` to read \`constitution.md\` and \`spec.md\`.\n` +
       `2. Inspect real target source files using \`grep_search\` and AST \`read_file\`${activeDocsDir ? ` (plus architecture docs in \`${activeDocsDir}\`)` : ""}.\n` +
-      `3. Write a concrete \`plan.md\` containing: Architecture Overview, valid \`mermaid\` sequence/impact diagram, exact list of files & symbols to modify (wrapped in backticks), locking/error-handling design, and test strategy. Save it via \`speckit_write_artifact(slug="${slug}", stage="plan", content=...)\`.` +
-      (mode === "replan" ? `\n4. Also update \`tasks.md\` via \`speckit_write_artifact(slug="${slug}", stage="tasks", content=...)\` while preserving unaffected completed \`[x]\` items.` : "");
+      `3. **CLARIFY FIRST (MANDATORY):** If \`spec.md\` is empty/too vague, target repository/source files cannot be located, or key architectural/design decisions (APIs, threading/locking, data flow, backward compatibility, or test scope) are unclear or missing, **DO NOT fabricate file paths, symbols, or design assumptions and DO NOT overwrite \`plan.md\` yet**. Instead, briefly summarize what is missing and ask 3–5 concise numbered clarification questions (with recommended options), then wait for the user's reply.\n` +
+      `4. Only when you have real code context and clear requirements, write a concrete \`plan.md\` containing: Architecture Overview, valid \`mermaid\` sequence/impact diagram, exact list of files & symbols to modify (wrapped in backticks), locking/error-handling design, and test strategy. Save it via \`speckit_write_artifact(slug="${slug}", stage="plan", content=...)\`.` +
+      (mode === "replan" ? `\n5. Also update \`tasks.md\` via \`speckit_write_artifact(slug="${slug}", stage="tasks", content=...)\` while preserving unaffected completed \`[x]\` items.` : "");
   } else if (mode === "tasks") {
     prompt =
       `/speckit.tasks for feature \`${slug}\`:\n` +
-      `Call \`speckit_read_context(slug="${slug}")\`, then break \`plan.md\` into an ordered, bite-sized Markdown checklist (\`- [ ] T1: ...\`, \`- [ ] T2: ...\`) with exact file paths in backticks and dependencies ordered first (unit tests at the end). Save it via \`speckit_write_artifact(slug="${slug}", stage="tasks", content=...)\`.`;
+      `1. Call \`speckit_read_context(slug="${slug}")\` to read \`constitution.md\`, \`spec.md\`, and \`plan.md\`.\n` +
+      `2. **CLARIFY FIRST — HARD STOP IF UNSURE:** If \`plan.md\` (or \`spec.md\`) is empty/incomplete, lacks verified target file paths/symbols, OR if you are unsure about ANY task boundary, dependency order, rollout scope, edge case, or unit-test expectation, **STOP immediately — DO NOT call \`speckit_write_artifact\` and DO NOT auto-generate \`tasks.md\` in this turn**. Instead, briefly state what is uncertain or missing, ask 3–5 concise numbered clarification questions (with short recommended defaults), and wait for the user's reply.\n` +
+      `3. Only when everything in \`plan.md\` is concrete and unambiguous (or after the user answers), break it into an ordered, bite-sized Markdown checklist (\`- [ ] T1: ...\`, \`- [ ] T2: ...\`) with exact file paths in backticks and dependencies ordered first (unit tests at the end), then save via \`speckit_write_artifact(slug="${slug}", stage="tasks", content=...)\`.`;
   } else if (mode === "implement") {
     prompt =
       `/speckit.implement for feature \`${slug}\`:\n` +
@@ -785,14 +942,107 @@ function sendFlowVerifyErrorToAI() {
 
 /* ---------------- Modals: New Feature / Constitution / Config ---------------- */
 
+function _renderFlowNewProjectOptions(sources, projects) {
+  const pSel = $("#flow-new-project");
+  const vInp = $("#flow-new-version");
+  const vBadge = $("#flow-new-version-badge");
+  if (!pSel) return;
+
+  const safeSources = Array.isArray(sources) ? sources : [];
+  const safeProjects = Array.isArray(projects) ? projects : [];
+
+  let defaultProj = "";
+  try { defaultProj = (localStorage.getItem("telua_ai_chat_project") || "").trim().toLowerCase(); } catch { /* ignore */ }
+
+  const prevProj = (pSel.value || "").trim();
+  const sortedSources = [...safeSources].sort((a, b) => Number(b?.enabled !== false) - Number(a?.enabled !== false));
+  const usedProjects = new Set();
+  const srcOpts = [];
+  for (const s of sortedSources) {
+    const pid = String(s.project || s.id || "").trim();
+    if (!pid) continue;
+    usedProjects.add(pid.toLowerCase());
+    const ver = String(s.aosp_version || "").trim();
+    const verTag = ver && ver !== "auto" && ver !== "shared" ? ` · ${ver}` : "";
+    const disTag = s.enabled === false ? " (disabled)" : "";
+    const label = `${s.name || s.id || pid} [${pid}${verTag}]${disTag}`;
+    srcOpts.push(
+      `<option value="${esc(pid)}" data-aosp-version="${esc(ver)}" title="${esc(s.local_path || s.url || pid)}">${esc(label)}</option>`
+    );
+  }
+
+  const extraProjOpts = [];
+  for (const p of safeProjects) {
+    const pid = String(p?.id || "").trim();
+    if (!pid || p.enabled === false || usedProjects.has(pid.toLowerCase())) continue;
+    extraProjOpts.push(
+      `<option value="${esc(pid)}" data-aosp-version="">${esc(p.name || pid)} [${esc(pid)}]</option>`
+    );
+  }
+
+  let html = `<option value="">— Select Knowledge Source / Project —</option>`;
+  if (srcOpts.length) {
+    html += `<optgroup label="Configured Knowledge Sources (${srcOpts.length})">${srcOpts.join("")}</optgroup>`;
+  }
+  if (extraProjOpts.length) {
+    html += `<optgroup label="Other Configured Projects">${extraProjOpts.join("")}</optgroup>`;
+  }
+  pSel.innerHTML = html;
+
+  const wantProj = (prevProj || defaultProj).toLowerCase();
+  if (wantProj) {
+    const match = Array.from(pSel.options).find(o => o.value.toLowerCase() === wantProj);
+    if (match) pSel.value = match.value;
+  }
+
+  // Auto-derive Target Version from selected Knowledge Source
+  const syncVerFromOpt = () => {
+    const opt = pSel.options[pSel.selectedIndex];
+    const v = (opt?.dataset?.aospVersion || "").trim();
+    const effective = v && v !== "shared" ? v : "";
+    if (vInp) vInp.value = effective;
+    if (vBadge) {
+      if (effective) {
+        vBadge.textContent = `Version: ${effective}`;
+        vBadge.classList.remove("hidden");
+      } else {
+        vBadge.textContent = "";
+        vBadge.classList.add("hidden");
+      }
+    }
+  };
+  pSel.onchange = syncVerFromOpt;
+  syncVerFromOpt();
+}
+
+async function _populateFlowNewProjectSelect() {
+  // 1. Render immediately from already-loaded MCP globals (instant, never stuck on Loading...)
+  const initSources = (typeof _aiMcpSources !== "undefined" && Array.isArray(_aiMcpSources)) ? _aiMcpSources : [];
+  const initProjects = (typeof _aiProjects !== "undefined" && Array.isArray(_aiProjects)) ? _aiProjects : [];
+  _renderFlowNewProjectOptions(initSources, initProjects);
+
+  // 2. Refresh live from /api/ai/mcp/config
+  try {
+    const cfgRes = await api("/api/ai/mcp/config", { cache: "no-store" });
+    const sources = Array.isArray(cfgRes?.sources) ? cfgRes.sources : initSources;
+    const projects = Array.isArray(cfgRes?.projects)
+      ? cfgRes.projects
+      : (Array.isArray(cfgRes?.config?.projects) ? cfgRes.config.projects : initProjects);
+    _renderFlowNewProjectOptions(sources, projects);
+  } catch { /* already rendered fallback above */ }
+}
+
 async function openFlowNewFeatureModal() {
   _setFlowNewSourceTab("rtc");
   ["#flow-new-rtc-id", "#flow-new-gerrit-cl", "#flow-new-title", "#flow-new-brief"].forEach(s => {
     const el = $(s); if (el) el.value = "";
   });
-  // Populate Current Tasks dropdown
-  const tSel = $("#flow-new-task-id");
-  if (tSel) {
+  $("#modal-flow-new-feature")?.classList.remove("hidden");
+
+  // Load Configured Knowledge Sources (MCP Skills) & Current Tasks in parallel
+  const tasksPromise = (async () => {
+    const tSel = $("#flow-new-task-id");
+    if (!tSel) return;
     tSel.innerHTML = `<option value="">Loading tasks…</option>`;
     try {
       const res = await api("/api/tasks?category=current&horizon=all&include_done=0");
@@ -803,8 +1053,9 @@ async function openFlowNewFeatureModal() {
     } catch {
       tSel.innerHTML = `<option value="">(Failed to load tasks)</option>`;
     }
-  }
-  $("#modal-flow-new-feature")?.classList.remove("hidden");
+  })();
+
+  await Promise.all([_populateFlowNewProjectSelect(), tasksPromise]);
 }
 
 async function submitFlowNewFeature() {

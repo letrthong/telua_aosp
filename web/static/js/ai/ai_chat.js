@@ -747,6 +747,14 @@ async function aiSend() {
     const decoder = new TextDecoder("utf-8");
     let buffer = "";
 
+    let liveToolCard = null;
+    const clearLiveToolCard = () => {
+      if (liveToolCard) {
+        liveToolCard.remove();
+        liveToolCard = null;
+      }
+    };
+
     const handleEvent = (evt) => {
       if (!evt || typeof evt !== "object") return;
       if (evt.type === "status") {
@@ -762,10 +770,31 @@ async function aiSend() {
           log.scrollTop = log.scrollHeight;
         }
       } else if (evt.type === "tool_start") {
-        const argHint = evt.args?.path || evt.args?.change_id || evt.args?.query || evt.args?.command || "";
+        clearLiveToolCard();
+        const argHint = evt.args?.cmd || evt.args?.path || evt.args?.change_id || evt.args?.query || evt.args?.command || "";
         const hintStr = argHint ? ` (${String(argHint).slice(0, 48)})` : "";
         liveStatus?.update(`🔧 Running ${evt.tool}${hintStr}…`);
+      } else if (evt.type === "tool_log" && evt.chunk) {
+        if (log) {
+          if (!liveToolCard) {
+            liveToolCard = document.createElement("div");
+            liveToolCard.className = "ai-msg ai-msg-tool";
+            liveToolCard.innerHTML =
+              `<div class="ai-tool-head">🔧 <b>${esc(evt.tool || "run_tel")}</b> <span class="meta" style="font-size:10.5px;">live output…</span></div>` +
+              `<pre class="ai-tool-out ai-live-tool-out" style="max-height:260px;overflow:auto;white-space:pre-wrap;"></pre>`;
+            if (liveStatus?.el && liveStatus.el.parentNode === log) log.insertBefore(liveToolCard, liveStatus.el);
+            else log.appendChild(liveToolCard);
+          }
+          const pre = liveToolCard.querySelector(".ai-live-tool-out");
+          if (pre) {
+            const nextTxt = (pre.textContent || "") + String(evt.chunk);
+            pre.textContent = nextTxt.length > 14000 ? nextTxt.slice(-14000) : nextTxt;
+            pre.scrollTop = pre.scrollHeight;
+          }
+          log.scrollTop = log.scrollHeight;
+        }
       } else if (evt.type === "tool_done") {
+        clearLiveToolCard();
         aiAppendToolTrace(evt.tool, evt.args, evt.output);
         // Move live status back to bottom after newly appended tool trace
         if (log && liveStatus?.el && liveStatus.el.parentNode === log) {

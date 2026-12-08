@@ -755,6 +755,47 @@ def _md_inline_to_rst(text: str) -> str:
     return s
 
 
+def _sanitize_mermaid_block_lines(block_lines: List[str]) -> List[str]:
+    """Auto-quote unquoted Mermaid graph/flowchart edge & node labels containing (), [], {}, &, <, >."""
+    non_empty = [bl.strip().lower() for bl in block_lines if bl.strip() and not bl.strip().startswith("%%")]
+    if not non_empty:
+        return block_lines
+    is_graph = non_empty[0].startswith("graph ") or non_empty[0].startswith("flowchart ")
+    if not is_graph:
+        return block_lines
+
+    def _fix_edge(m: re.Match) -> str:
+        lbl = m.group(1).strip()
+        if (lbl.startswith('"') and lbl.endswith('"')) or not re.search(r"[()\[\]{}&<>]", lbl):
+            return m.group(0)
+        safe = lbl.replace('"', "'")
+        return f'|"{safe}"|'
+
+    def _fix_node(m: re.Match) -> str:
+        prefix = m.group(1)
+        nlbl = m.group(2).strip()
+        if (nlbl.startswith('"') and nlbl.endswith('"')) or not re.search(r"[(){}&<>]", nlbl):
+            return m.group(0)
+        safe = nlbl.replace('"', "'")
+        return f'{prefix}["{safe}"]'
+
+    cleaned: List[str] = []
+    first_seen = False
+    for bl in block_lines:
+        st = bl.strip()
+        if not st or st.startswith("%%"):
+            cleaned.append(bl)
+            continue
+        if not first_seen:
+            first_seen = True
+            cleaned.append(bl)
+            continue
+        line_fixed = re.sub(r"\|([^|\n]+)\|", _fix_edge, bl)
+        line_fixed = re.sub(r"(\b[A-Za-z_]\w*)\[([^\[\]\n]+)\]", _fix_node, line_fixed)
+        cleaned.append(line_fixed)
+    return cleaned
+
+
 def _markdown_to_rst_body(md_text: str) -> str:
     """Convert Spec-Kit Markdown (headings, mermaid/code blocks, tables, checklists) into valid Sphinx RST."""
     lines = str(md_text or "").splitlines()
@@ -780,7 +821,7 @@ def _markdown_to_rst_body(md_text: str) -> str:
             if lang == "mermaid":
                 out.append(".. mermaid::")
                 out.append("")
-                for bl in block_lines:
+                for bl in _sanitize_mermaid_block_lines(block_lines):
                     out.append(f"   {bl}" if bl.strip() else "")
                 out.append("")
             else:
@@ -1165,13 +1206,18 @@ def _tool_speckit_read_context(args: dict) -> str:
 def _tool_speckit_write_artifact(args: dict) -> str:
     slug = str(args.get("slug") or _ACTIVE_CONTEXT.get("slug") or "").strip()
     stage = str(args.get("stage") or args.get("artifact") or "").strip().lower()
+    content = args.get("content")
+    if stage == "constitution":
+        if content is None or not str(content).strip():
+            return "[ERROR] `content` cannot be empty."
+        saved = save_constitution(str(content))
+        return f"[SUCCESS] Updated Spec-Kit `constitution.md` ({len(saved)} chars). User can review in the Flow tab."
     stage_alias = {"specify": "spec", "spec": "spec", "plan": "plan", "tasks": "tasks", "verify": "verify"}
     art = stage_alias.get(stage, "")
-    content = args.get("content")
     if not slug:
         return "[ERROR] Missing feature `slug` (no active Spec-Kit feature selected)."
     if not art:
-        return "[ERROR] Invalid `stage` (expected 'spec', 'plan', 'tasks', or 'verify')."
+        return "[ERROR] Invalid `stage` (expected 'constitution', 'spec', 'plan', 'tasks', or 'verify')."
     if content is None or not str(content).strip():
         return "[ERROR] `content` cannot be empty."
     data, err = save_feature_artifact(slug, art, content=str(content), stage_state="draft")

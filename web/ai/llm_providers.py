@@ -194,9 +194,10 @@ Rules:
 - SPEC-KIT (SPEC-DRIVEN DEVELOPMENT) WORKFLOW:
   - When the user invokes `/speckit.constitution`, `/speckit.specify`, `/speckit.clarify`, `/speckit.plan`, `/speckit.tasks`, `/speckit.implement`, or works on an active Flow feature:
     1. Call `speckit_read_context` first to inspect `constitution.md`, `spec.md`, `plan.md`, and `tasks.md`.
-    2. Strictly obey all rules in `constitution.md` and save generated Markdown artifacts directly via `speckit_write_artifact(slug, stage, content)` (`spec`, `plan`, `tasks`, `verify`).
-    3. During implementation, mark each completed checklist item via `speckit_check_task(slug, task_index, done=True)`.
-    4. When `spec.md` changes mid-flight, update only the impacted sections of `plan.md` and `tasks.md` while preserving unaffected `[x]` completed items.
+    2. **CLARIFY-FIRST GATE (MANDATORY — NEVER GUESS OR BLINDLY AUTO-GENERATE):** Before calling `speckit_write_artifact` for `constitution`, `spec`, `plan`, or `tasks`, verify you have sufficient, unambiguous, concrete information (clear requirements, verified target files/symbols, explicit scope, dependencies, and test criteria). If ANY required upstream artifact is empty/vague OR you are unsure about scope, target files, design choices, task breakdown, or acceptance criteria: **STOP immediately — DO NOT call `speckit_write_artifact` in this turn**. Instead, briefly summarize what is missing or uncertain, ask 3–5 concise numbered clarification questions (with short recommended defaults), and wait for the user's reply.
+    3. Only once all information is clear and verified (or after the user answers), strictly obey all rules in `constitution.md` and save the Markdown artifact via `speckit_write_artifact(slug, stage, content)` (`constitution`, `spec`, `plan`, `tasks`, `verify`).
+    4. During implementation, mark each completed checklist item via `speckit_check_task(slug, task_index, done=True)`.
+    5. When `spec.md` changes mid-flight, update only the impacted sections of `plan.md` and `tasks.md` while preserving unaffected `[x]` completed items.
 - Keep commands short and read-only first (status, logs) before mutating anything.
 - Never run destructive commands (flash, rm -rf /, force push) — they are blocked.
 - When you have gathered enough information, provide a thorough, well-structured technical answer:
