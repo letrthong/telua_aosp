@@ -1553,6 +1553,8 @@
             title="Create a new Spec-Kit feature from IBM RTC, Task, Gerrit CL, or Custom prompt">➕ New Feature</button>
           <button type="button" class="btn" id="btn-flow-constitution"
             title="View or edit project-wide Engineering Constitution (constitution.md)">📜 Constitution</button>
+          <button type="button" class="btn" id="btn-flow-templates"
+            title="View or customize Spec-Kit Design &amp; Stage Templates (spec, plan/design, tasks)">📐 Templates</button>
           <button type="button" class="btn" id="btn-flow-export-rst"
             title="Deterministically export spec/plan/tasks/verify Markdown to Sphinx .rst and open in Docs tab">📚 Sync
             to Docs (.rst)</button>
@@ -1750,6 +1752,35 @@
             style="width:100%;box-sizing:border-box;font-size:12px;line-height:1.55;"></textarea>
           <div class="modal-actions" style="margin-top:10px;">
             <button type="button" class="btn primary" id="btn-flow-const-save">💾 Save Constitution</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Modal: Spec-Kit Design & Stage Templates -->
+      <div class="modal hidden" id="modal-flow-templates" style="z-index:1150;">
+        <div class="modal-box wide">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
+            <h3 style="margin:0;">📐 Spec-Kit Design &amp; Stage Templates</h3>
+            <button type="button" class="btn btn-xs danger" id="btn-flow-tpl-close"
+              style="background:#da3633;border-color:#f85149;color:#fff;">✕ Close</button>
+          </div>
+          <p class="meta" style="margin:0 0 8px 0;font-size:11.5px;">Customize the structure AI Agent follows when
+            generating <code>spec.md</code>, <code>plan.md</code> (Design), and <code>tasks.md</code>. Priority:
+            <b>Custom Overlay</b> &gt; Upstream GitHub Spec-Kit &gt; Built-in Default.</p>
+          <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+            <div class="src-switch" id="flow-tpl-tabs">
+              <button type="button" class="src-btn" data-tpl-stage="spec">📋 Spec Template</button>
+              <button type="button" class="src-btn active" data-tpl-stage="plan">📐 Plan / Design Template</button>
+              <button type="button" class="src-btn" data-tpl-stage="tasks">☑️ Tasks Template</button>
+            </div>
+            <span id="flow-tpl-source-badge" class="chip mono" style="font-size:10.5px;">Built-in Default</span>
+          </div>
+          <textarea id="flow-tpl-editor" class="editor mono" rows="17"
+            style="width:100%;box-sizing:border-box;font-size:12px;line-height:1.55;"></textarea>
+          <div class="modal-actions" style="margin-top:10px;display:flex;justify-content:space-between;align-items:center;">
+            <button type="button" class="btn ghost" id="btn-flow-tpl-reset"
+              title="Delete custom override and restore upstream or built-in default template">↺ Reset to Default</button>
+            <button type="button" class="btn primary" id="btn-flow-tpl-save">💾 Save Template</button>
           </div>
         </div>
       </div>
@@ -5679,7 +5710,7 @@ RANK,FASKey,BRAND,Vehicle Series,Vehicle Type,Latest Popul.,MY,% of VIO,MVP,Bran
   <script src="/static/js/ai/ai_mcp.js"></script>
   <script src="/static/js/ai/ai_init.js"></script>
   <script src="/static/js/tab_tasks.js"></script>
-  <script src="/static/js/tab_flow.js?v=20261208_1"></script>
+  <script src="/static/js/tab_flow.js?v=20261208_2"></script>
   <script src="/static/js/tab_vscode.js"></script>
   <script src="/static/js/app.js"></script>
 </body>

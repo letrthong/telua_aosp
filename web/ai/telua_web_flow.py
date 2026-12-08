@@ -114,7 +114,7 @@ def _slugify(raw: str) -> str:
 
 def _safe_feature_dir(slug: str) -> Tuple[Optional[Path], str]:
     clean = re.sub(r"[^a-zA-Z0-9_-]", "", str(slug or "").strip())
-    if not clean or clean in ("upstream", ".", ".."):
+    if not clean or clean in ("upstream", "templates", ".", ".."):
         return None, "Invalid feature slug."
     base = _speckit_dir().resolve()
     target = (base / clean).resolve()
@@ -365,7 +365,7 @@ def list_features(
     with _FLOW_LOCK:
         base = _speckit_dir()
         for p in sorted(base.iterdir()):
-            if not p.is_dir() or p.name == "upstream":
+            if not p.is_dir() or p.name in ("upstream", "templates"):
                 continue
             data = _read_feature_unlocked(p)
             if not data:
@@ -1136,43 +1136,185 @@ def stop_active_verification_cmd() -> Tuple[bool, str]:
 
 
 # ------------------------------------------------------------------------------
-# AI Agent Tools (speckit_read_context / speckit_write_artifact / speckit_check_task)
+# Design & Stage Templates (Custom Overlay > Upstream Spec-Kit > Built-in)
 # ------------------------------------------------------------------------------
 
-def _load_upstream_template_hint(stage: str = "") -> str:
-    """If github/spec-kit was cloned into config/overlay/speckit/upstream/, return its path & matching template excerpt."""
+TEMPLATE_STAGES = ("spec", "plan", "tasks")
+
+DEFAULT_STAGE_TEMPLATES = {
+    "spec": (
+        "# Spec: <Feature Title>\n\n"
+        "## 1. Problem Statement & Goals (What & Why)\n"
+        "- Describe the problem, user impact, and desired outcome.\n"
+        "- Explicitly list **In-Scope** and **Out-of-Scope** items.\n\n"
+        "## 2. Functional Requirements\n"
+        "- **FR-1**: ...\n"
+        "- **FR-2**: ...\n\n"
+        "## 3. Non-Functional Requirements & Constraints\n"
+        "- Performance / latency / memory limits\n"
+        "- Concurrency, lifecycle, permissions, and backward compatibility\n\n"
+        "## 4. Acceptance Criteria\n"
+        "- [ ] **AC-1**: Given ..., when ..., then ...\n"
+        "- [ ] **AC-2**: ...\n\n"
+        "## 5. Edge Cases & Failure Modes\n"
+        "- Null/invalid inputs, timeouts, disconnect/reconnect, race conditions\n\n"
+        "## 6. Open Questions / Clarifications\n"
+        "- List any remaining ambiguities before moving to Design (`plan.md`).\n"
+    ),
+    "plan": (
+        "# Design Plan: <Feature Title>\n\n"
+        "## 1. Architecture Overview\n"
+        "- High-level design summary and how it fits existing modules/services.\n"
+        "- Key design decisions & trade-offs considered.\n\n"
+        "## 2. Flow & Component Diagram (Mermaid)\n"
+        "```mermaid\n"
+        "sequenceDiagram\n"
+        "    participant Client\n"
+        "    participant Service\n"
+        "    Client->>Service: request()\n"
+        "    Service-->>Client: response\n"
+        "```\n\n"
+        "## 3. Interfaces, APIs & Data Contracts\n"
+        "- New or modified methods, AIDL/Binder/REST interfaces, config keys, or state schemas.\n\n"
+        "## 4. Impacted Files & Symbols\n"
+        "- `path/to/FileA.java` (`ClassName.methodName`): purpose of change\n"
+        "- `path/to/FileB.cpp` (`functionName`): purpose of change\n\n"
+        "## 5. Threading, Locking & Lifecycle\n"
+        "- Thread model, lock ordering, re-entrancy guards, startup/shutdown & binder death handling.\n\n"
+        "## 6. Error Handling, Backward Compatibility & Risks\n"
+        "- Fallback behavior, logging/metrics, migration notes, and rollback plan.\n\n"
+        "## 7. Verification & Test Strategy\n"
+        "- Unit tests (new/updated test files & cases)\n"
+        "- Build/deploy/integration test commands (`tel b`, `tel t`, etc.)\n"
+    ),
+    "tasks": (
+        "# Implementation Tasks: <Feature Title>\n\n"
+        "## Phase 1 — Core Interfaces & Data Model\n"
+        "- [ ] **T1**: Update interface/model in `path/to/InterfaceFile` (depends on: none)\n\n"
+        "## Phase 2 — Business Logic & Integration\n"
+        "- [ ] **T2**: Implement core logic & locking in `path/to/ServiceFile` (depends on: T1)\n"
+        "- [ ] **T3**: Wire caller/handler updates in `path/to/CallerFile` (depends on: T2)\n\n"
+        "## Phase 3 — Unit Tests & Verification\n"
+        "- [ ] **T4**: Add/update unit tests in `path/to/ServiceFileTest` covering all ACs & edge cases (depends on: T2, T3)\n"
+        "- [ ] **T5**: Run build & test verification (`tel b`, `tel t`) and confirm zero regressions (depends on: T4)\n"
+    ),
+}
+
+
+def _templates_dir() -> Path:
+    d = _speckit_dir() / "templates"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _find_upstream_template(stage: str) -> Tuple[Optional[Path], str]:
     upstream = _speckit_dir() / "upstream"
     if not upstream.is_dir():
-        return ""
-    st = str(stage or _ACTIVE_CONTEXT.get("stage") or "").strip().lower()
-    key_map = {"specify": "spec", "spec": "spec", "plan": "plan", "tasks": "tasks", "constitution": "constitution"}
-    target_key = key_map.get(st, "spec")
-    chosen: Optional[Path] = None
+        return None, ""
     for p in sorted(upstream.rglob("*.md")):
         if ".git" in p.parts:
             continue
         low = p.name.lower()
-        if target_key in low and ("template" in low or "templates" in p.as_posix().lower()):
-            chosen = p
-            break
-    lines = [f"Upstream Spec-Kit Repo: {upstream.as_posix()}"]
-    if chosen and chosen.is_file():
-        excerpt = chosen.read_text(encoding="utf-8", errors="replace")[:1800]
-        lines.append(f"--- Upstream Template ({chosen.relative_to(upstream).as_posix()}) ---")
-        lines.append(excerpt)
-    return "\n".join(lines)
+        if stage in low and ("template" in low or "templates" in p.as_posix().lower()):
+            try:
+                return p, p.read_text(encoding="utf-8", errors="replace")
+            except Exception:
+                return None, ""
+    return None, ""
+
+
+def get_effective_stage_template(stage: str) -> dict:
+    st = str(stage or "").strip().lower()
+    st = {"specify": "spec"}.get(st, st)
+    if st not in TEMPLATE_STAGES:
+        st = "plan"
+    custom_path = _speckit_dir() / "templates" / f"{st}_template.md"
+    if custom_path.is_file():
+        return {
+            "stage": st,
+            "content": custom_path.read_text(encoding="utf-8", errors="replace"),
+            "is_custom": True,
+            "source": f"Custom (config/overlay/speckit/templates/{st}_template.md)",
+        }
+    up_path, up_txt = _find_upstream_template(st)
+    if up_path and up_txt.strip():
+        rel = up_path.relative_to(_speckit_dir() / "upstream").as_posix()
+        return {
+            "stage": st,
+            "content": up_txt,
+            "is_custom": False,
+            "source": f"Upstream (github/spec-kit: {rel})",
+        }
+    return {
+        "stage": st,
+        "content": DEFAULT_STAGE_TEMPLATES[st],
+        "is_custom": False,
+        "source": "Built-in Default",
+    }
+
+
+def get_stage_templates() -> dict:
+    with _FLOW_LOCK:
+        return {st: get_effective_stage_template(st) for st in TEMPLATE_STAGES}
+
+
+def save_stage_template(stage: str, content: str) -> Tuple[Optional[dict], str]:
+    st = str(stage or "").strip().lower()
+    st = {"specify": "spec"}.get(st, st)
+    if st not in TEMPLATE_STAGES:
+        return None, f"Invalid template stage '{stage}' (expected spec, plan, or tasks)."
+    txt = str(content or "")
+    if not txt.strip():
+        return None, "Template content cannot be empty."
+    with _FLOW_LOCK:
+        p = _templates_dir() / f"{st}_template.md"
+        p.write_text(txt, encoding="utf-8")
+        return get_effective_stage_template(st), ""
+
+
+def reset_stage_template(stage: str) -> Tuple[Optional[dict], str]:
+    st = str(stage or "").strip().lower()
+    st = {"specify": "spec"}.get(st, st)
+    if st not in TEMPLATE_STAGES:
+        return None, f"Invalid template stage '{stage}' (expected spec, plan, or tasks)."
+    with _FLOW_LOCK:
+        p = _speckit_dir() / "templates" / f"{st}_template.md"
+        if p.is_file():
+            try:
+                p.unlink()
+            except Exception as exc:
+                return None, f"Failed to reset template: {exc}"
+        return get_effective_stage_template(st), ""
+
+
+# ------------------------------------------------------------------------------
+# AI Agent Tools (speckit_read_context / speckit_write_artifact / speckit_check_task)
+# ------------------------------------------------------------------------------
+
+def _load_active_template_hint(stage: str = "") -> str:
+    """Return the active Spec-Kit template (Custom Overlay > Upstream > Built-in) for the requested or active stage."""
+    st = str(stage or _ACTIVE_CONTEXT.get("stage") or "").strip().lower()
+    key_map = {"specify": "spec", "spec": "spec", "plan": "plan", "replan": "plan", "tasks": "tasks"}
+    target_key = key_map.get(st, "plan")
+    tpl = get_effective_stage_template(target_key)
+    excerpt = str(tpl.get("content") or "")[:2400]
+    return (
+        f"--- Active Design/Stage Template for `{target_key}.md` [{tpl.get('source')}] ---\n"
+        f"(Follow these required sections & structure when authoring `{target_key}.md`)\n"
+        f"{excerpt}"
+    )
 
 
 def _tool_speckit_read_context(args: dict) -> str:
     slug = str(args.get("slug") or _ACTIVE_CONTEXT.get("slug") or "").strip()
     const_txt = get_constitution()
-    upstream_hint = _load_upstream_template_hint(str(args.get("stage") or ""))
+    template_hint = _load_active_template_hint(str(args.get("stage") or ""))
     if not slug:
         feats, _, _ = list_features(status_filter="active")
         if feats:
             slug = feats[0]["slug"]
         else:
-            extra = f"\n\n{upstream_hint}" if upstream_hint else ""
+            extra = f"\n\n{template_hint}" if template_hint else ""
             return f"=== SPEC-KIT CONSTITUTION ===\n{const_txt[:2500]}{extra}\n\n(No active Spec-Kit feature workspace found yet.)"
 
     data, err = get_feature(slug)
@@ -1198,8 +1340,8 @@ def _tool_speckit_read_context(args: dict) -> str:
         "--- tasks.md ---",
         (arts.get("tasks") or "(empty)")[:2500],
     ]
-    if upstream_hint:
-        out.extend(["", upstream_hint])
+    if template_hint:
+        out.extend(["", template_hint])
     return "\n".join(out)
 
 
@@ -1276,6 +1418,29 @@ def api_flow_constitution_post():
     data = request.get_json(silent=True) or {}
     txt = save_constitution(str(data.get("content") or ""))
     return jsonify({"ok": True, "content": txt})
+
+
+@flow_bp.get("/api/flow/templates")
+def api_flow_templates_get():
+    return jsonify({"ok": True, "templates": get_stage_templates()})
+
+
+@flow_bp.post("/api/flow/templates")
+def api_flow_templates_post():
+    data = request.get_json(silent=True) or {}
+    tpl, err = save_stage_template(str(data.get("stage") or ""), str(data.get("content") or ""))
+    if err or not tpl:
+        return jsonify({"ok": False, "error": err}), 400
+    return jsonify({"ok": True, "template": tpl, "templates": get_stage_templates()})
+
+
+@flow_bp.post("/api/flow/templates/reset")
+def api_flow_templates_reset():
+    data = request.get_json(silent=True) or {}
+    tpl, err = reset_stage_template(str(data.get("stage") or ""))
+    if err or not tpl:
+        return jsonify({"ok": False, "error": err}), 400
+    return jsonify({"ok": True, "template": tpl, "templates": get_stage_templates()})
 
 
 @flow_bp.get("/api/flow/active-context")

@@ -2849,11 +2849,12 @@ TOOL_SCHEMAS = [
         "type": "function",
         "function": {
             "name": "speckit_read_context",
-            "description": "Read the active Spec-Kit feature workspace (constitution.md, spec.md, plan.md, tasks.md, stage states & outdated flags) from the Flow · Spec-Kit tab.",
+            "description": "Read the active Spec-Kit feature workspace (constitution.md, spec.md, plan.md, tasks.md, stage states, outdated flags) plus the active Design/Stage Template for the requested stage from the Flow · Spec-Kit tab.",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "slug": {"type": "string", "description": "Optional feature slug (defaults to the currently active feature in the Flow tab)"}
+                    "slug": {"type": "string", "description": "Optional feature slug (defaults to the currently active feature in the Flow tab)"},
+                    "stage": {"type": "string", "enum": ["spec", "plan", "tasks"], "description": "Optional target stage ('spec', 'plan', or 'tasks') to load its exact Design/Stage Template"}
                 },
             },
         },

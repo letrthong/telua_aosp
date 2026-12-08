@@ -572,6 +572,27 @@ class TestAgentToolsAndProviders(unittest.TestCase):
                 self.assertEqual(len(client.get("/api/flow/features?status=archived").get_json()["features"]), 1)
 
                 # 8. Delete feature
+                # Custom Design/Stage Templates CRUD + injection into speckit_read_context
+                r_tpl = client.get("/api/flow/templates")
+                self.assertEqual(r_tpl.status_code, 200)
+                tpls = r_tpl.get_json()["templates"]
+                self.assertIn("plan", tpls)
+                self.assertFalse(tpls["plan"]["is_custom"])
+
+                custom_plan_tpl = "# Custom Design Template\n## Mandatory Locking Checklist\n- Verify lock order\n"
+                r_tpl_save = client.post("/api/flow/templates", json={"stage": "plan", "content": custom_plan_tpl})
+                self.assertEqual(r_tpl_save.status_code, 200)
+                self.assertTrue(r_tpl_save.get_json()["template"]["is_custom"])
+
+                ctx_str = telua_web_flow._tool_speckit_read_context({"slug": slug, "stage": "plan"})
+                self.assertIn("Mandatory Locking Checklist", ctx_str)
+                self.assertIn("Custom (config/overlay/speckit/templates/plan_template.md)", ctx_str)
+
+                # Reset restores default template
+                r_tpl_rst = client.post("/api/flow/templates/reset", json={"stage": "plan"})
+                self.assertEqual(r_tpl_rst.status_code, 200)
+                self.assertFalse(r_tpl_rst.get_json()["template"]["is_custom"])
+
                 r_del = client.delete(f"/api/flow/features/{slug}")
                 self.assertEqual(r_del.status_code, 200)
 

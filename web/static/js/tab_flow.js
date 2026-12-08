@@ -90,6 +90,7 @@ function initFlowTab() {
     loadFlowBrowserList();
   });
   $("#btn-flow-constitution")?.addEventListener("click", openFlowConstitutionModal);
+  $("#btn-flow-templates")?.addEventListener("click", () => openFlowTemplatesModal("plan"));
   $("#btn-flow-export-rst")?.addEventListener("click", exportFlowFeatureToDocs);
   $("#btn-flow-config")?.addEventListener("click", openFlowConfigModal);
   $("#btn-flow-guide")?.addEventListener("click", () => $("#modal-flow-guide")?.classList.remove("hidden"));
@@ -140,6 +141,16 @@ function initFlowTab() {
   // Constitution modal
   $("#btn-flow-const-close")?.addEventListener("click", () => $("#modal-flow-constitution")?.classList.add("hidden"));
   $("#btn-flow-const-save")?.addEventListener("click", saveFlowConstitutionFromModal);
+
+  // Templates modal
+  $("#btn-flow-tpl-close")?.addEventListener("click", () => $("#modal-flow-templates")?.classList.add("hidden"));
+  $("#btn-flow-tpl-save")?.addEventListener("click", saveFlowTemplateFromModal);
+  $("#btn-flow-tpl-reset")?.addEventListener("click", resetFlowTemplateFromModal);
+  $("#flow-tpl-tabs")?.addEventListener("click", (e) => {
+    const btn = e.target.closest("[data-tpl-stage]");
+    if (!btn) return;
+    _selectFlowTemplateStage(btn.dataset.tplStage || "plan");
+  });
 
   // Config modal
   $("#btn-flow-cfg-close")?.addEventListener("click", () => $("#modal-flow-config")?.classList.add("hidden"));
@@ -782,28 +793,28 @@ async function sendFlowStagePromptToAI(mode) {
   } else if (mode === "specify") {
     prompt =
       `/speckit.specify for active feature \`${slug}\` ("${meta?.title || ""}"):\n` +
-      `1. Call \`speckit_read_context(slug="${slug}")\`${meta?.rtc_id ? ` and \`rtc_get_work_item(work_item_id="${meta.rtc_id}")\` + \`rtc_get_comments\`` : ""}${meta?.gerrit_cl ? ` and \`gerrit_get_change_detail(change_id="${meta.gerrit_cl}")\`` : ""}.\n` +
+      `1. Call \`speckit_read_context(slug="${slug}", stage="spec")\`${meta?.rtc_id ? ` and \`rtc_get_work_item(work_item_id="${meta.rtc_id}")\` + \`rtc_get_comments\`` : ""}${meta?.gerrit_cl ? ` and \`gerrit_get_change_detail(change_id="${meta.gerrit_cl}")\`` : ""}.\n` +
       `2. Consult VectorDB (\`search_knowledge\`) and Confluence (\`search_confluence\`) for existing constraints.\n` +
       `3. **CLARIFY FIRST (MANDATORY):** Check whether the gathered requirement/brief is clear and complete enough (problem statement, scope, expected behavior, inputs/outputs, acceptance criteria, edge cases). If the requirement is empty, too brief/vague, ambiguous, or missing critical details, **DO NOT fabricate requirements or overwrite \`spec.md\` yet** — briefly summarize what you found and ask 3–5 concise numbered clarification questions (with recommended options/defaults), then wait for the user's reply.\n` +
-      `4. Only when the requirement is sufficiently clear (either already well-defined or after the user answers), write a complete, unambiguous \`spec.md\` (Problem Statement, Functional Requirements, Acceptance Criteria \`- [ ] AC-...\`, Edge Cases, and any minor Open Questions) and save it via \`speckit_write_artifact(slug="${slug}", stage="spec", content=...)\`.`;
+      `4. Only when the requirement is sufficiently clear (either already well-defined or after the user answers), follow the **Active Spec Template** returned by \`speckit_read_context\` to write a complete, unambiguous \`spec.md\` and save it via \`speckit_write_artifact(slug="${slug}", stage="spec", content=...)\`.`;
   } else if (mode === "clarify") {
     prompt =
       `/speckit.clarify for feature \`${slug}\`:\n` +
-      `Call \`speckit_read_context(slug="${slug}")\`, identify every unclear requirement, missing edge case, or hidden dependency, and list concise numbered clarification questions for me to answer before planning.`;
+      `Call \`speckit_read_context(slug="${slug}", stage="spec")\`, identify every unclear requirement, missing edge case, or hidden dependency, and list concise numbered clarification questions for me to answer before planning.`;
   } else if (mode === "plan" || mode === "replan") {
     prompt =
       `/speckit.plan for feature \`${slug}\` (${mode === "replan" ? "SPEC CHANGED — update impacted sections only" : "initial technical blueprint"}):\n` +
-      `1. Call \`speckit_read_context(slug="${slug}")\` to read \`constitution.md\` and \`spec.md\`.\n` +
+      `1. Call \`speckit_read_context(slug="${slug}", stage="plan")\` to read \`constitution.md\`, \`spec.md\`, and the **Active Design/Plan Template**.\n` +
       `2. Inspect real target source files using \`grep_search\` and AST \`read_file\`${activeDocsDir ? ` (plus architecture docs in \`${activeDocsDir}\`)` : ""}.\n` +
       `3. **CLARIFY FIRST (MANDATORY):** If \`spec.md\` is empty/too vague, target repository/source files cannot be located, or key architectural/design decisions (APIs, threading/locking, data flow, backward compatibility, or test scope) are unclear or missing, **DO NOT fabricate file paths, symbols, or design assumptions and DO NOT overwrite \`plan.md\` yet**. Instead, briefly summarize what is missing and ask 3–5 concise numbered clarification questions (with recommended options), then wait for the user's reply.\n` +
-      `4. Only when you have real code context and clear requirements, write a concrete \`plan.md\` containing: Architecture Overview, valid \`mermaid\` sequence/impact diagram, exact list of files & symbols to modify (wrapped in backticks), locking/error-handling design, and test strategy. Save it via \`speckit_write_artifact(slug="${slug}", stage="plan", content=...)\`.` +
+      `4. Only when you have real code context and clear requirements, strictly follow the **Active Design/Plan Template** returned by \`speckit_read_context\` to write a concrete \`plan.md\` (including valid \`mermaid\` diagram and exact backticked file paths & symbols) and save it via \`speckit_write_artifact(slug="${slug}", stage="plan", content=...)\`.` +
       (mode === "replan" ? `\n5. Also update \`tasks.md\` via \`speckit_write_artifact(slug="${slug}", stage="tasks", content=...)\` while preserving unaffected completed \`[x]\` items.` : "");
   } else if (mode === "tasks") {
     prompt =
       `/speckit.tasks for feature \`${slug}\`:\n` +
-      `1. Call \`speckit_read_context(slug="${slug}")\` to read \`constitution.md\`, \`spec.md\`, and \`plan.md\`.\n` +
+      `1. Call \`speckit_read_context(slug="${slug}", stage="tasks")\` to read \`constitution.md\`, \`spec.md\`, \`plan.md\`, and the **Active Tasks Template**.\n` +
       `2. **CLARIFY FIRST — HARD STOP IF UNSURE:** If \`plan.md\` (or \`spec.md\`) is empty/incomplete, lacks verified target file paths/symbols, OR if you are unsure about ANY task boundary, dependency order, rollout scope, edge case, or unit-test expectation, **STOP immediately — DO NOT call \`speckit_write_artifact\` and DO NOT auto-generate \`tasks.md\` in this turn**. Instead, briefly state what is uncertain or missing, ask 3–5 concise numbered clarification questions (with short recommended defaults), and wait for the user's reply.\n` +
-      `3. Only when everything in \`plan.md\` is concrete and unambiguous (or after the user answers), break it into an ordered, bite-sized Markdown checklist (\`- [ ] T1: ...\`, \`- [ ] T2: ...\`) with exact file paths in backticks and dependencies ordered first (unit tests at the end), then save via \`speckit_write_artifact(slug="${slug}", stage="tasks", content=...)\`.`;
+      `3. Only when everything in \`plan.md\` is concrete and unambiguous (or after the user answers), follow the **Active Tasks Template** to break it into an ordered, bite-sized Markdown checklist (\`- [ ] T1: ...\`, \`- [ ] T2: ...\`) with exact file paths in backticks and dependencies ordered first (unit tests at the end), then save via \`speckit_write_artifact(slug="${slug}", stage="tasks", content=...)\`.`;
   } else if (mode === "implement") {
     prompt =
       `/speckit.implement for feature \`${slug}\`:\n` +
@@ -1127,6 +1138,69 @@ async function saveFlowConstitutionFromModal() {
     toast("Constitution Saved 📜", "Saved to config/overlay/speckit/constitution.md", "ok", 2500);
   } catch (err) {
     toast("Save Failed", err.message, "err");
+  }
+}
+
+let _flowTemplatesCache = {};
+let _flowTplActiveStage = "plan";
+
+function _selectFlowTemplateStage(stage) {
+  const st = ["spec", "plan", "tasks"].includes(stage) ? stage : "plan";
+  _flowTplActiveStage = st;
+  document.querySelectorAll("#flow-tpl-tabs [data-tpl-stage]").forEach(b => {
+    b.classList.toggle("active", b.dataset.tplStage === st);
+  });
+  const info = _flowTemplatesCache[st] || {};
+  const ed = $("#flow-tpl-editor");
+  if (ed) ed.value = String(info.content || "");
+  const badge = $("#flow-tpl-source-badge");
+  if (badge) {
+    badge.textContent = info.source || "Built-in Default";
+    badge.className = info.is_custom ? "chip ok mono" : "chip mono";
+  }
+}
+
+async function openFlowTemplatesModal(initialStage = "plan") {
+  try {
+    const res = await api("/api/flow/templates", { cache: "no-store" });
+    _flowTemplatesCache = res?.templates || {};
+    _selectFlowTemplateStage(initialStage);
+    $("#modal-flow-templates")?.classList.remove("hidden");
+  } catch (err) {
+    toast("Load Templates Failed", err.message, "err");
+  }
+}
+
+async function saveFlowTemplateFromModal() {
+  const txt = ($("#flow-tpl-editor")?.value || "");
+  if (!txt.trim()) {
+    toast("Empty Template", "Template content cannot be empty.", "err", 2500);
+    return;
+  }
+  try {
+    const res = await api("/api/flow/templates", {
+      method: "POST",
+      body: JSON.stringify({ stage: _flowTplActiveStage, content: txt }),
+    });
+    _flowTemplatesCache = res?.templates || _flowTemplatesCache;
+    _selectFlowTemplateStage(_flowTplActiveStage);
+    toast("Template Saved 📐", `Saved custom ${_flowTplActiveStage}_template.md`, "ok", 2500);
+  } catch (err) {
+    toast("Save Template Failed", err.message, "err");
+  }
+}
+
+async function resetFlowTemplateFromModal() {
+  try {
+    const res = await api("/api/flow/templates/reset", {
+      method: "POST",
+      body: JSON.stringify({ stage: _flowTplActiveStage }),
+    });
+    _flowTemplatesCache = res?.templates || _flowTemplatesCache;
+    _selectFlowTemplateStage(_flowTplActiveStage);
+    toast("Template Reset ↺", `Restored default template for ${_flowTplActiveStage}.md`, "ok", 2500);
+  } catch (err) {
+    toast("Reset Template Failed", err.message, "err");
   }
 }
 
