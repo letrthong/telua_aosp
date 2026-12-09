@@ -53,6 +53,12 @@ from .ai_trello import (
     _tool_trello_list_cards,
 )
 from .ai_confluence import _tool_get_confluence_page, _tool_search_confluence
+from .ai_path import (
+    collect_allowed_roots,
+    is_path_allowed,
+    normalize_workspace_path,
+    resolve_aosp_source_dir_str,
+)
 from .llm_providers import DEFAULT_MAX_TOOL_OUTPUT, _repo_root, get_ai_guardrails
 
 _CHAT_CTX = threading.local()
@@ -120,40 +126,9 @@ _TEL_NEEDS_PROJECT_CWD_RE = re.compile(
 
 
 def _resolve_aosp_source_dir(info: dict = None) -> str:
-    """Resolve the active project's full source directory from AOSP tab info.
-
-    Prefers the pre-computed 'source_dir' (already includes AOSP_TOP_REL_PATH,
-    e.g. <root>/android/qssi/vendor/...); falls back to manual composition, then
-    to tel-CLI-style auto-detection (android/qssi -> qssi -> android) mirroring
-    resolve_android_paths() in src/telua_android.sh.
-    """
+    """Resolve the active project's full source directory (shared via ai_path.resolve_aosp_source_dir_str)."""
     info = info if info is not None else _get_aosp_build_info()
-    # 0. Direct absolute SOURCE_CODE_RELATIVE_PATH (e.g. /tmp/demo_spec_kit)
-    raw_src_path = str(info.get("source_path") or "").strip()
-    if raw_src_path and (raw_src_path.startswith("/") or Path(raw_src_path).is_absolute()):
-        return raw_src_path.rstrip("/\\")
-    # 1. Backend already resolved the full path (includes aosp_top_rel_path)
-    src_dir = str(info.get("source_dir") or "").strip()
-    if src_dir and Path(src_dir).is_dir():
-        return src_dir.rstrip("/\\")
-    # 2. Manual composition: root / aosp_top_rel_path / source_path
-    aosp_root = str(info.get("aosp_root_dir") or "").strip().rstrip("/\\")
-    top_rel = str(info.get("aosp_top_rel_path") or "").strip().strip("/\\")
-    src_rel = str(info.get("source_path") or "").strip().strip("/\\")
-    parts = [aosp_root] + [p for p in (top_rel, src_rel) if p]
-    candidate = "/".join(parts) if aosp_root else ""
-    if candidate and Path(candidate).is_dir():
-        return candidate
-    # 3. Auto-detect AOSP top like tel CLI does (android/qssi -> qssi -> android)
-    if aosp_root and src_rel:
-        for top in ("android/qssi", "qssi", "android"):
-            cand = f"{aosp_root}/{top}/{src_rel}"
-            if Path(cand).is_dir():
-                return cand
-        cand = f"{aosp_root}/{src_rel}"
-        if Path(cand).is_dir():
-            return cand
-    return candidate
+    return resolve_aosp_source_dir_str(info)
 
 
 def _resolve_target_project_dir(raw_target: str = "") -> str:
@@ -377,118 +352,19 @@ def _normalize_docs_and_workspace_path(
     root: Path,
     active_docs_dir: Optional[Path] = None,
 ) -> Path:
-    """Normalize a tool path and guard against duplicated absolute prefixes
-    (e.g. 'docs/home/user/telua_aosp/docs/review/cl_1.rst' or
-    '/home/user/telua_aosp/docs/home/user/telua_aosp/docs/review/cl_1.rst').
-    """
-    p_str = str(raw_path or "").strip()
-    if os.name != "nt":
-        p_str = p_str.replace("\\", "/")
-
-    # 1. Collapse duplicated or embedded absolute prefixes from root or active_docs_dir
-    if os.name != "nt":
-        prefix_candidates: list[str] = []
-        if active_docs_dir is not None:
-            dd_posix = active_docs_dir.as_posix().rstrip("/")
-            if dd_posix and dd_posix != "/":
-                prefix_candidates.append(dd_posix)
-        root_posix = root.as_posix().rstrip("/")
-        if root_posix and root_posix != "/" and root_posix not in prefix_candidates:
-            prefix_candidates.append(root_posix)
-
-        # Check longest prefix first (e.g. /home/user/telua_aosp/docs before /home/user/telua_aosp)
-        prefix_candidates.sort(key=len, reverse=True)
-        norm_p = re.sub(r"/+", "/", p_str)
-        for pref in prefix_candidates:
-            no_lead = pref.lstrip("/")
-            if not no_lead:
-                continue
-            # Case A: missing leading '/' -> 'home/user/telua_aosp/docs/...'
-            if norm_p == no_lead or norm_p.startswith(no_lead + "/"):
-                norm_p = "/" + norm_p
-            # Case B: embedded prefix (e.g. '/.../docs/home/.../docs/...' or 'docs/home/.../docs/...')
-            marker = "/" + no_lead
-            idx = norm_p.rfind(marker)
-            if idx > 0:
-                tail = norm_p[idx:]
-                if tail == pref or tail.startswith(pref + "/"):
-                    norm_p = tail
-                    break
-        p_str = norm_p
-
-    cand = Path(p_str)
-    if cand.is_absolute():
-        return cand.resolve()
-
-    clean_rel = p_str.lstrip("/\\")
-
-    # 2. Relative .rst paths when Active_Docs_Dir is set (excluding sphinx/templates/...)
-    if (
-        active_docs_dir is not None
-        and clean_rel.lower().endswith(".rst")
-        and not clean_rel.startswith("sphinx/")
-    ):
-        # If Active_Docs_Dir already ends with 'docs' and LLM wrote 'docs/review/foo.rst', strip redundant 'docs/'
-        if clean_rel.startswith("docs/") and active_docs_dir.name == "docs":
-            sub_rel = clean_rel[len("docs/"):]
-            return (active_docs_dir / sub_rel).resolve()
-        # Otherwise, if it doesn't already point to an existing file directly under root, anchor in Active_Docs_Dir
-        if not (root / clean_rel).is_file():
-            return (active_docs_dir / clean_rel).resolve()
-
-    # 3. Relative source paths: anchor in active Target Path or AOSP project/top dir when not a toolkit file
-    if not (root / clean_rel).exists():
-        # 3a. Active Target Path chosen in AI Agent UI
-        try:
-            ctx_target = str(getattr(_CHAT_CTX, "target_dir", "") or "").strip()
-            if ctx_target:
-                p_ctx = Path(ctx_target)
-                p_ctx_res = (p_ctx if p_ctx.is_absolute() else (root / ctx_target)).resolve()
-                if p_ctx_res.is_dir():
-                    cand_ctx = (p_ctx_res / clean_rel).resolve()
-                    if cand_ctx.exists() or cand_ctx.parent.exists():
-                        return cand_ctx
-        except Exception:
-            pass
-
-        # 3b. Active AOSP project source_dir / AOSP top (e.g. packages/..., vendor/..., src/..., tests/...)
-        try:
-            aosp_info = _get_aosp_build_info()
-            aosp_root_str = str(aosp_info.get("aosp_root_dir") or "").strip()
-            src_dir_str = _resolve_aosp_source_dir(aosp_info)
-            aosp_top_prefixes = (
-                "packages/", "vendor/", "frameworks/", "hardware/",
-                "system/", "device/", "external/", "cts/", "bootable/",
-            )
-            module_rel_prefixes = (
-                "src/", "tests/", "res/", "aidl/", "jni/", "java/", "kotlin/",
-                "Android.bp", "Android.mk", "AndroidManifest.xml",
-            )
-            if aosp_root_str and clean_rel.startswith(aosp_top_prefixes):
-                p_aosp = Path(aosp_root_str)
-                p_aosp_res = (p_aosp if p_aosp.is_absolute() else (root / aosp_root_str)).resolve()
-                top_rel = str(aosp_info.get("aosp_top_rel_path") or "").strip().strip("/\\")
-                top_candidates = []
-                if top_rel:
-                    top_candidates.append(p_aosp_res / top_rel)
-                for sub in ("android/qssi", "qssi", "android", ""):
-                    cand_top = (p_aosp_res / sub) if sub else p_aosp_res
-                    if cand_top not in top_candidates:
-                        top_candidates.append(cand_top)
-                for cand_top in top_candidates:
-                    if cand_top.is_dir():
-                        cand_file = (cand_top / clean_rel).resolve()
-                        if cand_file.exists() or cand_file.parent.exists() or (cand_top / clean_rel.split("/")[0]).is_dir():
-                            return cand_file
-            if src_dir_str:
-                p_src = Path(src_dir_str).resolve()
-                cand_src = (p_src / clean_rel).resolve()
-                if cand_src.exists() or clean_rel.startswith(module_rel_prefixes):
-                    return cand_src
-        except Exception:
-            pass
-
-    return (root / clean_rel).resolve()
+    """Normalize a tool path via shared ai_path.normalize_workspace_path."""
+    ctx_target = str(getattr(_CHAT_CTX, "target_dir", "") or "").strip()
+    try:
+        aosp_info = _get_aosp_build_info()
+    except Exception:
+        aosp_info = None
+    return normalize_workspace_path(
+        raw_path,
+        root,
+        active_docs_dir=active_docs_dir,
+        target_dir=ctx_target,
+        aosp_info=aosp_info,
+    )
 
 
 def _resolve_workspace_or_docs_path(
@@ -503,34 +379,21 @@ def _resolve_workspace_or_docs_path(
     if not p_str:
         return None, "[ERROR] missing 'path'"
     active_dd_path = _get_active_docs_dir_path(root) if allow_docs else None
-    target = _normalize_docs_and_workspace_path(p_str, root, active_docs_dir=active_dd_path)
-
-    allowed = [root]
-    if allow_docs and active_dd_path is not None:
-        allowed.append(active_dd_path)
-    # Also allow the active Target Path chosen in AI Agent UI (if set and exists)
+    ctx_target = str(getattr(_CHAT_CTX, "target_dir", "") or "").strip()
     try:
-        ctx_target = str(getattr(_CHAT_CTX, "target_dir", "") or "").strip()
-        if ctx_target:
-            p_ctx = Path(ctx_target)
-            p_ctx_res = (p_ctx if p_ctx.is_absolute() else (root / ctx_target)).resolve()
-            if p_ctx_res.is_dir():
-                allowed.append(p_ctx_res)
+        aosp_info = _get_aosp_build_info() if allow_aosp_root else None
     except Exception:
-        pass
-    if allow_aosp_root:
-        try:
-            aosp_info = _get_aosp_build_info()
-            aosp_root = str(aosp_info.get("aosp_root_dir") or "").strip()
-            if aosp_root:
-                p_aosp = Path(aosp_root)
-                allowed.append((p_aosp if p_aosp.is_absolute() else (root / aosp_root)).resolve())
-            src_dir = _resolve_aosp_source_dir(aosp_info)
-            if src_dir:
-                p_src = Path(src_dir)
-                allowed.append((p_src if p_src.is_absolute() else (root / src_dir)).resolve())
-        except Exception:
-            pass
+        aosp_info = None
+
+    target = normalize_workspace_path(
+        p_str,
+        root,
+        active_docs_dir=active_dd_path,
+        target_dir=ctx_target,
+        aosp_info=aosp_info,
+    )
+
+    extra_dirs: List[str] = []
     if allow_docs or allow_sources:
         try:
             from .telua_mcp_skill import get_mcp_skill_config, get_all_configured_sources
@@ -539,22 +402,26 @@ def _resolve_workspace_or_docs_path(
                 for proj in (cfg.get("projects") or []):
                     dp = str((proj or {}).get("docs_path") or "").strip()
                     if dp:
-                        p_dp = Path(dp)
-                        allowed.append((p_dp if p_dp.is_absolute() else (root / dp)).resolve())
+                        extra_dirs.append(dp)
             if allow_sources:
                 for s in get_all_configured_sources():
                     d = s.get("dir")
                     if d and Path(d).is_dir():
-                        allowed.append(Path(d).resolve())
+                        extra_dirs.append(str(d))
         except Exception:
             pass
 
-    for base in allowed:
-        try:
-            target.relative_to(base)
-            return target, ""
-        except ValueError:
-            continue
+    allowed = collect_allowed_roots(
+        root,
+        active_docs_dir=active_dd_path,
+        target_dir=ctx_target,
+        aosp_info=aosp_info,
+        extra_dirs=extra_dirs,
+        allow_docs=allow_docs,
+        allow_aosp_root=allow_aosp_root,
+    )
+    if is_path_allowed(target, allowed):
+        return target, ""
     return None, "[ERROR] path outside toolkit root, Active_Docs_Dir, and configured AOSP_ROOT_DIR is not allowed"
 
 

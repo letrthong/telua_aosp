@@ -1458,10 +1458,11 @@ def _tool_speckit_read_context(args: dict) -> str:
     )
     workspace_line = ""
     try:
-        from .agent_tools import _get_aosp_build_info, _resolve_aosp_source_dir
+        from .agent_tools import _get_aosp_build_info
+        from .ai_path import resolve_aosp_source_dir_str
         aosp_info = _get_aosp_build_info() or {}
         aosp_root = str(aosp_info.get("aosp_root_dir") or "").strip()
-        src_dir = _resolve_aosp_source_dir(aosp_info)
+        src_dir = resolve_aosp_source_dir_str(aosp_info)
         if aosp_root or src_dir:
             workspace_line = f"Workspace Paths: AOSP_ROOT_DIR=`{aosp_root or '-'}` | Active Source Dir=`{src_dir or '-'}`"
     except Exception:

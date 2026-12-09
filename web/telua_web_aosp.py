@@ -94,27 +94,13 @@ def _upsert_bash_var(text: str, var_name: str, value: str) -> str:
 
 
 def _project_source_dir(info=None):
-    """Absolute Path of the active project's source dir (<AOSP_TOP>/<SOURCE_CODE_RELATIVE_PATH> or absolute path)."""
+    """Absolute Path of the active project's source dir (shared via ai_path.resolve_project_source_dir)."""
     info = info if info is not None else _parse_aosp_info()
-    raw_src = (info.get("source_path") or "").strip()
-    if raw_src and (raw_src.startswith("/") or Path(raw_src).is_absolute()):
-        return Path(raw_src)
-    root = (info.get("aosp_root_dir") or "").strip()
-    src_rel = raw_src.strip("/")
-    if not root or not src_rel:
-        return None
-    aosp_root = Path(root)
-    top_rel = (info.get("aosp_top_rel_path") or "").strip().strip("/")
-    if top_rel:
-        aosp_top = aosp_root / top_rel
-    else:
-        # Mirror build_apk.sh auto-detection: prefer android/qssi, then qssi, then android.
-        aosp_top = aosp_root
-        for rel in ("android/qssi", "qssi", "android"):
-            if (aosp_root / rel).is_dir():
-                aosp_top = aosp_root / rel
-                break
-    return aosp_top / src_rel
+    try:
+        from ai.ai_path import resolve_project_source_dir
+    except ImportError:
+        from .ai.ai_path import resolve_project_source_dir
+    return resolve_project_source_dir(info)
 
 
 def ensure_project_apk_config(project_name):

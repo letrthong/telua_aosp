@@ -649,6 +649,102 @@ class TestAgentToolsAndProviders(unittest.TestCase):
                 r_del = client.delete(f"/api/flow/features/{slug}")
                 self.assertEqual(r_del.status_code, 200)
 
+    def test_aosp_project_source_dir_opt_and_qssi_resolution(self):
+        web_dir = str(REPO_ROOT / "web")
+        if web_dir not in sys.path:
+            sys.path.insert(0, web_dir)
+        import telua_web_aosp
+
+        with tempfile.TemporaryDirectory() as td:
+            opt_dir = Path(td) / "opt"
+            opt_dir.mkdir()
+            # 1. Flat demo root (e.g. /opt or /tmp without android/qssi) -> /opt/<SOURCE_CODE_RELATIVE_PATH>
+            p1 = telua_web_aosp._project_source_dir({
+                "aosp_root_dir": str(opt_dir),
+                "aosp_top_rel_path": "android/qssi",
+                "source_path": "demo_spec_kit",
+            })
+            self.assertEqual(p1, opt_dir / "demo_spec_kit")
+
+            # 2. Leading slash in SOURCE_CODE_RELATIVE_PATH still joins under AOSP_ROOT_DIR
+            p2 = telua_web_aosp._project_source_dir({
+                "aosp_root_dir": str(opt_dir),
+                "aosp_top_rel_path": "android/qssi",
+                "source_path": "/demo_spec_kit",
+            })
+            self.assertEqual(p2, opt_dir / "demo_spec_kit")
+
+            # 3. Standard QSSI AOSP tree (android/qssi exists) -> <root>/android/qssi/<SOURCE_CODE_RELATIVE_PATH>
+            aosp_dir = Path(td) / "aosp"
+            (aosp_dir / "android" / "qssi").mkdir(parents=True)
+            p3 = telua_web_aosp._project_source_dir({
+                "aosp_root_dir": str(aosp_dir),
+                "aosp_top_rel_path": "android/qssi",
+                "source_path": "packages/apps/Car/OemService",
+            })
+            self.assertEqual(p3, aosp_dir / "android" / "qssi" / "packages/apps/Car/OemService")
+
+            # 4. Agent _resolve_aosp_source_dir mirrors the same /opt fallback
+            agent_src = agent_tools._resolve_aosp_source_dir({
+                "aosp_root_dir": str(opt_dir),
+                "aosp_top_rel_path": "android/qssi",
+                "source_path": "demo_spec_kit",
+            })
+            self.assertEqual(Path(agent_src), opt_dir / "demo_spec_kit")
+
+    def test_speckit_relative_path_resolution_and_guardrails(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td).resolve()
+            mod = root / "android" / "qssi" / "packages" / "apps" / "Car" / "OemService"
+            (mod / "src").mkdir(parents=True)
+            info = {
+                "aosp_root_dir": str(root),
+                "aosp_top_rel_path": "android/qssi",
+                "source_path": "packages/apps/Car/OemService",
+                "source_dir": str(mod),
+            }
+            with patch.object(agent_tools, "_get_aosp_build_info", return_value=info):
+                p_pkg, err_pkg = agent_tools._resolve_workspace_or_docs_path(
+                    "packages/apps/Car/OemService/src/Foo.java",
+                    allow_sources=True,
+                    allow_docs=True,
+                    allow_aosp_root=True,
+                )
+                p_rel, err_rel = agent_tools._resolve_workspace_or_docs_path(
+                    "src/Bar.java",
+                    allow_sources=True,
+                    allow_docs=True,
+                    allow_aosp_root=True,
+                )
+            self.assertEqual(err_pkg, "")
+            self.assertEqual(err_rel, "")
+            self.assertEqual(p_pkg, (mod / "src" / "Foo.java").resolve())
+            self.assertEqual(p_rel, (mod / "src" / "Bar.java").resolve())
+
+            # Also verify demo_spec_kit/src/... anchors to /opt/demo_spec_kit/src/... (NOT telua_aosp/demo_spec_kit/...)
+            opt_root = root / "opt"
+            opt_mod = opt_root / "demo_spec_kit"
+            opt_mod.mkdir(parents=True)
+            opt_info = {
+                "aosp_root_dir": str(opt_root),
+                "aosp_top_rel_path": "android/qssi",
+                "source_path": "demo_spec_kit",
+                "source_dir": str(opt_mod),
+            }
+            with patch.object(agent_tools, "_get_aosp_build_info", return_value=opt_info):
+                p_demo, err_demo = agent_tools._resolve_workspace_or_docs_path(
+                    "demo_spec_kit/src/com/android/car/oem/GlobalConfigManager.java",
+                    allow_sources=True,
+                    allow_docs=True,
+                    allow_aosp_root=True,
+                )
+            self.assertEqual(err_demo, "")
+            self.assertEqual(p_demo, (opt_mod / "src/com/android/car/oem/GlobalConfigManager.java").resolve())
+
+            # Verify one-question-at-a-time Clarify-First Gate & no-run_tel doc-stage rule in SYSTEM_PROMPT
+            self.assertIn("ONE QUESTION AT A TIME", llm_providers.SYSTEM_PROMPT)
+            self.assertIn("NO BUILD/TEST COMMANDS IN DOC STAGES", llm_providers.SYSTEM_PROMPT)
+
 
 if __name__ == "__main__":
     unittest.main()
