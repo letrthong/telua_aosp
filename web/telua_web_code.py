@@ -105,7 +105,7 @@ def _build_roots() -> Tuple[Dict[str, dict], str, dict]:
         p = Path(proj_src)
         roots["project"] = {
             "id": "project",
-            "label": f"📦 Project Source ({info.get('project') or p.name})",
+            "label": f"📦 Project Source ({info.get('active_project') or p.name})",
             "path": str(p),
             "exists": p.is_dir(),
         }
