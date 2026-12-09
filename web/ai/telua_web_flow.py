@@ -70,6 +70,7 @@ _DEFAULT_CONSTITUTION = """# Project Engineering Constitution (Spec-Kit)
 > Non-negotiable engineering principles enforced across all Specs, Plans, Tasks, and Implementations.
 
 ## 1. Architecture & Code Quality
+- **Mandatory Telua Skills & Clean Code (VectorDB + MCP):** Before designing (`plan`) or writing code (`implement`), ALWAYS query VectorDB (`search_knowledge`, where `telua_skill` is indexed) and `get_telua_skill` to enforce Clean Code rules (max method/class line limits, modularity, naming, locking/thread-safety, error handling) and cite the applied rules.
 - Follow existing module boundaries, AIDL/HAL contracts, and thread-safety/locking conventions.
 - Always inspect surrounding class context (lifecycle, locks, error paths) before editing code.
 - Prefer small, surgical, reviewable diffs over broad unrelated rewrites.
