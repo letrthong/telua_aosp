@@ -94,10 +94,13 @@ def _upsert_bash_var(text: str, var_name: str, value: str) -> str:
 
 
 def _project_source_dir(info=None):
-    """Absolute Path of the active project's source dir (<AOSP_TOP>/<SOURCE_CODE_RELATIVE_PATH>)."""
+    """Absolute Path of the active project's source dir (<AOSP_TOP>/<SOURCE_CODE_RELATIVE_PATH> or absolute path)."""
     info = info if info is not None else _parse_aosp_info()
+    raw_src = (info.get("source_path") or "").strip()
+    if raw_src and (raw_src.startswith("/") or Path(raw_src).is_absolute()):
+        return Path(raw_src)
     root = (info.get("aosp_root_dir") or "").strip()
-    src_rel = (info.get("source_path") or "").strip().strip("/")
+    src_rel = raw_src.strip("/")
     if not root or not src_rel:
         return None
     aosp_root = Path(root)

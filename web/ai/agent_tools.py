@@ -128,6 +128,10 @@ def _resolve_aosp_source_dir(info: dict = None) -> str:
     resolve_android_paths() in src/telua_android.sh.
     """
     info = info if info is not None else _get_aosp_build_info()
+    # 0. Direct absolute SOURCE_CODE_RELATIVE_PATH (e.g. /tmp/demo_spec_kit)
+    raw_src_path = str(info.get("source_path") or "").strip()
+    if raw_src_path and (raw_src_path.startswith("/") or Path(raw_src_path).is_absolute()):
+        return raw_src_path.rstrip("/\\")
     # 1. Backend already resolved the full path (includes aosp_top_rel_path)
     src_dir = str(info.get("source_dir") or "").strip()
     if src_dir and Path(src_dir).is_dir():
@@ -476,7 +480,7 @@ def _normalize_docs_and_workspace_path(
                         cand_file = (cand_top / clean_rel).resolve()
                         if cand_file.exists() or cand_file.parent.exists() or (cand_top / clean_rel.split("/")[0]).is_dir():
                             return cand_file
-            if src_dir_str and Path(src_dir_str).is_dir():
+            if src_dir_str:
                 p_src = Path(src_dir_str).resolve()
                 cand_src = (p_src / clean_rel).resolve()
                 if cand_src.exists() or clean_rel.startswith(module_rel_prefixes):
@@ -522,8 +526,9 @@ def _resolve_workspace_or_docs_path(
                 p_aosp = Path(aosp_root)
                 allowed.append((p_aosp if p_aosp.is_absolute() else (root / aosp_root)).resolve())
             src_dir = _resolve_aosp_source_dir(aosp_info)
-            if src_dir and Path(src_dir).is_dir():
-                allowed.append(Path(src_dir).resolve())
+            if src_dir:
+                p_src = Path(src_dir)
+                allowed.append((p_src if p_src.is_absolute() else (root / src_dir)).resolve())
         except Exception:
             pass
     if allow_docs or allow_sources:
