@@ -2282,16 +2282,49 @@ def _tool_add_task_comment(args: dict) -> str:
     return f"[SUCCESS] Added AI comment ({comment['id']}) to task {tid} ('{task['title'] if task else tid}')"
 
 def _tool_get_telua_skill(args: dict) -> str:
-    """Retrieve raw content of a specific Java/Android or Claude Code Java skill/pattern."""
-    name = str(args.get("name") or args.get("rel_path") or "").strip()
+    """Retrieve raw content of a specific Telua rule/skill/template (with smart keyword fallback)."""
+    name = str(args.get("name") or args.get("rel_path") or args.get("topic") or "").strip()
     if not name:
-        return "[ERROR] missing skill 'name' or 'rel_path'"
-    from .telua_mcp_skill import get_skill_content
+        return "[ERROR] missing skill/rule 'name' or 'rel_path'"
+    from .telua_mcp_skill import get_skill_content, scan_skills
     res = get_skill_content(name)
-    if not res:
-        return f"[ERROR] skill not found: {name}"
-    src_label = res.get("source_name") or res.get("source_id") or "skill"
-    return f"=== SKILL: {res['name']} (Source: {src_label}, Category: {res['category']}) ===\n" + res["content"]
+    if res:
+        src_label = res.get("source_name") or res.get("source_id") or "skill"
+        return f"=== SKILL/RULE: {res['name']} (Source: {src_label}, Category: {res['category']}) ===\n" + res["content"]
+
+    # Smart fallback: match rules/skills by keyword/topic (e.g. "singleton", "method length", "Java_Android", "C++")
+    tokens = [t for t in re.split(r"[\s/_-]+", name.lower()) if len(t) >= 2]
+    if tokens:
+        scored = []
+        for s in scan_skills():
+            hay = " ".join([
+                str(s.get("name") or ""),
+                str(s.get("rel_path") or ""),
+                str(s.get("category") or ""),
+                str(s.get("title") or ""),
+                str(s.get("summary") or ""),
+            ]).lower()
+            hits = sum(1 for tok in tokens if tok in hay)
+            if hits > 0:
+                scored.append((hits, s))
+        scored.sort(key=lambda pair: (-pair[0], pair[1].get("name") or ""))
+        if len(scored) == 1:
+            only = scored[0][1]
+            res2 = get_skill_content(only.get("rel_path") or only.get("name") or "")
+            if res2:
+                src_label = res2.get("source_name") or res2.get("source_id") or "skill"
+                return f"=== SKILL/RULE: {res2['name']} (Source: {src_label}, Category: {res2['category']}) ===\n" + res2["content"]
+        if scored:
+            lines = [
+                f"- [{s.get('source_id')}:{s.get('category')}] `{s.get('name')}` (`{s.get('rel_path')}`) — {s.get('title')}"
+                for _, s in scored[:15]
+            ]
+            return (
+                f"No exact single file named '{name}', but found {len(scored)} matching Telua rules/skills. "
+                f"Call `get_telua_skill(name=\"<exact_name>\")` for the specific rules/templates you need:\n"
+                + "\n".join(lines)
+            )
+    return f"[ERROR] skill/rule not found: {name}. Call `list_telua_skills()` to see available rules and templates."
 
 def _tool_list_telua_skills(args: dict) -> str:
     """List available skills in telua_skill/Java_Android and claude-code-java."""
@@ -2375,10 +2408,10 @@ TOOL_SCHEMAS = [
         "type": "function",
         "function": {
             "name": "get_telua_skill",
-            "description": "Fetch a specific Java, Android Automotive (AAOS), or Claude Code Java skill/pattern (e.g. 'concurrency-review', 'spring-boot-patterns', 'jpa-patterns', 'BinderServiceTemplate.java', 'thread_safety_concurrency_rule.md') by name or relative path.",
+            "description": "Fetch a specific Telua coding rule, skill, or template (e.g. 'method_length_and_file_structure_rule.md', 'naming_rule.md', 'singleton_thread_safety_rule.md', 'thread_safety_concurrency_rule.md', 'unit_testability_rule.md', 'SingletonTemplate.java', 'BinderServiceTemplate.java', 'double-promotion.skill') by exact name, relative path, or topic keyword.",
             "parameters": {
                 "type": "object",
-                "properties": {"name": {"type": "string", "description": "Skill name, folder, or file name (e.g. 'concurrency-review', 'spring-boot-patterns', 'BinderServiceTemplate.java')"}},
+                "properties": {"name": {"type": "string", "description": "Rule/skill filename, relative path, or topic keyword (e.g. 'method_length_and_file_structure_rule.md', 'singleton_thread_safety_rule.md', 'SingletonTemplate.java', 'clean code')"}},
                 "required": ["name"],
             },
         },
