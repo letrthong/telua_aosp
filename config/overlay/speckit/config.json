@@ -1,7 +1,0 @@
-{
-  "upstream_url": "https://github.com/github/spec-kit.git",
-  "auto_sync_days": 7,
-  "last_synced_at": "",
-  "auto_inject_to_ai": true,
-  "docs_export_subdir": "specs"
-}
