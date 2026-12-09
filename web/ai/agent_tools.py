@@ -432,6 +432,58 @@ def _normalize_docs_and_workspace_path(
         if not (root / clean_rel).is_file():
             return (active_docs_dir / clean_rel).resolve()
 
+    # 3. Relative source paths: anchor in active Target Path or AOSP project/top dir when not a toolkit file
+    if not (root / clean_rel).exists():
+        # 3a. Active Target Path chosen in AI Agent UI
+        try:
+            ctx_target = str(getattr(_CHAT_CTX, "target_dir", "") or "").strip()
+            if ctx_target:
+                p_ctx = Path(ctx_target)
+                p_ctx_res = (p_ctx if p_ctx.is_absolute() else (root / ctx_target)).resolve()
+                if p_ctx_res.is_dir():
+                    cand_ctx = (p_ctx_res / clean_rel).resolve()
+                    if cand_ctx.exists() or cand_ctx.parent.exists():
+                        return cand_ctx
+        except Exception:
+            pass
+
+        # 3b. Active AOSP project source_dir / AOSP top (e.g. packages/..., vendor/..., src/..., tests/...)
+        try:
+            aosp_info = _get_aosp_build_info()
+            aosp_root_str = str(aosp_info.get("aosp_root_dir") or "").strip()
+            src_dir_str = _resolve_aosp_source_dir(aosp_info)
+            aosp_top_prefixes = (
+                "packages/", "vendor/", "frameworks/", "hardware/",
+                "system/", "device/", "external/", "cts/", "bootable/",
+            )
+            module_rel_prefixes = (
+                "src/", "tests/", "res/", "aidl/", "jni/", "java/", "kotlin/",
+                "Android.bp", "Android.mk", "AndroidManifest.xml",
+            )
+            if aosp_root_str and clean_rel.startswith(aosp_top_prefixes):
+                p_aosp = Path(aosp_root_str)
+                p_aosp_res = (p_aosp if p_aosp.is_absolute() else (root / aosp_root_str)).resolve()
+                top_rel = str(aosp_info.get("aosp_top_rel_path") or "").strip().strip("/\\")
+                top_candidates = []
+                if top_rel:
+                    top_candidates.append(p_aosp_res / top_rel)
+                for sub in ("android/qssi", "qssi", "android", ""):
+                    cand_top = (p_aosp_res / sub) if sub else p_aosp_res
+                    if cand_top not in top_candidates:
+                        top_candidates.append(cand_top)
+                for cand_top in top_candidates:
+                    if cand_top.is_dir():
+                        cand_file = (cand_top / clean_rel).resolve()
+                        if cand_file.exists() or cand_file.parent.exists() or (cand_top / clean_rel.split("/")[0]).is_dir():
+                            return cand_file
+            if src_dir_str and Path(src_dir_str).is_dir():
+                p_src = Path(src_dir_str).resolve()
+                cand_src = (p_src / clean_rel).resolve()
+                if cand_src.exists() or clean_rel.startswith(module_rel_prefixes):
+                    return cand_src
+        except Exception:
+            pass
+
     return (root / clean_rel).resolve()
 
 
@@ -469,6 +521,9 @@ def _resolve_workspace_or_docs_path(
             if aosp_root:
                 p_aosp = Path(aosp_root)
                 allowed.append((p_aosp if p_aosp.is_absolute() else (root / aosp_root)).resolve())
+            src_dir = _resolve_aosp_source_dir(aosp_info)
+            if src_dir and Path(src_dir).is_dir():
+                allowed.append(Path(src_dir).resolve())
         except Exception:
             pass
     if allow_docs or allow_sources:

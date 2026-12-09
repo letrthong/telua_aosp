@@ -5238,6 +5238,122 @@ code,
   border-bottom-left-radius: 4px;
 }
 
+/* Interactive A/B/C quick-choice buttons in AI Chat (Spec-Kit Clarify-First) */
+.ai-choice-bar {
+  margin-top: 10px;
+  padding-top: 9px;
+  border-top: 1px dashed var(--border);
+  white-space: normal;
+}
+
+.ai-choice-head {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-dim);
+  margin-bottom: 6px;
+}
+
+.ai-choice-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+}
+
+.ai-choice-btn {
+  display: flex;
+  align-items: flex-start;
+  gap: 8px;
+  width: 100%;
+  text-align: left;
+  padding: 7px 10px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg-soft);
+  color: var(--text);
+  font-size: 12.5px;
+  line-height: 1.4;
+  cursor: pointer;
+  transition: border-color 0.15s ease, background 0.15s ease, transform 0.1s ease;
+}
+
+.ai-choice-btn:hover:not(:disabled) {
+  border-color: var(--accent);
+  background: rgba(88, 166, 255, 0.12);
+  transform: translateY(-1px);
+}
+
+.ai-choice-btn.is-recommended {
+  border-color: rgba(63, 185, 80, 0.55);
+}
+
+.ai-choice-btn.is-selected {
+  border-color: var(--accent);
+  background: rgba(31, 111, 235, 0.22);
+  opacity: 1 !important;
+}
+
+.ai-choice-bar.is-locked .ai-choice-btn:not(.is-selected) {
+  opacity: 0.45;
+  cursor: default;
+}
+
+.ai-choice-key {
+  flex: 0 0 auto;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  min-width: 22px;
+  height: 22px;
+  padding: 0 5px;
+  border-radius: 6px;
+  background: rgba(88, 166, 255, 0.18);
+  color: var(--accent);
+  font-weight: 700;
+  font-size: 12px;
+}
+
+.ai-choice-btn.is-recommended .ai-choice-key {
+  background: rgba(63, 185, 80, 0.2);
+  color: #3fb950;
+}
+
+.ai-choice-label {
+  flex: 1 1 auto;
+  word-break: break-word;
+}
+
+.ai-choice-rec {
+  flex: 0 0 auto;
+  font-size: 10px;
+  font-weight: 600;
+  padding: 2px 6px;
+  border-radius: 999px;
+  background: rgba(63, 185, 80, 0.18);
+  color: #3fb950;
+  border: 1px solid rgba(63, 185, 80, 0.35);
+}
+
+.ai-choice-custom {
+  display: flex;
+  gap: 6px;
+  margin-top: 7px;
+}
+
+.ai-choice-custom-input {
+  flex: 1 1 auto;
+  padding: 6px 9px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-size: 12.5px;
+}
+
+.ai-choice-custom-input:focus {
+  outline: none;
+  border-color: var(--accent);
+}
+
 .ai-msg-tool {
   align-self: stretch;
   max-width: 100%;

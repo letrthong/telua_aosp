@@ -689,6 +689,162 @@ function aiAppendApprovalCard(item) {
   log.scrollTop = log.scrollHeight;
 }
 
+function aiExtractChoiceOptions(rawText) {
+  const cleaned = String(rawText || "").replace(/```[\s\S]*?```/g, "");
+  const lines = cleaned.split(/\r?\n/);
+  const optRe = /^\s*(?:[-*•]\s+)?(?:\*{1,2})?(?:\(([A-E])\)|([A-E])[.)])(?:\*{1,2})?[:\s-]+(.+)$/;
+  let current = [];
+  let best = [];
+
+  for (const line of lines) {
+    const m = line.match(optRe);
+    if (!m) continue;
+    const letter = (m[1] || m[2] || "").toUpperCase();
+    let text = String(m[3] || "").trim();
+    text = text.replace(/^\*{1,2}(.+?)\*{1,2}$/, "$1").replace(/\*\*/g, "").trim();
+    if (!text) continue;
+
+    if (letter === "A") {
+      if (current.length >= 2) best = current;
+      current = [{ letter, text }];
+    } else if (current.length > 0) {
+      const expected = String.fromCharCode(65 + current.length);
+      if (letter === expected && current.length < 5) {
+        current.push({ letter, text });
+      }
+    }
+  }
+  if (current.length >= 2) best = current;
+  if (best.length < 2) return [];
+
+  return best.map((opt) => ({
+    letter: opt.letter,
+    text: opt.text,
+    isRecommended: /\b(recommended|khuyên dùng|khuyến nghị|mặc định|default)\b/i.test(opt.text),
+    isOther: /(?:^|[\s(—–-])(other|khác|custom|tự nhập|mô tả khác)\b/i.test(opt.text),
+  }));
+}
+
+function aiDisablePreviousChoiceBars() {
+  const log = $("#ai-chat-log");
+  if (!log) return;
+  log.querySelectorAll(".ai-choice-bar:not(.is-locked)").forEach((bar) => {
+    bar.classList.add("is-locked");
+    bar.querySelectorAll("button, input").forEach((el) => { el.disabled = true; });
+  });
+}
+
+function aiAttachChoiceButtons(bubble, rawText) {
+  if (!bubble) return;
+  const options = aiExtractChoiceOptions(rawText);
+  if (options.length < 2) return;
+
+  const bar = document.createElement("div");
+  bar.className = "ai-choice-bar";
+
+  const head = document.createElement("div");
+  head.className = "ai-choice-head";
+  head.textContent = "⚡ Chọn nhanh câu trả lời (click để gửi ngay):";
+  bar.appendChild(head);
+
+  const list = document.createElement("div");
+  list.className = "ai-choice-list";
+
+  const customRow = document.createElement("div");
+  customRow.className = "ai-choice-custom hidden";
+  customRow.innerHTML =
+    `<input type="text" class="ai-choice-custom-input" placeholder="Nhập câu trả lời cụ thể của bạn rồi nhấn Enter…" />` +
+    `<button type="button" class="btn btn-xs btn-primary ai-choice-custom-send">Gửi</button>`;
+
+  let selectedOtherLetter = "";
+
+  const lockAndSubmit = (answerText, clickedBtn) => {
+    if (_aiBusy) return;
+    bar.classList.add("is-locked");
+    bar.querySelectorAll("button, input").forEach((el) => { el.disabled = true; });
+    if (clickedBtn) clickedBtn.classList.add("is-selected");
+    const input = $("#ai-input");
+    if (input) {
+      input.value = answerText;
+      aiSend();
+    }
+  };
+
+  const openCustomInput = (letter, btnEl) => {
+    selectedOtherLetter = letter || "";
+    customRow.classList.remove("hidden");
+    const cInp = customRow.querySelector(".ai-choice-custom-input");
+    if (cInp) {
+      cInp.disabled = false;
+      cInp.focus();
+    }
+    const cBtn = customRow.querySelector(".ai-choice-custom-send");
+    if (cBtn) {
+      cBtn.disabled = false;
+      cBtn._sourceBtn = btnEl;
+    }
+  };
+
+  options.forEach((opt) => {
+    const btn = document.createElement("button");
+    btn.type = "button";
+    btn.className = "ai-choice-btn" + (opt.isRecommended ? " is-recommended" : "");
+    btn.innerHTML =
+      `<span class="ai-choice-key">${esc(opt.letter)}</span>` +
+      `<span class="ai-choice-label">${esc(opt.text)}</span>` +
+      (opt.isRecommended ? `<span class="ai-choice-rec">Recommended</span>` : "");
+
+    btn.addEventListener("click", () => {
+      if (bar.classList.contains("is-locked") || _aiBusy) return;
+      if (opt.isOther) {
+        openCustomInput(opt.letter, btn);
+      } else {
+        const shortText = opt.text.length > 160 ? opt.text.slice(0, 157) + "…" : opt.text;
+        lockAndSubmit(`(${opt.letter}) ${shortText}`, btn);
+      }
+    });
+    list.appendChild(btn);
+  });
+
+  if (!options.some((o) => o.isOther)) {
+    const otherBtn = document.createElement("button");
+    otherBtn.type = "button";
+    otherBtn.className = "ai-choice-btn ai-choice-other";
+    otherBtn.innerHTML =
+      `<span class="ai-choice-key">✎</span>` +
+      `<span class="ai-choice-label">Khác (tự nhập câu trả lời…)</span>`;
+    otherBtn.addEventListener("click", () => {
+      if (bar.classList.contains("is-locked") || _aiBusy) return;
+      openCustomInput("", otherBtn);
+    });
+    list.appendChild(otherBtn);
+  }
+
+  const submitCustom = () => {
+    const cInp = customRow.querySelector(".ai-choice-custom-input");
+    const cBtn = customRow.querySelector(".ai-choice-custom-send");
+    const val = (cInp?.value || "").trim();
+    if (!val) {
+      cInp?.focus();
+      return;
+    }
+    const payload = selectedOtherLetter ? `(${selectedOtherLetter}) ${val}` : val;
+    lockAndSubmit(payload, cBtn?._sourceBtn || null);
+  };
+
+  customRow.querySelector(".ai-choice-custom-send")?.addEventListener("click", submitCustom);
+  customRow.querySelector(".ai-choice-custom-input")?.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      submitCustom();
+    }
+  });
+
+  bar.appendChild(list);
+  bar.appendChild(customRow);
+  bubble.appendChild(bar);
+}
+
 async function aiSend() {
   if (_aiBusy) return;
   const input = $("#ai-input");
@@ -696,6 +852,7 @@ async function aiSend() {
   if (!msg) return;
   input.value = "";
   try { localStorage.removeItem(AI_INPUT_DRAFT_KEY); } catch { /* ignore */ }
+  aiDisablePreviousChoiceBars();
 
   const targetInput = $("#ai-target-file");
   const targetFile = (targetInput?.value || "").trim();
@@ -855,7 +1012,11 @@ async function aiSend() {
         const finalAnswer = evt.answer || streamedAnswer || "(no answer)";
         const finalHtml = aiRenderMarkdown(finalAnswer);
         const bubble = ensureStreamBubble();
-        if (bubble) bubble.innerHTML = finalHtml;
+        if (bubble) {
+          bubble.innerHTML = finalHtml;
+          aiAttachChoiceButtons(bubble, finalAnswer);
+          if (log) log.scrollTop = log.scrollHeight;
+        }
         _aiChatLog.push({ type: "msg", role: "assistant", html: finalHtml });
         _aiHistory.push({ role: "assistant", content: finalAnswer });
         (evt.pending_approvals || []).forEach(aiAppendApprovalCard);
@@ -892,6 +1053,12 @@ async function aiSend() {
 
     if (!gotDone && streamedAnswer) {
       const finalHtml = aiRenderMarkdown(streamedAnswer);
+      const bubble = ensureStreamBubble();
+      if (bubble) {
+        bubble.innerHTML = finalHtml;
+        aiAttachChoiceButtons(bubble, streamedAnswer);
+        if (log) log.scrollTop = log.scrollHeight;
+      }
       _aiChatLog.push({ type: "msg", role: "assistant", html: finalHtml });
       _aiHistory.push({ role: "assistant", content: streamedAnswer });
       saveAIChatCache();

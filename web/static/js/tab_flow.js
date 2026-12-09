@@ -1013,43 +1013,48 @@ async function sendFlowStagePromptToAI(mode) {
   const activeDocsDir = typeof aiGetActiveDocsDir === "function" ? aiGetActiveDocsDir() : "";
   let prompt = "";
 
+  const oneByOneClarifyRule =
+    `Ask **EXACTLY ONE** concise question at a time (e.g. \`Question 1/3:\`) with 2–4 options on separate lines labeled \`(A)\` *(Recommended)*, \`(B)\`, \`(C) Other — please specify\`, wait for my choice, then ask the next question until clear. **NEVER call \`run_tel\` (\`tel b\`, \`tel t\`, \`tel deploy\`) during this stage.**`;
+
   if (mode === "constitution") {
     prompt =
       `/speckit.constitution — Review and refine our Spec-Kit Engineering Constitution (\`constitution.md\`)${slug ? ` (active feature: \`${slug}\`, project: \`${meta?.project || "default"}\`)` : ""}:\n` +
       `1. Call \`speckit_read_context(${slug ? `slug="${slug}"` : ""})\` and check VectorDB/MCP coding skills (\`search_knowledge\`, \`get_telua_skill\`) to understand the current \`constitution.md\` and existing project rules.\n` +
-      `2. **CLARIFY FIRST (MANDATORY):** If the user's specific requirements, target platform/language, architecture boundaries, thread-safety/error-handling standards, test/build policy, or documentation rules are unclear or not yet specified, **DO NOT guess, invent rules, or overwrite \`constitution.md\` yet**. Instead, briefly summarize what is currently in \`constitution.md\`, ask 3–5 concise numbered clarification questions (with short recommended defaults) to understand what the user wants to enforce, and wait for their reply.\n` +
-      `3. Only after the requirements are clear (or the user confirms/answers), save the refined \`constitution.md\` via \`speckit_write_artifact(stage="constitution", content=...)\`.`;
+      `2. **CLARIFY FIRST — ONE QUESTION AT A TIME (MANDATORY):** If the user's specific requirements, target platform/language, architecture boundaries, thread-safety/error-handling standards, test/build policy, or documentation rules are unclear or not yet specified, **DO NOT guess, invent rules, or overwrite \`constitution.md\` yet**. Briefly summarize what is currently in \`constitution.md\`. ${oneByOneClarifyRule}\n` +
+      `3. Only after all questions are answered and requirements are clear, save the refined \`constitution.md\` via \`speckit_write_artifact(stage="constitution", content=...)\`.`;
   } else if (mode === "specify") {
     prompt =
       `/speckit.specify for active feature \`${slug}\` ("${meta?.title || ""}"):\n` +
       `1. Call \`speckit_read_context(slug="${slug}", stage="spec")\`${meta?.rtc_id ? ` and \`rtc_get_work_item(work_item_id="${meta.rtc_id}")\` + \`rtc_get_comments\`` : ""}${meta?.gerrit_cl ? ` and \`gerrit_get_change_detail(change_id="${meta.gerrit_cl}")\`` : ""}.\n` +
       `2. Consult VectorDB (\`search_knowledge\`) and Confluence (\`search_confluence\`) for existing constraints.\n` +
-      `3. **CLARIFY FIRST (MANDATORY):** Check whether the gathered requirement/brief is clear and complete enough (problem statement, scope, expected behavior, inputs/outputs, acceptance criteria, edge cases). If the requirement is empty, too brief/vague, ambiguous, or missing critical details, **DO NOT fabricate requirements or overwrite \`spec.md\` yet** — briefly summarize what you found and ask 3–5 concise numbered clarification questions (with recommended options/defaults), then wait for the user's reply.\n` +
-      `4. Only when the requirement is sufficiently clear (either already well-defined or after the user answers), follow the **Active Spec Template** returned by \`speckit_read_context\` to write a complete, unambiguous \`spec.md\` and save it via \`speckit_write_artifact(slug="${slug}", stage="spec", content=...)\`.`;
+      `3. **CLARIFY FIRST — ONE QUESTION AT A TIME (MANDATORY):** Check whether the gathered requirement/brief is clear and complete enough (problem statement, scope, expected behavior, inputs/outputs, acceptance criteria, edge cases). If the requirement is empty, too brief/vague, ambiguous, or missing critical details, **DO NOT fabricate requirements or overwrite \`spec.md\` yet** — briefly state what is missing. ${oneByOneClarifyRule}\n` +
+      `4. Only when the requirement is sufficiently clear (either already well-defined or after I finish answering), follow the **Active Spec Template** returned by \`speckit_read_context\` to write a complete, unambiguous \`spec.md\` and save it via \`speckit_write_artifact(slug="${slug}", stage="spec", content=...)\`.`;
   } else if (mode === "clarify") {
     prompt =
       `/speckit.clarify for feature \`${slug}\`:\n` +
-      `Call \`speckit_read_context(slug="${slug}", stage="spec")\`, identify every unclear requirement, missing edge case, or hidden dependency, and list concise numbered clarification questions for me to answer before planning.`;
+      `Call \`speckit_read_context(slug="${slug}", stage="spec")\`, identify unclear requirements, missing edge cases, or hidden dependencies. ${oneByOneClarifyRule}`;
   } else if (mode === "plan" || mode === "replan") {
     prompt =
       `/speckit.plan for feature \`${slug}\` (${mode === "replan" ? "SPEC CHANGED — update impacted sections only" : "initial technical blueprint"}):\n` +
       `1. Call \`speckit_read_context(slug="${slug}", stage="plan")\` to read \`constitution.md\`, \`spec.md\`, and the **Active Design/Plan Template**.\n` +
       `2. Inspect real target source files using \`grep_search\` and AST \`read_file\`${activeDocsDir ? ` (plus architecture docs in \`${activeDocsDir}\`)` : ""}.\n` +
-      `3. **CLARIFY FIRST (MANDATORY):** If \`spec.md\` is empty/too vague, target repository/source files cannot be located, or key architectural/design decisions (APIs, threading/locking, data flow, backward compatibility, or test scope) are unclear or missing, **DO NOT fabricate file paths, symbols, or design assumptions and DO NOT overwrite \`plan.md\` yet**. Instead, briefly summarize what is missing and ask 3–5 concise numbered clarification questions (with recommended options), then wait for the user's reply.\n` +
+      `3. **CLARIFY FIRST — ONE QUESTION AT A TIME (MANDATORY):** If \`spec.md\` is empty/too vague, target repository/source files cannot be located, or key architectural/design decisions (APIs, threading/locking, data flow, backward compatibility, or test scope) are unclear or missing, **DO NOT fabricate file paths, symbols, or design assumptions and DO NOT overwrite \`plan.md\` yet**. Briefly state what is missing. ${oneByOneClarifyRule}\n` +
       `4. Only when you have real code context and clear requirements, strictly follow the **Active Design/Plan Template** returned by \`speckit_read_context\` to write a concrete \`plan.md\` (including valid \`mermaid\` diagram and exact backticked file paths & symbols) and save it via \`speckit_write_artifact(slug="${slug}", stage="plan", content=...)\`.` +
       (mode === "replan" ? `\n5. Also update \`tasks.md\` via \`speckit_write_artifact(slug="${slug}", stage="tasks", content=...)\` while preserving unaffected completed \`[x]\` items.` : "");
   } else if (mode === "tasks") {
     prompt =
       `/speckit.tasks for feature \`${slug}\`:\n` +
       `1. Call \`speckit_read_context(slug="${slug}", stage="tasks")\` to read \`constitution.md\`, \`spec.md\`, \`plan.md\`, and the **Active Tasks Template**.\n` +
-      `2. **CLARIFY FIRST — HARD STOP IF UNSURE:** If \`plan.md\` (or \`spec.md\`) is empty/incomplete, lacks verified target file paths/symbols, OR if you are unsure about ANY task boundary, dependency order, rollout scope, edge case, or unit-test expectation, **STOP immediately — DO NOT call \`speckit_write_artifact\` and DO NOT auto-generate \`tasks.md\` in this turn**. Instead, briefly state what is uncertain or missing, ask 3–5 concise numbered clarification questions (with short recommended defaults), and wait for the user's reply.\n` +
-      `3. Only when everything in \`plan.md\` is concrete and unambiguous (or after the user answers), follow the **Active Tasks Template** to break it into an ordered, bite-sized Markdown checklist (\`- [ ] T1: ...\`, \`- [ ] T2: ...\`) with exact file paths in backticks and dependencies ordered first (unit tests at the end), then save via \`speckit_write_artifact(slug="${slug}", stage="tasks", content=...)\`.`;
+      `2. **CLARIFY FIRST — ONE QUESTION AT A TIME (HARD STOP IF UNSURE):** If \`plan.md\` (or \`spec.md\`) is empty/incomplete, lacks verified target file paths/symbols, OR if you are unsure about ANY task boundary, dependency order, rollout scope, edge case, or unit-test expectation, **STOP immediately — DO NOT call \`speckit_write_artifact\` and DO NOT auto-generate \`tasks.md\` yet**. Briefly state what is missing. ${oneByOneClarifyRule}\n` +
+      `3. Only when everything in \`plan.md\` is concrete and unambiguous (or after I finish answering), follow the **Active Tasks Template** to break it into an ordered, bite-sized Markdown checklist (\`- [ ] T1: ...\`, \`- [ ] T2: ...\`) with exact file paths in backticks and dependencies ordered first (unit tests at the end), then save via \`speckit_write_artifact(slug="${slug}", stage="tasks", content=...)\`.`;
   } else if (mode === "implement") {
     prompt =
       `/speckit.implement for feature \`${slug}\`:\n` +
-      `1. Call \`speckit_read_context(slug="${slug}")\` to load \`constitution.md\`, \`spec.md\`, \`plan.md\`, and \`tasks.md\`.\n` +
-      `2. Pick the next unchecked \`- [ ]\` task in \`tasks.md\`, inspect target files with \`read_file\`, apply surgical edits with \`edit_file\`/\`write_file\`, and mark it done via \`speckit_check_task(slug="${slug}", task_index=<idx>, done=true)\`.\n` +
-      `3. Strictly respect all rules in \`constitution.md\` (never edit production code when writing unit tests).`;
+      `1. Call \`speckit_read_context(slug="${slug}")\` and \`get_aosp_project_info()\` to load \`constitution.md\`, \`spec.md\`, \`plan.md\`, \`tasks.md\`, and the exact absolute \`AOSP_ROOT_DIR\` / \`Active Source Dir\`.\n` +
+      `2. Pick the next unchecked \`- [ ]\` task in \`tasks.md\` (or if \`tasks.md\` is empty, implement the target files listed in \`plan.md\`).\n` +
+      `3. Inspect existing target files with \`read_file\` (if modifying), then **MUST call \`write_file\` (for new files) or \`edit_file\` (for existing files) using the full resolved file path** to actually write/update the code on disk — **DO NOT just print code snippets in chat without calling \`write_file\`/\`edit_file\`**. (If Auto-Apply Edits is OFF, \`write_file\`/\`edit_file\` will stage an approval card for me to click **Approve & Write** — still call the tool normally.)\n` +
+      `4. Mark the completed task done via \`speckit_check_task(slug="${slug}", task_index=<idx>, done=true)\` (when \`tasks.md\` has checklist items).\n` +
+      `5. Strictly respect all rules in \`constitution.md\` (never edit production code when writing unit tests).`;
   } else if (mode === "verify_review") {
     prompt =
       `Call \`speckit_read_context(slug="${slug}")\` and inspect the latest build/test output in \`verify.md\`. Summarize pass/fail status and any remaining action items.`;

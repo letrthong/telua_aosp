@@ -81,7 +81,7 @@ _DEFAULT_CONSTITUTION = """# Project Engineering Constitution (Spec-Kit)
 
 ## 3. Unit Testing & Safety
 - When writing or expanding Unit Tests, **never modify production source code** just to make tests pass.
-- Verify changes with real build (`tel b`) and unit tests (`tel t`) before marking a feature Done.
+- Verify code changes with real build (`tel b`) and unit tests (`tel t`) **only during Stage 06 (Build & Verify)** or when explicitly requested — NEVER run `tel b` / `tel t` during document stages (`constitution`, `specify`, `clarify`, `plan`, `tasks`).
 - Never commit secrets, credentials, or internal host URLs into shared repository files.
 
 ## 4. Documentation & Traceability
@@ -1456,12 +1456,25 @@ def _tool_speckit_read_context(args: dict) -> str:
         f"at {last_rej.get('at')} — Reason: {last_rej.get('reason') or '(none provided)'}"
         if last_rej else ""
     )
+    workspace_line = ""
+    try:
+        from .agent_tools import _get_aosp_build_info, _resolve_aosp_source_dir
+        aosp_info = _get_aosp_build_info() or {}
+        aosp_root = str(aosp_info.get("aosp_root_dir") or "").strip()
+        src_dir = _resolve_aosp_source_dir(aosp_info)
+        if aosp_root or src_dir:
+            workspace_line = f"Workspace Paths: AOSP_ROOT_DIR=`{aosp_root or '-'}` | Active Source Dir=`{src_dir or '-'}`"
+    except Exception:
+        workspace_line = ""
+
     out = [
         f"=== SPEC-KIT FEATURE: {slug} ({meta.get('title')}) ===",
         f"Project: {meta.get('project') or '-'} | Target: {meta.get('aosp_version') or '-'} | RTC: {meta.get('rtc_id') or '-'} | Gerrit CL: {meta.get('gerrit_cl') or '-'}",
         f"Stage States: {json.dumps(meta.get('stage_states') or {})}",
         f"Outdated Flags: {json.dumps(meta.get('outdated') or {})}",
     ]
+    if workspace_line:
+        out.append(workspace_line)
     if rej_line:
         out.append(rej_line)
     out.extend([
