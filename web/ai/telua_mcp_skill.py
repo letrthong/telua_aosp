@@ -618,7 +618,7 @@ def resolve_skill_sources() -> List[dict]:
 
 
 SKILL_VALID_EXTS = {
-    ".md", ".rst", ".puml", ".mmd",
+    ".md", ".rst", ".puml", ".plantuml", ".uml", ".mmd", ".mermaid", ".skill",
     ".java", ".kt", ".aidl", ".c", ".cpp", ".h", ".hpp", ".py",
     ".sh", ".bat", ".config", ".json", ".template",
 }

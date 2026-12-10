@@ -482,6 +482,11 @@ function renderFlowArtifactPreview() {
     }
     const mChk = ln.match(/^\s*[-*]\s+\[([ xX])\]\s+(.*)$/);
     if (mChk && artKey === "tasks" && _flowCurrent?.meta?.slug) {
+      // Stage 04 (Tasks): show clean bullet points only — actual completion checkboxes belong in Stage 05 (Implement).
+      if (_flowSelectedStage !== "implement") {
+        html += `<div style="padding-left:14px;">• ${fmtInline(mChk[2])}</div>`;
+        continue;
+      }
       const checked = mChk[1].toLowerCase() === "x";
       const idx = taskIdx++;
       const isNextActive = !checked && !html.includes("flow-next-task-badge");
@@ -1039,7 +1044,7 @@ async function sendFlowStagePromptToAI(mode) {
       `1. Call \`speckit_read_context(slug="${slug}", stage="plan")\` to read \`constitution.md\`, \`spec.md\`, and the **Active Design/Plan Template**.\n` +
       `2. **MANDATORY TELUA RULES & SKILLS CHECK:** Call \`list_telua_skills()\` / \`search_knowledge(query="<language> rule clean code <topic>")\` and \`get_telua_skill(name=...)\` to fetch the exact Telua **rules & templates** for this language/feature (e.g. \`method_length_and_file_structure_rule.md\`, \`naming_rule.md\`, \`singleton_thread_safety_rule.md\`, \`thread_safety_concurrency_rule.md\`, \`unit_testability_rule.md\`, or matching \`C++\` skill), and inspect real target source files using \`grep_search\` and AST \`read_file\`${activeDocsDir ? ` (plus architecture docs in \`${activeDocsDir}\`)` : ""}.\n` +
       `3. **CLARIFY FIRST — ONE QUESTION AT A TIME (MANDATORY):** If \`spec.md\` is empty/too vague, target repository/source files cannot be located, or key architectural/design decisions (APIs, threading/locking, data flow, backward compatibility, or test scope) are unclear or missing, **DO NOT fabricate file paths, symbols, or design assumptions and DO NOT overwrite \`plan.md\` yet**. Briefly state what is missing. ${oneByOneClarifyRule}\n` +
-      `4. Only when you have real code context and clear requirements, strictly follow the **Active Design/Plan Template** and Telua Clean Code rules to write a concrete \`plan.md\` (including valid \`mermaid\` diagram and exact backticked file paths & symbols) and save it via \`speckit_write_artifact(slug="${slug}", stage="plan", content=...)\`.` +
+      `4. Only when you have real code context and clear requirements, strictly follow the **Active Design/Plan Template** and Telua Clean Code rules to write a concrete \`plan.md\` — MUST include: (a) a **Requirement & End-to-End Flowchart** (\`flowchart TD\`), (b) a **Detailed Component Diagram** (\`flowchart LR\` with \`subgraph\` layers, exact class/interface names & arrows), (c) a **Class Diagram** (\`classDiagram\` showing classes, interfaces, fields, methods & relationships), (d) **multiple Sequence Diagrams** (\`sequenceDiagram\`) covering Happy Path + Error/Edge/Concurrency/Lifecycle flows as needed (quote Mermaid labels containing \`()\` or \`&\`), and exact backticked file paths & symbols — then save it via \`speckit_write_artifact(slug="${slug}", stage="plan", content=...)\`.` +
       (mode === "replan" ? `\n5. Also update \`tasks.md\` via \`speckit_write_artifact(slug="${slug}", stage="tasks", content=...)\` while preserving unaffected completed \`[x]\` items.` : "");
   } else if (mode === "tasks") {
     prompt =
@@ -1054,7 +1059,7 @@ async function sendFlowStagePromptToAI(mode) {
       `2. **MANDATORY TELUA RULES & SKILLS CHECK (BEFORE CODING):** Call \`search_knowledge(query="<language> rule clean code <topic>")\` (VectorDB containing indexed \`telua_skill\`) AND \`list_telua_skills()\` / \`get_telua_skill(name=...)\` to load the exact Telua **rules & templates** for this task (e.g. \`method_length_and_file_structure_rule.md\`, \`naming_rule.md\`, \`singleton_thread_safety_rule.md\`, \`thread_safety_concurrency_rule.md\`, \`unit_testability_rule.md\`, \`SingletonTemplate.java\`, etc.). Strictly enforce every retrieved rule.\n` +
       `3. Pick the next unchecked \`- [ ]\` task in \`tasks.md\` (or if \`tasks.md\` is empty, implement the target files listed in \`plan.md\`).\n` +
       `4. Inspect existing target files with \`read_file\` (if modifying), then **MUST call \`write_file\` (for new files) or \`edit_file\` (for existing files) using the full resolved file path** to actually write/update the code on disk — **DO NOT just print code snippets in chat without calling \`write_file\`/\`edit_file\`**. (If Auto-Apply Edits is OFF, \`write_file\`/\`edit_file\` will stage an approval card for me to click **Approve & Write** — still call the tool normally.)\n` +
-      `5. Mark the completed task done via \`speckit_check_task(slug="${slug}", task_index=<idx>, done=true)\` (when \`tasks.md\` has checklist items).\n` +
+      `5. **STRICT CHECK-AFTER-DONE RULE:** ONLY call \`speckit_check_task(slug="${slug}", task_index=<idx>, done=true)\` **AFTER** that specific task is 100% finished and its \`write_file\`/\`edit_file\` returned \`[SUCCESS]\` on disk — **NEVER** mark a task done if the file write returned \`[PENDING USER APPROVAL]\` or \`[ERROR]\`, and **NEVER** pre-check tasks you have not finished yet.\n` +
       `6. Strictly respect all rules in \`constitution.md\` (never edit production code when writing unit tests) and briefly list which **Telua Skill / VectorDB rules** you applied in your final summary.`;
   } else if (mode === "verify_review") {
     prompt =

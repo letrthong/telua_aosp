@@ -3071,7 +3071,7 @@ TOOL_SCHEMAS = [
         "type": "function",
         "function": {
             "name": "speckit_check_task",
-            "description": "Check or uncheck a specific checklist item (0-based index) in a Spec-Kit feature's tasks.md as implementation progresses.",
+            "description": "Check or uncheck a specific checklist item (0-based index) in a Spec-Kit feature's tasks.md. STRICT: ONLY call with done=true AFTER that task's file changes have actually succeeded on disk ([SUCCESS]) — NEVER pre-check tasks before finishing them, and NEVER mark done=true if write_file/edit_file returned [PENDING USER APPROVAL] or [ERROR].",
             "parameters": {
                 "type": "object",
                 "properties": {
