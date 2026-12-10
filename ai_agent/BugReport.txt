@@ -158,6 +158,10 @@ Suggested fix:
 Chèn đoạn code vào vị trí con trỏ hiện tại trong 'xxxx.java'? (Mẹo: bôi đen 1 đoạn trong Visual Code trước để thay thế đúng đoạn đó.)
  
 TESTING GAPS (cross-cutting) — updated 2026-12-01
+--------------------------------------------------------------------
+
+Error: All endpoints failed for esc/glm-5.3-flashr: 504: Upstream request timed out
+
 --------------------------------------------------------------------------------
   DONE since first report (tests/test_ai_integrations.py):
     + test_bug001_private_skills_filtered_from_rag_by_default
