@@ -171,7 +171,9 @@ gram.plantuml
 --------------------------------------------------------------------------------
 run_tel cmd=grep -rn "SMS"
 -------------------------------------------------------------------------------
-
+ Running run_tel (grep -rln "SynthesizeTTSAbortStatusUpdate" /home)…
+ 
+--------------------------------------------------------------
   DONE since first report (tests/test_ai_integrations.py):
     + test_bug001_private_skills_filtered_from_rag_by_default
     + test_bug002_get_config_masks_apikey_and_post_preserves_secret
