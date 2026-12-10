@@ -58,6 +58,7 @@ from .ai_path import (
     is_path_allowed,
     normalize_workspace_path,
     resolve_aosp_source_dir_str,
+    resolve_knowledge_abs_path,
 )
 from .llm_providers import DEFAULT_MAX_TOOL_OUTPUT, _repo_root, get_ai_guardrails
 
@@ -189,6 +190,18 @@ def _kill_proc_tree(proc: subprocess.Popen) -> None:
             pass
 
 
+_SLOW_SHELL_SEARCH_RE = re.compile(
+    r"(?:^|[;&|]\s*)(?:"
+    r"(?:e|f)?grep\s+(?:[^\n|;&]*\s)?(?:-[a-zA-Z]*[rR][a-zA-Z]*|--recursive)\b"
+    r"|rg\s+"
+    r"|ag\s+"
+    r"|ack\s+"
+    r"|find\s+"
+    r")",
+    re.IGNORECASE,
+)
+
+
 def _tool_run_tel(args: dict) -> str:
     cmd = str(args.get("cmd", "")).strip()
     if not cmd:
@@ -196,6 +209,14 @@ def _tool_run_tel(args: dict) -> str:
     blocked = _cmd_is_blocked(cmd)
     if blocked:
         return f"[BLOCKED] command matches safety rule '{blocked}' and was not executed."
+    if _SLOW_SHELL_SEARCH_RE.search(cmd):
+        return (
+            "[BLOCKED BY PERFORMANCE GUARDRAIL] Do NOT run recursive shell grep/find/rg via `run_tel` "
+            "(can hang for minutes/hours on large 100GB–1TB AOSP trees). "
+            "Use `search_knowledge(query=...)` (VectorDB — instant indexed search) FIRST! "
+            "Only if VectorDB lacks specific details, use `grep_search(query=..., path='<specific_file_or_small_subdir>')` "
+            "or `read_file(path='<exact_Path_from_VectorDB>')`."
+        )
 
     # Determine working directory: explicit `cwd` -> Target Path dir (for `tel b`/`tel t`) -> toolkit root
     run_cwd = str(_repo_root())
@@ -347,6 +368,21 @@ def _get_active_docs_dir_path(root: Path) -> Optional[Path]:
     return (p_dd if p_dd.is_absolute() else (root / active_dd)).resolve()
 
 
+def _get_configured_source_dir_map() -> dict:
+    """Return {source_id: dir_str} for all configured MCP/VectorDB sources."""
+    out = {}
+    try:
+        from .telua_mcp_skill import get_all_configured_sources
+        for s in get_all_configured_sources():
+            sid = str(s.get("id") or "").strip()
+            d = s.get("dir")
+            if sid and d and Path(d).is_dir():
+                out[sid] = str(d)
+    except Exception:
+        pass
+    return out
+
+
 def _normalize_docs_and_workspace_path(
     raw_path: str,
     root: Path,
@@ -364,6 +400,7 @@ def _normalize_docs_and_workspace_path(
         active_docs_dir=active_docs_dir,
         target_dir=ctx_target,
         aosp_info=aosp_info,
+        source_dirs=_get_configured_source_dir_map(),
     )
 
 
@@ -384,6 +421,7 @@ def _resolve_workspace_or_docs_path(
         aosp_info = _get_aosp_build_info() if allow_aosp_root else None
     except Exception:
         aosp_info = None
+    src_dir_map = _get_configured_source_dir_map() if allow_sources else {}
 
     target = normalize_workspace_path(
         p_str,
@@ -391,6 +429,7 @@ def _resolve_workspace_or_docs_path(
         active_docs_dir=active_dd_path,
         target_dir=ctx_target,
         aosp_info=aosp_info,
+        source_dirs=src_dir_map,
     )
 
     extra_dirs: List[str] = []
@@ -1395,7 +1434,7 @@ def _parse_version_list(raw) -> List[str]:
     return out
 
 
-def _format_knowledge_hit(idx: int, rec: dict) -> str:
+def _format_knowledge_hit(idx: int, rec: dict, source_dirs: Optional[dict] = None) -> str:
     m = rec.get("meta") or {}
     proj = m.get("project") or "—"
     ver = m.get("aosp_version") or "generic"
@@ -1406,7 +1445,10 @@ def _format_knowledge_hit(idx: int, rec: dict) -> str:
     src_disp = f"{src_name} ({src_path})" if src_name and src_name != src_path else src_path
     topic = m.get("topic") or m.get("category") or "general"
     shard_lbl = rec.get("shard") or ""
-    return f"[{idx}] (Shard: {shard_lbl} | Project: {proj} | AOSP: {ver_disp} | Source: {src_disp} | Topic: {topic})\n{rec.get('text', '')}"
+    s_map = source_dirs if source_dirs is not None else _get_configured_source_dir_map()
+    real_path = resolve_knowledge_abs_path(m, source_dirs=s_map)
+    path_seg = f" | Path: {real_path}" if real_path else ""
+    return f"[{idx}] (Shard: {shard_lbl} | Project: {proj} | AOSP: {ver_disp} | Source: {src_disp}{path_seg} | Topic: {topic})\n{rec.get('text', '')}"
 
 
 def _is_private_rag_record(rec: dict) -> bool:

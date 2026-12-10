@@ -103,12 +103,37 @@ def resolve_aosp_source_dir_str(info: Optional[dict]) -> str:
     return pre.rstrip("/\\") or str(info.get("aosp_root_dir") or "").strip().rstrip("/\\")
 
 
+def resolve_knowledge_abs_path(meta: Optional[dict], source_dirs: Optional[dict] = None) -> str:
+    """Resolve the real on-disk file path for a VectorDB knowledge hit.
+
+    Uses stored `abs_path` when present; otherwise dynamically reconstructs it
+    from `source_dirs[source_id] / rel_path` so previously indexed VectorDB
+    records work immediately without needing a full re-index.
+    """
+    m = meta or {}
+    abs_p = str(m.get("abs_path") or "").strip()
+    if abs_p:
+        return abs_p
+    s_id = str(m.get("source_id") or "").strip()
+    rel = str(m.get("rel_path") or "").strip().lstrip("/\\")
+    if s_id and rel and source_dirs:
+        base = source_dirs.get(s_id)
+        if base:
+            try:
+                return (Path(base) / rel).resolve().as_posix()
+            except Exception:
+                clean_base = str(base).rstrip("/\\")
+                return f"{clean_base}/{rel}"
+    return ""
+
+
 def normalize_workspace_path(
     raw_path: str,
     root: Path,
     active_docs_dir: Optional[Path] = None,
     target_dir: str = "",
     aosp_info: Optional[dict] = None,
+    source_dirs: Optional[dict] = None,
 ) -> Path:
     """Normalize a user/LLM file path against Active_Docs_Dir, Target Path, AOSP project, or toolkit root.
 
@@ -232,6 +257,24 @@ def normalize_workspace_path(
                     cand_src = (p_src / clean_rel).resolve()
                     if cand_src.exists() or clean_rel.startswith(MODULE_REL_PREFIXES):
                         return cand_src
+            except Exception:
+                pass
+
+        # 3c. Configured MCP/VectorDB source dirs (handles "<source_id>/<rel_path>" or "<rel_path>")
+        if source_dirs:
+            try:
+                for s_id, s_dir in source_dirs.items():
+                    if not s_dir:
+                        continue
+                    p_sdir = Path(s_dir).resolve()
+                    if s_id and clean_rel.startswith(f"{s_id}/"):
+                        sub = clean_rel[len(s_id) + 1:]
+                        cand_s = (p_sdir / sub).resolve()
+                        if cand_s.exists():
+                            return cand_s
+                    cand_rel = (p_sdir / clean_rel).resolve()
+                    if cand_rel.exists():
+                        return cand_rel
             except Exception:
                 pass
 

@@ -288,7 +288,17 @@ function aiRenderMarkdown(mdText) {
     }
 
     const langLabel = (rawLang || normLang || "TEXT").toUpperCase();
-    const applyBtn = normLang !== "diff"
+    const rawLangLow = rawLang.toLowerCase();
+    const normLangLow = String(normLang || "").toLowerCase();
+    const nonApplyLangs = new Set([
+      "", "diff", "text", "txt", "plaintext", "plain",
+      "mermaid", "mmd", "plantuml", "puml", "dot", "graphviz",
+      "markdown", "md", "rst", "restructuredtext",
+      "bash", "sh", "shell", "zsh", "powershell", "ps1", "cmd", "bat", "console", "log", "output",
+    ]);
+    const looksLikeDiagram = /^\s*(?:sequenceDiagram|flowchart\b|graph\s+(?:TD|TB|LR|RL|BT)\b|classDiagram|stateDiagram|erDiagram|@startuml\b)/i.test(rawCode);
+    const showApplyBtn = !nonApplyLangs.has(rawLangLow) && !nonApplyLangs.has(normLangLow) && !looksLikeDiagram;
+    const applyBtn = showApplyBtn
       ? `<button type="button" class="btn btn-xs ai-code-btn-apply" data-code-id="${codeId}" data-lang="${esc(normLang)}" title="Chèn / áp dụng đoạn code này vào file đang mở trong Visual Code">⚡ Apply to Visual Code</button>`
       : "";
 

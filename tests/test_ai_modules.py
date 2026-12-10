@@ -744,6 +744,109 @@ class TestAgentToolsAndProviders(unittest.TestCase):
             # Verify one-question-at-a-time Clarify-First Gate & no-run_tel doc-stage rule in SYSTEM_PROMPT
             self.assertIn("ONE QUESTION AT A TIME", llm_providers.SYSTEM_PROMPT)
             self.assertIn("NO BUILD/TEST COMMANDS IN DOC STAGES", llm_providers.SYSTEM_PROMPT)
+            self.assertIn("VECTORDB-FIRST RULE", llm_providers.SYSTEM_PROMPT)
+
+            # Verify recursive shell grep/find via run_tel is blocked immediately (protects 1TB AOSP trees)
+            res_grep = agent_tools._tool_run_tel({"cmd": 'grep -rn "SMS" /opt/aosp'})
+            self.assertIn("BLOCKED BY PERFORMANCE GUARDRAIL", res_grep)
+            self.assertIn("search_knowledge", res_grep)
+            res_find = agent_tools._tool_run_tel({"cmd": "find . -name '*.java'"})
+            self.assertIn("BLOCKED BY PERFORMANCE GUARDRAIL", res_find)
+
+    def test_vectordb_index_java_examples_search_method_and_real_path(self):
+        """Index real Java files from repos/telua_skill/Java_Android/examples into a temp VectorDB,
+        search for a Java method, and verify both method chunk content and real on-disk path resolution.
+        """
+        examples_dir = REPO_ROOT / "repos" / "telua_skill" / "Java_Android" / "examples"
+        if not examples_dir.is_dir():
+            self.skipTest(f"Examples dir not present: {examples_dir}")
+
+        from web.ai.code_structure_engine import CodeStructureEngine
+        from web.ai.db.chroma import ChromaVectorDB
+
+        java_files = sorted(examples_dir.glob("*.java"))
+        self.assertGreater(len(java_files), 0, "Expected .java example files")
+
+        ids, docs, metas = [], [], []
+        for jf in java_files:
+            rel = jf.relative_to(examples_dir).as_posix()
+            content = jf.read_text(encoding="utf-8", errors="ignore")
+            meta_base = {
+                "source_id": "telua_examples",
+                "source_name": "Telua Java Examples",
+                "project": "demo_java",
+                "aosp_version": "a14",
+                "category": "examples",
+                "name": jf.name,
+                "rel_path": rel,
+                "scoped_path": f"telua_examples/{rel}",
+                "abs_path": jf.resolve().as_posix(),
+                "source": f"telua_examples/{rel}",
+                "ext": ".java",
+                "is_private": False,
+                "visibility": "public",
+            }
+            for ch in CodeStructureEngine.chunk_code_for_vector_db(content, rel, meta_base, max_chunk_chars=4000):
+                ids.append(ch["id"])
+                docs.append(ch["document"])
+                metas.append(ch["metadata"])
+
+        self.assertGreater(len(ids), 0, "Expected AST method chunks from Java_Android/examples")
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp_db_dir:
+            vdb = ChromaVectorDB(base_dir=Path(tmp_db_dir))
+            try:
+                vdb.upsert(ids=ids, documents=docs, metadatas=metas, project="demo_java", aosp_version="a14")
+
+                # Search for SingletonTemplate.init(Context) method
+                recs, _ = vdb.query(
+                    query_text="SingletonTemplate init getInstance volatile double checked locking",
+                    n_results=5,
+                    project="demo_java",
+                    aosp_version="a14",
+                )
+                self.assertGreater(len(recs), 0, "VectorDB query should return matching Java method chunks")
+
+                singleton_hits = [
+                    r for r in recs
+                    if "SingletonTemplate.java" in str((r.get("meta") or {}).get("rel_path") or "")
+                ]
+                self.assertGreater(len(singleton_hits), 0, f"Expected SingletonTemplate.java in hits: {[r.get('meta', {}).get('rel_path') for r in recs]}")
+
+                top_hit = singleton_hits[0]
+                top_meta = top_hit["meta"]
+                self.assertIn("SingletonTemplate", top_hit["text"])
+                # Real abs_path stored in VectorDB exists on disk
+                abs_path = Path(top_meta["abs_path"])
+                self.assertTrue(abs_path.is_file(), f"Indexed abs_path must exist: {abs_path}")
+
+                # _format_knowledge_hit includes real `| Path: ...` for both new and legacy (no abs_path) records
+                src_map = {"telua_examples": str(examples_dir)}
+                formatted_new = agent_tools._format_knowledge_hit(1, top_hit, source_dirs=src_map)
+                self.assertIn(f"| Path: {abs_path.as_posix()}", formatted_new)
+
+                legacy_hit = {"meta": {k: v for k, v in top_meta.items() if k != "abs_path"}, "text": top_hit["text"], "shard": top_hit.get("shard", "")}
+                formatted_legacy = agent_tools._format_knowledge_hit(1, legacy_hit, source_dirs=src_map)
+                self.assertIn(f"| Path: {abs_path.as_posix()}", formatted_legacy)
+
+                # Even if an LLM passes scoped_path ("telua_examples/SingletonTemplate.java") to read_file,
+                # _resolve_workspace_or_docs_path maps it to the real file on disk instead of "file not found".
+                fake_sources = [{"id": "telua_examples", "dir": str(examples_dir)}]
+                with patch("web.ai.telua_mcp_skill.get_all_configured_sources", return_value=fake_sources):
+                    resolved_p, err = agent_tools._resolve_workspace_or_docs_path(
+                        "telua_examples/SingletonTemplate.java",
+                        allow_sources=True,
+                        allow_docs=False,
+                        allow_aosp_root=False,
+                    )
+                self.assertEqual(err, "")
+                self.assertEqual(resolved_p, abs_path.resolve())
+            finally:
+                if hasattr(vdb, "close"):
+                    try:
+                        vdb.close()
+                    except Exception:
+                        pass
 
 
 if __name__ == "__main__":

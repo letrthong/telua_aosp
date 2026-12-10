@@ -1197,6 +1197,13 @@ def _run_sync_pipeline(collection_name: str, incremental: bool) -> dict:
         proj = str(s.get("project") or "aosp_aaos").strip().lower()
         aosp_ver = str(s.get("aosp_version") or "").strip().lower()
         api_lvl = s.get("api_level") or 0
+        abs_file_path = ""
+        try:
+            src_base = src.get("dir")
+            if src_base:
+                abs_file_path = (Path(src_base) / rel).resolve().as_posix()
+        except Exception:
+            abs_file_path = ""
         metadata = {
             "source_id": s_id,
             "source_name": s["source_name"],
@@ -1209,6 +1216,7 @@ def _run_sync_pipeline(collection_name: str, incremental: bool) -> dict:
             "title": s["title"],
             "rel_path": rel,
             "scoped_path": s["scoped_path"],
+            "abs_path": abs_file_path,
             "source": f"{s_id}/{rel}",
             "ext": ext,
             "type": "agent_skill",
