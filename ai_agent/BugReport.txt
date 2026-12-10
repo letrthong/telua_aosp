@@ -169,6 +169,9 @@ Error: All endpoints failed for esc/glm-5.3-flashr: 504: Upstream request timed 
 gram.plantuml   
   
 --------------------------------------------------------------------------------
+run_tel cmd=grep -rn "SMS"
+-------------------------------------------------------------------------------
+
   DONE since first report (tests/test_ai_integrations.py):
     + test_bug001_private_skills_filtered_from_rag_by_default
     + test_bug002_get_config_masks_apikey_and_post_preserves_secret
