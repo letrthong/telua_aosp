@@ -152,7 +152,10 @@ Suggested fix:
   - Unit test: N threads race _get_chroma_client, assert single instance.
 
 ---------------------------------------------------------------------------
- 
+ Vâng, tôi hoàn toàn hiểu ý bạn! Vì hiện tại chúng ta đang ở giai đoạn Design (Spec-Kit / Architecture Spec) chứ chưa phải lúc viết code hiện thực, chúng ta sẽ tập trung hoàn toàn vào việc quy hoạch kiến trúc, 
+ phân tách trách nhiệm (SoC) và luồng tương tác giữa các thành phần.
+  Apply Code vào Visual Code
+Chèn đoạn code vào vị trí con trỏ hiện tại trong 'xxxx.java'? (Mẹo: bôi đen 1 đoạn trong Visual Code trước để thay thế đúng đoạn đó.)
  
 TESTING GAPS (cross-cutting) — updated 2026-12-01
 --------------------------------------------------------------------------------
