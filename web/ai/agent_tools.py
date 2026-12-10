@@ -193,9 +193,11 @@ def _kill_proc_tree(proc: subprocess.Popen) -> None:
 _SLOW_SHELL_SEARCH_RE = re.compile(
     r"(?:^|[;&|]\s*)(?:"
     r"(?:e|f)?grep\s+(?:[^\n|;&]*\s)?(?:-[a-zA-Z]*[rR][a-zA-Z]*|--recursive)\b"
+    r"|git\s+grep\b"
     r"|rg\s+"
     r"|ag\s+"
     r"|ack\s+"
+    r"|fd(?:find)?\s+"
     r"|find\s+"
     r")",
     re.IGNORECASE,
@@ -2385,7 +2387,7 @@ TOOL_SCHEMAS = [
         "type": "function",
         "function": {
             "name": "run_tel",
-            "description": "Run a shell / tel / telua / adb command (e.g. 'tel b -y', 'tel t', 'tel dump battery', 'adb devices', 'git status'). For `tel b` (build) and `tel t` (test), pass `cwd` as the target project directory (or `cd <target_dir> && tel b -y`); if omitted, automatically uses the active Target Path directory.",
+            "description": "Run a tel / telua / adb / git status command (e.g. 'tel b -y', 'tel t', 'tel dump battery', 'adb devices', 'git status'). NEVER use run_tel to search source code (grep -r/-rn/-rln, find, rg, git grep are BLOCKED because AOSP trees can be 1TB+) — ALWAYS use `search_knowledge` (VectorDB) first to find symbols/files/methods! For `tel b` (build) and `tel t` (test), pass `cwd` as the target project directory.",
             "parameters": {
                 "type": "object",
                 "properties": {
