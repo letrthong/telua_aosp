@@ -163,7 +163,10 @@ TESTING GAPS (cross-cutting) — updated 2026-12-01
 Error: All endpoints failed for esc/glm-5.3-flashr: 504: Upstream request timed out
 ---------------------------
  run_tel live output
-   grep -rln 
+   grep -rln
+----------------------
+
+gram.plantuml   
   
 --------------------------------------------------------------------------------
   DONE since first report (tests/test_ai_integrations.py):
