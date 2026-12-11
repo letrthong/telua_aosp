@@ -994,6 +994,27 @@ class TestAgentToolsAndProviders(unittest.TestCase):
             self.assertFalse(res_off["enabled"])
             self.assertEqual(m_sync.call_count, 0)
 
+    def test_list_and_get_telua_skills_full_and_fallback(self):
+        # 1. Full listing shows all rules & examples without [:45] truncation
+        full_out = agent_tools._tool_list_telua_skills({})
+        self.assertIn("[telua_skill:rules]", full_out)
+        self.assertIn("[telua_skill:examples]", full_out)
+        self.assertIn("unit_testability_rule.md", full_out)
+        self.assertIn("UnitTestTemplate.java", full_out)
+
+        # 2. Passing repo folder name as category ("Java_Android") falls back cleanly instead of 0 results
+        fb_out = agent_tools._tool_list_telua_skills({"source": "telua_skill", "category": "Java_Android"})
+        self.assertIn("[telua_skill:rules]", fb_out)
+        self.assertIn("[telua_skill:examples]", fb_out)
+
+        # 3. Singular/substring category ("rule") matches "rules"
+        rule_out = agent_tools._tool_list_telua_skills({"source": "telua_skill", "category": "rule"})
+        self.assertIn("method_length_and_file_structure_rule.md", rule_out)
+
+        # 4. get_telua_skill keyword fallback ("singleton") returns matching rules/templates
+        kw_out = agent_tools._tool_get_telua_skill({"name": "singleton"})
+        self.assertIn("singleton_thread_safety_rule.md", kw_out)
+
 
 if __name__ == "__main__":
     unittest.main()

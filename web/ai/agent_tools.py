@@ -2381,9 +2381,29 @@ def _tool_list_telua_skills(args: dict) -> str:
     src = str(args.get("source", "")).strip()
     kw = str(args.get("keyword", "")).strip().lower()
     from .telua_mcp_skill import scan_skills
-    skills = scan_skills(source_id=src if src else None)
+    all_skills = scan_skills(source_id=src if src else None)
+    skills = list(all_skills)
+    fallback_note = ""
     if cat:
-        skills = [s for s in skills if s["category"].lower() == cat.lower()]
+        cat_low = cat.lower()
+        exact = [s for s in skills if s["category"].lower() == cat_low]
+        if exact:
+            skills = exact
+        else:
+            # Handle plural/substring (e.g. "rule"->"rules", "example"->"examples") or repo-level names like "Java_Android"
+            fuzzy = [
+                s for s in skills
+                if cat_low in s["category"].lower()
+                or s["category"].lower() in cat_low
+                or cat_low in str(s.get("rel_path") or "").lower()
+            ]
+            if fuzzy:
+                skills = fuzzy
+            else:
+                # e.g. category="Java_Android" when base dir is already repos/telua_skill/Java_Android
+                fallback_note = f"(Note: no category named '{cat}' — categories are e.g. 'rules', 'examples', 'design', 'docs'. Showing all {len(all_skills)} items grouped by category.)\n"
+                cat = ""
+                skills = all_skills
     if kw:
         skills = [
             s for s in skills
@@ -2415,7 +2435,7 @@ def _tool_list_telua_skills(args: dict) -> str:
         )
         return (prio, sid, cname)
 
-    out_lines = [f"Found {len(skills)} skills/rules across all configured repositories (call `get_telua_skill(name=...)` to read any file):"]
+    out_lines = [f"{fallback_note}Found {len(skills)} skills/rules across all configured repositories (call `get_telua_skill(name=...)` to read any file):"]
     for (sid, cname), names in sorted(grouped.items(), key=_group_order):
         out_lines.append(f"- **[{sid}:{cname}] ({len(names)})**: " + ", ".join(sorted(names)))
     return "\n".join(out_lines)
