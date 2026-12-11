@@ -820,6 +820,7 @@ def _fetch_inline_bm25_context(path: str, prefix: str, max_chars: int = 1400, ti
         from concurrent.futures import TimeoutError as FuturesTimeoutError
         from .ai_executors import get_vscode_pool
         from .db import get_vector_db
+        from .db.utils import strip_chunk_header
     except Exception:
         return ""
 
@@ -841,16 +842,7 @@ def _fetch_inline_bm25_context(path: str, prefix: str, max_chars: int = 1400, ti
             rel = str(meta.get("rel_path") or meta.get("source") or "").strip()
             if cur_name and rel.lower().endswith(cur_name):
                 continue
-            body_lines = str(rec.get("text") or "").splitlines()
-            # Strip metadata header lines (PROJECT:/SOURCE:/FILE:)
-            skip = 0
-            for i_ln, ln in enumerate(body_lines[:6]):
-                if ln.startswith(("PROJECT:", "SOURCE:", "FILE:", "CLASS:", "METHOD:", "CATEGORY:", "TITLE:", "SUMMARY:")):
-                    skip = i_ln + 1
-                elif not ln.strip() and skip > 0:
-                    skip = i_ln + 1
-                    break
-            snippet = "\n".join(body_lines[skip:]).strip()[:460]
+            snippet = "\n".join(strip_chunk_header(str(rec.get("text") or ""))).strip()[:460]
             if not snippet:
                 continue
             block = f"// Ref: {rel or 'indexed'}\n{snippet}"

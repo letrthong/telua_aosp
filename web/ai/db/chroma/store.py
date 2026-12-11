@@ -33,9 +33,9 @@ from ..base import (
 )
 from ..bm25_index import (
     ShardBM25Index,
-    is_symbol_like_query,
     merge_hybrid_rrf,
 )
+from ..utils import resolve_search_params
 
 
 def _chroma_where(project: str = "", aosp_version: str = "", source_id: str = "") -> Optional[dict]:
@@ -65,6 +65,13 @@ class ChromaVectorDB(VectorDB):
         self._lock = threading.Lock()
         self._clients: Dict[str, object] = {}
         self._bm25_indices: Dict[str, ShardBM25Index] = {}
+
+    def _open_collection(self, db_path: Path, collection_name: str):
+        client = self._get_client(db_path)
+        ef = self._get_embedding_fn()
+        if ef is not None:
+            return client.get_or_create_collection(name=collection_name, embedding_function=ef)
+        return client.get_or_create_collection(name=collection_name)
 
     def _get_bm25_index(self, db_path: Path, shard_name: str) -> ShardBM25Index:
         key = str(db_path.resolve())
@@ -218,29 +225,14 @@ class ChromaVectorDB(VectorDB):
         if not dbs:
             return [], []
 
-        mode = str(search_mode or "hybrid").strip().lower()
-        if mode not in ("hybrid", "vector", "keyword"):
-            mode = "hybrid"
-        eff_alpha = max(0.0, min(1.0, float(alpha)))
-        if mode == "keyword":
-            eff_alpha = 0.0
-        elif mode == "vector":
-            eff_alpha = 1.0
-        elif abs(eff_alpha - 0.5) < 1e-6 and is_symbol_like_query(query_text):
-            # Tilt toward exact BM25s match when query looks like an identifier (e.g. SynthesizeTTSAbortStatusUpdate)
-            eff_alpha = 0.3
-
-        use_vector = eff_alpha > 0.0
-        use_bm25 = eff_alpha < 1.0
+        _mode, eff_alpha, use_vector, use_bm25 = resolve_search_params(search_mode, alpha, query_text)
         fetch_k = max(n_results * 2, 8) if (use_vector and use_bm25) else n_results
 
         queried: List[str] = []
         shard_cols: List[Tuple[str, Path, bool, Any, int]] = []
         for key, path, is_legacy in dbs:
             try:
-                client = self._get_client(path)
-                ef = self._get_embedding_fn()
-                col = client.get_or_create_collection(name=collection_name, embedding_function=ef) if ef is not None else client.get_or_create_collection(name=collection_name)
+                col = self._open_collection(path, collection_name)
                 cnt = col.count()
                 if cnt <= 0:
                     continue
@@ -363,9 +355,7 @@ class ChromaVectorDB(VectorDB):
         deleted = 0
         for _key, path, _is_legacy in self._matching_shards(project=project, aosp_version=aosp_version):
             try:
-                client = self._get_client(path)
-                ef = self._get_embedding_fn()
-                col = client.get_or_create_collection(name=collection_name, embedding_function=ef) if ef is not None else client.get_or_create_collection(name=collection_name)
+                col = self._open_collection(path, collection_name)
                 before = col.count()
                 col.delete(where={"source_id": sid})
                 self._invalidate_bm25(path)

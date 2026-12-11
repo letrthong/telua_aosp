@@ -1159,6 +1159,7 @@ def _bm25_search_for_vscode(
         from ai.ai_executors import get_vscode_pool
         from ai.ai_path import resolve_knowledge_abs_path
         from ai.db import get_vector_db
+        from ai.db.utils import find_matching_line_in_chunk
         from ai.telua_mcp_skill import get_all_configured_sources
     except Exception:
         return []
@@ -1189,8 +1190,6 @@ def _bm25_search_for_vscode(
             if sid and s.get("dir"):
                 src_map[sid] = str(s["dir"])
 
-        q_low = q.lower()
-        sym_re = re.compile(rf"\b{re.escape(q)}\b") if symbol_only and re.match(r"^[A-Za-z_]\w*$", q) else None
         out: List[dict] = []
         seen = set()
         for rec in recs:
@@ -1201,40 +1200,16 @@ def _bm25_search_for_vscode(
             p_abs = Path(abs_str)
             if not p_abs.is_file():
                 continue
-            text = str(rec.get("text") or "")
-            start_line = int(meta.get("start_line") or 1)
-            # Find exact matching line inside chunk body
-            match_line = start_line
-            match_col = 1
-            preview = ""
-            body_lines = text.splitlines()
-            # Skip metadata header lines injected by chunk_code_for_vector_db (PROJECT: / SOURCE: / FILE:)
-            header_skip = 0
-            for i_ln, ln in enumerate(body_lines[:6]):
-                if ln.startswith(("PROJECT:", "SOURCE:", "FILE:", "CLASS:", "METHOD:", "CATEGORY:", "TITLE:", "SUMMARY:")):
-                    header_skip = i_ln + 1
-                elif not ln.strip() and header_skip > 0:
-                    header_skip = i_ln + 1
-                    break
-            code_lines = body_lines[header_skip:]
-            for idx_c, ln in enumerate(code_lines):
-                if sym_re is not None:
-                    m = sym_re.search(ln)
-                    if m:
-                        match_line = start_line + idx_c
-                        match_col = m.start() + 1
-                        preview = ln.strip()[:160]
-                        break
-                elif q_low in ln.lower():
-                    match_line = start_line + idx_c
-                    match_col = ln.lower().find(q_low) + 1
-                    preview = ln.strip()[:160]
-                    break
-            if not preview:
-                if symbol_only and sym_re is not None and not sym_re.search(text):
-                    continue
-                first_non_empty = next((ln.strip() for ln in code_lines if ln.strip()), "")
-                preview = first_non_empty[:160] or p_abs.name
+            found = find_matching_line_in_chunk(
+                str(rec.get("text") or ""),
+                q,
+                start_line=int(meta.get("start_line") or 1),
+                symbol_only=symbol_only,
+                fallback_name=p_abs.name,
+            )
+            if found is None:
+                continue
+            match_line, match_col, preview = found
 
             # Map to active Visual Code root if inside it, else open via safe "indexed" root
             target_root = "indexed"

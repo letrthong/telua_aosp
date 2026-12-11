@@ -33,6 +33,8 @@ from collections import Counter
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from .utils import is_symbol_like_query, matches_meta_filters
+
 try:
     import bm25s as _bm25s  # type: ignore
     HAS_BM25S = True
@@ -42,7 +44,6 @@ except Exception:
 
 _TOKEN_SPLIT_RE = re.compile(r"[A-Za-z0-9_]+")
 _CAMEL_BOUNDARY_RE = re.compile(r"(?<=[a-z0-9])(?=[A-Z])|(?<=[A-Z])(?=[A-Z][a-z])")
-_SYMBOL_LIKE_RE = re.compile(r"^[A-Za-z0-9_./:-]+$")
 
 
 def tokenize_code(text: str) -> List[str]:
@@ -70,18 +71,6 @@ def tokenize_code(text: str) -> List[str]:
                     if len(sub_low) >= 2 and sub_low != low:
                         tokens.append(sub_low)
     return tokens
-
-
-def is_symbol_like_query(query: str) -> bool:
-    """Return True when a query looks like an exact code identifier/symbol (e.g. SynthesizeTTSAbortStatusUpdate)."""
-    q = str(query or "").strip()
-    if not q or " " in q:
-        return False
-    if not _SYMBOL_LIKE_RE.match(q):
-        return False
-    has_camel = any(c.isupper() for c in q) and any(c.islower() for c in q)
-    has_sep = ("_" in q) or ("." in q) or ("::" in q)
-    return has_camel or has_sep
 
 
 class _PurePythonBM25:
@@ -314,20 +303,12 @@ class ShardBM25Index:
             elif isinstance(self._retriever, _PurePythonBM25):
                 raw_pairs = self._retriever.search(q_tokens, top_k=k_fetch)
 
-            sid_f = str(source_id or "").strip().lower()
-            proj_f = str(project or "").strip().lower()
-            ver_f = str(aosp_version or "").strip().lower()
-
             hits: List[dict] = []
             for idx, score in raw_pairs:
                 if idx < 0 or idx >= self._doc_count:
                     continue
                 meta = self._metas[idx] or {}
-                if sid_f and str(meta.get("source_id") or "").strip().lower() != sid_f:
-                    continue
-                if proj_f and str(meta.get("project") or "").strip().lower() != proj_f:
-                    continue
-                if ver_f and str(meta.get("aosp_version") or "").strip().lower() != ver_f:
+                if not matches_meta_filters(meta, source_id=source_id, project=project, aosp_version=aosp_version):
                     continue
                 hits.append({
                     "id": self._ids[idx],
