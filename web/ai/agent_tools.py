@@ -2376,15 +2376,49 @@ def _tool_get_telua_skill(args: dict) -> str:
     return f"[ERROR] skill/rule not found: {name}. Call `list_telua_skills()` to see available rules and templates."
 
 def _tool_list_telua_skills(args: dict) -> str:
-    """List available skills in telua_skill/Java_Android and claude-code-java."""
+    """List ALL available rules, templates, and skills grouped cleanly by source & category (no truncation)."""
     cat = str(args.get("category", "")).strip()
     src = str(args.get("source", "")).strip()
+    kw = str(args.get("keyword", "")).strip().lower()
     from .telua_mcp_skill import scan_skills
     skills = scan_skills(source_id=src if src else None)
     if cat:
         skills = [s for s in skills if s["category"].lower() == cat.lower()]
-    lines = [f"- [{s.get('source_id')}:{s['category']}] {s['name']} - {s.get('title')}: {s['summary']}" for s in skills[:45]]
-    return f"Found {len(skills)} skills across configured repositories:\n" + "\n".join(lines)
+    if kw:
+        skills = [
+            s for s in skills
+            if kw in f"{s.get('name','')} {s.get('rel_path','')} {s.get('title','')} {s.get('summary','')}".lower()
+        ]
+    if not skills:
+        return "No matching Telua skills/rules found."
+
+    # Detailed listing when filtered to a specific category/keyword
+    if cat or kw:
+        lines = [
+            f"- [{s.get('source_id')}:{s['category']}] `{s['name']}` — {s.get('title')}: {s.get('summary')}"
+            for s in skills
+        ]
+        return f"Found {len(skills)} matching skills/rules:\n" + "\n".join(lines)
+
+    # Full grouped overview (shows 100% of rules & examples without cutting off at [:45])
+    grouped: dict = {}
+    for s in skills:
+        gkey = (str(s.get("source_id") or "skill"), str(s.get("category") or "other"))
+        grouped.setdefault(gkey, []).append(str(s.get("name") or ""))
+
+    def _group_order(item):
+        (sid, cname), _ = item
+        prio = 0 if (sid == "telua_skill" and cname == "rules") else (
+            1 if (sid == "telua_skill" and cname == "examples") else (
+                2 if sid == "telua_skill" else 3
+            )
+        )
+        return (prio, sid, cname)
+
+    out_lines = [f"Found {len(skills)} skills/rules across all configured repositories (call `get_telua_skill(name=...)` to read any file):"]
+    for (sid, cname), names in sorted(grouped.items(), key=_group_order):
+        out_lines.append(f"- **[{sid}:{cname}] ({len(names)})**: " + ", ".join(sorted(names)))
+    return "\n".join(out_lines)
 
 # OpenAI-style tool schemas (also converted for Anthropic).
 TOOL_SCHEMAS = [
@@ -2469,12 +2503,13 @@ TOOL_SCHEMAS = [
         "type": "function",
         "function": {
             "name": "list_telua_skills",
-            "description": "List available engineering skills, templates, rules, and patterns across telua_skill (Java_Android) and claude-code-java.",
+            "description": "List ALL Telua coding rules (Java_Android/rules/*), reference templates (Java_Android/examples/*), and Claude Code Java skills without truncation. Filter by category='rules' or category='examples', source='telua_skill', or keyword.",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "source": {"type": "string", "description": "Optional source filter: 'telua_skill' or 'claude_code_java'"},
-                    "category": {"type": "string", "description": "Optional category filter: rules, examples, design, concurrency-review, spring-boot-patterns, security-audit, etc."},
+                    "category": {"type": "string", "description": "Optional category filter: 'rules', 'examples', 'design', 'tasks', 'concurrency-review', 'spring-boot-patterns', 'security-audit', etc."},
+                    "keyword": {"type": "string", "description": "Optional keyword filter across skill/rule names and summaries (e.g. 'singleton', 'handler', 'thread')"},
                 },
             },
         },
