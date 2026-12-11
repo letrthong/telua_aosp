@@ -20,6 +20,7 @@ import gc
 import shutil
 import sys
 import threading
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -29,6 +30,11 @@ from ..base import (
     clean_tag,
     parse_shard_key,
     shard_key,
+)
+from ..bm25_index import (
+    ShardBM25Index,
+    is_symbol_like_query,
+    merge_hybrid_rrf,
 )
 
 
@@ -58,6 +64,27 @@ class ChromaVectorDB(VectorDB):
         super().__init__(base_dir=base_dir, config=config)
         self._lock = threading.Lock()
         self._clients: Dict[str, object] = {}
+        self._bm25_indices: Dict[str, ShardBM25Index] = {}
+
+    def _get_bm25_index(self, db_path: Path, shard_name: str) -> ShardBM25Index:
+        key = str(db_path.resolve())
+        with self._lock:
+            idx = self._bm25_indices.get(key)
+            if idx is None:
+                idx = ShardBM25Index(db_path, shard_name)
+                self._bm25_indices[key] = idx
+            return idx
+
+    def _invalidate_bm25(self, db_path: Path) -> None:
+        key = str(db_path.resolve())
+        with self._lock:
+            idx = self._bm25_indices.get(key)
+        if idx is not None:
+            idx.invalidate()
+        else:
+            bm25_dir = db_path / "bm25s"
+            if bm25_dir.exists():
+                shutil.rmtree(bm25_dir, ignore_errors=True)
 
     @property
     def shards_dir(self) -> Path:
@@ -153,6 +180,7 @@ class ChromaVectorDB(VectorDB):
         if embeddings is not None:
             kwargs["embeddings"] = embeddings
         col.upsert(**kwargs)
+        self._invalidate_bm25(self.shards_dir / shard_key(project, aosp_version))
 
     def add(
         self,
@@ -169,7 +197,9 @@ class ChromaVectorDB(VectorDB):
         if embedding is not None:
             kwargs["embeddings"] = [embedding]
         col.add(**kwargs)
-        return shard_key(project, aosp_version)
+        sk = shard_key(project, aosp_version)
+        self._invalidate_bm25(self.shards_dir / sk)
+        return sk
 
     def query(
         self,
@@ -183,13 +213,29 @@ class ChromaVectorDB(VectorDB):
         alpha: float = 0.5,
         query_embedding: Optional[List[float]] = None,
     ) -> Tuple[List[dict], List[str]]:
-        # ChromaDB performs vector similarity search (search_mode / alpha accepted for interface compatibility).
+        """Query matching ChromaDB shard(s) using Hybrid (parallel Vector + BM25s RRF), Vector, or Keyword mode."""
         dbs = self._matching_shards(project=project, aosp_version=aosp_version)
         if not dbs:
             return [], []
 
-        hits: List[dict] = []
+        mode = str(search_mode or "hybrid").strip().lower()
+        if mode not in ("hybrid", "vector", "keyword"):
+            mode = "hybrid"
+        eff_alpha = max(0.0, min(1.0, float(alpha)))
+        if mode == "keyword":
+            eff_alpha = 0.0
+        elif mode == "vector":
+            eff_alpha = 1.0
+        elif abs(eff_alpha - 0.5) < 1e-6 and is_symbol_like_query(query_text):
+            # Tilt toward exact BM25s match when query looks like an identifier (e.g. SynthesizeTTSAbortStatusUpdate)
+            eff_alpha = 0.3
+
+        use_vector = eff_alpha > 0.0
+        use_bm25 = eff_alpha < 1.0
+        fetch_k = max(n_results * 2, 8) if (use_vector and use_bm25) else n_results
+
         queried: List[str] = []
+        shard_cols: List[Tuple[str, Path, bool, Any, int]] = []
         for key, path, is_legacy in dbs:
             try:
                 client = self._get_client(path)
@@ -199,36 +245,88 @@ class ChromaVectorDB(VectorDB):
                 if cnt <= 0:
                     continue
                 queried.append(key)
-                where = _chroma_where(
-                    project=project if is_legacy else "",
-                    aosp_version=aosp_version if is_legacy else "",
-                    source_id=source_id,
-                )
-                q_kwargs: Dict[str, Any] = {"n_results": min(n_results, cnt)}
-                if query_embedding is not None:
-                    q_kwargs["query_embeddings"] = [query_embedding]
-                else:
-                    q_kwargs["query_texts"] = [query_text]
-                if where:
-                    q_kwargs["where"] = where
-                res = col.query(**q_kwargs)
-                docs = (res.get("documents") or [[]])[0]
-                metas = (res.get("metadatas") or [[]])[0]
-                dists = (res.get("distances") or [[]])[0]
-                for idx, (doc, meta) in enumerate(zip(docs, metas)):
-                    dist = float(dists[idx]) if idx < len(dists) and dists[idx] is not None else 0.0
-                    hits.append({
-                        "text": doc,
-                        "meta": meta or {},
-                        "distance": dist,
-                        "shard": key,
-                    })
+                shard_cols.append((key, path, is_legacy, col, cnt))
             except Exception as exc:
-                print(f"[Telua ChromaDB] query failed on shard '{key}': {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
+                print(f"[Telua ChromaDB] shard open failed on '{key}': {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
                 continue
 
-        hits.sort(key=lambda h: h["distance"])
-        return hits[:n_results], queried
+        if not shard_cols:
+            return [], []
+
+        def _run_vector_search() -> List[dict]:
+            v_hits: List[dict] = []
+            for key, _path, is_legacy, col, cnt in shard_cols:
+                try:
+                    where = _chroma_where(
+                        project=project if is_legacy else "",
+                        aosp_version=aosp_version if is_legacy else "",
+                        source_id=source_id,
+                    )
+                    q_kwargs: Dict[str, Any] = {"n_results": min(fetch_k, cnt)}
+                    if query_embedding is not None:
+                        q_kwargs["query_embeddings"] = [query_embedding]
+                    else:
+                        q_kwargs["query_texts"] = [query_text]
+                    if where:
+                        q_kwargs["where"] = where
+                    res = col.query(**q_kwargs)
+                    ids_out = (res.get("ids") or [[]])[0]
+                    docs = (res.get("documents") or [[]])[0]
+                    metas = (res.get("metadatas") or [[]])[0]
+                    dists = (res.get("distances") or [[]])[0]
+                    for idx, (doc, meta) in enumerate(zip(docs, metas)):
+                        dist = float(dists[idx]) if idx < len(dists) and dists[idx] is not None else 0.0
+                        doc_id = str(ids_out[idx]) if idx < len(ids_out) else ""
+                        v_hits.append({
+                            "id": doc_id,
+                            "text": doc,
+                            "meta": meta or {},
+                            "distance": dist,
+                            "shard": key,
+                            "search_engine": "vector",
+                        })
+                except Exception as exc:
+                    print(f"[Telua ChromaDB] vector query failed on shard '{key}': {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
+            v_hits.sort(key=lambda h: h["distance"])
+            return v_hits
+
+        def _run_bm25_search() -> List[dict]:
+            b_hits: List[dict] = []
+            for key, path, is_legacy, col, _cnt in shard_cols:
+                try:
+                    bm25_idx = self._get_bm25_index(path, key)
+                    bm25_idx.ensure_synced_with_collection(col)
+                    b_hits.extend(
+                        bm25_idx.query(
+                            query_text=query_text,
+                            n_results=fetch_k,
+                            source_id=source_id,
+                            project=project if is_legacy else "",
+                            aosp_version=aosp_version if is_legacy else "",
+                        )
+                    )
+                except Exception as exc:
+                    print(f"[Telua BM25s] query failed on shard '{key}': {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
+            b_hits.sort(key=lambda h: -float(h.get("bm25_score") or 0.0))
+            return b_hits
+
+        if use_vector and use_bm25:
+            # Parallel 2-thread execution: VectorDB + BM25s sidecar, then Weighted RRF merge
+            with ThreadPoolExecutor(max_workers=2, thread_name_prefix="telua-hybrid") as ex:
+                fut_vec = ex.submit(_run_vector_search)
+                fut_bm25 = ex.submit(_run_bm25_search)
+                vec_hits = fut_vec.result()
+                bm25_hits = fut_bm25.result()
+            if bm25_hits and vec_hits:
+                return merge_hybrid_rrf(vec_hits, bm25_hits, alpha=eff_alpha, n_results=n_results), queried
+            if bm25_hits:
+                return bm25_hits[:n_results], queried
+            return vec_hits[:n_results], queried
+
+        if use_bm25:
+            return _run_bm25_search()[:n_results], queried
+
+        return _run_vector_search()[:n_results], queried
 
     def delete_ids(
         self,
@@ -247,6 +345,7 @@ class ChromaVectorDB(VectorDB):
             col = self._get_collection(project, aosp_version, collection_name)
             before = col.count()
             col.delete(ids=list(dict.fromkeys(ids)))
+            self._invalidate_bm25(db_path)
             return max(0, before - col.count())
         except Exception:
             return 0
@@ -269,6 +368,7 @@ class ChromaVectorDB(VectorDB):
                 col = client.get_or_create_collection(name=collection_name, embedding_function=ef) if ef is not None else client.get_or_create_collection(name=collection_name)
                 before = col.count()
                 col.delete(where={"source_id": sid})
+                self._invalidate_bm25(path)
                 deleted += max(0, before - col.count())
             except Exception:
                 continue
@@ -285,6 +385,7 @@ class ChromaVectorDB(VectorDB):
         target = (self.shards_dir / sk).resolve()
         with self._lock:
             client = self._clients.pop(str(target), None)
+            self._bm25_indices.pop(str(target), None)
         if client is not None:
             try:
                 sys_obj = getattr(client, "_system", None)

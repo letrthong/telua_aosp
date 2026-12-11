@@ -324,7 +324,6 @@ def _tool_run_tel(args: dict) -> str:
                     proc.stdout.close()
             except Exception:
                 pass
-        unregister_subprocess(proc)
             t_read.join(timeout=1.0)
             partial = ("".join(head_lines) + "".join(tail_lines)).strip()
             tail = partial[-1500:] if partial else "(no output)"
@@ -341,7 +340,6 @@ def _tool_run_tel(args: dict) -> str:
                     proc.stdout.close()
             except Exception:
                 pass
-        unregister_subprocess(proc)
             t_read.join(timeout=0.5)
         else:
             try:

@@ -848,6 +848,120 @@ class TestAgentToolsAndProviders(unittest.TestCase):
                     except Exception:
                         pass
 
+    def test_bm25_hybrid_rrf_and_v1_v2_shard_isolation(self):
+        """Verify per-shard BM25s storage (v1 vs v2 isolation), exact-symbol keyword search,
+        parallel Vector + BM25s hybrid RRF merge, and shard-scoped invalidation.
+        """
+        from web.ai.db.bm25_index import is_symbol_like_query, merge_hybrid_rrf, tokenize_code
+        from web.ai.db.chroma import ChromaVectorDB
+
+        # 1. Code-aware tokenizer & symbol detection
+        toks = tokenize_code("SynthesizeTTSAbortStatusUpdate")
+        self.assertIn("synthesizettsabortstatusupdate", toks)
+        self.assertIn("synthesize", toks)
+        self.assertIn("tts", toks)
+        self.assertTrue(is_symbol_like_query("SynthesizeTTSAbortStatusUpdate"))
+        self.assertFalse(is_symbol_like_query("how does audio ducking work"))
+
+        # 2. Pure RRF merge boosts documents present in both vector and BM25 lists
+        merged = merge_hybrid_rrf(
+            vector_hits=[
+                {"id": "d_vec", "text": "semantic only", "shard": "s1", "meta": {}},
+                {"id": "d_both", "text": "both match", "shard": "s1", "meta": {}},
+            ],
+            bm25_hits=[
+                {"id": "d_both", "text": "both match", "shard": "s1", "meta": {}, "bm25_score": 8.5, "search_engine": "bm25s"},
+                {"id": "d_kw", "text": "keyword only", "shard": "s1", "meta": {}, "bm25_score": 4.2, "search_engine": "bm25s"},
+            ],
+            alpha=0.5,
+            n_results=3,
+        )
+        self.assertEqual(merged[0]["id"], "d_both")
+        self.assertIn("rrf_score", merged[0])
+
+        # 3. End-to-end v1 vs v2 shard isolation inside ChromaVectorDB (using fixed embeddings for speed)
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as tmp_dir:
+            vdb = ChromaVectorDB(base_dir=Path(tmp_dir))
+            try:
+                vdb.upsert(
+                    ids=["v1_a", "v1_b"],
+                    documents=[
+                        "public class LegacyAudioRouterV1 { void SynthesizeTTSAbortStatusUpdate() {} }",
+                        "public class VolumeHelperV1 { void muteStream() {} }",
+                    ],
+                    metadatas=[
+                        {"source_id": "src_v1", "project": "demo_bm25", "aosp_version": "v1", "rel_path": "v1/LegacyAudioRouterV1.java"},
+                        {"source_id": "src_v1", "project": "demo_bm25", "aosp_version": "v1", "rel_path": "v1/VolumeHelperV1.java"},
+                    ],
+                    embeddings=[[0.1, 0.9, 0.0], [0.9, 0.1, 0.0]],
+                    project="demo_bm25",
+                    aosp_version="v1",
+                )
+                vdb.upsert(
+                    ids=["v2_a"],
+                    documents=[
+                        "public class ModernCarAudioRouterV2 { void SynthesizeTTSAbortStatusUpdateV2() {} }",
+                    ],
+                    metadatas=[
+                        {"source_id": "src_v2", "project": "demo_bm25", "aosp_version": "v2", "rel_path": "v2/ModernCarAudioRouterV2.java"},
+                    ],
+                    embeddings=[[0.0, 0.0, 1.0]],
+                    project="demo_bm25",
+                    aosp_version="v2",
+                )
+
+                # Keyword search in v1 finds v1 exact symbol and NEVER leaks v2
+                v1_kw, v1_shards = vdb.query(
+                    query_text="SynthesizeTTSAbortStatusUpdate",
+                    n_results=4,
+                    project="demo_bm25",
+                    aosp_version="v1",
+                    search_mode="keyword",
+                )
+                self.assertEqual(v1_shards, ["demo_bm25__v1"])
+                self.assertEqual(len(v1_kw), 1)
+                self.assertEqual(v1_kw[0]["id"], "v1_a")
+                self.assertTrue((Path(tmp_dir) / "shards" / "demo_bm25__v1" / "bm25s" / "docs_meta.json").is_file())
+
+                # Keyword search in v2 finds v2 symbol and NEVER leaks v1
+                v2_kw, v2_shards = vdb.query(
+                    query_text="ModernCarAudioRouterV2",
+                    n_results=4,
+                    project="demo_bm25",
+                    aosp_version="v2",
+                    search_mode="keyword",
+                )
+                self.assertEqual(v2_shards, ["demo_bm25__v2"])
+                self.assertEqual(len(v2_kw), 1)
+                self.assertEqual(v2_kw[0]["id"], "v2_a")
+                self.assertTrue((Path(tmp_dir) / "shards" / "demo_bm25__v2" / "bm25s" / "docs_meta.json").is_file())
+
+                # Parallel 2-thread Hybrid search in v1 (vector + bm25s + RRF):
+                # Even though query_embedding is closer to v1_b, exact symbol match boosts v1_a into top results
+                v1_hyb, _ = vdb.query(
+                    query_text="SynthesizeTTSAbortStatusUpdate",
+                    n_results=2,
+                    project="demo_bm25",
+                    aosp_version="v1",
+                    search_mode="hybrid",
+                    alpha=0.5,
+                    query_embedding=[0.9, 0.1, 0.0],
+                )
+                self.assertGreaterEqual(len(v1_hyb), 1)
+                self.assertEqual(v1_hyb[0]["id"], "v1_a")
+                self.assertIn("rrf_score", v1_hyb[0])
+
+                # Invalidating v1 via delete_ids leaves v2's bm25s folder completely untouched
+                vdb.delete_ids(["v1_b"], project="demo_bm25", aosp_version="v1")
+                self.assertFalse((Path(tmp_dir) / "shards" / "demo_bm25__v1" / "bm25s").exists())
+                self.assertTrue((Path(tmp_dir) / "shards" / "demo_bm25__v2" / "bm25s" / "docs_meta.json").is_file())
+            finally:
+                if hasattr(vdb, "close"):
+                    try:
+                        vdb.close()
+                    except Exception:
+                        pass
+
 
 if __name__ == "__main__":
     unittest.main()
