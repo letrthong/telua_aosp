@@ -3189,11 +3189,40 @@ code,
 
 /* Mermaid diagram blocks */
 .mermaid-block {
-  border: 1px solid var(--border);
+  border: 1px solid #d0d7de;
   border-radius: 8px;
-  background: var(--bg-soft);
+  background: #ffffff;
+  color: #111827;
   margin: 16px 0;
-  overflow: hidden;
+  overflow-x: auto;
+  overflow-y: visible;
+}
+
+.mermaid-block .mermaid,
+.mermaid-block .mermaid-render,
+.mermaid-block .mermaid-diagram-wrap {
+  background: #ffffff;
+  color: #111827;
+  overflow-x: auto;
+  overflow-y: visible;
+}
+
+.mermaid-block .mermaid svg,
+.mermaid-block .mermaid-render svg {
+  max-width: none !important;
+  height: auto;
+  display: block;
+  margin: 0;
+}
+
+.mermaid-block svg text,
+.mermaid-block svg .messageText,
+.mermaid-block svg .actor,
+.mermaid-block svg .labelText,
+.mermaid-block svg .noteText,
+.mermaid-block svg .loopText {
+  fill: #111827 !important;
+  color: #111827 !important;
 }
 
 .mermaid-header {
@@ -3276,12 +3305,12 @@ code,
 
 .mermaid-diagram-wrap {
   padding: 16px;
-  background: #0d1117;
-  display: flex;
-  justify-content: center;
-  align-items: center;
+  background: #ffffff;
+  color: #111827;
+  display: block;
   overflow-x: auto;
-  min-height: 80px;
+  overflow-y: visible;
+  min-height: 140px;
 }
 
 [data-theme="light"] .mermaid-diagram-wrap {
@@ -3289,9 +3318,10 @@ code,
 }
 
 .mermaid-diagram-wrap svg {
-  max-width: 100%;
+  max-width: none !important;
   height: auto;
   display: block;
+  margin: 0;
 }
 
 /* Mermaid & PlantUML diagram code editor styling */

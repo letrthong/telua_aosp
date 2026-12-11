@@ -4875,7 +4875,7 @@ function vscodeRenderMarkdownHtml(src) {
       } else {
         const body = codeBuf.join("\n");
         if (codeLang.toLowerCase() === "mermaid") {
-          out.push(`<div class="mermaid">${vscodeEscapeHtml(body)}</div>`);
+          out.push(`<div class="mermaid-block" style="margin:10px 0;padding:12px 14px;background:#ffffff;color:#111827;border:1px solid #d0d7de;border-radius:8px;overflow-x:auto;"><div class="mermaid">${vscodeEscapeHtml(body)}</div></div>`);
         } else {
           out.push(`<pre><code>${vscodeHighlightCode(body, codeLang || "plaintext")}</code></pre>`);
         }
@@ -4985,7 +4985,7 @@ function vscodeRenderRstHtml(src) {
       if (dType === "code-block" || dType === "sourcecode") {
         out.push(`<pre><code>${vscodeHighlightCode(body, dArg || "plaintext")}</code></pre>`);
       } else if (dType === "mermaid") {
-        out.push(`<div class="mermaid">${vscodeEscapeHtml(body)}</div>`);
+        out.push(`<div class="mermaid-block" style="margin:10px 0;padding:12px 14px;background:#ffffff;color:#111827;border:1px solid #d0d7de;border-radius:8px;overflow-x:auto;"><div class="mermaid">${vscodeEscapeHtml(body)}</div></div>`);
       } else if (["note", "tip", "important", "warning", "caution", "danger", "error"].includes(dType)) {
         out.push(`<div class="rst-admonition ${dType}"><div class="rst-admonition-title">${dType}</div><div>${_vscodeInlineRst(body).replace(/\n/g, "<br>")}</div></div>`);
       } else if (dType === "toctree") {
@@ -5020,8 +5020,47 @@ function vscodeRenderDocPreview(tab) {
   const isRst = String(tab.name || "").toLowerCase().endsWith(".rst") || String(tab.lang || "").toLowerCase() === "rst";
   const html = isRst ? vscodeRenderRstHtml(tab.content || "") : vscodeRenderMarkdownHtml(tab.content || "");
   pane.innerHTML = html || `<div class="meta">(Empty document)</div>`;
-  if (typeof mermaid !== "undefined" && typeof mermaid.run === "function") {
-    try { mermaid.run({ nodes: pane.querySelectorAll(".mermaid") }); } catch { /* ignore */ }
+  if (typeof mermaid !== "undefined" && typeof mermaid.render === "function") {
+    try {
+      mermaid.initialize({
+        startOnLoad: false,
+        theme: "default",
+        securityLevel: "loose",
+        flowchart: { useMaxWidth: false, htmlLabels: true, nodeSpacing: 40, rankSpacing: 55, padding: 16 },
+        sequence: { useMaxWidth: false, actorMargin: 50, boxMargin: 12, messageMargin: 35 },
+      });
+      const nodes = Array.from(pane.querySelectorAll(".mermaid"));
+      const renderSeq = Date.now();
+      (async () => {
+        for (let i = 0; i < nodes.length; i++) {
+          const el = nodes[i];
+          const src = (el.textContent || "").trim();
+          if (!src) continue;
+          const uid = `vsc_mmd_${renderSeq}_${i}`;
+          try {
+            const out = await mermaid.render(uid, src);
+            el.innerHTML = out?.svg || "";
+            const svg = el.querySelector("svg");
+            if (svg) {
+              const vb = (svg.getAttribute("viewBox") || "").trim().split(/[\s,]+/).map(Number);
+              if (vb.length === 4 && vb[2] > 0 && vb[3] > 0) {
+                svg.removeAttribute("width");
+                svg.removeAttribute("height");
+                svg.style.width = `${Math.ceil(vb[2])}px`;
+                svg.style.minWidth = `${Math.ceil(vb[2])}px`;
+                svg.style.height = `${Math.ceil(vb[3])}px`;
+                svg.style.maxWidth = "none";
+                svg.style.display = "block";
+              }
+            }
+          } catch (err) {
+            el.innerHTML =
+              `<div style="font-size:11px;color:#cf222e;margin-bottom:6px;">⚠️ Mermaid syntax error: ${vscodeEscapeHtml(err?.message || String(err))}</div>` +
+              `<pre class="mono" style="margin:0;white-space:pre-wrap;color:#111827;background:#f6f8fa;padding:8px;border-radius:6px;">${vscodeEscapeHtml(src)}</pre>`;
+          }
+        }
+      })();
+    } catch { /* ignore */ }
   }
 }
 

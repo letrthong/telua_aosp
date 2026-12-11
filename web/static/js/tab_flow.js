@@ -469,7 +469,7 @@ function renderFlowArtifactPreview() {
       } else {
         inCode = false;
         if (codeLang.toLowerCase() === "mermaid") {
-          html += `<div class="mermaid-block" style="margin:10px 0;"><div class="mermaid">${esc(codeBuf.join("\n"))}</div></div>`;
+          html += `<div class="mermaid-block flow-mmd-white" style="margin:10px 0;padding:12px 14px;background:#ffffff;color:#111827;border:1px solid #d0d7de;border-radius:8px;overflow-x:auto;"><div class="mermaid">${esc(codeBuf.join("\n"))}</div></div>`;
         } else {
           html += `<pre class="mono"><code class="lang-${esc(codeLang)}">${esc(codeBuf.join("\n"))}</code></pre>`;
         }
@@ -513,13 +513,48 @@ function renderFlowArtifactPreview() {
   }
   box.innerHTML = html;
 
-  // Render Mermaid diagrams inline if mermaid.js is loaded
+  // Render each Mermaid diagram independently (1 bad block never breaks other blocks)
+  // and size each SVG to its exact natural viewBox width/height so wide sequence/component diagrams never clip.
   if (window.mermaid && box.querySelector(".mermaid")) {
     try {
+      window.mermaid.initialize({
+        startOnLoad: false,
+        theme: "default",
+        securityLevel: "loose",
+        flowchart: { useMaxWidth: false, htmlLabels: true, nodeSpacing: 40, rankSpacing: 55, padding: 16 },
+        sequence: { useMaxWidth: false, actorMargin: 50, boxMargin: 12, messageMargin: 35 },
+      });
       const nodes = Array.from(box.querySelectorAll(".mermaid"));
-      if (typeof window.mermaid.run === "function") {
-        window.mermaid.run({ nodes }).catch(() => {});
-      }
+      const renderSeq = Date.now();
+      (async () => {
+        for (let i = 0; i < nodes.length; i++) {
+          const el = nodes[i];
+          const src = (el.textContent || "").trim();
+          if (!src) continue;
+          const uid = `flow_mmd_${renderSeq}_${i}`;
+          try {
+            const out = await window.mermaid.render(uid, src);
+            el.innerHTML = out?.svg || "";
+            const svg = el.querySelector("svg");
+            if (svg) {
+              const vb = (svg.getAttribute("viewBox") || "").trim().split(/[\s,]+/).map(Number);
+              if (vb.length === 4 && vb[2] > 0 && vb[3] > 0) {
+                svg.removeAttribute("width");
+                svg.removeAttribute("height");
+                svg.style.width = `${Math.ceil(vb[2])}px`;
+                svg.style.minWidth = `${Math.ceil(vb[2])}px`;
+                svg.style.height = `${Math.ceil(vb[3])}px`;
+                svg.style.maxWidth = "none";
+                svg.style.display = "block";
+              }
+            }
+          } catch (err) {
+            el.innerHTML =
+              `<div style="font-size:11px;color:#cf222e;margin-bottom:6px;">⚠️ Mermaid syntax error: ${esc(err?.message || String(err))}</div>` +
+              `<pre class="mono" style="margin:0;white-space:pre-wrap;color:#111827;background:#f6f8fa;padding:8px;border-radius:6px;">${esc(src)}</pre>`;
+          }
+        }
+      })();
     } catch { /* ignore */ }
   }
 
@@ -822,7 +857,13 @@ async function _buildFlowFullViewHtml() {
   temp.innerHTML = html;
   if (window.mermaid && mermaidJobs.length) {
     try {
-      window.mermaid.initialize({ startOnLoad: false, theme: "default", securityLevel: "loose" });
+      window.mermaid.initialize({
+        startOnLoad: false,
+        theme: "default",
+        securityLevel: "loose",
+        flowchart: { useMaxWidth: false, htmlLabels: true, nodeSpacing: 40, rankSpacing: 55, padding: 16 },
+        sequence: { useMaxWidth: false },
+      });
     } catch { /* ignore */ }
     for (let i = 0; i < mermaidJobs.length; i++) {
       const slot = temp.querySelector(`[data-mmd-slot="${i}"] .mermaid-diagram-wrap`);

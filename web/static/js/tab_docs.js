@@ -673,13 +673,13 @@ async function renderAllMermaidBlocks(container) {
   const blocks = container.querySelectorAll(".mermaid-block");
   if (!blocks || blocks.length === 0) return;
 
-  const themeAttr = document.documentElement.getAttribute("data-theme");
-  const isDark = themeAttr !== "light" && themeAttr !== "cream";
   try {
     mermaid.initialize({
       startOnLoad: false,
-      theme: isDark ? "dark" : "default",
+      theme: "default",
       securityLevel: "loose",
+      flowchart: { useMaxWidth: false, htmlLabels: true, nodeSpacing: 40, rankSpacing: 55, padding: 16 },
+      sequence: { useMaxWidth: false },
     });
   } catch (e) { }
 
