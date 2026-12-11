@@ -345,7 +345,8 @@ def trigger_schedule_async(sid: str) -> Tuple[bool, str]:
                 break
         _save_schedules_unlocked(items)
 
-    threading.Thread(target=_execute_schedule_worker, args=(target,), daemon=True).start()
+    from .ai_executors import get_schedule_pool
+    get_schedule_pool().submit(_execute_schedule_worker, target)
     return True, "Started"
 
 

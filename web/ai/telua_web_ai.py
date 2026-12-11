@@ -931,9 +931,9 @@ def _iter_ai_chat_stream_events(data: dict):
                                 finally:
                                     _CHAT_CTX.tool_log_cb = None
 
-                            t_worker = threading.Thread(target=_run_streaming_tool, daemon=True)
-                            t_worker.start()
-                            while t_worker.is_alive() or not log_q.empty():
+                            from .ai_executors import get_run_tel_pool
+                            fut_worker = get_run_tel_pool().submit(_run_streaming_tool)
+                            while not fut_worker.done() or not log_q.empty():
                                 batch_parts = []
                                 try:
                                     first = log_q.get(timeout=0.2)
@@ -952,7 +952,10 @@ def _iter_ai_chat_stream_events(data: dict):
                                         "tool": tool_name,
                                         "chunk": "".join(batch_parts),
                                     }
-                            t_worker.join(timeout=1.0)
+                            try:
+                                fut_worker.result(timeout=1.0)
+                            except Exception:
+                                pass
                             result = holder["result"]
                         else:
                             try:

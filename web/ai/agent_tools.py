@@ -1467,27 +1467,28 @@ def _filter_rag_records(records: list, allow_private: bool, limit: int) -> list:
 
 
 def _tool_search_knowledge(args: dict) -> str:
-    """Timeout-guarded wrapper around VectorDB search so cold-start embedding loads never hang the agent."""
-    ctx_snapshot = dict(getattr(_CHAT_CTX, "__dict__", {}))
-    holder: dict = {}
+    """Timeout-guarded wrapper around VectorDB search using bounded ThreadPoolExecutor."""
+    from concurrent.futures import TimeoutError as FuturesTimeoutError
+    from .ai_executors import get_search_pool
 
-    def _worker() -> None:
+    ctx_snapshot = dict(getattr(_CHAT_CTX, "__dict__", {}))
+
+    def _worker() -> str:
         try:
             for k, v in ctx_snapshot.items():
                 setattr(_CHAT_CTX, k, v)
-            holder["out"] = _tool_search_knowledge_impl(args)
+            return _tool_search_knowledge_impl(args)
         except Exception as exc:
-            holder["out"] = f"[ERROR searching knowledge] {exc}"
+            return f"[ERROR searching knowledge] {exc}"
 
-    t = threading.Thread(target=_worker, daemon=True)
-    t.start()
-    t.join(timeout=30.0)
-    if t.is_alive():
+    fut = get_search_pool().submit(_worker)
+    try:
+        return fut.result(timeout=30.0) or "(No knowledge results.)"
+    except FuturesTimeoutError:
         return (
             "[TIMEOUT] search_knowledge exceeded 30s (local embedding model cold-start or VectorDB busy). "
-            "Proceed using grep_search, read_file, get_aosp_project_info, or run_tel instead."
+            "Proceed using grep_search, read_file, or get_aosp_project_info instead."
         )
-    return holder.get("out") or "(No knowledge results.)"
 
 
 def _tool_search_knowledge_impl(args: dict) -> str:

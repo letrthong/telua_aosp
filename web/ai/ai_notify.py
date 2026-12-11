@@ -173,11 +173,8 @@ def _notify_telegram_async(title: str, detail: str, category: str = "agent_error
             )
         else:
             msg = f"🚨 [Telua AI Agent] {title}\n🕒 {ts}\n\n{str(detail or '')[:2500]}"
-        threading.Thread(
-            target=_send_telegram_message,
-            args=(msg,),
-            daemon=True,
-        ).start()
+        from .ai_executors import get_notify_pool
+        get_notify_pool().submit(_send_telegram_message, msg)
     except Exception:
         pass
 
