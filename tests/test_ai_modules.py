@@ -1016,5 +1016,138 @@ class TestAgentToolsAndProviders(unittest.TestCase):
         self.assertIn("singleton_thread_safety_rule.md", kw_out)
 
 
+class TestRuntimeAndVscodeBm25(unittest.TestCase):
+    """Regression tests for isolated ThreadPools, SIGTERM subprocess cleanup,
+    Visual Code BM25s search, Inline AI BM25s context, ADB cache, and Python 3.10 syntax safety.
+    """
+
+    def test_isolated_thread_pools_and_subprocess_cleanup(self):
+        import subprocess
+        from web.ai import ai_executors
+
+        pools = [
+            ai_executors.get_search_pool(),
+            ai_executors.get_vscode_pool(),
+            ai_executors.get_run_tel_pool(),
+            ai_executors.get_notify_pool(),
+            ai_executors.get_schedule_pool(),
+        ]
+        # All 5 pools must be distinct instances so Visual Code & AI never starve each other
+        self.assertEqual(len({id(p) for p in pools}), 5)
+        stats = ai_executors.get_pool_stats()
+        self.assertEqual(stats["vscode"]["prefix"], "telua-vscode-bm25")
+
+        # Subprocess registry kills active child processes on shutdown/SIGTERM
+        p = subprocess.Popen([sys.executable, "-c", "import time; time.sleep(30)"])
+        ai_executors.register_subprocess(p)
+        self.assertIsNone(p.poll())
+        killed = ai_executors.terminate_all_subprocesses()
+        self.assertGreaterEqual(killed, 1)
+        p.wait(timeout=3)
+        self.assertIsNotNone(p.poll())
+
+    def test_vscode_bm25_search_endpoint_and_inline_context(self):
+        web_dir = str(REPO_ROOT / "web")
+        if web_dir not in sys.path:
+            sys.path.insert(0, web_dir)
+        import telua_web_code
+        from web.ai.db.chroma import ChromaVectorDB
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+            root = Path(td).resolve()
+            src_file = root / "OemVehicleConfigHelper.java"
+            src_file.write_text(
+                "public final class OemVehicleConfigHelper {\n"
+                "    public String getOemConfigurationProperty(int propertyId) { return \"\"; }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            vdb = ChromaVectorDB(base_dir=root / "ai_agent" / "data")
+            try:
+                vdb.upsert(
+                    ids=["oem1"],
+                    documents=[
+                        "FILE: OemVehicleConfigHelper.java\n\n"
+                        "public final class OemVehicleConfigHelper {\n"
+                        "    public String getOemConfigurationProperty(int propertyId) { return \"\"; }\n"
+                        "}"
+                    ],
+                    metadatas=[{
+                        "source_id": "s1",
+                        "project": "p1",
+                        "aosp_version": "v1",
+                        "rel_path": "OemVehicleConfigHelper.java",
+                        "abs_path": src_file.as_posix(),
+                        "start_line": 1,
+                    }],
+                    embeddings=[[1.0, 0.0]],
+                    project="p1",
+                    aosp_version="v1",
+                )
+
+                # 1. /api/code/bm25-search locates exact line & col on dedicated vscode pool
+                app = Flask(__name__)
+                app.register_blueprint(telua_web_code.code_bp)
+                with patch.object(telua_web_code, "get_root", return_value=root), \
+                     patch("ai.db.get_vector_db", return_value=vdb), \
+                     patch("ai.telua_mcp_skill.get_all_configured_sources", return_value=[{"id": "s1", "dir": str(root)}]):
+                    resp = app.test_client().get("/api/code/bm25-search?q=getOemConfigurationProperty")
+                    self.assertEqual(resp.status_code, 200)
+                    data = resp.get_json()
+                    self.assertTrue(data["ok"])
+                    self.assertEqual(len(data["matches"]), 1)
+                    self.assertEqual(data["matches"][0]["name"], "OemVehicleConfigHelper.java")
+                    self.assertEqual(data["matches"][0]["line"], 2)
+
+                # 2. Inline AI completion fetches cross-file signature via BM25s & skips current file
+                with patch.object(llm_providers, "_repo_root", return_value=root), \
+                     patch("web.ai.db.get_vector_db", return_value=vdb):
+                    ctx = llm_providers._fetch_inline_bm25_context(
+                        "CallerService.java",
+                        "OemVehicleConfigHelper helper = new OemVehicleConfigHelper();\nhelper.",
+                    )
+                self.assertIn("OemVehicleConfigHelper.java", ctx)
+                self.assertIn("getOemConfigurationProperty(int propertyId)", ctx)
+            finally:
+                if hasattr(vdb, "close"):
+                    try:
+                        vdb.close()
+                    except Exception:
+                        pass
+
+    def test_adb_devices_ttl_cache(self):
+        web_dir = str(REPO_ROOT / "web")
+        if web_dir not in sys.path:
+            sys.path.insert(0, web_dir)
+        import telua_web_core
+
+        with patch.object(telua_web_core.shutil, "which", return_value="adb"), \
+             patch.object(telua_web_core.subprocess, "run") as m_run:
+            m_run.return_value.stdout = "List of devices attached\nemulator-5554\tdevice\n"
+            d1 = telua_web_core.adb_devices(force_refresh=True)
+            d2 = telua_web_core.adb_devices()
+            self.assertEqual(d1, [{"serial": "emulator-5554", "state": "device"}])
+            self.assertEqual(d2, d1)
+            self.assertEqual(m_run.call_count, 1)
+
+    def test_python310_no_backslash_in_fstring_expressions(self):
+        """Guard against Python 3.10 SyntaxError: f-string expression part cannot include a backslash."""
+        import ast
+
+        web_root = REPO_ROOT / "web"
+        bad = []
+        for py_file in sorted(web_root.rglob("*.py")):
+            if "__pycache__" in py_file.parts:
+                continue
+            src = py_file.read_text(encoding="utf-8", errors="replace")
+            tree = ast.parse(src, filename=str(py_file))
+            for node in ast.walk(tree):
+                if isinstance(node, ast.FormattedValue):
+                    seg = ast.get_source_segment(src, node) or ""
+                    if "\\" in seg:
+                        bad.append(f"{py_file.relative_to(REPO_ROOT).as_posix()}:{node.lineno}: {seg}")
+        self.assertEqual(bad, [], f"Python 3.10 incompatible f-string backslashes found: {bad}")
+
+
 if __name__ == "__main__":
     unittest.main()
