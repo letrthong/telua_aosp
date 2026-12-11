@@ -255,9 +255,40 @@ function _aiRenderProseMd(rawProse) {
   return out.join("");
 }
 
-function aiRenderMarkdown(mdText) {
+function _aiLastUserPromptWantsCodeEdit(turnUsedWriteTool = false) {
+  if (turnUsedWriteTool) return true;
+  let lastUser = "";
+  for (let i = _aiHistory.length - 1; i >= 0; i--) {
+    if (_aiHistory[i]?.role === "user") {
+      lastUser = String(_aiHistory[i].content || "");
+      break;
+    }
+  }
+  if (!lastUser) return false;
+  // Strip auto-injected "[Target File: ...]" line so file/folder names never trigger edit mode
+  const cleanMsg = lastUser.replace(/^\[Target File:[^\]]*\]\s*/i, "").trim();
+  if (!cleanMsg) return false;
+  const low = cleanMsg.toLowerCase();
+
+  // 1. Spec-Kit explicit stages
+  if (/\/speckit\.implement\b/.test(low)) return true;
+  if (/\/speckit\.(constitution|specify|clarify|plan|tasks)\b/.test(low)) return false;
+
+  // 2. Explicit EDIT / GENERATE intent (English & Vietnamese)
+  const hasExplicitEdit =
+    /\b(implement|write\s+(?:a|the|new)?\s*(?:code|class|method|function|test|unit\s*test)|create\s+(?:a|the|new)?\s*(?:file|class|method|function|test)|edit\s+(?:this|the)?\s*(?:file|code)|fix\s+(?:this|the)?\s*(?:bug|error|code)|refactor|generate\s+(?:code|test|class)|patch|modify\s+(?:code|file)|rewrite|gen\s*code)\b|(?:viết\s+code|viết\s+hàm|viết\s+test|tạo\s+file|tạo\s+class|sửa\s+code|sửa\s+file|chỉnh\s+code|thêm\s+hàm|thêm\s+method|cập\s+nhật\s+code|sinh\s+code)/i.test(cleanMsg);
+  if (hasExplicitEdit) return true;
+
+  // 3. Default to VIEW mode (read-only: search, grep_search, explain, trace, review, question)
+  return false;
+}
+
+function aiRenderMarkdown(mdText, opts = {}) {
   const src = String(mdText || "").replace(/\r\n/g, "\n");
   if (!src) return "";
+  const allowApplyForTurn = typeof opts.allowApply === "boolean"
+    ? opts.allowApply
+    : _aiLastUserPromptWantsCodeEdit();
 
   const parts = [];
   const fenceRe = /```([a-zA-Z0-9_+#.-]*)[ \t]*\n([\s\S]*?)(?:```|$)/g;
@@ -297,7 +328,7 @@ function aiRenderMarkdown(mdText) {
       "bash", "sh", "shell", "zsh", "powershell", "ps1", "cmd", "bat", "console", "log", "output",
     ]);
     const looksLikeDiagram = /^\s*(?:sequenceDiagram|flowchart\b|graph\s+(?:TD|TB|LR|RL|BT)\b|classDiagram|stateDiagram|erDiagram|@startuml\b)/i.test(rawCode);
-    const showApplyBtn = !nonApplyLangs.has(rawLangLow) && !nonApplyLangs.has(normLangLow) && !looksLikeDiagram;
+    const showApplyBtn = allowApplyForTurn && !nonApplyLangs.has(rawLangLow) && !nonApplyLangs.has(normLangLow) && !looksLikeDiagram;
     const applyBtn = showApplyBtn
       ? `<button type="button" class="btn btn-xs ai-code-btn-apply" data-code-id="${codeId}" data-lang="${esc(normLang)}" title="Chèn / áp dụng đoạn code này vào file đang mở trong Visual Code">⚡ Apply to Visual Code</button>`
       : "";
