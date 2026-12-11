@@ -1575,11 +1575,19 @@ function vscodeWireEvents() {
     vscodePromptCreate(vscodeState.selectedDir, true);
   });
 
-  // Right-click context menu on Explorer empty space
+  // Right-click context menu on Explorer empty space, EXPLORER header, or Root path bar (Root folder)
   $("#vscode-tree")?.addEventListener("contextmenu", (e) => {
     if (e.target.closest(".vscode-tree-row")) return;
     e.preventDefault();
-    vscodeShowContextMenu(e.clientX, e.clientY, "");
+    vscodeShowContextMenu(e.clientX, e.clientY, "", "", true);
+  });
+  $("#vscode-root-path")?.addEventListener("contextmenu", (e) => {
+    e.preventDefault();
+    vscodeShowContextMenu(e.clientX, e.clientY, "", "", true);
+  });
+  $(".vscode-sidebar-head")?.addEventListener("contextmenu", (e) => {
+    e.preventDefault();
+    vscodeShowContextMenu(e.clientX, e.clientY, "", "", true);
   });
 
   $("#btn-vscode-ctx-new-file")?.addEventListener("click", () => {
@@ -2495,6 +2503,16 @@ function vscodeShowContextMenu(x, y, targetDir, itemPath = "", isDir = true) {
   const reloadBtn = $("#btn-vscode-ctx-reload");
   if (reloadBtn) {
     reloadBtn.textContent = isDir ? "↺ Reload Folder" : "↺ Reload File from Disk";
+  }
+  const diffBtn = $("#btn-vscode-ctx-git-diff");
+  if (diffBtn) {
+    if (!vscodeState.ctxPath) {
+      diffBtn.textContent = "🔀 Git Diff (Toàn bộ Root / Repo)";
+    } else if (vscodeState.ctxIsDir) {
+      diffBtn.textContent = "🔀 Git Diff (Toàn bộ thư mục này)";
+    } else {
+      diffBtn.textContent = "🔀 Git Diff (Working / HEAD~1)";
+    }
   }
   const renameBtn = $("#btn-vscode-ctx-rename");
   if (renameBtn) renameBtn.disabled = !canModifyTarget;
