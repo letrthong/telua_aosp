@@ -783,8 +783,94 @@ def _call_chat_completions(messages, provider_entry, model_entry):
 # ------------------------------------------------------------------------------
 
 
+_INLINE_STOP_IDENTIFIERS = {
+    "public", "private", "protected", "static", "final", "class", "interface", "extends",
+    "implements", "return", "import", "package", "void", "null", "true", "false", "this",
+    "super", "override", "const", "async", "await", "function", "string", "boolean", "object",
+    "integer", "float", "double", "while", "switch", "break", "continue", "throw", "throws",
+    "catch", "finally", "default", "import", "from", "self", "none", "true", "false",
+}
+
+
+def _fetch_inline_bm25_context(path: str, prefix: str, max_chars: int = 1400, timeout_s: float = 1.2) -> str:
+    """Fetch 2-3 compact cross-file code snippets via pure BM25s on the dedicated vscode pool.
+
+    Gives inline AI completion real API signatures from other modules in ~10-30ms without
+    impacting the AI Agent tab or bloating the prompt.
+    """
+    tail = str(prefix or "")[-450:]
+    raw_idents = re.findall(r"\b[A-Za-z_][A-Za-z0-9_]{3,}\b", tail)
+    picked: list = []
+    seen_low = set()
+    for ident in reversed(raw_idents):
+        low = ident.lower()
+        if low in _INLINE_STOP_IDENTIFIERS or low in seen_low:
+            continue
+        # Prefer CamelCase / snake_case / longer domain symbols
+        seen_low.add(low)
+        picked.append(ident)
+        if len(picked) >= 4:
+            break
+    if not picked:
+        return ""
+    query = " ".join(picked)
+    cur_name = Path(str(path or "")).name.lower()
+
+    try:
+        from concurrent.futures import TimeoutError as FuturesTimeoutError
+        from .ai_executors import get_vscode_pool
+        from .db import get_vector_db
+    except Exception:
+        return ""
+
+    def _worker() -> str:
+        data_dir = _repo_root() / "ai_agent" / "data"
+        if not (data_dir / "shards").is_dir():
+            return ""
+        vdb = get_vector_db(base_dir=data_dir)
+        recs, _ = vdb.query(
+            query_text=query,
+            n_results=4,
+            search_mode="keyword",
+            alpha=0.0,
+        )
+        parts: list = []
+        used = 0
+        for rec in recs:
+            meta = rec.get("meta") or {}
+            rel = str(meta.get("rel_path") or meta.get("source") or "").strip()
+            if cur_name and rel.lower().endswith(cur_name):
+                continue
+            body_lines = str(rec.get("text") or "").splitlines()
+            # Strip metadata header lines (PROJECT:/SOURCE:/FILE:)
+            skip = 0
+            for i_ln, ln in enumerate(body_lines[:6]):
+                if ln.startswith(("PROJECT:", "SOURCE:", "FILE:", "CLASS:", "METHOD:", "CATEGORY:", "TITLE:", "SUMMARY:")):
+                    skip = i_ln + 1
+                elif not ln.strip() and skip > 0:
+                    skip = i_ln + 1
+                    break
+            snippet = "\n".join(body_lines[skip:]).strip()[:460]
+            if not snippet:
+                continue
+            block = f"// Ref: {rel or 'indexed'}\n{snippet}"
+            if used + len(block) > max_chars and parts:
+                break
+            parts.append(block)
+            used += len(block)
+            if len(parts) >= 3:
+                break
+        return "\n\n".join(parts)
+
+    fut = get_vscode_pool().submit(_worker)
+    try:
+        return fut.result(timeout=timeout_s) or ""
+    except (FuturesTimeoutError, Exception):
+        return ""
+
+
 def complete_inline_code(path: str, lang: str, prefix: str, suffix: str = "", timeout: int = 20) -> Tuple[bool, dict, str]:
-    """Fast single-turn inline code completion using the active configured LLM provider (no tools)."""
+    """Fast single-turn inline code completion using the active configured LLM provider (with BM25s RAG context)."""
     import urllib.request
 
     providers = _read_providers_json()
@@ -809,15 +895,19 @@ def complete_inline_code(path: str, lang: str, prefix: str, suffix: str = "", ti
     api_type = str(entry.get("apiType") or "").strip().lower()
     is_anthropic = (api_type == "anthropic" or urls[0].lower().endswith("/v1/messages"))
 
-    # Keep prompt compact for low latency & minimal token cost
+    # Keep prompt compact for low latency & minimal token cost, enriched with fast BM25s cross-file API refs
     pre = str(prefix or "")[-2600:]
     suf = str(suffix or "")[:800]
+    bm25_ctx = _fetch_inline_bm25_context(path, pre)
     sys_msg = (
         "You are an ultra-fast inline code completion engine (like GitHub Copilot). "
         "Return ONLY the raw code to insert at <CURSOR> (1 to 12 lines max). "
+        "Prefer exact method names, signatures, and constants from the provided project references when relevant. "
         "Do NOT repeat code already before <CURSOR>, do NOT add explanations, and do NOT wrap in markdown code fences."
     )
+    ref_section = f"Relevant project references (BM25s):\n{bm25_ctx}\n\n" if bm25_ctx else ""
     user_msg = (
+        f"{ref_section}"
         f"File: {path or 'untitled'} (language: {lang or 'plaintext'})\n"
         f"Complete the code at <CURSOR>:\n\n"
         f"{pre}<CURSOR>{suf}"
