@@ -3406,8 +3406,9 @@ async function vscodeGoToDefinition(explicitSymbol = "") {
     }
     if (matches.length === 1) {
       const m = matches[0];
-      await vscodeJumpToLocation(tab.root, m.path, m.line, m.col, true);
-      toast("🎯 Go to Definition", `${m.name}:${m.line} (${m.kind})`, "ok", 2200);
+      await vscodeJumpToLocation(m.root || tab.root, m.path, m.line, m.col, true);
+      const srcTag = m.source === "bm25s" ? " · ⚡ BM25s" : "";
+      toast("🎯 Go to Definition", `${m.name || m.path}:${m.line} (${m.kind}${srcTag})`, "ok", 2200);
       return;
     }
     // Multiple definitions -> show sleek Definition Picker
@@ -3416,17 +3417,20 @@ async function vscodeGoToDefinition(explicitSymbol = "") {
     const listEl = $("#vscode-def-picker-list");
     if (!picker || !listEl) return;
     if (titleEl) titleEl.textContent = `🎯 Definitions of '${symbol}' (${matches.length})`;
-    listEl.innerHTML = matches.map((m, idx) => `
+    listEl.innerHTML = matches.map((m, idx) => {
+      const bm25Tag = m.source === "bm25s" ? `<span class="tag" style="font-size:9.5px;margin-left:4px;color:#3fb950;">⚡ BM25s</span>` : "";
+      return `
       <div class="vscode-def-item" data-idx="${idx}">
-        <div class="vscode-def-item-loc">${vscodeEscapeHtml(m.path)}:${m.line} <span class="tag" style="font-size:9.5px;margin-left:4px;">${m.kind}</span></div>
-        <div class="vscode-def-item-sig mono">${vscodeEscapeHtml(m.signature)}</div>
+        <div class="vscode-def-item-loc">${vscodeEscapeHtml(m.path)}:${m.line} <span class="tag" style="font-size:9.5px;margin-left:4px;">${m.kind}</span>${bm25Tag}</div>
+        <div class="vscode-def-item-sig mono">${vscodeEscapeHtml(m.signature || m.preview || "")}</div>
       </div>
-    `).join("");
+    `;
+    }).join("");
     listEl.querySelectorAll(".vscode-def-item").forEach((el) => {
       el.addEventListener("click", async () => {
         const m = matches[Number(el.dataset.idx)];
         picker.classList.add("hidden");
-        if (m) await vscodeJumpToLocation(tab.root, m.path, m.line, m.col, true);
+        if (m) await vscodeJumpToLocation(m.root || tab.root, m.path, m.line, m.col, true);
       });
     });
     picker.classList.remove("hidden");
@@ -4485,12 +4489,12 @@ async function vscodeRunGlobalGrep(query) {
     const data = await api(`/api/code/grep?${qs.toString()}`);
     if (_vscodeQpState.mode !== "grep") return;
     _vscodeQpState.items = (data.matches || []).map((m) => ({
-      kind: "grep",
+      kind: m.source === "bm25s" ? "bm25" : "grep",
       label: m.preview || "",
       path: m.path,
       line: m.line,
       col: m.col || 1,
-      root: rootId,
+      root: m.root || rootId,
     }));
     _vscodeQpState.activeIdx = 0;
     vscodeRenderQuickPaletteList();
@@ -4499,11 +4503,53 @@ async function vscodeRunGlobalGrep(query) {
   }
 }
 
+async function vscodeRunBm25QuickSearch(rawSym) {
+  const sym = String(rawSym || "").replace(/^#/, "").trim();
+  const listEl = $("#vscode-qp-list");
+  if (!listEl) return;
+  if (sym.length < 2) {
+    _vscodeQpState.items = [];
+    listEl.innerHTML = `<div class="meta" style="padding:12px;">Gõ <code>#tên_hàm</code> (≥ 2 ký tự) để tìm siêu tốc qua ⚡ BM25s…</div>`;
+    return;
+  }
+  listEl.innerHTML = `<div class="meta" style="padding:12px;">⚡ Đang tra BM25s cho <code>${vscodeEscapeHtml(sym)}</code>…</div>`;
+  try {
+    const qs = new URLSearchParams({
+      q: sym,
+      root: vscodeState.activeRoot || "",
+      limit: "25",
+    });
+    const data = await api(`/api/code/bm25-search?${qs.toString()}`);
+    const matches = data?.matches || [];
+    _vscodeQpState.items = matches.map((m) => ({
+      kind: "bm25",
+      label: `${m.preview || m.name}`,
+      path: m.path,
+      root: m.root || vscodeState.activeRoot,
+      line: m.line || 1,
+      col: m.col || 1,
+      metaLabel: `${m.rel_display || m.path}:${m.line || 1}${m.cross_module ? " · cross-module" : ""}`,
+    }));
+    _vscodeQpState.activeIdx = 0;
+    vscodeRenderQuickPaletteList();
+  } catch (err) {
+    _vscodeQpState.items = [];
+    listEl.innerHTML = `<div class="meta" style="padding:12px;color:#f85149;">BM25s search lỗi: ${vscodeEscapeHtml(err.message)}</div>`;
+  }
+}
+
 function vscodeRenderQuickPalette() {
   const inp = $("#vscode-qp-input");
   const listEl = $("#vscode-qp-list");
   if (!inp || !listEl) return;
   const q = (inp.value || "").trim();
+
+  // Instant Workspace Symbol Search (#symbol -> BM25s on dedicated vscode thread pool)
+  if (q.startsWith("#")) {
+    if (_vscodeQpState.grepTimer) clearTimeout(_vscodeQpState.grepTimer);
+    _vscodeQpState.grepTimer = setTimeout(() => vscodeRunBm25QuickSearch(q), 150);
+    return;
+  }
 
   if (_vscodeQpState.mode === "line") {
     const tab = vscodeGetActiveTab();
@@ -4569,8 +4615,8 @@ function vscodeRenderQuickPaletteList() {
   }
   listEl.innerHTML = items.map((it, idx) => {
     const activeCls = idx === _vscodeQpState.activeIdx ? " active" : "";
-    const meta = it.path ? `${it.path}:${it.line}` : `Ln ${it.line}`;
-    const badge = it.kind === "grep" ? "🔍" : (it.kind === "class" ? "🔷" : (it.kind === "line" ? "↳" : "ƒ"));
+    const meta = it.metaLabel || (it.path ? `${it.path}:${it.line}` : `Ln ${it.line}`);
+    const badge = it.kind === "bm25" ? "⚡" : (it.kind === "grep" ? "🔍" : (it.kind === "class" ? "🔷" : (it.kind === "line" ? "↳" : "ƒ")));
     return `
       <div class="vscode-qp-item${activeCls}" data-idx="${idx}">
         <div class="vscode-qp-item-main mono">${badge} ${vscodeEscapeHtml(it.label)}</div>

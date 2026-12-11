@@ -24,6 +24,7 @@ import re
 import shutil
 import subprocess
 import threading
+import time
 from datetime import datetime
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
@@ -134,9 +135,33 @@ def _build_roots() -> Tuple[Dict[str, dict], str, dict]:
 
 
 def _resolve_safe_path(root_id: str, rel_path: str) -> Tuple[Optional[Path], Optional[Path], Optional[str]]:
-    """Resolve rel_path strictly inside the chosen root. Returns (base_dir, target_path, error)."""
+    """Resolve rel_path strictly inside the chosen root (or an allowed indexed source when root_id=='indexed')."""
+    rid_raw = (root_id or "").strip()
+    if rid_raw == "indexed":
+        p_str = (rel_path or "").strip()
+        if not p_str:
+            return None, None, "Missing indexed file path."
+        try:
+            target = Path(p_str).resolve()
+            from ai.ai_path import collect_allowed_roots, is_path_allowed
+            from ai.telua_mcp_skill import get_all_configured_sources
+            extra_dirs = [str(s["dir"]) for s in get_all_configured_sources() if s.get("dir")]
+            aosp_info = _parse_aosp_info() or {}
+            allowed = collect_allowed_roots(
+                get_root().resolve(),
+                aosp_info=aosp_info,
+                extra_dirs=extra_dirs,
+                allow_docs=True,
+                allow_aosp_root=True,
+            )
+            if not is_path_allowed(target, allowed):
+                return None, None, "Access denied: indexed path outside allowed workspace/source roots."
+            return target.parent, target, None
+        except Exception as exc:
+            return None, None, f"Invalid indexed path: {exc}"
+
     roots, default_id, _ = _build_roots()
-    rid = (root_id or default_id).strip()
+    rid = rid_raw or default_id
     entry = roots.get(rid) or roots.get(default_id)
     if not entry:
         return None, None, "Unknown workspace root."
@@ -966,8 +991,27 @@ def api_code_definition():
         if len(matches) >= 20:
             break
 
-    # Prioritize: current file first, then exact class/method/function/macro
-    matches.sort(key=lambda m: (0 if m["is_current"] else 1, 0 if m["kind"] in ("class", "method", "function") else 1, m["path"], m["line"]))
+    if len(matches) < 5:
+        seen_keys = {(m["path"], m["line"]) for m in matches}
+        for bh in _bm25_search_for_vscode(symbol, limit=10, root_id=root_id, symbol_only=True):
+            bkey = (bh["path"], bh["line"])
+            if bkey in seen_keys:
+                continue
+            seen_keys.add(bkey)
+            matches.append({
+                "path": bh["path"],
+                "root": bh["root"],
+                "line": bh["line"],
+                "col": bh.get("col", 1),
+                "kind": "bm25",
+                "preview": bh["preview"],
+                "is_current": False,
+                "cross_module": bh.get("cross_module", False),
+                "source": "bm25s",
+            })
+
+    # Prioritize: current file first, then local exact class/method/function/macro, then cross-module BM25s
+    matches.sort(key=lambda m: (0 if m["is_current"] else 1, 1 if m.get("cross_module") else 0, 0 if m["kind"] in ("class", "method", "function") else 1, m["path"], m["line"]))
     return jsonify({"ok": True, "symbol": symbol, "lang": lang, "matches": matches[:20]})
 
 
@@ -1074,8 +1118,188 @@ def api_code_references():
         if len(matches) >= limit:
             break
 
+    if len(matches) < limit:
+        seen_keys = {(m["path"], m["line"]) for m in matches}
+        for bh in _bm25_search_for_vscode(symbol, limit=min(25, limit - len(matches)), root_id=root_id, symbol_only=True):
+            bkey = (bh["path"], bh["line"])
+            if bkey in seen_keys:
+                continue
+            seen_keys.add(bkey)
+            matches.append({
+                "path": bh["path"],
+                "root": bh["root"],
+                "line": bh["line"],
+                "col": bh.get("col", 1),
+                "kind": "ref",
+                "preview": bh["preview"],
+                "is_current": False,
+                "cross_module": bh.get("cross_module", False),
+                "source": "bm25s",
+            })
+
     matches.sort(key=lambda m: (0 if m["is_current"] else 1, m["path"], m["line"]))
     return jsonify({"ok": True, "symbol": symbol, "matches": matches[:limit]})
+
+
+def _bm25_search_for_vscode(
+    query: str,
+    limit: int = 25,
+    root_id: str = "",
+    project: str = "",
+    aosp_version: str = "",
+    symbol_only: bool = False,
+    timeout_s: float = 4.0,
+) -> List[dict]:
+    """Run pure BM25s keyword search on the dedicated Visual Code thread pool (never blocks AI tab)."""
+    q = str(query or "").strip()
+    if not q:
+        return []
+    try:
+        from concurrent.futures import TimeoutError as FuturesTimeoutError
+        from ai.ai_executors import get_vscode_pool
+        from ai.ai_path import resolve_knowledge_abs_path
+        from ai.db import get_vector_db
+        from ai.telua_mcp_skill import get_all_configured_sources
+    except Exception:
+        return []
+
+    roots_map, default_id, _ = _build_roots()
+    active_rid = (root_id or default_id).strip()
+    active_base = None
+    if active_rid in roots_map and roots_map[active_rid].get("exists"):
+        try:
+            active_base = Path(roots_map[active_rid]["path"]).resolve()
+        except Exception:
+            active_base = None
+
+    def _worker() -> List[dict]:
+        data_dir = get_root() / "ai_agent" / "data"
+        vdb = get_vector_db(base_dir=data_dir)
+        recs, _ = vdb.query(
+            query_text=q,
+            n_results=max(1, min(int(limit), 50)),
+            project=project,
+            aosp_version=aosp_version,
+            search_mode="keyword",
+            alpha=0.0,
+        )
+        src_map = {}
+        for s in get_all_configured_sources():
+            sid = str(s.get("id") or "").strip()
+            if sid and s.get("dir"):
+                src_map[sid] = str(s["dir"])
+
+        q_low = q.lower()
+        sym_re = re.compile(rf"\b{re.escape(q)}\b") if symbol_only and re.match(r"^[A-Za-z_]\w*$", q) else None
+        out: List[dict] = []
+        seen = set()
+        for rec in recs:
+            meta = rec.get("meta") or {}
+            abs_str = resolve_knowledge_abs_path(meta, source_dirs=src_map)
+            if not abs_str:
+                continue
+            p_abs = Path(abs_str)
+            if not p_abs.is_file():
+                continue
+            text = str(rec.get("text") or "")
+            start_line = int(meta.get("start_line") or 1)
+            # Find exact matching line inside chunk body
+            match_line = start_line
+            match_col = 1
+            preview = ""
+            body_lines = text.splitlines()
+            # Skip metadata header lines injected by chunk_code_for_vector_db (PROJECT: / SOURCE: / FILE:)
+            header_skip = 0
+            for i_ln, ln in enumerate(body_lines[:6]):
+                if ln.startswith(("PROJECT:", "SOURCE:", "FILE:", "CLASS:", "METHOD:", "CATEGORY:", "TITLE:", "SUMMARY:")):
+                    header_skip = i_ln + 1
+                elif not ln.strip() and header_skip > 0:
+                    header_skip = i_ln + 1
+                    break
+            code_lines = body_lines[header_skip:]
+            for idx_c, ln in enumerate(code_lines):
+                if sym_re is not None:
+                    m = sym_re.search(ln)
+                    if m:
+                        match_line = start_line + idx_c
+                        match_col = m.start() + 1
+                        preview = ln.strip()[:160]
+                        break
+                elif q_low in ln.lower():
+                    match_line = start_line + idx_c
+                    match_col = ln.lower().find(q_low) + 1
+                    preview = ln.strip()[:160]
+                    break
+            if not preview:
+                if symbol_only and sym_re is not None and not sym_re.search(text):
+                    continue
+                first_non_empty = next((ln.strip() for ln in code_lines if ln.strip()), "")
+                preview = first_non_empty[:160] or p_abs.name
+
+            # Map to active Visual Code root if inside it, else open via safe "indexed" root
+            target_root = "indexed"
+            target_path = p_abs.resolve().as_posix()
+            cross_module = True
+            if active_base is not None:
+                try:
+                    target_path = p_abs.resolve().relative_to(active_base).as_posix()
+                    target_root = active_rid
+                    cross_module = False
+                except ValueError:
+                    pass
+
+            dedup_key = (target_root, target_path, match_line)
+            if dedup_key in seen:
+                continue
+            seen.add(dedup_key)
+            out.append({
+                "root": target_root,
+                "path": target_path,
+                "name": p_abs.name,
+                "rel_display": str(meta.get("rel_path") or p_abs.name),
+                "line": match_line,
+                "col": match_col,
+                "preview": preview,
+                "shard": str(rec.get("shard") or ""),
+                "score": round(float(rec.get("bm25_score") or 0.0), 3),
+                "cross_module": cross_module,
+                "engine": str(rec.get("search_engine") or "bm25s"),
+            })
+        return out
+
+    fut = get_vscode_pool().submit(_worker)
+    try:
+        return fut.result(timeout=timeout_s)
+    except (FuturesTimeoutError, Exception):
+        return []
+
+
+@code_bp.route("/api/code/bm25-search", methods=["GET"])
+def api_code_bm25_search():
+    """Ultra-fast BM25s indexed search for Visual Code Explorer & Quick Open (#symbol)."""
+    q = (request.args.get("q") or "").strip()
+    root_id = (request.args.get("root") or "").strip()
+    project = (request.args.get("project") or "").strip()
+    aosp_version = (request.args.get("aosp_version") or "").strip()
+    limit = max(1, min(int(request.args.get("limit") or 25), 50))
+    if not q or len(q) < 2:
+        return jsonify({"ok": True, "query": q, "matches": [], "engine": "bm25s"})
+    t0 = time.perf_counter()
+    matches = _bm25_search_for_vscode(
+        q,
+        limit=limit,
+        root_id=root_id,
+        project=project,
+        aosp_version=aosp_version,
+    )
+    elapsed_ms = round((time.perf_counter() - t0) * 1000.0, 1)
+    return jsonify({
+        "ok": True,
+        "query": q,
+        "matches": matches,
+        "elapsed_ms": elapsed_ms,
+        "engine": matches[0]["engine"] if matches else "bm25s",
+    })
 
 
 @code_bp.route("/api/code/grep", methods=["GET"])
@@ -1138,7 +1362,26 @@ def api_code_grep():
         if len(matches) >= limit:
             break
 
-    matches.sort(key=lambda m: (0 if m["is_current"] else 1, m["path"], m["line"]))
+    if len(matches) < limit:
+        seen_keys = {(m["path"], m["line"]) for m in matches}
+        for bh in _bm25_search_for_vscode(query, limit=min(25, limit - len(matches)), root_id=root_id, symbol_only=False):
+            bkey = (bh["path"], bh["line"])
+            if bkey in seen_keys:
+                continue
+            seen_keys.add(bkey)
+            matches.append({
+                "path": bh["path"],
+                "root": bh["root"],
+                "line": bh["line"],
+                "col": bh.get("col", 1),
+                "kind": "bm25",
+                "preview": bh["preview"],
+                "is_current": False,
+                "cross_module": bh.get("cross_module", False),
+                "source": "bm25s",
+            })
+
+    matches.sort(key=lambda m: (0 if m["is_current"] else 1, 1 if m.get("cross_module") else 0, m["path"], m["line"]))
     return jsonify({"ok": True, "query": query, "matches": matches[:limit]})
 
 
