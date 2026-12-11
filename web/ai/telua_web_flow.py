@@ -1139,6 +1139,8 @@ def run_feature_verification_cmd(slug: str, action: str) -> Tuple[bool, dict, st
             if os.name != "nt":
                 popen_kwargs["start_new_session"] = True
             proc = subprocess.Popen([bash_bin, "-c", wrapped_cmd], **popen_kwargs)
+            from .ai_executors import register_subprocess, unregister_subprocess
+            register_subprocess(proc)
             _ACTIVE_RUN_PROC = proc
             _ACTIVE_RUN_META = {"slug": slug, "action": act, "cmd": shell_cmd, "cwd": run_cwd}
         except Exception as exc:
@@ -1215,6 +1217,7 @@ def run_feature_verification_cmd(slug: str, action: str) -> Tuple[bool, dict, st
             out = "".join(tail_buf)
             rc = proc.returncode if proc.returncode is not None else -1
     finally:
+        unregister_subprocess(proc)
         with _RUN_LOCK:
             _ACTIVE_RUN_PROC = None
             _ACTIVE_RUN_META = {}

@@ -269,6 +269,8 @@ def _tool_run_tel(args: dict) -> str:
         if os.name != "nt":
             popen_kwargs["start_new_session"] = True
         proc = subprocess.Popen(["bash", "-c", wrapped_cmd], **popen_kwargs)
+        from .ai_executors import register_subprocess, unregister_subprocess
+        register_subprocess(proc)
 
         from collections import deque
         head_lines: List[str] = []
@@ -316,11 +318,13 @@ def _tool_run_tel(args: dict) -> str:
 
         if timeout_reason:
             _kill_proc_tree(proc)
+            unregister_subprocess(proc)
             try:
                 if proc.stdout:
                     proc.stdout.close()
             except Exception:
                 pass
+        unregister_subprocess(proc)
             t_read.join(timeout=1.0)
             partial = ("".join(head_lines) + "".join(tail_lines)).strip()
             tail = partial[-1500:] if partial else "(no output)"
@@ -337,6 +341,7 @@ def _tool_run_tel(args: dict) -> str:
                     proc.stdout.close()
             except Exception:
                 pass
+        unregister_subprocess(proc)
             t_read.join(timeout=0.5)
         else:
             try:
@@ -344,6 +349,7 @@ def _tool_run_tel(args: dict) -> str:
                     proc.stdout.close()
             except Exception:
                 pass
+        unregister_subprocess(proc)
 
         out = ("".join(head_lines) + "".join(tail_lines)).strip()
         header = f"[cwd: {run_cwd}] [exit_code: {proc.returncode}]"

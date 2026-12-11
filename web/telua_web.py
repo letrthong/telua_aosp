@@ -535,6 +535,11 @@ def main():
 
     print_banner(args.host, args.port)
     try:
+        from ai.ai_executors import install_signal_handlers
+        install_signal_handlers()
+    except Exception:
+        pass
+    try:
         from ai.telua_mcp_skill import start_mcp_background_scheduler
         start_mcp_background_scheduler()
     except Exception:

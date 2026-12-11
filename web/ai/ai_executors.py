@@ -17,12 +17,17 @@
 # ==============================================================================
 
 import atexit
+import os
+import signal
+import subprocess
 import threading
 from concurrent.futures import ThreadPoolExecutor
-from typing import Dict
+from typing import Dict, Set
 
 _LOCK = threading.Lock()
 _POOLS: Dict[str, ThreadPoolExecutor] = {}
+_PROC_LOCK = threading.Lock()
+_ACTIVE_PROCS: Set[subprocess.Popen] = set()
 
 _POOL_SPECS = {
     "search": (2, "telua-vdb-search"),   # VectorDB search_knowledge queries
@@ -75,8 +80,70 @@ def get_pool_stats() -> Dict[str, dict]:
         return out
 
 
+def register_subprocess(proc: subprocess.Popen) -> None:
+    """Track an active child subprocess so SIGTERM/shutdown kills its whole process group."""
+    if proc is None:
+        return
+    with _PROC_LOCK:
+        _ACTIVE_PROCS.add(proc)
+
+
+def unregister_subprocess(proc: subprocess.Popen) -> None:
+    """Stop tracking a finished child subprocess."""
+    if proc is None:
+        return
+    with _PROC_LOCK:
+        _ACTIVE_PROCS.discard(proc)
+
+
+def _kill_subprocess_tree(proc: subprocess.Popen) -> None:
+    """Kill a subprocess and its entire process group (POSIX) or process (Windows)."""
+    try:
+        if proc.poll() is not None:
+            return
+        if os.name != "nt" and hasattr(os, "killpg"):
+            try:
+                os.killpg(proc.pid, signal.SIGTERM)
+            except ProcessLookupError:
+                return
+            except Exception:
+                pass
+            try:
+                proc.wait(timeout=0.3)
+            except Exception:
+                try:
+                    os.killpg(proc.pid, signal.SIGKILL)
+                except Exception:
+                    proc.kill()
+        else:
+            proc.terminate()
+            try:
+                proc.wait(timeout=0.3)
+            except Exception:
+                proc.kill()
+    except Exception:
+        pass
+
+
+def terminate_all_subprocesses() -> int:
+    """Terminate all tracked running child subprocesses. Returns count killed."""
+    with _PROC_LOCK:
+        procs = list(_ACTIVE_PROCS)
+        _ACTIVE_PROCS.clear()
+    killed = 0
+    for proc in procs:
+        try:
+            if proc.poll() is None:
+                _kill_subprocess_tree(proc)
+                killed += 1
+        except Exception:
+            pass
+    return killed
+
+
 def shutdown_all_pools(wait: bool = False) -> None:
-    """Gracefully shut down all initialized pools on process exit."""
+    """Gracefully shut down all initialized pools and tracked subprocesses on process exit."""
+    terminate_all_subprocesses()
     with _LOCK:
         pools = list(_POOLS.values())
         _POOLS.clear()
@@ -87,6 +154,26 @@ def shutdown_all_pools(wait: bool = False) -> None:
             pool.shutdown(wait=wait)
         except Exception:
             pass
+
+
+def install_signal_handlers() -> None:
+    """Install SIGTERM / SIGINT handlers in main thread to kill child subprocesses & exit cleanly."""
+    if threading.current_thread() is not threading.main_thread():
+        return
+
+    def _on_signal(signum, _frame):
+        try:
+            shutdown_all_pools(wait=False)
+        finally:
+            os._exit(0)
+
+    for sig_name in ("SIGTERM", "SIGINT"):
+        sig = getattr(signal, sig_name, None)
+        if sig is not None:
+            try:
+                signal.signal(sig, _on_signal)
+            except Exception:
+                pass
 
 
 atexit.register(shutdown_all_pools, False)

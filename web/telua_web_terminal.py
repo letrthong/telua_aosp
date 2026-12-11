@@ -145,6 +145,12 @@ def run_with_idle_timeout(
     if os.name != "nt":
         popen_kwargs["start_new_session"] = True
     proc = subprocess.Popen(exec_args, **popen_kwargs)
+    try:
+        from ai.ai_executors import register_subprocess as _reg_sub, unregister_subprocess as _unreg_sub
+    except Exception:
+        _reg_sub = _unreg_sub = None
+    if _reg_sub:
+        _reg_sub(proc)
     with _ACTIVE_TERM_LOCK:
         _ACTIVE_TERM_PROCS.add(proc)
 
@@ -208,6 +214,8 @@ def run_with_idle_timeout(
                 pass
         return "".join(head_lines) + "".join(tail_lines), (proc.returncode if proc.returncode is not None else 1)
     finally:
+        if _unreg_sub:
+            _unreg_sub(proc)
         with _ACTIVE_TERM_LOCK:
             _ACTIVE_TERM_PROCS.discard(proc)
         if proc.poll() is None:
