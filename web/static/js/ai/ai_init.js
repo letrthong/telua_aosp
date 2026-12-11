@@ -28,7 +28,7 @@ async function initAI() {
     $("#btn-ai-popout-window")?.addEventListener("click", () => {
       const win = window.open("/?tab=ai&popout=ai", "telua_ai_agent_window", "width=980,height=920");
       if (!win) {
-        toast("Popup bị chặn", "Hãy cho phép popup cho Telua Web để mở cửa sổ AI Agent riêng.", "warn", 3500);
+        toast("Popup bị chặn", "Hãy cho phép popup cho Tel Web để mở cửa sổ AI Agent riêng.", "warn", 3500);
       } else {
         try { win.focus(); } catch { /* ignore */ }
       }

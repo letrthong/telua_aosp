@@ -182,7 +182,7 @@ async function syncTerminalCwdFromVscode(force = false) {
 function clearTerminalOutput() {
   const outEl = $("#term-output");
   if (outEl) {
-    outEl.innerHTML = ansiToHtml("💻 Telua Web CLI Terminal — screen cleared.\n");
+    outEl.innerHTML = ansiToHtml("💻 Tel Web CLI Terminal — screen cleared.\n");
   }
   const badge = $("#term-status-badge");
   if (badge) {
@@ -215,7 +215,7 @@ async function newTerminalSession() {
   if (outEl) {
     const cwdHint = _termCwd ? ` (cwd: ${_termCwd})` : "";
     outEl.innerHTML = ansiToHtml(
-      `💻 Telua Web CLI Terminal — new session started${cwdHint}.\n` +
+      `💻 Tel Web CLI Terminal — new session started${cwdHint}.\n` +
       `• Type any CLI command below (e.g. tel system ram, tel --git-help, git status -s, free -h, df -h, adb devices…) and press Enter.\n` +
       `• Shortcuts: ↑ / ↓ for command history · Ctrl+C (or ⏹ Stop) to abort a running command · type 'clear' to clear the screen.\n`
     );

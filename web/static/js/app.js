@@ -509,7 +509,7 @@ function wire() {
   }
   $("#btn-term-clear")?.addEventListener("click", clearTerminalOutput);
   $("#btn-term-popout")?.addEventListener("click", () => {
-    openConsolePopout("Telua Web CLI Terminal");
+    openConsolePopout("Tel Web CLI Terminal");
     setTimeout(() => {
       const html = $("#term-output")?.innerHTML || "";
       const badge = $("#term-status-badge");
