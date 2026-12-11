@@ -1065,13 +1065,49 @@ def _skill_doc_id(s_id: str, rel: str) -> str:
     return f"skill_{s_id}_{clean_rel}"
 
 
+def _pre_sync_git_sources(cfg: dict, timeout_s: int = 20) -> dict:
+    """Best-effort `git clone / pull --ff-only` for enabled sources with a repo_url before VectorDB sync.
+
+    - Respects `cfg.get("auto_git_pull", True)` (set False for strictly offline runs).
+    - Uses short per-repo timeout and NEVER raises or aborts VectorDB indexing if offline/dirty.
+    """
+    summary = {"enabled": bool(cfg.get("auto_git_pull", True)), "synced": [], "warnings": []}
+    if not summary["enabled"]:
+        return summary
+    try:
+        all_sources = get_all_configured_sources()
+    except Exception:
+        return summary
+    for src in all_sources:
+        if not src.get("enabled", True):
+            continue
+        repo_url = str(src.get("repo_url") or "").strip()
+        if not repo_url:
+            continue
+        sid = str(src.get("id") or "").strip()
+        if not sid:
+            continue
+        try:
+            ok, msg, meta = sync_git_source(source_id=sid, timeout_s=timeout_s)
+            if ok:
+                summary["synced"].append({"id": sid, "action": meta.get("action", "pull"), "message": msg})
+            else:
+                summary["warnings"].append({"id": sid, "message": msg})
+        except Exception as exc:
+            summary["warnings"].append({"id": sid, "message": str(exc)})
+    return summary
+
+
 def _run_sync_pipeline(collection_name: str, incremental: bool) -> dict:
     """Run the walker/readers/writer pipeline. Caller must hold _CHROMA_LOCK."""
     import queue
 
+    cfg = get_mcp_skill_config()
+    git_sync_summary = _pre_sync_git_sources(cfg, timeout_s=_cfg_int(cfg, "git_pull_timeout_s", 20, 5, 120))
+
     sources = _resolve_sources_with_fallback()
     if not sources:
-        return {"ok": False, "error": "No active skill sources found to index.", "indexed": 0}
+        return {"ok": False, "error": "No active skill sources found to index.", "indexed": 0, "git_sync": git_sync_summary}
 
     from .code_structure_engine import CodeStructureEngine
     try:
@@ -1079,7 +1115,6 @@ def _run_sync_pipeline(collection_name: str, incremental: bool) -> dict:
     except ImportError:
         from db import get_vector_db, shard_key as _shard_key
 
-    cfg = get_mcp_skill_config()
     n_readers = _cfg_int(cfg, "sync_reader_threads", min(8, max(2, os.cpu_count() or 4)), 1, 32)
     batch_size = _cfg_int(cfg, "sync_batch_size", 64, 8, 1000)
     max_file_bytes = _cfg_int(cfg, "sync_max_file_kb", 2048, 16, 102400) * 1024
@@ -1841,6 +1876,7 @@ def sync_git_source(
     repo_url: str = "",
     local_path: str = "",
     branch: str = "",
+    timeout_s: int = 120,
 ) -> Tuple[bool, str, dict]:
     """Clone or pull a Knowledge source Git repository (supports Public & Private GitHub repos).
 
@@ -1919,14 +1955,14 @@ def sync_git_source(
             env=env,
             capture_output=True,
             text=True,
-            timeout=120,
+            timeout=timeout_s,
             encoding="utf-8",
             errors="replace",
         )
     except FileNotFoundError:
         return False, "'git' command not found on this machine.", {}
     except subprocess.TimeoutExpired:
-        return False, f"git {action} timed out after 120s.", {}
+        return False, f"git {action} timed out after {timeout_s}s.", {}
     except Exception as exc:
         return False, f"git {action} failed: {exc}", {}
 

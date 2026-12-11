@@ -962,6 +962,38 @@ class TestAgentToolsAndProviders(unittest.TestCase):
                     except Exception:
                         pass
 
+    def test_pre_sync_git_sources_best_effort_and_toggle(self):
+        from web.ai import telua_mcp_skill
+
+        fake_sources = [
+            {"id": "claude_code_java", "enabled": True, "repo_url": "https://github.com/decebals/claude-code-java.git"},
+            {"id": "offline_repo", "enabled": True, "repo_url": "https://example.invalid/repo.git"},
+            {"id": "local_only", "enabled": True, "repo_url": ""},
+            {"id": "disabled_repo", "enabled": False, "repo_url": "https://github.com/foo/bar.git"},
+        ]
+
+        def _fake_sync(source_id="", timeout_s=120, **_kw):
+            if source_id == "claude_code_java":
+                return True, "Already up to date.", {"action": "pull"}
+            return False, "git pull timed out", {"action": "pull"}
+
+        with patch.object(telua_mcp_skill, "get_all_configured_sources", return_value=fake_sources), \
+             patch.object(telua_mcp_skill, "sync_git_source", side_effect=_fake_sync) as m_sync:
+            # 1. Enabled by default: pulls enabled git repos only, records warning for offline without raising
+            res = telua_mcp_skill._pre_sync_git_sources({}, timeout_s=15)
+            self.assertTrue(res["enabled"])
+            self.assertEqual(len(res["synced"]), 1)
+            self.assertEqual(res["synced"][0]["id"], "claude_code_java")
+            self.assertEqual(len(res["warnings"]), 1)
+            self.assertEqual(res["warnings"][0]["id"], "offline_repo")
+            self.assertEqual(m_sync.call_count, 2)
+
+            # 2. auto_git_pull=False skips all git calls immediately
+            m_sync.reset_mock()
+            res_off = telua_mcp_skill._pre_sync_git_sources({"auto_git_pull": False}, timeout_s=15)
+            self.assertFalse(res_off["enabled"])
+            self.assertEqual(m_sync.call_count, 0)
+
 
 if __name__ == "__main__":
     unittest.main()
