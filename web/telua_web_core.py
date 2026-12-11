@@ -23,6 +23,8 @@ import re
 import shutil
 import subprocess
 import tempfile
+import threading
+import time
 from datetime import datetime
 from pathlib import Path
 
@@ -197,20 +199,39 @@ def parse_profiles_from_file(apk_config: Path):
     return [n for n in names if n != "*"]
 
 
-def adb_devices():
-    """Return the list of connected ADB device serials ([] when adb missing)."""
+_ADB_CACHE_LOCK = threading.Lock()
+_ADB_CACHE_TS = 0.0
+_ADB_CACHE_DATA = []
+_ADB_CACHE_TTL_S = 4.0
+
+
+def adb_devices(force_refresh: bool = False):
+    """Return the list of connected ADB device serials ([] when adb missing).
+
+    Uses a short 4s TTL cache and 2.5s timeout so `/api/status` on initial page load
+    never stalls for 10s waiting on a cold ADB daemon.
+    """
+    global _ADB_CACHE_TS, _ADB_CACHE_DATA
+    now = time.monotonic()
+    if not force_refresh:
+        with _ADB_CACHE_LOCK:
+            if _ADB_CACHE_TS > 0.0 and (now - _ADB_CACHE_TS) < _ADB_CACHE_TTL_S:
+                return list(_ADB_CACHE_DATA)
     adb = shutil.which("adb")
     if not adb:
         return []
     try:
-        proc = subprocess.run([adb, "devices"], capture_output=True, text=True, timeout=10)
+        proc = subprocess.run([adb, "devices"], capture_output=True, text=True, timeout=2.5)
         devices = []
         for line in (proc.stdout or "").splitlines()[1:]:
             line = line.strip()
             if line and "\t" in line:
                 serial, state = line.split("\t", 1)
                 devices.append({"serial": serial, "state": state.strip()})
-        return devices
+        with _ADB_CACHE_LOCK:
+            _ADB_CACHE_TS = time.monotonic()
+            _ADB_CACHE_DATA = devices
+        return list(devices)
     except Exception:
         return []
 

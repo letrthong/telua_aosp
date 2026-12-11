@@ -1419,11 +1419,16 @@ def api_ai_chroma_status():
 
 @ai_bp.get("/api/ai/mcp/config")
 def api_ai_mcp_config_get():
-    """Return MCP skill configuration and local status."""
+    """Return MCP skill configuration and local status.
+
+    Pass `?lite=1` during initial page bootstrap to skip recursive directory scanning
+    (`scan_skills`), returning config/projects/versions/sources in <5ms even over HGFS.
+    """
     from .telua_mcp_skill import get_mcp_skill_config, scan_skills, get_all_configured_sources, DEFAULT_AOSP_VERSIONS, DEFAULT_PROJECTS
     cfg = get_mcp_skill_config()
-    skills = scan_skills(with_meta=False)  # cached listing; no file reads
-    categories = sorted(set(s["category"] for s in skills))
+    lite = str(request.args.get("lite") or "").strip().lower() in ("1", "true", "yes")
+    skills = [] if lite else scan_skills(with_meta=False)  # cached listing; no file reads
+    categories = sorted(set(s["category"] for s in skills)) if skills else []
     sources = get_all_configured_sources()
     by_src = {}
     for s in skills:

@@ -65,13 +65,13 @@ async function initAI() {
     $("#ai-chat-version")?.addEventListener("change", (e) => {
       try { localStorage.setItem(AI_CHAT_VERSION_KEY, e.target.value || ""); } catch { /* ignore */ }
     });
-    // Populate Chat Project / AOSP Version selectors + default Target Path from AOSP tab config
+    // Populate Chat Project / AOSP Version selectors + default Target Path from AOSP tab config.
+    // Use ?lite=1 so initial page load skips recursive disk scanning, and defer heavy chroma/status.
     renderAIChatContextSelects();
     Promise.all([
-      api("/api/ai/mcp/config").catch(() => null),
-      api("/api/ai/chroma/status").catch(() => null),
+      api("/api/ai/mcp/config?lite=1").catch(() => null),
       api("/api/aosp/config").catch(() => null),
-    ]).then(([cfgRes, chromaSt, aospCfg]) => {
+    ]).then(([cfgRes, aospCfg]) => {
       if (cfgRes?.projects || cfgRes?.config?.projects) {
         _aiProjects = cfgRes.projects || cfgRes.config?.projects || DEFAULT_PROJECTS;
       }
@@ -80,9 +80,6 @@ async function initAI() {
       }
       if (Array.isArray(cfgRes?.sources)) {
         _aiMcpSources = cfgRes.sources;
-      }
-      if (Array.isArray(chromaSt?.shards)) {
-        _aiChromaShards = chromaSt.shards;
       }
       renderAIChatContextSelects();
 
@@ -101,6 +98,16 @@ async function initAI() {
         }
       }
     });
+
+    // Defer cold-start VectorDB shard status load so initial UI paint stays instant
+    setTimeout(() => {
+      api("/api/ai/chroma/status").then((chromaSt) => {
+        if (Array.isArray(chromaSt?.shards)) {
+          _aiChromaShards = chromaSt.shards;
+          renderAIChatContextSelects();
+        }
+      }).catch(() => null);
+    }, 600);
 
     $("#btn-ai-send")?.addEventListener("click", aiSend);
     $("#ai-input")?.addEventListener("keydown", (e) => {
