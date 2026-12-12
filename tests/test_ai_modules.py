@@ -1108,6 +1108,29 @@ class TestRuntimeAndVscodeBm25(unittest.TestCase):
                     )
                 self.assertIn("OemVehicleConfigHelper.java", ctx)
                 self.assertIn("getOemConfigurationProperty(int propertyId)", ctx)
+
+                # 3. /api/code/auto-import resolves Java package from BM25s and stdlib fallback
+                src_file.write_text(
+                    "package com.android.car.oem;\n\n"
+                    "public final class OemVehicleConfigHelper {\n"
+                    "    public String getOemConfigurationProperty(int propertyId) { return \"\"; }\n"
+                    "}\n",
+                    encoding="utf-8",
+                )
+                with patch.object(telua_web_code, "get_root", return_value=root), \
+                     patch("ai.db.get_vector_db", return_value=vdb), \
+                     patch("ai.telua_mcp_skill.get_all_configured_sources", return_value=[{"id": "s1", "dir": str(root)}]):
+                    resp_imp = app.test_client().get("/api/code/auto-import?symbol=OemVehicleConfigHelper")
+                    self.assertEqual(resp_imp.status_code, 200)
+                    imp_data = resp_imp.get_json()
+                    self.assertTrue(imp_data["ok"])
+                    fqns = [c["fqn"] for c in imp_data["candidates"]]
+                    self.assertIn("com.android.car.oem.OemVehicleConfigHelper", fqns)
+
+                    resp_std = app.test_client().get("/api/code/auto-import?symbol=ConcurrentHashMap")
+                    self.assertEqual(resp_std.status_code, 200)
+                    std_fqns = [c["fqn"] for c in resp_std.get_json()["candidates"]]
+                    self.assertIn("java.util.concurrent.ConcurrentHashMap", std_fqns)
             finally:
                 if hasattr(vdb, "close"):
                     try:

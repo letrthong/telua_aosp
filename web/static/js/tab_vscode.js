@@ -2075,6 +2075,13 @@ function vscodeWireEvents() {
       vscodeOptimizeImports();
       return;
     }
+    if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.key === "Enter") {
+      if (_vscodeAutoImportState.candidates.length > 0) {
+        e.preventDefault();
+        vscodeInsertAutoImport(_vscodeAutoImportState.candidates[0].fqn);
+        return;
+      }
+    }
     if (e.altKey && !e.ctrlKey && !e.metaKey && !e.shiftKey && e.key.toLowerCase() === "o") {
       e.preventDefault();
       vscodeSwitchHeaderSource();
@@ -3227,6 +3234,7 @@ function vscodeUpdateCursorPos() {
   const lines = before.split("\n");
   el.textContent = `Ln ${lines.length}, Col ${lines[lines.length - 1].length + 1}`;
   vscodeSyncAIContext(false);
+  vscodeScheduleAutoImport();
 }
 
 async function vscodeSaveActiveFile() {
@@ -4347,6 +4355,222 @@ function vscodeHandleEditorHoverMove(ta, e) {
       }
     } catch { /* silent hover */ }
   }, 130);
+}
+
+/* ---------------- Auto-Import 1-Click (Java / Kotlin) ---------------- */
+const _VSCODE_JVM_BUILTINS = new Set([
+  "String", "Object", "Integer", "Boolean", "Long", "Double", "Float", "Byte", "Short",
+  "Character", "Void", "Class", "System", "Math", "Thread", "Runnable", "Throwable",
+  "Exception", "RuntimeException", "Error", "IllegalStateException", "IllegalArgumentException",
+  "NullPointerException", "UnsupportedOperationException", "IndexOutOfBoundsException",
+  "Number", "Enum", "StringBuilder", "StringBuffer", "CharSequence", "Comparable", "Iterable",
+  "AutoCloseable", "Override", "Deprecated", "SuppressWarnings", "FunctionalInterface",
+  "Unit", "Any", "Nothing", "Int", "Pair", "Triple", "Array", "IntArray", "LongArray",
+  "BooleanArray", "ByteArray", "FloatArray", "DoubleArray", "MutableList", "MutableMap", "MutableSet",
+]);
+
+const _vscodeAutoImportState = {
+  timer: null,
+  lastKey: "",
+  candidates: [],
+  cache: new Map(),
+};
+
+function vscodeHideAutoImport() {
+  if (_vscodeAutoImportState.timer) {
+    clearTimeout(_vscodeAutoImportState.timer);
+    _vscodeAutoImportState.timer = null;
+  }
+  _vscodeAutoImportState.lastKey = "";
+  _vscodeAutoImportState.candidates = [];
+  const bar = $("#vscode-auto-import-bar");
+  if (bar) {
+    bar.innerHTML = "";
+    bar.classList.add("hidden");
+  }
+}
+
+function _vscodeWordAtCursor(ta) {
+  const val = ta.value || "";
+  const pos = ta.selectionStart || 0;
+  let s = pos;
+  let end = pos;
+  while (s > 0 && /[A-Za-z0-9_]/.test(val[s - 1])) s--;
+  while (end < val.length && /[A-Za-z0-9_]/.test(val[end])) end++;
+  return val.slice(s, end);
+}
+
+function _vscodeRenderAutoImportBar(candidates) {
+  const bar = $("#vscode-auto-import-bar");
+  if (!bar) return;
+  _vscodeAutoImportState.candidates = candidates || [];
+  if (!candidates || !candidates.length) {
+    bar.innerHTML = "";
+    bar.classList.add("hidden");
+    return;
+  }
+  const top = candidates.slice(0, 2);
+  bar.innerHTML = top.map((c, idx) => {
+    const srcTag = c.source === "bm25s" ? `<span class="ai-imp-src">⚡BM25s</span>` : "";
+    const hint = idx === 0 ? " (Alt+Enter)" : "";
+    const title = `Chèn import ${c.fqn} [${c.source}${c.path ? ": " + c.path : ""}]${hint}`;
+    return `<button type="button" class="vscode-auto-import-btn" data-fqn="${vscodeEscapeHtml(c.fqn)}" title="${vscodeEscapeHtml(title)}">💡 Import ${vscodeEscapeHtml(c.fqn)} ${srcTag}</button>`;
+  }).join("");
+  bar.querySelectorAll(".vscode-auto-import-btn").forEach((btn) => {
+    btn.addEventListener("mousedown", (e) => {
+      e.preventDefault();
+      vscodeInsertAutoImport(btn.dataset.fqn);
+    });
+  });
+  bar.classList.remove("hidden");
+}
+
+function vscodeScheduleAutoImport() {
+  const tab = vscodeGetActiveTab();
+  const ta = $("#vscode-textarea");
+  if (!tab || tab.readonly || !ta) {
+    vscodeHideAutoImport();
+    return;
+  }
+  const lang = String(tab.lang || "").toLowerCase();
+  if (lang !== "java" && lang !== "kotlin") {
+    vscodeHideAutoImport();
+    return;
+  }
+
+  const word = _vscodeWordAtCursor(ta);
+  if (!word || !/^[A-Z][A-Za-z0-9_]{1,}$/.test(word) || _VSCODE_JVM_BUILTINS.has(word)) {
+    vscodeHideAutoImport();
+    return;
+  }
+
+  const text = ta.value || "";
+  const escaped = word.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  // Skip if already imported or declared in this file
+  if (new RegExp(`^\\s*import\\s+(?:static\\s+)?[\\w.]+\\.${escaped}\\s*;?\\s*$`, "m").test(text)) {
+    vscodeHideAutoImport();
+    return;
+  }
+  if (new RegExp(`\\b(?:class|interface|enum|record|object|@interface)\\s+${escaped}\\b`).test(text)) {
+    vscodeHideAutoImport();
+    return;
+  }
+
+  const curPkgMatch = text.match(/^\s*package\s+([A-Za-z_][\w.]*)\s*;?/m);
+  const curPkg = curPkgMatch ? curPkgMatch[1] : "";
+  const cacheKey = `${tab.root}::${lang}::${word}`;
+  if (_vscodeAutoImportState.lastKey === cacheKey && _vscodeAutoImportState.candidates.length) {
+    return;
+  }
+  _vscodeAutoImportState.lastKey = cacheKey;
+
+  if (_vscodeAutoImportState.timer) clearTimeout(_vscodeAutoImportState.timer);
+
+  const filterSamePkg = (list) => (list || []).filter((c) => {
+    if (curPkg && c.package === curPkg) return false;
+    // Also skip wildcard import of same package
+    const escPkg = String(c.package || "").replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+    if (escPkg && new RegExp(`^\\s*import\\s+${escPkg}\\.\\*\\s*;?\\s*$`, "m").test(text)) return false;
+    return true;
+  });
+
+  if (_vscodeAutoImportState.cache.has(cacheKey)) {
+    const filtered = filterSamePkg(_vscodeAutoImportState.cache.get(cacheKey));
+    _vscodeRenderAutoImportBar(filtered);
+    return;
+  }
+
+  _vscodeAutoImportState.timer = setTimeout(async () => {
+    try {
+      const qs = new URLSearchParams({
+        root: tab.root,
+        symbol: word,
+        current_path: tab.path,
+        lang,
+      });
+      const data = await api(`/api/code/auto-import?${qs.toString()}`);
+      if (_vscodeAutoImportState.lastKey !== cacheKey) return;
+      const list = Array.isArray(data?.candidates) ? data.candidates : [];
+      _vscodeAutoImportState.cache.set(cacheKey, list);
+      if (_vscodeAutoImportState.cache.size > 200) {
+        const fk = _vscodeAutoImportState.cache.keys().next().value;
+        if (fk) _vscodeAutoImportState.cache.delete(fk);
+      }
+      _vscodeRenderAutoImportBar(filterSamePkg(list));
+    } catch { /* silent auto-import */ }
+  }, 240);
+}
+
+function vscodeInsertAutoImport(fqn) {
+  const tab = vscodeGetActiveTab();
+  const ta = $("#vscode-textarea");
+  if (!tab || tab.readonly || !ta || !fqn) return;
+  const lang = String(tab.lang || "").toLowerCase();
+  const isKotlin = lang === "kotlin";
+  const importStmt = isKotlin ? `import ${fqn}` : `import ${fqn};`;
+
+  const val = ta.value || "";
+  const eol = val.includes("\r\n") ? "\r\n" : "\n";
+  const escFqn = fqn.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  if (new RegExp(`^\\s*import\\s+${escFqn}\\s*;?\\s*$`, "m").test(val)) {
+    vscodeHideAutoImport();
+    return;
+  }
+
+  const lines = val.split(/\r?\n/);
+  const normalImportIdxs = [];
+  let lastImportIdx = -1;
+  let pkgIdx = -1;
+  for (let i = 0; i < lines.length; i++) {
+    const ln = lines[i];
+    if (pkgIdx === -1 && /^\s*package\s+[A-Za-z_][\w.]*\s*;?/.test(ln)) {
+      pkgIdx = i;
+    }
+    const m = ln.match(/^\s*import\s+(static\s+)?([\w.]+(?:\.\*)?)\s*;?\s*$/);
+    if (m) {
+      lastImportIdx = i;
+      if (!m[1]) normalImportIdxs.push({ idx: i, target: m[2] });
+    }
+  }
+
+  let insertLines = [importStmt];
+  let insertAt = 0;
+  if (normalImportIdxs.length > 0) {
+    const bigger = normalImportIdxs.find((x) => x.target.localeCompare(fqn) > 0);
+    insertAt = bigger ? bigger.idx : (normalImportIdxs[normalImportIdxs.length - 1].idx + 1);
+  } else if (lastImportIdx >= 0) {
+    insertAt = lastImportIdx + 1;
+    insertLines = ["", importStmt];
+  } else if (pkgIdx >= 0) {
+    insertAt = pkgIdx + 1;
+    const hasBlankAfter = pkgIdx + 1 < lines.length && lines[pkgIdx + 1].trim() === "";
+    insertLines = hasBlankAfter ? ["", importStmt] : ["", importStmt, ""];
+  } else {
+    insertAt = 0;
+    insertLines = [importStmt, ""];
+  }
+
+  const oldSelStart = ta.selectionStart || 0;
+  const oldSelEnd = ta.selectionEnd || 0;
+  const oldScrollTop = ta.scrollTop;
+
+  // Calculate exact character offset of insertion line so cursor stays on the exact same word
+  const prefixBeforeInsert = lines.slice(0, insertAt).join(eol);
+  const insertCharOffset = insertAt > 0 ? prefixBeforeInsert.length + eol.length : 0;
+  const addedLen = insertLines.join(eol).length + eol.length;
+
+  lines.splice(insertAt, 0, ...insertLines);
+  const nextVal = lines.join(eol);
+
+  ta.value = nextVal;
+  const shift = oldSelStart >= insertCharOffset ? addedLen : 0;
+  ta.selectionStart = Math.min(nextVal.length, oldSelStart + shift);
+  ta.selectionEnd = Math.min(nextVal.length, oldSelEnd + shift);
+  ta.scrollTop = oldScrollTop;
+  ta.focus();
+  ta.dispatchEvent(new Event("input"));
+  vscodeHideAutoImport();
+  toast("Auto-Import 💡", `Đã thêm ${importStmt}`, "ok", 2200);
 }
 
 /* ==============================================================================

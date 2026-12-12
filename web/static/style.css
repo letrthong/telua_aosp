@@ -6099,6 +6099,50 @@ code,
   color: var(--accent, #58a6ff);
 }
 
+.vscode-auto-import-bar {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-left: auto;
+  margin-right: 6px;
+  flex-shrink: 0;
+}
+
+.vscode-auto-import-bar.hidden {
+  display: none;
+}
+
+.vscode-auto-import-btn {
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  padding: 2px 8px;
+  border-radius: 999px;
+  border: 1px solid rgba(251, 191, 36, 0.45);
+  background: rgba(251, 191, 36, 0.12);
+  color: #fbbf24;
+  font-family: var(--mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+  max-width: 340px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  transition: background 0.14s, border-color 0.14s, transform 0.1s;
+}
+
+.vscode-auto-import-btn:hover {
+  background: rgba(251, 191, 36, 0.24);
+  border-color: #fbbf24;
+}
+
+.vscode-auto-import-btn .ai-imp-src {
+  font-size: 9px;
+  opacity: 0.8;
+  color: #3fb950;
+}
+
 /* Multi-match Definition Picker */
 .vscode-def-picker {
   position: absolute;

@@ -1277,6 +1277,214 @@ def api_code_bm25_search():
     })
 
 
+_JVM_PACKAGE_RE = re.compile(r"^\s*package\s+([A-Za-z_][\w.]*)\s*;?")
+_JVM_CLASS_NAME_RE = re.compile(r"^[A-Z][A-Za-z0-9_]{1,}$")
+_JAVA_COMMON_IMPORTS = {
+    "List": ["java.util.List"],
+    "ArrayList": ["java.util.ArrayList"],
+    "LinkedList": ["java.util.LinkedList"],
+    "Map": ["java.util.Map"],
+    "HashMap": ["java.util.HashMap"],
+    "LinkedHashMap": ["java.util.LinkedHashMap"],
+    "TreeMap": ["java.util.TreeMap"],
+    "ConcurrentHashMap": ["java.util.concurrent.ConcurrentHashMap"],
+    "Set": ["java.util.Set"],
+    "HashSet": ["java.util.HashSet"],
+    "LinkedHashSet": ["java.util.LinkedHashSet"],
+    "Optional": ["java.util.Optional"],
+    "Arrays": ["java.util.Arrays"],
+    "Collections": ["java.util.Collections"],
+    "Objects": ["java.util.Objects"],
+    "UUID": ["java.util.UUID"],
+    "Queue": ["java.util.Queue"],
+    "Deque": ["java.util.Deque"],
+    "ArrayDeque": ["java.util.ArrayDeque"],
+    "Executor": ["java.util.concurrent.Executor"],
+    "ExecutorService": ["java.util.concurrent.ExecutorService"],
+    "Executors": ["java.util.concurrent.Executors"],
+    "CompletableFuture": ["java.util.concurrent.CompletableFuture"],
+    "CountDownLatch": ["java.util.concurrent.CountDownLatch"],
+    "TimeUnit": ["java.util.concurrent.TimeUnit"],
+    "AtomicBoolean": ["java.util.concurrent.atomic.AtomicBoolean"],
+    "AtomicInteger": ["java.util.concurrent.atomic.AtomicInteger"],
+    "AtomicReference": ["java.util.concurrent.atomic.AtomicReference"],
+    "ReentrantLock": ["java.util.concurrent.locks.ReentrantLock"],
+    "File": ["java.io.File"],
+    "IOException": ["java.io.IOException"],
+    "InputStream": ["java.io.InputStream"],
+    "OutputStream": ["java.io.OutputStream"],
+    "BufferedReader": ["java.io.BufferedReader"],
+    "PrintWriter": ["java.io.PrintWriter"],
+    "Path": ["java.nio.file.Path"],
+    "Paths": ["java.nio.file.Paths"],
+    "Files": ["java.nio.file.Files"],
+    "StandardCharsets": ["java.nio.charset.StandardCharsets"],
+    "Pattern": ["java.util.regex.Pattern"],
+    "Matcher": ["java.util.regex.Matcher"],
+    "Log": ["android.util.Log"],
+    "Slog": ["android.util.Slog"],
+    "SparseArray": ["android.util.SparseArray"],
+    "ArrayMap": ["android.util.ArrayMap"],
+    "Context": ["android.content.Context"],
+    "Intent": ["android.content.Intent"],
+    "IntentFilter": ["android.content.IntentFilter"],
+    "BroadcastReceiver": ["android.content.BroadcastReceiver"],
+    "ComponentName": ["android.content.ComponentName"],
+    "ServiceConnection": ["android.content.ServiceConnection"],
+    "Bundle": ["android.os.Bundle"],
+    "Handler": ["android.os.Handler"],
+    "HandlerThread": ["android.os.HandlerThread"],
+    "Looper": ["android.os.Looper"],
+    "Message": ["android.os.Message"],
+    "Binder": ["android.os.Binder"],
+    "IBinder": ["android.os.IBinder"],
+    "Parcel": ["android.os.Parcel"],
+    "Parcelable": ["android.os.Parcelable"],
+    "RemoteException": ["android.os.RemoteException"],
+    "SystemClock": ["android.os.SystemClock"],
+    "UserHandle": ["android.os.UserHandle"],
+    "Car": ["android.car.Car"],
+    "CarPropertyManager": ["android.car.hardware.property.CarPropertyManager"],
+    "CarPropertyValue": ["android.car.hardware.CarPropertyValue"],
+    "VehiclePropertyIds": ["android.car.VehiclePropertyIds"],
+    "NonNull": ["android.annotation.NonNull", "androidx.annotation.NonNull"],
+    "Nullable": ["android.annotation.Nullable", "androidx.annotation.Nullable"],
+    "VisibleForTesting": ["com.android.internal.annotations.VisibleForTesting", "androidx.annotation.VisibleForTesting"],
+    "GuardedBy": ["com.android.internal.annotations.GuardedBy"],
+    "Test": ["org.junit.Test"],
+    "Before": ["org.junit.Before"],
+    "After": ["org.junit.After"],
+    "Mock": ["org.mockito.Mock"],
+    "Mockito": ["org.mockito.Mockito"],
+}
+
+
+def _extract_jvm_package(fp: Path) -> str:
+    """Read only the first ~40 lines of a Java/Kotlin file to extract its package name."""
+    try:
+        with fp.open("r", encoding="utf-8", errors="ignore") as f:
+            for idx, line in enumerate(f):
+                if idx >= 45:
+                    break
+                m = _JVM_PACKAGE_RE.match(line)
+                if m:
+                    return m.group(1).strip()
+    except OSError:
+        return ""
+    return ""
+
+
+@code_bp.route("/api/code/auto-import", methods=["GET"])
+def api_code_auto_import():
+    """Resolve Java/Kotlin FQN import candidates for a class name via workspace + BM25s + stdlib."""
+    symbol = (request.args.get("symbol") or "").strip()
+    root_id = (request.args.get("root") or "").strip()
+    current_path = (request.args.get("current_path") or "").strip()
+    if not _JVM_CLASS_NAME_RE.match(symbol):
+        return jsonify({"ok": True, "symbol": symbol, "candidates": []})
+
+    candidates: List[dict] = []
+    seen_fqn = set()
+
+    def _add_candidate(pkg: str, source: str, rel_path: str = ""):
+        pkg_clean = str(pkg or "").strip()
+        if not pkg_clean:
+            return
+        fqn = f"{pkg_clean}.{symbol}"
+        if fqn in seen_fqn:
+            return
+        seen_fqn.add(fqn)
+        candidates.append({
+            "fqn": fqn,
+            "package": pkg_clean,
+            "symbol": symbol,
+            "source": source,
+            "path": rel_path,
+        })
+
+    # 1. Workspace Java/Kotlin files matching `<Symbol>.java` / `<Symbol>.kt` or declaring the type
+    base, _, err = _resolve_safe_path(root_id, "")
+    cur_fp = None
+    if not err and base:
+        if current_path:
+            _, target, terr = _resolve_safe_path(root_id, current_path)
+            if not terr and target and target.is_file():
+                cur_fp = target
+        decl_pat = re.compile(
+            r"\b(?:class|interface|enum|record|object|@interface)\s+" + re.escape(symbol) + r"\b"
+        )
+        jvm_exts = {".java", ".kt", ".kts"}
+        exact_names = {f"{symbol}.java", f"{symbol}.kt"}
+        for fp in _iter_candidate_files(base, cur_fp, jvm_exts, max_files=320):
+            if cur_fp and fp == cur_fp:
+                continue
+            try:
+                rel = fp.relative_to(base).as_posix()
+            except ValueError:
+                rel = fp.name
+            if fp.name in exact_names:
+                pkg = _extract_jvm_package(fp)
+                if pkg:
+                    _add_candidate(pkg, "workspace", rel)
+                    if len(candidates) >= 5:
+                        break
+            elif len(candidates) < 3:
+                try:
+                    if fp.stat().st_size > 160_000:
+                        continue
+                    txt = fp.read_text(encoding="utf-8", errors="ignore")
+                    if decl_pat.search(txt):
+                        m_pkg = _JVM_PACKAGE_RE.search(txt[:2500])
+                        if m_pkg:
+                            _add_candidate(m_pkg.group(1), "workspace", rel)
+                except OSError:
+                    continue
+
+    # 2. Cross-module BM25s index (runs on dedicated vscode thread pool)
+    if len(candidates) < 5:
+        bm25_hits = _bm25_search_for_vscode(
+            symbol,
+            limit=10,
+            root_id=root_id,
+            symbol_only=True,
+            timeout_s=2.0,
+        )
+        for hit in bm25_hits:
+            name = str(hit.get("name") or "")
+            if not (name.endswith(".java") or name.endswith(".kt")):
+                continue
+            hit_root = str(hit.get("root") or root_id)
+            hit_path = str(hit.get("path") or "")
+            _, fp, ferr = _resolve_safe_path(hit_root, hit_path)
+            if ferr or not fp or not fp.is_file():
+                continue
+            # Prefer exact filename match or actual type declaration
+            is_exact = name in (f"{symbol}.java", f"{symbol}.kt")
+            if not is_exact:
+                prev = str(hit.get("preview") or "")
+                if not re.search(
+                    r"\b(?:class|interface|enum|record|object|@interface)\s+" + re.escape(symbol) + r"\b",
+                    prev,
+                ):
+                    continue
+            pkg = _extract_jvm_package(fp)
+            if pkg:
+                _add_candidate(pkg, "bm25s", str(hit.get("rel_display") or hit_path))
+                if len(candidates) >= 6:
+                    break
+
+    # 3. Common Java / Android / AAOS stdlib fallback
+    for fqn in _JAVA_COMMON_IMPORTS.get(symbol, []):
+        pkg = fqn.rsplit(".", 1)[0]
+        _add_candidate(pkg, "stdlib", "")
+
+    return jsonify({
+        "ok": True,
+        "symbol": symbol,
+        "candidates": candidates[:6],
+    })
+
+
 @code_bp.route("/api/code/grep", methods=["GET"])
 def api_code_grep():
     """Search text/code content across files in the active workspace root."""
