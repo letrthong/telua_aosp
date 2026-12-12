@@ -1,47 +1,40 @@
-# build_apk.sh — AOSP System APK Build & Deployment Toolkit
+# Telua (`tel` / `Tel Web`) — AOSP & Automotive AI Engineering Platform
 
-An automated developer workflow script for building and deploying privileged system applications (`priv-app`) in **AOSP / Android Automotive** environments (Qualcomm QSSI architecture):
+A full-stack **AOSP / Android Automotive (AAOS) engineering platform** (~100K+ LOC) combining a modular CLI toolkit (`tel` / `telua`), a browser-based **Visual Code Web IDE**, an **Autonomous AI Agent**, a **Spec-Kit (Spec-Driven Development) Flow Engine**, and a **Hybrid VectorDB + BM25s Code Search** backend.
 
-**lunch → build module → root & remount → push APK → reboot / fast restart → capture logcat**
+### Core Pillars
 
-| File | Purpose |
+- **🚀 AOSP / AAOS CLI & Device Automation (`tel` / `telua`)**: Build (`tel b`), fast deploy (`tel b -n`), unit tests (`tel t`), live Logcat, Dumpsys, AAOS Car/Audio key injection, SELinux diagnostics, Java hygiene/static analysis, encrypted config overlays, and multi-workspace `--softlink`.
+- **🧩 Visual Code Web IDE (`Tel Web` → Visual Code)**: Multi-tab syntax-highlighted editor, parameter-aware autocomplete (`method(param1, param2)`), dedicated **BM25s** thread pool (`telua-vscode-bm25`) for instant `#symbol` Quick Open (`Ctrl+P`), cross-module `F12` Go to Definition & `Shift+F12` Find References, BM25s-assisted AI Inline Completion, Git Blame, and right-click Git Diff (file / folder / entire Root repo).
+- **🌊 Spec-Kit Flow & Autonomous AI Agent (`Tel Web` → Flow & AI Agent)**: 7-stage Spec-Driven Development (`Constitution → Specify → Plan → Tasks → Implement → Build & Verify → Review & Report`) with one-question-at-a-time **interactive A/B/C Clarify buttons**, 4-diagram Mermaid blueprints (Requirement Flowchart, Detailed Component Diagram, Class Diagram, multi-Sequence Diagrams), enforced **Telua Coding Skills** (`repos/telua_skill`), VIEW vs EDIT mode detection, and staged **Approve & Write** diff cards.
+- **⚡ Sharded Hybrid RAG (`ChromaDB + bm25s + Weighted RRF`)**: Strict per-shard isolation (`shards/<project>__<version>/`) for multi-version AOSP (`v1`/`v2`, `A12–A16`), parallel 2-thread Vector + BM25s search, code-aware `CamelCase`/`snake_case` tokenization, best-effort `git clone / pull --ff-only` before sync, real `abs_path` resolution, and backend guardrails blocking slow `grep -rn`/`find` on 1 TB AOSP trees.
+- **🔗 Enterprise & Productivity Suite**: Native integrations for **Gerrit**, **IBM RTC**, **Confluence**, **Trello**, **Microsoft Teams / Email**, **Telegram Safe-Mode Alerts**, **Task Manager & Recurring Scheduler**, **Sphinx Docs-as-Code** (`.rst` + Mermaid/PlantUML), **Hardware Power Controls**, and **BI Studio**.
+
+### Module Overview
+
+| File / Directory | Purpose |
 |---|---|
-| `build_apk.sh` | Core execution script (orchestration logic, aliases `telua` & `tel`) |
-| `config/apk.config` | Active project configuration (profile selection, lunch targets, deploy flags, debug tags) |
-| `config/overlay/apk_overlays.config.example` | Template for personal/private project overrides (auto-copied by `tel init`) |
-| `config/overlay/apk_overlays.config` | Local confidential project overrides (untracked in Git, preserved across updates) |
-| `config/overlay/const_my_cli.config.example` | Template for personal private pipelines & macros (`tel my <action>`) |
-| `config/overlay/const_my_cli.config` | Personal private pipelines & macros (untracked in Git, preserved across updates) |
-| `python/config_overlay.py` | Smart overlay merge engine (merges `config/overlay/apk_overlays.config` onto `apk.config`) |
-| `python/config_crypto.py` | Encrypt / decrypt private overlay configs (`apk_overlays.config`, `const_my_cli.config`) via PBKDF2 + Fernet (`tel crypto`, `tel enc`, `tel dec`) |
-| `config/const_car.config` | Global AAOS Car & Audio ADB key injection commands configuration (`tel car`) |
-| `config/const_dumpsys.config` | Global Dumpsys & AAOS diagnostics commands configuration (`tel dump`) |
-| `config/const_security.config` | Global Security, SELinux & permissions diagnostics configuration (`tel sec`) |
-| `config/const_multi_cli.config` | Global Multi-command sequential pipelines & macros with fail-fast safety (`tel run`) |
-| `config/const_git.config` | Frequently used Git & Google Repo commands cheatsheet (`tel git`) |
-| `config/const_docker.config` | Frequently used Docker daemon, container & image commands cheatsheet (`tel docker`) |
-| `config/const_network.config` | Frequently used Network, Port & ADB over Wi-Fi commands cheatsheet (`tel network`) |
-| `config/const_clean_java.config` | Configuration for `clean_java.py` and `google-java-format` checks |
-| `src/telua_clean.sh` | Java source code hygiene, style auto-fixer, static report & AI skill linker (`tel java`) |
-| `python/clean_java.py` | Enforces Java whitespace, tab expansion, keyword spacing, K&R braces & Google Java Style |
-| `python/unused_methods_report.py` | 6-in-1 static Java report: unused methods, unused params, whitespace, `google-java-format`, unused imports & unused private fields (`tel java report`) |
-| `src/telua_web.sh` & `web/telua_web.py` | Config Manager, BI Studio, Hardware Power & AI Agent Web UI (`tel web start`) |
-| `web/ai/telua_web_ai.py` | Autonomous AI Agent blueprint & ReAct loop (modularized with `llm_providers.py`, `agent_tools.py`, `ai_notify.py`) |
-| `web/ai/ai_notify.py` | Telegram error alerts, **🛡 Safe Mode** (redacts logs/code), `read_telegram_messages` & 2-way remote listener |
-| `web/ai/telua_web_tasks.py` | Task Manager (`Today` / `1–2w Sprint` / `3M Roadmap`) with comments (`👤 User` / `🤖 AI`) & monthly/yearly archives in `ai_agent/data/task/` |
-| `web/ai/telua_web_schedule.py` | Background scheduler for recurring AI Agent triggers (Daily / Weekdays / Interval) with optional Telegram summary |
-| `web/ai/code_structure_engine.py` | AST & Pygments Perception Engine: outline mode, complete symbol extraction & boundary snapping |
-| `web/ai/telua_mcp_skill.py` | Multi-source MCP Skills manager, multi-threaded background sync (live progress + cancel) & A12-A16 versioning |
-| `web/ai/db/` | Pluggable sharded `VectorDB` interface (`base.py`), sharded ChromaDB backend (`chroma/`) & Weaviate template (`weaviate/`) |
-| `web/ai/ai_config_paths.py` | Centralized AI config resolver: shared (`config/ai_agent/`) vs git-ignored private/runtime (`config/overlay/ai_agent/`) |
-| `web/telua_web_power_controls.py` | Hardware Power Switch: dual-output relay (Main Power & Ignition ACC) with state persistence & event history |
-| `config/ai_agent/` | Shared AI configs tracked in Git (`ai_providers.json`, `ai_providers.template.json`, `mcp_skills_config.json`) |
-| `config/target_power_state.json` | Persistent hardware relay state & switch history log |
-| `web/telua_web_bi.py` | BI Studio backend: Excel/CSV to JSON converter, multi-sheet consolidator & cross-tab report engine |
-| `bi_studio/` | Sample multi-tab generic business Excel workbooks (Retail, HR, IT, Finance) with dynamic auto-discovery |
-| `src/telua_docs.sh` & `sphinx/` | Sphinx Doc-as-Code manager with 4 project templates & live preview (`tel docs`) |
-| `src/telua_completion.sh` | Bash and Zsh Tab Auto-completion engine with auto-reload (`tel <Tab><Tab>`) |
-| `requirements.txt` | Python package dependencies (`cryptography`, `flask`, `sphinx`, `chromadb`) |
+| `build_apk.sh` & `src/` | Core CLI orchestration (`telua` & `tel`) + 19 modular Bash domain scripts (`android`, `car`, `dump`, `log`, `clean`, `docs`, `web`, `security`, `git`, `docker`, `network`, …) |
+| `src/telua_web.sh` & `web/telua_web.py` | **Tel Web** server (`tel web start / stop / restart`), `SIGTERM` clean subprocess shutdown, Config Manager & unified Web UI |
+| `web/telua_web_code.py` | **Visual Code** Web IDE backend: workspace explorer, AST symbols with params, `/api/code/bm25-search`, cross-module `F12`/`Shift+F12`, Git Diff & Blame |
+| `web/ai/telua_web_ai.py` | Autonomous AI Agent blueprint, SSE streaming ReAct loop, token guardrails & approval staging |
+| `web/ai/telua_web_flow.py` | **Spec-Kit Flow** engine (`constitution`, `spec`, `plan`, `tasks`, `verify`, Sphinx `.rst` deterministic export, stage templates & `tel b`/`tel t` runner) |
+| `web/ai/llm_providers.py` | Multi-provider LLM router (Gemini, OpenAI, Anthropic, NVIDIA NIM, LiteLLM), `SYSTEM_PROMPT` guardrails & BM25s-enriched `complete_inline_code` |
+| `web/ai/agent_tools.py` | Native tool executors (`search_knowledge`, `read_file`, `write_file`, `edit_file`, `run_tel`, `list_telua_skills`, `get_telua_skill`, `speckit_*`, Gerrit/RTC/Confluence/Trello/Tasks/Schedule) |
+| `web/ai/ai_path.py` | Single Source of Truth for AOSP root/source resolution, Visual Code roots, relative path anchoring & VectorDB `abs_path` mapping |
+| `web/ai/ai_executors.py` | Isolated, lazy, bounded `ThreadPoolExecutor` registry (`search`, `vscode`, `run_tel`, `notify`, `schedule`) + global child subprocess `SIGTERM` cleanup |
+| `web/ai/db/` | Pluggable sharded `VectorDB` (`base.py`), `ChromaVectorDB` + parallel Hybrid RRF (`chroma/`), per-shard `bm25s` lexical index (`bm25_index.py`), shared chunk helpers (`utils.py`), embeddings (`embeddings.py`) & `Weaviate` backend (`weaviate/`) |
+| `web/ai/telua_mcp_skill.py` | Multi-source Knowledge & MCP Skills manager (JSON-RPC 2.0 MCP server, multi-threaded sync, best-effort `git pull --ff-only` pre-sync, `.plantuml`/`.puml`/`.skill` support) |
+| `web/ai/code_structure_engine.py` | AST & Pygments Perception Engine: outline mode, method-level semantic chunking & boundary snapping |
+| `web/ai/ai_gerrit.py`, `ai_rtc.py`, `ai_confluence.py`, `ai_trello.py`, `ai_teams.py`, `ai_email.py`, `ai_notify.py` | Native enterprise integrations (Gerrit REST & Git auth, IBM RTC work items/comments, Confluence CQL, Trello, Teams/Graph, Email, Telegram 2-way Safe-Mode alerts) |
+| `web/ai/telua_web_tasks.py` & `telua_web_schedule.py` | Task Manager (`Today` / `Sprint` / `Roadmap`) with RTC/Trello/Gerrit sync + recurring background scheduler |
+| `web/ai/ai_config_paths.py` & `config/ai_agent/` | Centralized AI config resolver: shared team defaults (`config/ai_agent/`) vs git-ignored private secrets/runtime (`config/overlay/ai_agent/`) |
+| `web/telua_web_aosp.py`, `telua_web_docs.py`, `telua_web_bi.py`, `telua_web_power_controls.py`, `telua_web_mirror.py`, `telua_web_logcat.py` | Dedicated Flask blueprints for AOSP Config, Sphinx Docs & WYSIWYG Preview, Power BI Studio, Dual-Relay Power Controls, Screen Mirroring & Realtime Logcat |
+| `config/apk.config` & `config/overlay/` | Project profiles (`oem_service`, `car_audio`, `vehicle_service`, `dlt_daemon`, `demo_spec_kit`), personal git-ignored overrides & AES-encrypted backups (`python/config_overlay.py`, `python/config_crypto.py`) |
+| `python/clean_java.py` & `python/unused_methods_report.py` | Java style auto-fixer & 6-in-1 static Java analyzer (`tel java`) |
+| `sphinx/` & `bi_studio/` | Sphinx Doc-as-Code templates/scripts & sample multi-tab BI Excel workbooks |
+| `tests/` | Automated unit test suite (`test_ai_modules.py`, `test_telua_web.py`, `test_telua_web_code.py`, `test_telua_web_docs.py`, `test_telua_web_bi.py`, `test_clean_java.py`, etc.) |
+| `requirements.txt` | Python dependencies (`cryptography`, `openpyxl`, `chromadb`, `bm25s`, `anthropic`, `openai`) |
 
 ---
 
