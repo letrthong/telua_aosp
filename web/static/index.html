@@ -1311,6 +1311,17 @@
             <span class="meta" style="padding:6px 12px;font-size:11.5px;">Chọn file bên trái để xem &amp; chỉnh sửa
               code</span>
           </div>
+          <!-- Right-click Context Menu for Open File Tabs -->
+          <div id="vscode-tab-ctx-menu" class="vscode-ctx-menu hidden">
+            <div id="vscode-tab-ctx-name" class="vscode-ctx-header mono">File</div>
+            <button type="button" class="vscode-ctx-item" id="btn-vscode-tab-close">✕ Close</button>
+            <button type="button" class="vscode-ctx-item" id="btn-vscode-tab-close-others">⊘ Close Others</button>
+            <button type="button" class="vscode-ctx-item" id="btn-vscode-tab-close-right">⇥ Close to the Right</button>
+            <button type="button" class="vscode-ctx-item" id="btn-vscode-tab-close-all" style="color:#f85149;">✕ Close All</button>
+            <div class="vscode-ctx-sep"></div>
+            <button type="button" class="vscode-ctx-item" id="btn-vscode-tab-copy-path">📋 Copy Path</button>
+            <button type="button" class="vscode-ctx-item" id="btn-vscode-tab-copy-rel-path">📄 Copy Relative Path</button>
+          </div>
           <div class="vscode-breadcrumb">
             <span id="vscode-breadcrumb-path" class="mono">—</span>
             <span id="vscode-lang-badge" class="vscode-lang-badge hidden">PLAINTEXT</span>
@@ -1335,6 +1346,8 @@
                   autocorrect="off" autocapitalize="off"></textarea>
                 <!-- IntelliSense Autocomplete Popup -->
                 <div id="vscode-ac-popup" class="vscode-ac-popup hidden"></div>
+                <!-- Ctrl+Hover Symbol Info Card (Local + BM25s) -->
+                <div id="vscode-hover-card" class="vscode-hover-card hidden"></div>
               </div>
             </div>
             <!-- Live Rendered Preview for Markdown (.md) & reStructuredText (.rst) -->

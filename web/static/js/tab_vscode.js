@@ -1692,6 +1692,55 @@ function vscodeWireEvents() {
     if (rel) vscodePromptDelete(rel, isDir);
   });
 
+  // Open File Tab Right-Click Context Menu actions
+  $("#btn-vscode-tab-close")?.addEventListener("click", async () => {
+    const key = vscodeState.ctxTabKey;
+    vscodeHideTabContextMenu();
+    if (key) await vscodeCloseTabsByKeys([key]);
+  });
+
+  $("#btn-vscode-tab-close-others")?.addEventListener("click", async () => {
+    const key = vscodeState.ctxTabKey;
+    vscodeHideTabContextMenu();
+    if (!key) return;
+    const keys = vscodeState.openTabs.filter((t) => t.key !== key).map((t) => t.key);
+    if (keys.length) await vscodeCloseTabsByKeys(keys, key);
+  });
+
+  $("#btn-vscode-tab-close-right")?.addEventListener("click", async () => {
+    const key = vscodeState.ctxTabKey;
+    vscodeHideTabContextMenu();
+    if (!key) return;
+    const idx = vscodeState.openTabs.findIndex((t) => t.key === key);
+    if (idx === -1) return;
+    const keys = vscodeState.openTabs.slice(idx + 1).map((t) => t.key);
+    if (keys.length) await vscodeCloseTabsByKeys(keys);
+  });
+
+  $("#btn-vscode-tab-close-all")?.addEventListener("click", async () => {
+    vscodeHideTabContextMenu();
+    const keys = vscodeState.openTabs.map((t) => t.key);
+    if (keys.length) await vscodeCloseTabsByKeys(keys);
+  });
+
+  $("#btn-vscode-tab-copy-path")?.addEventListener("click", () => {
+    const tab = vscodeState.openTabs.find((t) => t.key === vscodeState.ctxTabKey);
+    vscodeHideTabContextMenu();
+    if (!tab) return;
+    const rootObj = vscodeState.roots.find((r) => r.id === tab.root);
+    const rootBase = String(rootObj?.path || "").replace(/[\\/]+$/, "");
+    const rel = String(tab.path || "").replace(/^\/+/, "");
+    const fullPath = rootBase ? (rel ? `${rootBase}/${rel}` : rootBase) : (tab.path || "/");
+    vscodeCopyText(fullPath, "Full Path");
+  });
+
+  $("#btn-vscode-tab-copy-rel-path")?.addEventListener("click", () => {
+    const tab = vscodeState.openTabs.find((t) => t.key === vscodeState.ctxTabKey);
+    vscodeHideTabContextMenu();
+    if (!tab) return;
+    vscodeCopyText(tab.path || "/", "Relative Path");
+  });
+
   // Right-click on active file breadcrumb path -> show Copy Path menu
   $("#vscode-breadcrumb-path")?.addEventListener("contextmenu", (e) => {
     const tab = vscodeGetActiveTab();
@@ -1704,13 +1753,16 @@ function vscodeWireEvents() {
   document.addEventListener("click", (e) => {
     if (!e.target.closest("#vscode-ctx-menu")) vscodeHideContextMenu();
     if (!e.target.closest("#vscode-editor-ctx-menu")) vscodeHideEditorContextMenu();
+    if (!e.target.closest("#vscode-tab-ctx-menu")) vscodeHideTabContextMenu();
     if (!e.target.closest("#vscode-ac-popup")) vscodeHideAutocomplete();
   });
   document.addEventListener("keydown", (e) => {
     if (e.key === "Escape") {
       vscodeHideContextMenu();
       vscodeHideEditorContextMenu();
+      vscodeHideTabContextMenu();
       vscodeHideAutocomplete();
+      vscodeHideHoverCard();
       $("#vscode-def-picker")?.classList.add("hidden");
       $("#modal-vscode-config")?.classList.add("hidden");
       $("#modal-vscode-git-diff")?.classList.add("hidden");
@@ -1874,6 +1926,13 @@ function vscodeWireEvents() {
       gutter.scrollTop = ta.scrollTop;
     }
     vscodeHideAutocomplete();
+    vscodeHideHoverCard();
+  });
+
+  ta?.addEventListener("mousemove", (e) => vscodeHandleEditorHoverMove(ta, e));
+  ta?.addEventListener("mouseleave", () => vscodeHideHoverCard());
+  document.addEventListener("keyup", (e) => {
+    if (e.key === "Control" || e.key === "Meta") vscodeHideHoverCard();
   });
 
   ta?.addEventListener("keyup", () => vscodeUpdateCursorPos());
@@ -3018,31 +3077,90 @@ function vscodeRenderOpenTabs() {
       vscodeState.activeTabKey = el.dataset.key;
       vscodeActivateTabUI();
     });
+    el.addEventListener("contextmenu", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      vscodeShowTabContextMenu(e.clientX, e.clientY, el.dataset.key);
+    });
   });
 
   bar.querySelectorAll(".vscode-tab-close").forEach((btn) => {
     btn.addEventListener("click", async (e) => {
       e.stopPropagation();
       const key = btn.dataset.closeKey;
-      const idx = vscodeState.openTabs.findIndex((t) => t.key === key);
-      if (idx === -1) return;
-      const tab = vscodeState.openTabs[idx];
-      if (tab.content !== tab.savedContent) {
-        const ok = await confirmDialog({
-          title: "Đóng file chưa lưu?",
-          message: `File '${tab.name}' có thay đổi chưa lưu. Bạn có chắc muốn đóng?`,
-          confirmText: "Đóng & bỏ thay đổi",
-          icon: "⚠️",
-        });
-        if (!ok) return;
-      }
-      vscodeState.openTabs.splice(idx, 1);
-      if (vscodeState.activeTabKey === key) {
-        vscodeState.activeTabKey = vscodeState.openTabs[Math.max(0, idx - 1)]?.key || null;
-      }
-      vscodeActivateTabUI();
+      if (key) await vscodeCloseTabsByKeys([key]);
     });
   });
+}
+
+function vscodeShowTabContextMenu(x, y, tabKey) {
+  const menu = $("#vscode-tab-ctx-menu");
+  if (!menu) return;
+  const idx = vscodeState.openTabs.findIndex((t) => t.key === tabKey);
+  if (idx === -1) return;
+  const tab = vscodeState.openTabs[idx];
+  vscodeState.ctxTabKey = tabKey;
+  vscodeHideContextMenu();
+  vscodeHideEditorContextMenu();
+
+  const hdr = $("#vscode-tab-ctx-name");
+  if (hdr) hdr.textContent = `📄 ${tab.name}`;
+
+  const btnOthers = $("#btn-vscode-tab-close-others");
+  if (btnOthers) btnOthers.disabled = vscodeState.openTabs.length <= 1;
+  const btnRight = $("#btn-vscode-tab-close-right");
+  if (btnRight) btnRight.disabled = idx >= vscodeState.openTabs.length - 1;
+
+  menu.classList.remove("hidden");
+  const mw = menu.offsetWidth || 210;
+  const mh = menu.offsetHeight || 220;
+  const left = Math.min(x, window.innerWidth - mw - 10);
+  const top = Math.min(y, window.innerHeight - mh - 10);
+  menu.style.left = `${Math.max(8, left)}px`;
+  menu.style.top = `${Math.max(8, top)}px`;
+}
+
+function vscodeHideTabContextMenu() {
+  $("#vscode-tab-ctx-menu")?.classList.add("hidden");
+}
+
+async function vscodeCloseTabsByKeys(keys, preferActiveKey = null) {
+  const keySet = new Set(keys || []);
+  if (!keySet.size) return;
+  const toClose = vscodeState.openTabs.filter((t) => keySet.has(t.key));
+  if (!toClose.length) return;
+
+  const dirtyTabs = toClose.filter((t) => t.content !== t.savedContent);
+  if (dirtyTabs.length === 1) {
+    const ok = await confirmDialog({
+      title: "Đóng file chưa lưu?",
+      message: `File '${dirtyTabs[0].name}' có thay đổi chưa lưu. Bạn có chắc muốn đóng?`,
+      confirmText: "Đóng & bỏ thay đổi",
+      icon: "⚠️",
+    });
+    if (!ok) return;
+  } else if (dirtyTabs.length > 1) {
+    const names = dirtyTabs.slice(0, 4).map((t) => t.name).join(", ");
+    const more = dirtyTabs.length > 4 ? ` và ${dirtyTabs.length - 4} file khác` : "";
+    const ok = await confirmDialog({
+      title: `Đóng ${dirtyTabs.length} file chưa lưu?`,
+      message: `Các file sau có thay đổi chưa lưu: ${names}${more}. Bạn có chắc muốn đóng tất cả?`,
+      confirmText: "Đóng & bỏ thay đổi",
+      icon: "⚠️",
+    });
+    if (!ok) return;
+  }
+
+  const firstRemovedIdx = vscodeState.openTabs.findIndex((t) => keySet.has(t.key));
+  vscodeState.openTabs = vscodeState.openTabs.filter((t) => !keySet.has(t.key));
+
+  if (preferActiveKey && vscodeState.openTabs.some((t) => t.key === preferActiveKey)) {
+    vscodeState.activeTabKey = preferActiveKey;
+  } else if (keySet.has(vscodeState.activeTabKey)) {
+    const nextIdx = Math.min(Math.max(0, firstRemovedIdx - 1), vscodeState.openTabs.length - 1);
+    vscodeState.activeTabKey = vscodeState.openTabs[nextIdx]?.key || null;
+  }
+  vscodeActivateTabUI();
 }
 
 function vscodeUpdateButtonsAndStatus() {
@@ -4067,6 +4185,168 @@ function vscodeAcceptAutocomplete(idx) {
 function vscodeHideAutocomplete() {
   vscodeState.acVisible = false;
   $("#vscode-ac-popup")?.classList.add("hidden");
+}
+
+/* ---------------- Ctrl+Hover Symbol Info Card (Local + BM25s) ---------------- */
+const _vscodeHoverState = {
+  timer: null,
+  lastKey: "",
+  cache: new Map(),
+};
+
+function vscodeHideHoverCard() {
+  if (_vscodeHoverState.timer) {
+    clearTimeout(_vscodeHoverState.timer);
+    _vscodeHoverState.timer = null;
+  }
+  _vscodeHoverState.lastKey = "";
+  $("#vscode-hover-card")?.classList.add("hidden");
+}
+
+function _vscodeWordAtMouse(ta, e) {
+  const rect = ta.getBoundingClientRect();
+  const relX = (e.clientX - rect.left) + ta.scrollLeft - 14;
+  const relY = (e.clientY - rect.top) + ta.scrollTop - 10;
+  const lineH = Math.round(vscodeState.fontSize * 1.54);
+  const charW = vscodeState.fontSize * 0.602;
+  const lineIdx = Math.floor(relY / lineH);
+  const colIdx = Math.floor(relX / charW);
+  const lines = (ta.value || "").split("\n");
+  if (lineIdx < 0 || lineIdx >= lines.length) return "";
+  const ln = lines[lineIdx] || "";
+  if (colIdx < 0 || colIdx > ln.length) return "";
+  let s = colIdx;
+  let end = colIdx;
+  while (s > 0 && /[A-Za-z0-9_]/.test(ln[s - 1])) s--;
+  while (end < ln.length && /[A-Za-z0-9_]/.test(ln[end])) end++;
+  const word = ln.slice(s, end);
+  if (!word || word.length < 2 || /^\d+$/.test(word)) return "";
+  return word;
+}
+
+function _vscodeRenderHoverCard(ta, e, info) {
+  const card = $("#vscode-hover-card");
+  if (!card || !info) return;
+  const srcBadge = info.source === "bm25s"
+    ? `<span class="tag" style="font-size:9.5px;color:#3fb950;">⚡ BM25s</span>`
+    : `<span class="tag" style="font-size:9.5px;">${vscodeEscapeHtml(info.kind || "symbol")}</span>`;
+  const locText = info.path ? `${info.path}${info.line ? `:${info.line}` : ""}` : (info.source || "");
+  card.innerHTML =
+    `<div class="vscode-hover-sig">${srcBadge} ${vscodeEscapeHtml(info.signature || info.label)}</div>` +
+    `<div class="vscode-hover-meta">` +
+    (locText ? `<span class="vscode-hover-loc" id="vscode-hover-jump" title="Click để mở file">${vscodeEscapeHtml(locText)}</span>` : `<span></span>`) +
+    `<span style="flex-shrink:0;opacity:0.75;">Ctrl+Click: F12</span>` +
+    `</div>`;
+
+  const jumpEl = card.querySelector("#vscode-hover-jump");
+  if (jumpEl && info.path) {
+    jumpEl.addEventListener("mousedown", async (ev) => {
+      ev.preventDefault();
+      vscodeHideHoverCard();
+      const tab = vscodeGetActiveTab();
+      await vscodeJumpToLocation(info.root || tab?.root || vscodeState.activeRoot, info.path, info.line || 1, info.col || 1, true);
+    });
+  }
+
+  const surface = ta.parentElement;
+  const sRect = surface ? surface.getBoundingClientRect() : ta.getBoundingClientRect();
+  let left = e.clientX - sRect.left + 10;
+  let top = e.clientY - sRect.top - 78;
+  if (top < 8) top = e.clientY - sRect.top + 22;
+  const maxLeft = Math.max(10, (surface ? surface.clientWidth : 600) - 380);
+  card.style.left = `${Math.max(8, Math.min(left, maxLeft))}px`;
+  card.style.top = `${Math.max(8, top)}px`;
+  card.classList.remove("hidden");
+}
+
+function vscodeHandleEditorHoverMove(ta, e) {
+  if (!(e.ctrlKey || e.metaKey)) {
+    if (!$("#vscode-hover-card")?.classList.contains("hidden")) vscodeHideHoverCard();
+    return;
+  }
+  const tab = vscodeGetActiveTab();
+  if (!tab) return;
+  const word = _vscodeWordAtMouse(ta, e);
+  if (!word) {
+    vscodeHideHoverCard();
+    return;
+  }
+  const langKws = VSCODE_KEYWORDS[tab.lang];
+  if (langKws && langKws.has(word)) {
+    vscodeHideHoverCard();
+    return;
+  }
+  const cacheKey = `${tab.root}::${tab.path}::${word}`;
+  if (_vscodeHoverState.lastKey === cacheKey) return;
+  _vscodeHoverState.lastKey = cacheKey;
+
+  if (_vscodeHoverState.timer) clearTimeout(_vscodeHoverState.timer);
+  const evSnap = { clientX: e.clientX, clientY: e.clientY };
+
+  if (_vscodeHoverState.cache.has(cacheKey)) {
+    const cached = _vscodeHoverState.cache.get(cacheKey);
+    if (cached) _vscodeRenderHoverCard(ta, evSnap, cached);
+    return;
+  }
+
+  _vscodeHoverState.timer = setTimeout(async () => {
+    try {
+      // 1. Fast 0ms local + prefetched workspace symbol match
+      const localSyms = vscodeExtractLocalSymbols(tab.content || "", tab.lang);
+      const wsSyms = vscodeState.workspaceSymbols.get(`${tab.root}::${tab.lang}`) || [];
+      const foundLocal = [...localSyms, ...wsSyms].find(
+        (s) => s.label === word && s.kind !== "keyword" && s.detail && s.detail !== "local"
+      );
+      if (foundLocal) {
+        const localInfo = {
+          label: word,
+          kind: foundLocal.kind,
+          signature: foundLocal.detail,
+          path: foundLocal.source === "this file" ? tab.path : "",
+          root: tab.root,
+          line: 1,
+          source: foundLocal.source || "local",
+        };
+        _vscodeRenderHoverCard(ta, evSnap, localInfo);
+      }
+
+      // 2. Backend exact definition + cross-module BM25s (dedicated vscode thread pool)
+      const qs = new URLSearchParams({
+        root: tab.root,
+        symbol: word,
+        current_path: tab.path,
+        lang: tab.lang || "",
+      });
+      const data = await api(`/api/code/definition?${qs.toString()}`);
+      if (_vscodeHoverState.lastKey !== cacheKey) return;
+      const best = (data?.matches || [])[0];
+      if (best) {
+        const info = {
+          label: word,
+          kind: best.kind || "symbol",
+          signature: best.signature || best.preview || word,
+          path: best.path || "",
+          root: best.root || tab.root,
+          line: best.line || 1,
+          col: best.col || 1,
+          source: best.source || (best.is_current ? "this file" : "workspace"),
+        };
+        _vscodeHoverState.cache.set(cacheKey, info);
+        if (_vscodeHoverState.cache.size > 120) {
+          const fk = _vscodeHoverState.cache.keys().next().value;
+          if (fk) _vscodeHoverState.cache.delete(fk);
+        }
+        _vscodeRenderHoverCard(ta, evSnap, info);
+      } else if (foundLocal) {
+        _vscodeHoverState.cache.set(cacheKey, {
+          label: word,
+          kind: foundLocal.kind,
+          signature: foundLocal.detail,
+          source: foundLocal.source || "local",
+        });
+      }
+    } catch { /* silent hover */ }
+  }, 130);
 }
 
 /* ==============================================================================

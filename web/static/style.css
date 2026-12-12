@@ -6047,6 +6047,58 @@ code,
   max-width: 180px;
 }
 
+/* Ctrl+Hover Symbol Info Card (Local + BM25s) */
+.vscode-hover-card {
+  position: absolute;
+  z-index: 45;
+  min-width: 260px;
+  max-width: 560px;
+  padding: 8px 11px;
+  border-radius: 7px;
+  background: var(--bg-panel, #252526);
+  border: 1.5px solid var(--accent, #58a6ff);
+  box-shadow: 0 8px 24px rgba(0, 0, 0, 0.42);
+  color: var(--text);
+  font-size: 12px;
+  line-height: 1.45;
+  pointer-events: auto;
+}
+
+.vscode-hover-sig {
+  font-family: var(--mono);
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent, #58a6ff);
+  white-space: pre-wrap;
+  word-break: break-word;
+  margin-bottom: 5px;
+}
+
+.vscode-hover-meta {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  font-size: 10.5px;
+  color: var(--text-dim);
+  border-top: 1px solid var(--border);
+  padding-top: 4px;
+}
+
+.vscode-hover-loc {
+  font-family: var(--mono);
+  color: var(--text);
+  cursor: pointer;
+  text-decoration: underline;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.vscode-hover-loc:hover {
+  color: var(--accent, #58a6ff);
+}
+
 /* Multi-match Definition Picker */
 .vscode-def-picker {
   position: absolute;
