@@ -3951,17 +3951,71 @@ function vscodePositionAutocomplete(ta, pos) {
   popup.classList.remove("hidden");
 }
 
+function _vscodeExtractParamsFromItem(it) {
+  if (!it || (it.kind !== "method" && it.kind !== "function")) return { params: "", retType: "" };
+  const detail = String(it.detail || "");
+  const m = detail.match(/(\([^)]*\))/);
+  const params = m ? m[1].replace(/\s+/g, " ").trim() : "";
+  let retType = String(it.type || "").trim();
+  if (!retType && m) {
+    const before = detail.slice(0, m.index).trim();
+    const parts = before.split(/\s+/);
+    if (parts.length >= 2) retType = parts.slice(0, -1).join(" ");
+  }
+  return { params, retType };
+}
+
+function _vscodeBuildParamPlaceholders(paramsStr) {
+  const inner = String(paramsStr || "").replace(/^\(/, "").replace(/\)$/, "").trim();
+  if (!inner) return "";
+  // Split top-level comma-separated parameters (ignoring commas inside generics like Map<String, Object>)
+  const parts = [];
+  let depth = 0;
+  let cur = "";
+  for (const ch of inner) {
+    if (ch === "<" || ch === "(" || ch === "[") depth++;
+    else if (ch === ">" || ch === ")" || ch === "]") depth = Math.max(0, depth - 1);
+    if (ch === "," && depth === 0) {
+      parts.push(cur.trim());
+      cur = "";
+    } else {
+      cur += ch;
+    }
+  }
+  if (cur.trim()) parts.push(cur.trim());
+
+  const names = parts.map((p) => {
+    // Strip default value (= ...), annotations (@NonNull), and extract parameter name
+    const noDef = p.split("=")[0].trim();
+    const cleaned = noDef.replace(/@[A-Za-z_]\w*(?:\([^)]*\))?\s*/g, "").replace(/\.\.\./g, "").trim();
+    // Python/Kotlin style: "name: Type" -> "name"
+    if (cleaned.includes(":")) return cleaned.split(":")[0].trim();
+    // Java/C++ style: "final int propertyId" or "const std::string& key" -> last identifier
+    const tokens = cleaned.split(/\s+/).filter(Boolean);
+    const last = tokens[tokens.length - 1] || cleaned;
+    return last.replace(/^[*&]+/, "").replace(/\[\]$/, "").trim();
+  }).filter((n) => n && n !== "self" && n !== "cls");
+  return names.join(", ");
+}
+
 function vscodeRenderAutocomplete() {
   const popup = $("#vscode-ac-popup");
   if (!popup || !vscodeState.acVisible) return;
   const badgeChar = (k) => (k === "class" ? "C" : k === "method" || k === "function" ? "ƒ" : k === "field" ? "•" : k === "macro" ? "#" : k === "snippet" ? "⚡" : "v");
-  popup.innerHTML = vscodeState.acItems.map((it, idx) => `
-    <div class="vscode-ac-item${idx === vscodeState.acIndex ? " active" : ""}" data-idx="${idx}">
+  popup.innerHTML = vscodeState.acItems.map((it, idx) => {
+    const { params, retType } = _vscodeExtractParamsFromItem(it);
+    const paramsHtml = params ? `<span class="vscode-ac-params">${vscodeEscapeHtml(params)}</span>` : "";
+    const rightDetail = params
+      ? [retType, it.owner || it.source || ""].filter(Boolean).join(" · ")
+      : (it.detail || it.source || "");
+    return `
+    <div class="vscode-ac-item${idx === vscodeState.acIndex ? " active" : ""}" data-idx="${idx}" title="${vscodeEscapeHtml(it.detail || it.label)}">
       <span class="vscode-ac-badge kind-${it.kind}">${badgeChar(it.kind)}</span>
-      <span class="vscode-ac-label">${vscodeEscapeHtml(it.label)}</span>
-      <span class="vscode-ac-detail">${vscodeEscapeHtml(it.detail || it.source || "")}</span>
+      <span class="vscode-ac-label">${vscodeEscapeHtml(it.label)}${paramsHtml}</span>
+      <span class="vscode-ac-detail">${vscodeEscapeHtml(rightDetail)}</span>
     </div>
-  `).join("");
+  `;
+  }).join("");
 
   popup.querySelectorAll(".vscode-ac-item").forEach((el) => {
     el.addEventListener("mousedown", (e) => {
@@ -3977,11 +4031,34 @@ function vscodeAcceptAutocomplete(idx) {
   if (!ta || !item) return;
   const pos = ta.selectionStart || 0;
   const start = vscodeState.acWordStart;
-  const insert = item.insertText || item.label;
+  let insert = item.insertText || item.label;
+  let selStart = null;
+  let selEnd = null;
+
+  // For methods/functions with parameters, insert `name(param1, param2)` and select `param1`
+  if ((item.kind === "method" || item.kind === "function") && insert.endsWith("(")) {
+    const { params } = _vscodeExtractParamsFromItem(item);
+    const placeholders = _vscodeBuildParamPlaceholders(params);
+    if (placeholders) {
+      insert = `${insert}${placeholders})`;
+      const firstParam = placeholders.split(",")[0].trim();
+      selStart = start + (item.insertText || item.label).length;
+      selEnd = selStart + firstParam.length;
+    } else {
+      insert = `${insert})`;
+      selStart = selEnd = start + insert.length - 1;
+    }
+  }
+
   const val = ta.value;
   ta.value = val.slice(0, start) + insert + val.slice(pos);
-  const newPos = start + insert.length - (insert.endsWith("()") ? 1 : 0);
-  ta.selectionStart = ta.selectionEnd = newPos;
+  if (selStart !== null && selEnd !== null) {
+    ta.selectionStart = selStart;
+    ta.selectionEnd = selEnd;
+  } else {
+    const newPos = start + insert.length - (insert.endsWith("()") ? 1 : 0);
+    ta.selectionStart = ta.selectionEnd = newPos;
+  }
   vscodeHideAutocomplete();
   ta.focus();
   ta.dispatchEvent(new Event("input"));

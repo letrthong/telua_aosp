@@ -5953,9 +5953,9 @@ code,
 .vscode-ac-popup {
   position: absolute;
   z-index: 40;
-  min-width: 290px;
-  max-width: 460px;
-  max-height: 230px;
+  min-width: 340px;
+  max-width: 640px;
+  max-height: 250px;
   overflow-y: auto;
   background: var(--bg-panel, #252526);
   border: 1.5px solid var(--accent);
@@ -6025,6 +6025,16 @@ code,
 .vscode-ac-label {
   font-weight: 600;
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  max-width: 440px;
+}
+
+.vscode-ac-params {
+  font-weight: 400;
+  color: var(--accent, #58a6ff);
+  opacity: 0.92;
+  margin-left: 1px;
 }
 
 .vscode-ac-detail {
@@ -6034,7 +6044,7 @@ code,
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  max-width: 200px;
+  max-width: 180px;
 }
 
 /* Multi-match Definition Picker */
