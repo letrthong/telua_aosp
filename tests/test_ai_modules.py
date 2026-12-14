@@ -1153,6 +1153,71 @@ class TestRuntimeAndVscodeBm25(unittest.TestCase):
             self.assertEqual(d2, d1)
             self.assertEqual(m_run.call_count, 1)
 
+    def test_validate_apk_config_profiles_and_upload_guard(self):
+        web_dir = str(REPO_ROOT / "web")
+        if web_dir not in sys.path:
+            sys.path.insert(0, web_dir)
+        from flask import Flask
+        import telua_web_aosp
+
+        # 1. Real repo config/apk.config must pass validation
+        real_cfg = (REPO_ROOT / "config" / "apk.config").read_text(encoding="utf-8")
+        self.assertIsNone(telua_web_aosp.validate_apk_config_profiles(real_cfg, is_overlay=False))
+
+        # 2. Typo FILE_NAME instead of OUTPUT_FILE_NAME must be caught clearly
+        bad_typo = '''
+ACTIVE_PROJECT="demo_spec_kit"
+case "$ACTIVE_PROJECT" in
+    "demo_spec_kit")
+        MODULE_TYPE="apk"
+        MODULE_NAME="DemoSpecKit"
+        SOURCE_CODE_RELATIVE_PATH="demo_spec_kit"
+        OUTPUT_RELATIVE_PATH="demo_spec_kit/out"
+        FILE_NAME="DemoSpecKit.apk"
+        DEPLOY_PATH="/system/priv-app/DemoSpecKit"
+        DEFAULT_LOGCAT_FILTER="DemoSpecKit"
+        DEFAULT_DEBUG_LOG_TAGS="DemoSpecKit"
+        ;;
+esac
+'''
+        err_typo = telua_web_aosp.validate_apk_config_profiles(bad_typo, is_overlay=True)
+        self.assertIsNotNone(err_typo)
+        self.assertIn("FILE_NAME", err_typo)
+        self.assertIn("OUTPUT_FILE_NAME", err_typo)
+
+        # 3. Missing MODULE_TYPE or missing required keys must be caught
+        bad_missing = '''
+case "$ACTIVE_PROJECT" in
+    "demo_spec_kit")
+        MODULE_NAME="DemoSpecKit"
+        SOURCE_CODE_RELATIVE_PATH="demo_spec_kit"
+        OUTPUT_RELATIVE_PATH="demo_spec_kit/out"
+        OUTPUT_FILE_NAME="DemoSpecKit.apk"
+        ;;
+esac
+'''
+        err_miss = telua_web_aosp.validate_apk_config_profiles(bad_missing, is_overlay=True)
+        self.assertIsNotNone(err_miss)
+        self.assertIn("MODULE_TYPE", err_miss)
+        self.assertIn("DEPLOY_PATH", err_miss)
+
+        # 4. POST /api/overlay/upload rejects invalid apk_overlays.config with 400 and does not write
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            app = Flask(__name__)
+            app.register_blueprint(telua_web_aosp.aosp_bp)
+            with patch.object(telua_web_aosp, "get_root", return_value=root), \
+                 patch.object(telua_web_aosp, "validate_content", return_value=None):
+                resp = app.test_client().post(
+                    "/api/overlay/upload",
+                    json={"target": "apk_overlays.config", "content": bad_typo},
+                )
+                self.assertEqual(resp.status_code, 400)
+                body = resp.get_json()
+                self.assertFalse(body["ok"])
+                self.assertIn("OUTPUT_FILE_NAME", body["error"])
+                self.assertFalse((root / "config" / "overlay" / "apk_overlays.config").exists())
+
     def test_python310_no_backslash_in_fstring_expressions(self):
         """Guard against Python 3.10 SyntaxError: f-string expression part cannot include a backslash."""
         import ast

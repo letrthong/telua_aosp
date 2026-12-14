@@ -24,7 +24,7 @@ import shutil
 import subprocess
 import sys
 from pathlib import Path
-from typing import Dict, Any, Optional
+from typing import Dict, Any, List, Optional
 
 from flask import Blueprint, abort, jsonify, request
 from telua_web_core import (
@@ -541,9 +541,129 @@ def api_aosp_config_post():
     return jsonify(info)
 
 
+_VALID_MODULE_TYPES = {"apk", "bin", "jar", "so", "aar", "apex", "hal", "lib", "service"}
+
+_TYPO_KEY_HINTS = (
+    ("FILE_NAME", "OUTPUT_FILE_NAME"),
+    ("OUTPUT_PATH", "OUTPUT_RELATIVE_PATH"),
+    ("SOURCE_PATH", "SOURCE_CODE_RELATIVE_PATH"),
+)
+
+
+def validate_apk_config_profiles(content_str: str, is_overlay: bool = False) -> Optional[str]:
+    """Validate apk.config / apk_overlays.config profile keys so tel init / build_apk.sh won't fail.
+
+    Checks each branch inside `case "$ACTIVE_PROJECT" in ... esac` for:
+    - Common typo keys (e.g. FILE_NAME instead of OUTPUT_FILE_NAME)
+    - Valid non-empty MODULE_TYPE (e.g. "apk", "bin", ...)
+    - Required profile keys: MODULE_TYPE, MODULE_NAME, SOURCE_CODE_RELATIVE_PATH,
+      OUTPUT_RELATIVE_PATH, OUTPUT_FILE_NAME, DEPLOY_PATH,
+      DEFAULT_LOGCAT_FILTER, DEFAULT_DEBUG_LOG_TAGS.
+    """
+    text = str(content_str or "")
+    case_blocks = re.findall(
+        r'case\s+["\']?\$ACTIVE_PROJECT["\']?\s+in(.*?)^\s*esac\b',
+        text,
+        re.S | re.M,
+    )
+    if not case_blocks:
+        if not is_overlay:
+            return (
+                "Thiếu block `case \"$ACTIVE_PROJECT\" in ... esac` trong apk.config. "
+                "Vui lòng đảm bảo file có khai báo profile hợp lệ."
+            )
+        return None
+
+    errors: List[str] = []
+    defined_profiles: List[str] = []
+
+    for block in case_blocks:
+        branches = re.finditer(
+            r'^[ \t]*["\']?([^"\'\n\r\)]+)["\']?\)\s*\n(.*?)^[ \t]*;;',
+            block,
+            re.S | re.M,
+        )
+        for m in branches:
+            prof_raw = m.group(1).strip()
+            if prof_raw == "*" or prof_raw.startswith("#"):
+                continue
+            defined_profiles.append(prof_raw)
+            body = m.group(2)
+
+            kv: dict[str, str] = {}
+            for raw_line in body.splitlines():
+                stripped = raw_line.strip()
+                if not stripped or stripped.startswith("#"):
+                    continue
+                km = re.match(r'^([A-Z][A-Z0-9_]*)\s*=\s*(.*)$', stripped)
+                if not km:
+                    continue
+                k = km.group(1)
+                v = km.group(2).strip()
+                if len(v) >= 2 and v[0] == v[-1] and v[0] in ('"', "'"):
+                    v = v[1:-1].strip()
+                kv[k] = v
+
+            # 1. Catch common typo keys (e.g. FILE_NAME instead of OUTPUT_FILE_NAME)
+            for wrong_key, right_key in _TYPO_KEY_HINTS:
+                if wrong_key in kv and right_key not in kv:
+                    errors.append(
+                        f"Profile '{prof_raw}': dùng sai key '{wrong_key}' — "
+                        f"phải đổi thành '{right_key}' (nếu không tel init / build_apk.sh sẽ lỗi)."
+                    )
+
+            # 2. Validate MODULE_TYPE
+            mod_type = kv.get("MODULE_TYPE", "").strip().lower()
+            if not mod_type:
+                errors.append(f"Profile '{prof_raw}': thiếu key bắt buộc 'MODULE_TYPE' (vd: MODULE_TYPE=\"apk\").")
+            elif mod_type not in _VALID_MODULE_TYPES:
+                allowed_str = ", ".join(sorted(_VALID_MODULE_TYPES))
+                errors.append(
+                    f"Profile '{prof_raw}': giá trị MODULE_TYPE='{mod_type}' không hợp lệ "
+                    f"(chấp nhận: {allowed_str})."
+                )
+
+            # 3. Validate all required profile keys (allowing legacy APK_* aliases for output/deploy)
+            required_checks = [
+                ("MODULE_NAME", ("MODULE_NAME",)),
+                ("SOURCE_CODE_RELATIVE_PATH", ("SOURCE_CODE_RELATIVE_PATH",)),
+                ("OUTPUT_RELATIVE_PATH", ("OUTPUT_RELATIVE_PATH", "APK_OUTPUT_RELATIVE_PATH", "MODULE_OUTPUT_RELATIVE_PATH")),
+                ("OUTPUT_FILE_NAME", ("OUTPUT_FILE_NAME", "APK_FILE_NAME", "MODULE_FILE_NAME")),
+                ("DEPLOY_PATH", ("DEPLOY_PATH", "APK_DEPLOY_PATH", "MODULE_DEPLOY_PATH")),
+                ("DEFAULT_LOGCAT_FILTER", ("DEFAULT_LOGCAT_FILTER",)),
+                ("DEFAULT_DEBUG_LOG_TAGS", ("DEFAULT_DEBUG_LOG_TAGS",)),
+            ]
+            missing_keys = []
+            for label, aliases in required_checks:
+                if not any(kv.get(a, "").strip() for a in aliases):
+                    missing_keys.append(label)
+            if missing_keys:
+                errors.append(
+                    f"Profile '{prof_raw}': thiếu hoặc để trống key bắt buộc: {', '.join(missing_keys)}."
+                )
+
+    if not defined_profiles and not is_overlay:
+        errors.append("apk.config chưa định nghĩa profile nào trong `case \"$ACTIVE_PROJECT\" in`.")
+
+    if not is_overlay and defined_profiles:
+        m_act = re.search(r'^\s*ACTIVE_PROJECT\s*=\s*["\']?([^"\'\s#]+)["\']?', text, re.M)
+        if not m_act:
+            errors.append("Thiếu biến ACTIVE_PROJECT trong apk.config.")
+        else:
+            act_val = m_act.group(1).strip()
+            if not act_val.startswith("${") and act_val not in defined_profiles:
+                errors.append(
+                    f"ACTIVE_PROJECT='{act_val}' không khớp profile nào đã khai báo ({', '.join(defined_profiles)})."
+                )
+
+    if errors:
+        return " | ".join(errors[:4])
+    return None
+
+
 @aosp_bp.post("/api/overlay/upload")
 def api_overlay_upload():
-    """Upload a private overlay configuration file (apk_overlays.config or const_my_cli.config)."""
+    """Upload a private overlay configuration file (apk_overlays.config, apk.config, or const_my_cli.config)."""
     root = get_root()
     apk_config = get_apk_config_path()
     overlay_dir = root / "config" / "overlay"
@@ -577,7 +697,7 @@ def api_overlay_upload():
         abort(400, description="Missing file or target overlay name.")
 
     target_name = Path(str(target_name).strip()).name
-    allowed_targets = ("apk_overlays.config", "const_my_cli.config")
+    allowed_targets = ("apk_overlays.config", "apk.config", "const_my_cli.config")
     if target_name not in allowed_targets:
         abort(400, description="Invalid overlay file name '%s'. Allowed: %s" % (target_name, ", ".join(allowed_targets)))
 
@@ -586,13 +706,28 @@ def api_overlay_upload():
 
     err = validate_content("bash", content_str)
     if err:
-        abort(400, description="File contains invalid bash syntax: %s" % err)
+        return jsonify({"ok": False, "error": "File contains invalid bash syntax: %s" % err}), 400
+
+    if target_name in ("apk_overlays.config", "apk.config"):
+        schema_err = validate_apk_config_profiles(
+            content_str,
+            is_overlay=(target_name == "apk_overlays.config"),
+        )
+        if schema_err:
+            return jsonify({"ok": False, "error": schema_err}), 400
 
     if target_name == "const_my_cli.config":
         dest_dir = overlay_dir / "cli"
         dest_dir.mkdir(parents=True, exist_ok=True)
         dest_path = dest_dir / target_name
         rel_out = f"config/overlay/cli/{target_name}"
+    elif target_name == "apk.config":
+        dest_path = apk_config
+        dest_path.parent.mkdir(parents=True, exist_ok=True)
+        try:
+            rel_out = str(dest_path.relative_to(root)).replace("\\", "/")
+        except ValueError:
+            rel_out = "config/apk.config"
     else:
         dest_path = overlay_dir / target_name
         rel_out = f"config/overlay/{target_name}"
@@ -633,7 +768,7 @@ def api_overlay_upload():
         "path": rel_out,
         "bytes": len(content_str.encode("utf-8")),
         "backup": backup,
-        "aosp_info": _parse_aosp_info() if target_name == "apk_overlays.config" else None,
+        "aosp_info": _parse_aosp_info() if target_name in ("apk_overlays.config", "apk.config") else None,
     })
 
 

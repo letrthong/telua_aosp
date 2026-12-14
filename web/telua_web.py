@@ -345,6 +345,12 @@ def api_file_write():
 
     kind = "json" if name.endswith(".json") else "bash"
     error = validate_content(kind, content)
+    if not error and Path(name).name in ("apk.config", "apk_overlays.config"):
+        from telua_web_aosp import validate_apk_config_profiles
+        error = validate_apk_config_profiles(
+            content,
+            is_overlay=(Path(name).name == "apk_overlays.config"),
+        )
     if error and not force:
         return jsonify({"ok": False, "validated": True, "error": error}), 400
 

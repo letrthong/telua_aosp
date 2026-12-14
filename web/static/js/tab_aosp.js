@@ -191,7 +191,7 @@ async function uploadOverlayFile(file, targetName) {
       throw new Error(data.error || data.description || "Upload failed");
     }
     toast("Overlay Uploaded 💾", `Saved to ${data.path || `config/overlay/${data.filename}`}!`, "ok", 4000);
-    if (data.filename === "apk_overlays.config") {
+    if (data.filename === "apk_overlays.config" || data.filename === "apk.config") {
       await loadAospConfig();
       openAospConfigModal();
       refreshStatus();
@@ -201,7 +201,7 @@ async function uploadOverlayFile(file, targetName) {
       }
     }
   } catch (err) {
-    toast("Upload Failed ❌", String(err.message || err), "danger", 5000);
+    toast("Upload Failed ❌", String(err.message || err), "danger", 8000);
   }
 }
 
