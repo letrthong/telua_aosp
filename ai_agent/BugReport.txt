@@ -171,8 +171,12 @@ gram.plantuml
 --------------------------------------------------------------------------------
 run_tel cmd=grep -rn "SMS"
 -------------------------------------------------------------------------------
- Running run_tel (grep -rln "SynthesizeTTSAbortStatusUpdate" /home)…
+  rtc_get_work_item work_item_id=2sss3137334
+[ERROR] IBM RTC get_work_item failed: HTTP 404: {"oslc:statusCode":404,"prefixes":{"oslc":"http:\/\/open-services.net\/ns\/core#"},"oslc:message":"Not found: 2sss3137334"}
+🔧 rtc_get_comments work_item_id=2sss3137334
+[ERROR] IBM RTC get_comments failed: HTTP 404: {"oslc:statusCode":404,"prefixes":{"oslc":"http:\/\/open-services.net\/ns\/core#"},"oslc:message":"Not found: 2sss3137334"}
  
+ Tab Tasks ->> RTC vẫn load và hiện task id đó được
 --------------------------------------------------------------
   DONE since first report (tests/test_ai_integrations.py):
     + test_bug001_private_skills_filtered_from_rag_by_default
