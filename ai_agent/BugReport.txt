@@ -181,9 +181,12 @@ run_tel cmd=grep -rn "SMS"
  ---------------
   proguard.flags  proto  res  src  TEST_MAPPING
   tel init
+  ----------------------------------------------
 [ERROR] Configuration file 'apk.config' not found 
 
 [ERROR] Please create apk.config with required variables.
+
+MODULE_TYPE="apk" đảm bảo có key là đúng khi upload
 --------------------------------------------------------------
   DONE since first report (tests/test_ai_integrations.py):
     + test_bug001_private_skills_filtered_from_rag_by_default
