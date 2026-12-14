@@ -6143,6 +6143,114 @@ code,
   color: #3fb950;
 }
 
+/* AOSP Project Profiles Manager (Add / Edit / Delete inside #modal-aosp-config) */
+.aosp-profiles-section {
+  margin-top: 14px;
+  padding: 12px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg-soft, rgba(255, 255, 255, 0.02));
+}
+
+.aosp-profiles-list {
+  display: flex;
+  flex-direction: column;
+  gap: 5px;
+  max-height: 165px;
+  overflow-y: auto;
+}
+
+.aosp-profile-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 6px 9px;
+  border-radius: 6px;
+  border: 1px solid var(--border);
+  background: var(--panel);
+  font-size: 12px;
+}
+
+.aosp-profile-row.active {
+  border-color: rgba(88, 166, 255, 0.6);
+  background: rgba(88, 166, 255, 0.08);
+}
+
+.aosp-profile-meta {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  min-width: 0;
+  flex: 1;
+}
+
+.aosp-profile-id {
+  font-weight: 700;
+  color: var(--text);
+  white-space: nowrap;
+}
+
+.aosp-profile-sub {
+  color: var(--text-dim);
+  font-size: 11px;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+
+.aosp-profile-actions {
+  display: flex;
+  align-items: center;
+  gap: 4px;
+  flex-shrink: 0;
+}
+
+.aosp-profile-actions .btn {
+  padding: 2px 7px;
+  font-size: 11px;
+}
+
+.aosp-profile-editor {
+  margin-top: 10px;
+  padding: 11px;
+  border-radius: 7px;
+  border: 1px solid rgba(88, 166, 255, 0.45);
+  background: var(--panel);
+}
+
+.aosp-profile-editor-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 9px;
+}
+
+.aosp-profile-grid {
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 8px 10px;
+}
+
+.aosp-profile-grid input,
+.aosp-profile-grid select {
+  width: 100%;
+  box-sizing: border-box;
+  font-size: 11.5px;
+  padding: 5px 8px;
+}
+
+.aosp-profile-editor-actions {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-top: 10px;
+  padding-top: 8px;
+  border-top: 1px solid var(--border);
+}
+
 /* Multi-match Definition Picker */
 .vscode-def-picker {
   position: absolute;

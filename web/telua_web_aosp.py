@@ -885,3 +885,349 @@ def api_crypto_action():
         "output": "\n".join(logs),
         "items": _crypto_items(),
     })
+
+
+# ==============================================================================
+# Project Profiles CRUD (Add / Edit / Delete in apk_overlays.config / apk.config)
+# ==============================================================================
+
+_PROFILE_ID_RE = re.compile(r"^[A-Za-z0-9][A-Za-z0-9_.-]{0,63}$")
+_PROFILE_FIELD_KEYS = (
+    "MODULE_TYPE",
+    "MODULE_NAME",
+    "SOURCE_CODE_RELATIVE_PATH",
+    "OUTPUT_RELATIVE_PATH",
+    "OUTPUT_FILE_NAME",
+    "DEPLOY_PATH",
+    "DEFAULT_LOGCAT_FILTER",
+    "DEFAULT_DEBUG_LOG_TAGS",
+)
+
+
+def _extract_profile_dicts_from_text(text: str) -> Dict[str, Dict[str, str]]:
+    """Parse all named profile branches from `case "$ACTIVE_PROJECT" in ... esac`."""
+    out: Dict[str, Dict[str, str]] = {}
+    case_blocks = re.findall(
+        r'case\s+["\']?\$ACTIVE_PROJECT["\']?\s+in(.*?)^\s*esac\b',
+        str(text or ""),
+        re.S | re.M,
+    )
+    for block in case_blocks:
+        branches = re.finditer(
+            r'^[ \t]*["\']?([^"\'\n\r\)]+)["\']?\)\s*\n(.*?)^[ \t]*;;',
+            block,
+            re.S | re.M,
+        )
+        for m in branches:
+            prof = m.group(1).strip()
+            if prof == "*" or prof.startswith("#"):
+                continue
+            kv: Dict[str, str] = {}
+            for raw_line in m.group(2).splitlines():
+                stripped = raw_line.strip()
+                if not stripped or stripped.startswith("#"):
+                    continue
+                km = re.match(r'^([A-Z][A-Z0-9_]*)\s*=\s*(.*)$', stripped)
+                if not km:
+                    continue
+                k = km.group(1)
+                v = km.group(2).strip()
+                if len(v) >= 2 and v[0] == v[-1] and v[0] in ('"', "'"):
+                    v = v[1:-1].strip()
+                kv[k] = v
+            out[prof] = {
+                "MODULE_TYPE": kv.get("MODULE_TYPE") or "apk",
+                "MODULE_NAME": kv.get("MODULE_NAME") or "",
+                "SOURCE_CODE_RELATIVE_PATH": kv.get("SOURCE_CODE_RELATIVE_PATH") or "",
+                "OUTPUT_RELATIVE_PATH": (
+                    kv.get("OUTPUT_RELATIVE_PATH")
+                    or kv.get("APK_OUTPUT_RELATIVE_PATH")
+                    or kv.get("MODULE_OUTPUT_RELATIVE_PATH")
+                    or ""
+                ),
+                "OUTPUT_FILE_NAME": (
+                    kv.get("OUTPUT_FILE_NAME")
+                    or kv.get("APK_FILE_NAME")
+                    or kv.get("MODULE_FILE_NAME")
+                    or ""
+                ),
+                "DEPLOY_PATH": (
+                    kv.get("DEPLOY_PATH")
+                    or kv.get("APK_DEPLOY_PATH")
+                    or kv.get("MODULE_DEPLOY_PATH")
+                    or ""
+                ),
+                "DEFAULT_LOGCAT_FILTER": kv.get("DEFAULT_LOGCAT_FILTER") or "",
+                "DEFAULT_DEBUG_LOG_TAGS": kv.get("DEFAULT_DEBUG_LOG_TAGS") or "",
+            }
+    return out
+
+
+def _bash_dq_escape(val: str) -> str:
+    s = str(val or "").replace("\r", "").replace("\n", " ").strip()
+    s = s.replace("\\", "\\\\").replace('"', '\\"').replace("$", "\\$").replace("`", "\\`")
+    return s
+
+
+def _format_profile_branch(profile_id: str, fields: Dict[str, str]) -> str:
+    lines = [f'    "{profile_id}")']
+    for key in _PROFILE_FIELD_KEYS:
+        val = _bash_dq_escape(fields.get(key, ""))
+        lines.append(f'        {key}="{val}"')
+    lines.append("        ;;")
+    return "\n".join(lines)
+
+
+def _upsert_profile_in_text(text: str, profile_id: str, fields: Dict[str, str]) -> str:
+    branch_code = _format_profile_branch(profile_id, fields)
+    case_m = re.search(
+        r'(case\s+["\']?\$ACTIVE_PROJECT["\']?\s+in)(.*?)(^[ \t]*esac\b)',
+        text,
+        re.S | re.M,
+    )
+    if not case_m:
+        prefix = text.rstrip()
+        sep = "\n\n" if prefix else ""
+        return (
+            f"{prefix}{sep}"
+            f'case "$ACTIVE_PROJECT" in\n'
+            f"{branch_code}\n"
+            f"esac\n"
+        )
+
+    body = case_m.group(2)
+    existing_pat = re.compile(
+        r'^[ \t]*["\']?' + re.escape(profile_id) + r'["\']?\)\s*\n.*?^[ \t]*;;',
+        re.S | re.M,
+    )
+    if existing_pat.search(body):
+        new_body = existing_pat.sub(lambda _m: branch_code, body, count=1)
+    else:
+        wild_m = re.search(r'^[ \t]*\*\)\s*\n', body, re.M)
+        if wild_m:
+            idx = wild_m.start()
+            before = body[:idx].rstrip()
+            after = body[idx:]
+            new_body = f"{before}\n\n{branch_code}\n\n{after}"
+        else:
+            stripped_body = body.rstrip()
+            new_body = f"{stripped_body}\n\n{branch_code}\n"
+
+    return text[:case_m.start(2)] + new_body + text[case_m.end(2):]
+
+
+def _delete_profile_in_text(text: str, profile_id: str) -> tuple[str, bool]:
+    case_m = re.search(
+        r'(case\s+["\']?\$ACTIVE_PROJECT["\']?\s+in)(.*?)(^[ \t]*esac\b)',
+        text,
+        re.S | re.M,
+    )
+    if not case_m:
+        return text, False
+    body = case_m.group(2)
+    existing_pat = re.compile(
+        r'\n?[ \t]*["\']?' + re.escape(profile_id) + r'["\']?\)\s*\n.*?^[ \t]*;;[ \t]*\n?',
+        re.S | re.M,
+    )
+    new_body, count = existing_pat.subn("\n", body, count=1)
+    if count == 0:
+        return text, False
+    new_body = re.sub(r'\n{3,}', "\n\n", new_body)
+    return text[:case_m.start(2)] + new_body + text[case_m.end(2):], True
+
+
+def _write_config_with_backup(path: Path, content: str) -> None:
+    path.parent.mkdir(parents=True, exist_ok=True)
+    if path.is_file():
+        try:
+            shutil.copy2(path, path.with_suffix(".config.bak"))
+        except OSError:
+            pass
+    with open(path, "w", encoding="utf-8", newline="\n") as fh:
+        fh.write(content)
+
+
+@aosp_bp.get("/api/aosp/profiles")
+def api_aosp_profiles_list():
+    """Return all parsed project profiles merged from config/apk.config and config/overlay/apk_overlays.config."""
+    root = get_root()
+    apk_config = get_apk_config_path()
+    overlay_config = root / "config" / "overlay" / "apk_overlays.config"
+
+    base_map: Dict[str, Dict[str, str]] = {}
+    if apk_config.is_file():
+        base_map = _extract_profile_dicts_from_text(apk_config.read_text(encoding="utf-8", errors="ignore"))
+
+    ov_map: Dict[str, Dict[str, str]] = {}
+    if overlay_config.is_file():
+        ov_map = _extract_profile_dicts_from_text(overlay_config.read_text(encoding="utf-8", errors="ignore"))
+
+    order: List[str] = []
+    for k in list(base_map.keys()) + list(ov_map.keys()):
+        if k not in order:
+            order.append(k)
+
+    info = _parse_aosp_info()
+    active_proj = info.get("active_project", "")
+    profiles: List[Dict[str, Any]] = []
+    for pid in order:
+        in_base = pid in base_map
+        in_ov = pid in ov_map
+        fields = dict(base_map.get(pid) or {})
+        if in_ov:
+            for fk, fv in ov_map[pid].items():
+                if fv:
+                    fields[fk] = fv
+        source = "both" if (in_base and in_ov) else ("overlay" if in_ov else "base")
+        profiles.append({
+            "id": pid,
+            "active": pid == active_proj,
+            "source": source,
+            "fields": fields,
+        })
+
+    return jsonify({
+        "ok": True,
+        "active_project": active_proj,
+        "profiles": profiles,
+    })
+
+
+@aosp_bp.post("/api/aosp/profiles")
+def api_aosp_profiles_upsert():
+    """Create or update a project profile in apk_overlays.config (default) or config/apk.config."""
+    root = get_root()
+    apk_config = get_apk_config_path()
+    overlay_dir = root / "config" / "overlay"
+    overlay_config = overlay_dir / "apk_overlays.config"
+
+    data = request.get_json(silent=True) or {}
+    profile_id = str(data.get("id") or "").strip()
+    if not _PROFILE_ID_RE.match(profile_id):
+        return jsonify({
+            "ok": False,
+            "error": "Profile ID không hợp lệ (chỉ dùng chữ, số, '_', '-', '.'; vd: my_car_service).",
+        }), 400
+
+    target = str(data.get("target") or "overlay").strip().lower()
+    if target not in ("overlay", "base"):
+        return jsonify({"ok": False, "error": "Target phải là 'overlay' hoặc 'base'."}), 400
+
+    raw_fields = data.get("fields") if isinstance(data.get("fields"), dict) else data
+    fields = {k: str(raw_fields.get(k) or "").strip() for k in _PROFILE_FIELD_KEYS}
+
+    # Validate the generated snippet before touching any file
+    probe_snippet = 'case "$ACTIVE_PROJECT" in\n' + _format_profile_branch(profile_id, fields) + "\nesac\n"
+    schema_err = validate_apk_config_profiles(probe_snippet, is_overlay=True)
+    if schema_err:
+        return jsonify({"ok": False, "error": schema_err}), 400
+
+    if target == "base":
+        dest_path = apk_config
+        if not dest_path.is_file():
+            return jsonify({"ok": False, "error": "config/apk.config không tồn tại."}), 404
+        cur_text = dest_path.read_text(encoding="utf-8", errors="ignore")
+        new_text = _upsert_profile_in_text(cur_text, profile_id, fields)
+    else:
+        dest_path = overlay_config
+        if not dest_path.is_file():
+            example = overlay_dir / "apk_overlays.config.example"
+            if example.is_file():
+                cur_text = example.read_text(encoding="utf-8", errors="ignore")
+            else:
+                cur_text = "#!/bin/bash\n"
+        else:
+            cur_text = dest_path.read_text(encoding="utf-8", errors="ignore")
+        new_text = _upsert_profile_in_text(cur_text, profile_id, fields)
+
+    bash_err = validate_content("bash", new_text)
+    if bash_err:
+        return jsonify({"ok": False, "error": f"Generated bash syntax error: {bash_err}"}), 400
+
+    _write_config_with_backup(dest_path, new_text)
+
+    if bool(data.get("set_active")):
+        try:
+            _sync_active_project_to_files(root, apk_config, overlay_config, profile_id)
+        except OSError:
+            pass
+
+    return jsonify({
+        "ok": True,
+        "id": profile_id,
+        "target": target,
+        "aosp_info": _parse_aosp_info(),
+    })
+
+
+def _sync_active_project_to_files(root: Path, apk_config: Path, overlay_config: Path, proj: str) -> None:
+    for cfg in (overlay_config, apk_config):
+        if not cfg.is_file():
+            continue
+        txt = cfg.read_text(encoding="utf-8", errors="ignore")
+        if re.search(r'^[ \t]*ACTIVE_PROJECT\s*=', txt, re.M):
+            txt = re.sub(
+                r'(?m)^([ \t]*ACTIVE_PROJECT\s*=\s*)["\']?.*?["\']?$',
+                r'\g<1>"%s"' % proj,
+                txt,
+                count=1,
+            )
+            cfg.write_text(txt, encoding="utf-8")
+
+
+@aosp_bp.delete("/api/aosp/profiles/<profile_id>")
+def api_aosp_profiles_delete(profile_id: str):
+    """Delete a project profile from apk_overlays.config and/or config/apk.config."""
+    pid = str(profile_id or "").strip()
+    if not _PROFILE_ID_RE.match(pid):
+        return jsonify({"ok": False, "error": "Invalid profile ID."}), 400
+
+    root = get_root()
+    apk_config = get_apk_config_path()
+    overlay_config = root / "config" / "overlay" / "apk_overlays.config"
+    scope = (request.args.get("scope") or "all").strip().lower()
+
+    removed_from: List[str] = []
+    targets = []
+    if scope in ("all", "overlay") and overlay_config.is_file():
+        targets.append(("overlay", overlay_config))
+    if scope in ("all", "base") and apk_config.is_file():
+        targets.append(("base", apk_config))
+
+    for label, path in targets:
+        cur_text = path.read_text(encoding="utf-8", errors="ignore")
+        if label == "base":
+            existing = _extract_profile_dicts_from_text(cur_text)
+            if pid in existing and len(existing) <= 1:
+                return jsonify({
+                    "ok": False,
+                    "error": "Không thể xóa profile cuối cùng còn lại trong config/apk.config.",
+                }), 400
+        new_text, deleted = _delete_profile_in_text(cur_text, pid)
+        if not deleted:
+            continue
+        bash_err = validate_content("bash", new_text)
+        if bash_err:
+            return jsonify({"ok": False, "error": f"Bash syntax validation failed after delete: {bash_err}"}), 400
+        _write_config_with_backup(path, new_text)
+        removed_from.append(label)
+
+    if not removed_from:
+        return jsonify({"ok": False, "error": f"Không tìm thấy profile '{pid}' để xóa."}), 404
+
+    # If the deleted profile was ACTIVE_PROJECT, fall back to the first remaining profile
+    info = _parse_aosp_info()
+    rem = info.get("profiles") or []
+    if info.get("active_project") == pid and rem:
+        try:
+            _sync_active_project_to_files(root, apk_config, overlay_config, rem[0])
+        except OSError:
+            pass
+        info = _parse_aosp_info()
+
+    return jsonify({
+        "ok": True,
+        "id": pid,
+        "removed_from": removed_from,
+        "aosp_info": info,
+    })

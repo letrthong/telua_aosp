@@ -1218,6 +1218,76 @@ esac
                 self.assertIn("OUTPUT_FILE_NAME", body["error"])
                 self.assertFalse((root / "config" / "overlay" / "apk_overlays.config").exists())
 
+    def test_aosp_profiles_crud_endpoints(self):
+        web_dir = str(REPO_ROOT / "web")
+        if web_dir not in sys.path:
+            sys.path.insert(0, web_dir)
+        from flask import Flask
+        import telua_web_aosp
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            cfg_dir = root / "config"
+            cfg_dir.mkdir(parents=True, exist_ok=True)
+            real_cfg = (REPO_ROOT / "config" / "apk.config").read_text(encoding="utf-8")
+            (cfg_dir / "apk.config").write_text(real_cfg, encoding="utf-8")
+
+            app = Flask(__name__)
+            app.register_blueprint(telua_web_aosp.aosp_bp)
+            client = app.test_client()
+
+            with patch.object(telua_web_aosp, "get_root", return_value=root), \
+                 patch.object(telua_web_aosp, "validate_content", return_value=None):
+                # 1. Create a new profile in overlay
+                new_payload = {
+                    "id": "my_hvac_service",
+                    "target": "overlay",
+                    "set_active": True,
+                    "fields": {
+                        "MODULE_TYPE": "apk",
+                        "MODULE_NAME": "HvacService",
+                        "SOURCE_CODE_RELATIVE_PATH": "packages/apps/Car/HvacService",
+                        "OUTPUT_RELATIVE_PATH": "out/target/product/qssi/system/priv-app/HvacService",
+                        "OUTPUT_FILE_NAME": "HvacService.apk",
+                        "DEPLOY_PATH": "/system/priv-app/HvacService",
+                        "DEFAULT_LOGCAT_FILTER": "HvacService",
+                        "DEFAULT_DEBUG_LOG_TAGS": "HvacService",
+                    },
+                }
+                r_add = client.post("/api/aosp/profiles", json=new_payload)
+                self.assertEqual(r_add.status_code, 200)
+                self.assertTrue(r_add.get_json()["ok"])
+
+                # 2. List profiles -> contains new profile with exact fields
+                r_list = client.get("/api/aosp/profiles")
+                self.assertEqual(r_list.status_code, 200)
+                profs = {p["id"]: p for p in r_list.get_json()["profiles"]}
+                self.assertIn("my_hvac_service", profs)
+                self.assertEqual(profs["my_hvac_service"]["source"], "overlay")
+                self.assertEqual(profs["my_hvac_service"]["fields"]["OUTPUT_FILE_NAME"], "HvacService.apk")
+
+                # 3. Edit existing profile -> updates OUTPUT_FILE_NAME in place
+                new_payload["fields"]["OUTPUT_FILE_NAME"] = "HvacServiceV2.apk"
+                r_edit = client.post("/api/aosp/profiles", json=new_payload)
+                self.assertEqual(r_edit.status_code, 200)
+                r_list2 = client.get("/api/aosp/profiles")
+                profs2 = {p["id"]: p for p in r_list2.get_json()["profiles"]}
+                self.assertEqual(profs2["my_hvac_service"]["fields"]["OUTPUT_FILE_NAME"], "HvacServiceV2.apk")
+
+                # 4. Reject incomplete profile (missing DEPLOY_PATH)
+                bad_payload = dict(new_payload)
+                bad_payload["fields"] = dict(new_payload["fields"], DEPLOY_PATH="")
+                r_bad = client.post("/api/aosp/profiles", json=bad_payload)
+                self.assertEqual(r_bad.status_code, 400)
+                self.assertIn("DEPLOY_PATH", r_bad.get_json()["error"])
+
+                # 5. Delete profile -> removed cleanly
+                r_del = client.delete("/api/aosp/profiles/my_hvac_service")
+                self.assertEqual(r_del.status_code, 200)
+                r_list3 = client.get("/api/aosp/profiles")
+                profs3 = {p["id"]: p for p in r_list3.get_json()["profiles"]}
+                self.assertNotIn("my_hvac_service", profs3)
+
     def test_python310_no_backslash_in_fstring_expressions(self):
         """Guard against Python 3.10 SyntaxError: f-string expression part cannot include a backslash."""
         import ast

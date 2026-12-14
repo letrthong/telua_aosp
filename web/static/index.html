@@ -3032,6 +3032,85 @@
           </div>
         </div>
 
+        <!-- Project Profiles Manager (Add / Edit / Delete) -->
+        <div class="aosp-profiles-section">
+          <div class="aosp-overlay-upload-head" style="margin-bottom:8px;">
+            <span>🧩 Project Profiles (<code>case "$ACTIVE_PROJECT"</code>)</span>
+            <button type="button" class="btn ghost" id="btn-aosp-prof-add" style="padding:3px 9px;font-size:11.5px;">➕ Add Profile</button>
+          </div>
+          <div id="aosp-profiles-list" class="aosp-profiles-list">
+            <span class="meta" style="font-size:11.5px;">Loading profiles…</span>
+          </div>
+
+          <!-- Inline Add / Edit Profile Form -->
+          <div id="aosp-profile-editor" class="aosp-profile-editor hidden">
+            <div class="aosp-profile-editor-head">
+              <span id="aosp-prof-form-title" style="font-weight:700;font-size:12.5px;">➕ Add New Profile</span>
+              <select id="aosp-prof-target" class="theme-select mono" style="font-size:11px;padding:2px 6px;" title="File lưu profile">
+                <option value="overlay">apk_overlays.config (Private)</option>
+                <option value="base">config/apk.config (Shared)</option>
+              </select>
+            </div>
+            <div class="aosp-profile-grid">
+              <div class="aosp-form-group">
+                <label class="aosp-label" for="aosp-prof-id">Profile ID <span class="meta">(vd: demo_spec_kit)</span></label>
+                <input type="text" id="aosp-prof-id" class="term-input mono" placeholder="my_car_service">
+              </div>
+              <div class="aosp-form-group">
+                <label class="aosp-label" for="aosp-prof-type">MODULE_TYPE</label>
+                <select id="aosp-prof-type" class="theme-select mono">
+                  <option value="apk">apk</option>
+                  <option value="bin">bin</option>
+                  <option value="jar">jar</option>
+                  <option value="so">so</option>
+                  <option value="aar">aar</option>
+                  <option value="apex">apex</option>
+                  <option value="hal">hal</option>
+                  <option value="lib">lib</option>
+                  <option value="service">service</option>
+                </select>
+              </div>
+              <div class="aosp-form-group">
+                <label class="aosp-label" for="aosp-prof-mod-name">MODULE_NAME</label>
+                <input type="text" id="aosp-prof-mod-name" class="term-input mono" placeholder="MyCarService">
+              </div>
+              <div class="aosp-form-group">
+                <label class="aosp-label" for="aosp-prof-out-file">OUTPUT_FILE_NAME</label>
+                <input type="text" id="aosp-prof-out-file" class="term-input mono" placeholder="MyCarService.apk">
+              </div>
+              <div class="aosp-form-group">
+                <label class="aosp-label" for="aosp-prof-src-path">SOURCE_CODE_RELATIVE_PATH</label>
+                <input type="text" id="aosp-prof-src-path" class="term-input mono" placeholder="packages/apps/Car/MyCarService">
+              </div>
+              <div class="aosp-form-group">
+                <label class="aosp-label" for="aosp-prof-out-path">OUTPUT_RELATIVE_PATH</label>
+                <input type="text" id="aosp-prof-out-path" class="term-input mono" placeholder="out/target/product/qssi/system/priv-app/MyCarService">
+              </div>
+              <div class="aosp-form-group">
+                <label class="aosp-label" for="aosp-prof-deploy">DEPLOY_PATH</label>
+                <input type="text" id="aosp-prof-deploy" class="term-input mono" placeholder="/system/priv-app/MyCarService">
+              </div>
+              <div class="aosp-form-group">
+                <label class="aosp-label" for="aosp-prof-logcat">DEFAULT_LOGCAT_FILTER</label>
+                <input type="text" id="aosp-prof-logcat" class="term-input mono" placeholder="MyCarService">
+              </div>
+              <div class="aosp-form-group" style="grid-column: 1 / -1;">
+                <label class="aosp-label" for="aosp-prof-tags">DEFAULT_DEBUG_LOG_TAGS</label>
+                <input type="text" id="aosp-prof-tags" class="term-input mono" placeholder="MyCarService">
+              </div>
+            </div>
+            <div class="aosp-profile-editor-actions">
+              <label style="display:inline-flex;align-items:center;gap:5px;font-size:11.5px;color:var(--text-dim);cursor:pointer;">
+                <input type="checkbox" id="aosp-prof-set-active" checked> Đặt làm ACTIVE_PROJECT sau khi lưu
+              </label>
+              <div style="display:flex;gap:6px;">
+                <button type="button" class="btn ghost" id="btn-aosp-prof-cancel" style="padding:4px 10px;font-size:11.5px;">Cancel</button>
+                <button type="button" class="btn primary" id="btn-aosp-prof-save" style="padding:4px 12px;font-size:11.5px;">💾 Save Profile</button>
+              </div>
+            </div>
+          </div>
+        </div>
+
         <!-- Private Overlay Uploads -->
         <div class="aosp-overlay-upload-section">
           <div class="aosp-overlay-upload-head">

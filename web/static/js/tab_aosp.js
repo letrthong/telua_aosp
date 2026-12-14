@@ -130,6 +130,8 @@ function openAospConfigModal() {
   }
 
   $("#modal-aosp-config")?.classList.remove("hidden");
+  closeAospProfileEditor();
+  loadAospProfiles();
   setTimeout(() => $("#aosp-modal-root-input")?.focus(), 50);
 }
 
@@ -486,5 +488,188 @@ async function stopAospCommand() {
   try {
     await fetch("/api/terminal/stop", { method: "POST" });
   } catch { /* ignore */ }
+}
+
+/* ---------------- AOSP Project Profiles CRUD (Add / Edit / Delete) ---------------- */
+let _aospProfilesList = [];
+let _aospEditingProfileId = null;
+
+async function loadAospProfiles() {
+  const listEl = $("#aosp-profiles-list");
+  if (!listEl) return;
+  try {
+    const res = await fetch("/api/aosp/profiles");
+    const data = await res.json();
+    if (!res.ok || !data.ok) throw new Error(data.error || "Failed to load profiles");
+    _aospProfilesList = Array.isArray(data.profiles) ? data.profiles : [];
+    renderAospProfilesList();
+  } catch (err) {
+    listEl.innerHTML = `<span class="meta" style="color:#f85149;font-size:11.5px;">${esc(String(err.message || err))}</span>`;
+  }
+}
+
+function renderAospProfilesList() {
+  const listEl = $("#aosp-profiles-list");
+  if (!listEl) return;
+  if (!_aospProfilesList.length) {
+    listEl.innerHTML = `<span class="meta" style="font-size:11.5px;">Chưa có profile nào. Nhấn <b>➕ Add Profile</b> để tạo mới.</span>`;
+    return;
+  }
+  listEl.innerHTML = _aospProfilesList.map((p) => {
+    const f = p.fields || {};
+    const srcLabel = p.source === "overlay" ? "private" : (p.source === "both" ? "override" : "shared");
+    const srcColor = p.source === "base" ? "var(--text-dim)" : "#3fb950";
+    const sub = [f.MODULE_NAME, f.OUTPUT_FILE_NAME, f.SOURCE_CODE_RELATIVE_PATH].filter(Boolean).join(" · ");
+    return `
+      <div class="aosp-profile-row${p.active ? " active" : ""}">
+        <div class="aosp-profile-meta">
+          <span class="aosp-profile-id mono">${esc(p.id)}</span>
+          <span class="tag" style="font-size:9.5px;">${esc(f.MODULE_TYPE || "apk")}</span>
+          <span class="tag" style="font-size:9.5px;color:${srcColor};">${srcLabel}</span>
+          <span class="aosp-profile-sub mono" title="${esc(sub)}">${esc(sub || "—")}</span>
+        </div>
+        <div class="aosp-profile-actions">
+          <button type="button" class="btn ghost" data-prof-edit="${esc(p.id)}" title="Sửa profile">✏️ Edit</button>
+          <button type="button" class="btn ghost" data-prof-del="${esc(p.id)}" title="Xóa profile" style="color:#f85149;">🗑</button>
+        </div>
+      </div>
+    `;
+  }).join("");
+
+  listEl.querySelectorAll("[data-prof-edit]").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const prof = _aospProfilesList.find((x) => x.id === btn.dataset.profEdit);
+      if (prof) openAospProfileEditor(prof);
+    });
+  });
+  listEl.querySelectorAll("[data-prof-del]").forEach((btn) => {
+    btn.addEventListener("click", () => deleteAospProfile(btn.dataset.profDel));
+  });
+}
+
+function openAospProfileEditor(prof = null) {
+  const ed = $("#aosp-profile-editor");
+  if (!ed) return;
+  const isEdit = Boolean(prof && prof.id);
+  _aospEditingProfileId = isEdit ? prof.id : null;
+  const f = (prof && prof.fields) || {};
+
+  if ($("#aosp-prof-form-title")) {
+    $("#aosp-prof-form-title").textContent = isEdit ? `✏️ Edit Profile: ${prof.id}` : "➕ Add New Profile";
+  }
+  const idInput = $("#aosp-prof-id");
+  if (idInput) {
+    idInput.value = isEdit ? prof.id : "";
+    idInput.readOnly = isEdit;
+    idInput.style.opacity = isEdit ? "0.75" : "1";
+  }
+  const targetSel = $("#aosp-prof-target");
+  if (targetSel) {
+    targetSel.value = isEdit && prof.source === "base" ? "base" : "overlay";
+  }
+  if ($("#aosp-prof-type")) $("#aosp-prof-type").value = f.MODULE_TYPE || "apk";
+  if ($("#aosp-prof-mod-name")) $("#aosp-prof-mod-name").value = f.MODULE_NAME || "";
+  if ($("#aosp-prof-out-file")) $("#aosp-prof-out-file").value = f.OUTPUT_FILE_NAME || "";
+  if ($("#aosp-prof-src-path")) $("#aosp-prof-src-path").value = f.SOURCE_CODE_RELATIVE_PATH || "";
+  if ($("#aosp-prof-out-path")) $("#aosp-prof-out-path").value = f.OUTPUT_RELATIVE_PATH || "";
+  if ($("#aosp-prof-deploy")) $("#aosp-prof-deploy").value = f.DEPLOY_PATH || "";
+  if ($("#aosp-prof-logcat")) $("#aosp-prof-logcat").value = f.DEFAULT_LOGCAT_FILTER || "";
+  if ($("#aosp-prof-tags")) $("#aosp-prof-tags").value = f.DEFAULT_DEBUG_LOG_TAGS || "";
+  if ($("#aosp-prof-set-active")) $("#aosp-prof-set-active").checked = !isEdit || Boolean(prof.active);
+
+  ed.classList.remove("hidden");
+  ed.scrollIntoView({ behavior: "smooth", block: "nearest" });
+  setTimeout(() => (isEdit ? $("#aosp-prof-mod-name") : idInput)?.focus(), 40);
+}
+
+function closeAospProfileEditor() {
+  _aospEditingProfileId = null;
+  $("#aosp-profile-editor")?.classList.add("hidden");
+}
+
+function autofillAospProfileDefaults() {
+  if (_aospEditingProfileId) return; // only auto-fill when adding a new profile
+  const modName = ($("#aosp-prof-mod-name")?.value || "").trim();
+  const modType = ($("#aosp-prof-type")?.value || "apk").trim().toLowerCase();
+  if (!modName) return;
+  const outFile = $("#aosp-prof-out-file");
+  const deploy = $("#aosp-prof-deploy");
+  const logcat = $("#aosp-prof-logcat");
+  const tags = $("#aosp-prof-tags");
+  if (outFile && !outFile.value.trim()) {
+    outFile.value = modType === "apk" ? `${modName}.apk` : (modType === "jar" ? `${modName}.jar` : modName);
+  }
+  if (deploy && !deploy.value.trim()) {
+    deploy.value = modType === "bin" ? "/system/bin" : `/system/priv-app/${modName}`;
+  }
+  if (logcat && !logcat.value.trim()) logcat.value = modName;
+  if (tags && !tags.value.trim()) tags.value = modName;
+}
+
+async function saveAospProfileForm() {
+  const btn = $("#btn-aosp-prof-save");
+  const payload = {
+    id: ($("#aosp-prof-id")?.value || "").trim(),
+    target: $("#aosp-prof-target")?.value || "overlay",
+    set_active: Boolean($("#aosp-prof-set-active")?.checked),
+    fields: {
+      MODULE_TYPE: ($("#aosp-prof-type")?.value || "apk").trim(),
+      MODULE_NAME: ($("#aosp-prof-mod-name")?.value || "").trim(),
+      SOURCE_CODE_RELATIVE_PATH: ($("#aosp-prof-src-path")?.value || "").trim(),
+      OUTPUT_RELATIVE_PATH: ($("#aosp-prof-out-path")?.value || "").trim(),
+      OUTPUT_FILE_NAME: ($("#aosp-prof-out-file")?.value || "").trim(),
+      DEPLOY_PATH: ($("#aosp-prof-deploy")?.value || "").trim(),
+      DEFAULT_LOGCAT_FILTER: ($("#aosp-prof-logcat")?.value || "").trim(),
+      DEFAULT_DEBUG_LOG_TAGS: ($("#aosp-prof-tags")?.value || "").trim(),
+    },
+  };
+  if (btn) { btn.disabled = true; btn.textContent = "Saving…"; }
+  try {
+    const res = await fetch("/api/aosp/profiles", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    });
+    const data = await res.json();
+    if (!res.ok || !data.ok) {
+      throw new Error(data.error || data.description || "Save profile failed");
+    }
+    closeAospProfileEditor();
+    await loadAospConfig();
+    openAospConfigModal();
+    refreshStatus();
+    toast("Profile Saved 💾", `Đã lưu profile '${payload.id}' (${payload.target === "base" ? "config/apk.config" : "apk_overlays.config"}).`, "ok", 3500);
+  } catch (err) {
+    toast("Save Profile Failed ❌", String(err.message || err), "danger", 7000);
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = "💾 Save Profile"; }
+  }
+}
+
+async function deleteAospProfile(profileId) {
+  if (!profileId) return;
+  const ok = await confirmDialog({
+    title: "Xóa Project Profile?",
+    message: `Bạn có chắc muốn xóa profile '${profileId}' khỏi cấu hình AOSP? File .bak sẽ được tự động sao lưu trước khi xóa.`,
+    confirmText: "Xóa profile",
+    icon: "🗑",
+  });
+  if (!ok) return;
+  try {
+    const res = await fetch(`/api/aosp/profiles/${encodeURIComponent(profileId)}`, {
+      method: "DELETE",
+    });
+    const data = await res.json();
+    if (!res.ok || !data.ok) {
+      throw new Error(data.error || data.description || "Delete profile failed");
+    }
+    closeAospProfileEditor();
+    await loadAospConfig();
+    openAospConfigModal();
+    refreshStatus();
+    toast("Profile Deleted 🗑", `Đã xóa profile '${profileId}'.`, "ok", 3200);
+  } catch (err) {
+    toast("Delete Failed ❌", String(err.message || err), "danger", 6000);
+  }
 }
 

@@ -164,6 +164,10 @@ function wire() {
   $("#btn-aosp-edit-dialog")?.addEventListener("click", () => openAospConfigModal());
   $("#btn-aosp-modal-cancel")?.addEventListener("click", () => closeAospConfigModal());
   $("#btn-aosp-modal-save")?.addEventListener("click", () => saveAospConfigFromModal());
+  $("#btn-aosp-prof-add")?.addEventListener("click", () => openAospProfileEditor(null));
+  $("#btn-aosp-prof-cancel")?.addEventListener("click", () => closeAospProfileEditor());
+  $("#btn-aosp-prof-save")?.addEventListener("click", () => saveAospProfileForm());
+  $("#aosp-prof-mod-name")?.addEventListener("blur", () => autofillAospProfileDefaults());
   $("#upload-apk-overlays")?.addEventListener("change", (e) => {
     const f = e.target.files?.[0];
     if (f) uploadOverlayFile(f, "apk_overlays.config");
