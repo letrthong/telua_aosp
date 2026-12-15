@@ -1547,6 +1547,34 @@ function vscodeWireEvents() {
     await vscodeLoadDir("");
   });
 
+  $("#btn-vscode-open-folder")?.addEventListener("click", () => vscodeOpenFolderModal());
+  $("#btn-vscode-remove-folder")?.addEventListener("click", () => {
+    const r = vscodeState.roots.find((x) => x.id === vscodeState.activeRoot);
+    if (r && r.custom) vscodeRemoveCustomWorkspace(r.id, r.label);
+  });
+  $("#btn-vscode-folder-close")?.addEventListener("click", () => $("#modal-vscode-folder")?.classList.add("hidden"));
+  $("#modal-vscode-folder")?.addEventListener("click", (e) => {
+    if (e.target === $("#modal-vscode-folder")) $("#modal-vscode-folder")?.classList.add("hidden");
+  });
+  $("#btn-vscode-folder-home")?.addEventListener("click", () => vscodeBrowseServerDir(""));
+  $("#btn-vscode-folder-up")?.addEventListener("click", () => {
+    if (_vscodeFolderState.parent) vscodeBrowseServerDir(_vscodeFolderState.parent);
+  });
+  $("#btn-vscode-folder-go")?.addEventListener("click", () => {
+    vscodeBrowseServerDir($("#vscode-folder-path-input")?.value || "");
+  });
+  $("#vscode-folder-path-input")?.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      vscodeBrowseServerDir(e.target.value || "");
+    }
+  });
+  $("#btn-vscode-folder-select")?.addEventListener("click", () => {
+    const p = ($("#vscode-folder-path-input")?.value || _vscodeFolderState.current || "").trim();
+    const lbl = ($("#vscode-folder-label-input")?.value || "").trim();
+    vscodeAddAndOpenFolder(p, lbl);
+  });
+
   $("#btn-vscode-refresh")?.addEventListener("click", async () => {
     const keepExpanded = Array.from(vscodeState.expandedDirs);
     vscodeState.dirCache.clear();
@@ -1766,6 +1794,7 @@ function vscodeWireEvents() {
       $("#vscode-def-picker")?.classList.add("hidden");
       $("#modal-vscode-config")?.classList.add("hidden");
       $("#modal-vscode-git-diff")?.classList.add("hidden");
+      $("#modal-vscode-folder")?.classList.add("hidden");
     }
   });
 
@@ -2379,6 +2408,163 @@ function vscodeUpdateRootPathLabel() {
   if (el) {
     el.textContent = r ? r.path : "";
     el.title = r ? r.path : "";
+  }
+  const rmBtn = $("#btn-vscode-remove-folder");
+  if (rmBtn) rmBtn.classList.toggle("hidden", !(r && r.custom));
+
+  // Only show AOSP build/test group (tel b / tel t) when working in an AOSP root;
+  // hide it cleanly for custom opened folders (Python, JS, C++, general projects) & toolkit.
+  const isAospRoot = Boolean(r && !r.custom && (r.id === "project" || r.id === "aosp"));
+  $("#vscode-aosp-group")?.classList.toggle("hidden", !isAospRoot);
+  $("#btn-vscode-tel-b")?.classList.toggle("hidden", !isAospRoot);
+  $("#btn-vscode-tel-t")?.classList.toggle("hidden", !isAospRoot);
+}
+
+/* ---------------- Open / Add Custom Project Folder Browser ---------------- */
+const _vscodeFolderState = {
+  current: "",
+  parent: "",
+  home: "",
+};
+
+async function vscodeOpenFolderModal() {
+  const modal = $("#modal-vscode-folder");
+  if (!modal) return;
+  modal.classList.remove("hidden");
+  const lblInput = $("#vscode-folder-label-input");
+  if (lblInput) lblInput.value = "";
+  vscodeRenderSavedCustomWorkspaces();
+  const activeR = vscodeState.roots.find((x) => x.id === vscodeState.activeRoot);
+  const startPath = (activeR && activeR.exists && activeR.custom) ? activeR.path : "";
+  await vscodeBrowseServerDir(startPath);
+}
+
+async function vscodeBrowseServerDir(dirPath) {
+  const listEl = $("#vscode-folder-browser-list");
+  const pathInput = $("#vscode-folder-path-input");
+  if (listEl) listEl.innerHTML = `<div class="meta" style="padding:12px;">⏳ Đang đọc thư mục…</div>`;
+  try {
+    const qs = new URLSearchParams();
+    if (dirPath && String(dirPath).trim()) qs.set("path", String(dirPath).trim());
+    const data = await api(`/api/code/browse-dirs?${qs.toString()}`);
+    _vscodeFolderState.current = data.current || "";
+    _vscodeFolderState.parent = data.parent || "";
+    _vscodeFolderState.home = data.home || "";
+    if (pathInput) pathInput.value = _vscodeFolderState.current;
+    const upBtn = $("#btn-vscode-folder-up");
+    if (upBtn) upBtn.disabled = !_vscodeFolderState.parent;
+
+    const dirs = data.dirs || [];
+    if (!dirs.length) {
+      if (listEl) listEl.innerHTML = `<div class="meta" style="padding:12px;">(Không có thư mục con nào. Bạn có thể bấm <b>📂 Open This Folder</b> để mở thư mục hiện tại.)</div>`;
+      return;
+    }
+    if (listEl) {
+      listEl.innerHTML = dirs.map((d) => `
+        <div class="vscode-folder-item" data-dir-path="${vscodeEscapeHtml(d.path)}">
+          <span class="mono">📁 ${vscodeEscapeHtml(d.name)}</span>
+          <span style="display:inline-flex;align-items:center;gap:6px;">
+            ${d.has_git ? `<span class="tag" style="font-size:9.5px;color:#3fb950;">git</span>` : ""}
+            <button type="button" class="btn btn-xs ghost vscode-folder-pick-btn" data-pick-path="${vscodeEscapeHtml(d.path)}" title="Mở ngay thư mục này">Open</button>
+          </span>
+        </div>
+      `).join("");
+      listEl.querySelectorAll(".vscode-folder-item").forEach((row) => {
+        row.addEventListener("click", (e) => {
+          if (e.target.closest(".vscode-folder-pick-btn")) return;
+          vscodeBrowseServerDir(row.dataset.dirPath);
+        });
+      });
+      listEl.querySelectorAll(".vscode-folder-pick-btn").forEach((btn) => {
+        btn.addEventListener("click", (e) => {
+          e.stopPropagation();
+          const lbl = ($("#vscode-folder-label-input")?.value || "").trim();
+          vscodeAddAndOpenFolder(btn.dataset.pickPath, lbl);
+        });
+      });
+    }
+  } catch (err) {
+    if (listEl) listEl.innerHTML = `<div class="meta" style="padding:12px;color:#f85149;">⚠️ ${vscodeEscapeHtml(err.message)}</div>`;
+  }
+}
+
+function vscodeRenderSavedCustomWorkspaces() {
+  const wrap = $("#vscode-saved-ws-wrap");
+  const list = $("#vscode-saved-ws-list");
+  if (!wrap || !list) return;
+  const customs = (vscodeState.roots || []).filter((r) => r.custom);
+  if (!customs.length) {
+    wrap.classList.add("hidden");
+    list.innerHTML = "";
+    return;
+  }
+  wrap.classList.remove("hidden");
+  list.innerHTML = customs.map((r) => `
+    <span class="vscode-saved-ws-chip" data-ws-id="${vscodeEscapeHtml(r.id)}" title="${vscodeEscapeHtml(r.path)}">
+      <span>${vscodeEscapeHtml(r.label)}</span>
+      <button type="button" class="vscode-saved-ws-del" data-ws-del="${vscodeEscapeHtml(r.id)}" data-ws-label="${vscodeEscapeHtml(r.label)}" title="Gỡ khỏi danh sách">✕</button>
+    </span>
+  `).join("");
+  list.querySelectorAll(".vscode-saved-ws-chip").forEach((chip) => {
+    chip.addEventListener("click", async (e) => {
+      if (e.target.closest(".vscode-saved-ws-del")) return;
+      $("#modal-vscode-folder")?.classList.add("hidden");
+      vscodeState.expandedDirs.clear();
+      vscodeState.dirCache.clear();
+      await vscodeLoadInfo(chip.dataset.wsId);
+      vscodeSaveSession();
+    });
+  });
+  list.querySelectorAll(".vscode-saved-ws-del").forEach((btn) => {
+    btn.addEventListener("click", async (e) => {
+      e.stopPropagation();
+      await vscodeRemoveCustomWorkspace(btn.dataset.wsDel, btn.dataset.wsLabel);
+      vscodeRenderSavedCustomWorkspaces();
+    });
+  });
+}
+
+async function vscodeAddAndOpenFolder(dirPath, label = "") {
+  if (!dirPath) {
+    toast("Open Folder", "Vui lòng chọn hoặc nhập đường dẫn thư mục.", "warn", 2500);
+    return;
+  }
+  try {
+    const res = await api("/api/code/workspaces", {
+      method: "POST",
+      body: JSON.stringify({ path: dirPath, label }),
+    });
+    if (!res?.ok || !res.workspace) throw new Error(res?.error || "Không thể mở thư mục.");
+    $("#modal-vscode-folder")?.classList.add("hidden");
+    vscodeState.expandedDirs.clear();
+    vscodeState.dirCache.clear();
+    await vscodeLoadInfo(res.workspace.id);
+    vscodeSaveSession();
+    toast("Workspace Opened 📂", `Đã mở ${res.workspace.path}`, "ok", 3000);
+  } catch (err) {
+    toast("Open Folder Failed ❌", err.message, "danger", 5000);
+  }
+}
+
+async function vscodeRemoveCustomWorkspace(wsId, label = "") {
+  const ok = await confirmDialog({
+    title: "Gỡ Workspace tùy chỉnh?",
+    message: `Gỡ '${label || wsId}' khỏi danh sách thư mục Visual Code? (File trên đĩa vẫn giữ nguyên.)`,
+    confirmText: "Gỡ khỏi danh sách",
+    icon: "🗑",
+  });
+  if (!ok) return;
+  try {
+    const res = await api(`/api/code/workspaces/${encodeURIComponent(wsId)}`, { method: "DELETE" });
+    if (!res?.ok) throw new Error(res?.error || "Không thể gỡ workspace.");
+    vscodeState.expandedDirs.clear();
+    vscodeState.dirCache.clear();
+    const nextRoot = vscodeState.activeRoot === wsId ? (res.default_root || "toolkit") : vscodeState.activeRoot;
+    await vscodeLoadInfo(nextRoot);
+    vscodeSaveSession();
+    toast("Workspace Removed", `Đã gỡ '${label || wsId}'.`, "ok", 2500);
+  } catch (err) {
+    toast("Remove Failed ❌", err.message, "danger", 4000);
   }
 }
 

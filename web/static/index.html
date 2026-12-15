@@ -1226,7 +1226,13 @@
         <div class="vscode-topbar-left">
           <span class="mono" style="color:var(--accent);font-weight:700;font-size:13.5px;">🧩 Visual Code</span>
           <select id="vscode-root-select" class="theme-select" style="font-size:12px;max-width:290px;"
-            title="Chọn thư mục gốc (Project Source / AOSP Root / Telua Toolkit)"></select>
+            title="Chọn thư mục gốc (Project Source / AOSP Root / Custom Folder / Telua Toolkit)"></select>
+          <button type="button" class="btn btn-xs ghost" id="btn-vscode-open-folder"
+            title="Mở / Thêm thư mục dự án bất kỳ (vd: /home/user/my_project) để làm việc đa dự án"
+            style="padding:3px 8px;font-size:11.5px;white-space:nowrap;">📂 Open Folder…</button>
+          <button type="button" class="btn btn-xs ghost hidden" id="btn-vscode-remove-folder"
+            title="Gỡ bỏ workspace tùy chỉnh đang chọn khỏi danh sách (không xóa file trên đĩa)"
+            style="padding:3px 6px;font-size:11.5px;color:#f85149;">🗑</button>
           <span id="vscode-root-path" class="meta mono"
             style="font-size:11px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:340px;"
             title=""></span>
@@ -1336,10 +1342,10 @@
             <div id="vscode-empty-state" class="vscode-empty-state">
               <div style="font-size:36px;opacity:0.6;margin-bottom:8px;">🧩</div>
               <div style="font-weight:700;font-size:14px;color:var(--text);">Telua Visual Code</div>
-              <div class="meta" style="font-size:12px;margin-top:4px;max-width:420px;text-align:center;">
-                Duyệt cây thư mục từ đường dẫn <b>AOSP</b> bên trái và mở bất kỳ file <code>.java</code>,
-                <code>.kt</code>, <code>.py</code>, <code>.cpp</code>, <code>.xml</code>, <code>.sh</code>,
-                <code>Android.bp</code> nào để chỉnh sửa có tô màu cú pháp &amp; nhấn <code>Ctrl+S</code> để lưu.
+              <div class="meta" style="font-size:12px;margin-top:4px;max-width:440px;text-align:center;">
+                Duyệt cây thư mục bên trái hoặc bấm <b>📂 Open Folder…</b> để mở dự án bất kỳ (<code>.java</code>,
+                <code>.kt</code>, <code>.py</code>, <code>.cpp</code>, <code>.js</code>, <code>.xml</code>, <code>.sh</code>,
+                <code>Android.bp</code>) và nhấn <code>Ctrl+S</code> để lưu.
               </div>
             </div>
             <div class="vscode-editor-wrap hidden" id="vscode-editor-wrap">
@@ -2363,6 +2369,38 @@
       <div class="modal-actions" style="display:flex;justify-content:flex-end;gap:8px;">
         <button type="button" class="btn ghost" id="btn-vscode-gen-cancel">Cancel</button>
         <button type="button" class="btn primary" id="btn-vscode-gen-apply">⚡ Generate &amp; Insert</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Open / Add Custom Project Folder Modal -->
+  <div class="modal hidden" id="modal-vscode-folder">
+    <div class="modal-box" style="max-width:640px;width:92vw;">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:8px;">
+        <h3 style="margin:0;">📂 Open / Add Project Folder</h3>
+        <button type="button" class="btn btn-xs ghost" id="btn-vscode-folder-close">✕</button>
+      </div>
+      <p class="meta" style="margin:0 0 10px 0;font-size:12px;">
+        Duyệt thư mục trên máy (vd <code>/home/user/...</code>) hoặc nhập trực tiếp đường dẫn để mở nhiều dự án độc lập ngoài AOSP.
+      </p>
+      <div style="display:flex;gap:6px;align-items:center;margin-bottom:8px;">
+        <button type="button" class="btn btn-xs ghost" id="btn-vscode-folder-home" title="Về thư mục Home (~)">🏠 Home</button>
+        <button type="button" class="btn btn-xs ghost" id="btn-vscode-folder-up" title="Lên thư mục cha">⬆️ Up</button>
+        <input type="text" id="vscode-folder-path-input" class="term-input mono" style="flex:1;font-size:12px;"
+          placeholder="/home/user/workspace/my_project">
+        <button type="button" class="btn btn-xs" id="btn-vscode-folder-go">Go</button>
+      </div>
+      <div id="vscode-folder-browser-list" class="vscode-folder-browser">
+        <div class="meta" style="padding:12px;">Đang tải danh sách thư mục…</div>
+      </div>
+      <div style="display:flex;gap:8px;align-items:center;margin-top:10px;">
+        <input type="text" id="vscode-folder-label-input" class="term-input" style="flex:1;font-size:12px;"
+          placeholder="Tên hiển thị tùy chọn (để trống sẽ lấy tên thư mục)">
+        <button type="button" class="btn primary" id="btn-vscode-folder-select">📂 Open This Folder</button>
+      </div>
+      <div id="vscode-saved-ws-wrap" class="hidden" style="margin-top:12px;padding-top:10px;border-top:1px solid var(--border);">
+        <div class="meta" style="font-size:11px;margin-bottom:6px;font-weight:600;">Workspace tùy chỉnh đã lưu:</div>
+        <div id="vscode-saved-ws-list" class="vscode-saved-ws-list"></div>
       </div>
     </div>
   </div>

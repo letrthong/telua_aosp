@@ -19,6 +19,7 @@
 #   - Reads & saves text source files safely with path-traversal protection
 # ==============================================================================
 
+import json
 import os
 import re
 import shutil
@@ -85,6 +86,56 @@ def detect_language(filename: str) -> str:
     return EXT_LANG_MAP.get(ext, "plaintext")
 
 
+def _custom_workspaces_file() -> Path:
+    return get_root() / "config" / "overlay" / "vscode_workspaces.json"
+
+
+def _load_custom_workspaces() -> List[dict]:
+    fp = _custom_workspaces_file()
+    if not fp.is_file():
+        return []
+    try:
+        raw = json.loads(fp.read_text(encoding="utf-8", errors="replace"))
+        if not isinstance(raw, list):
+            return []
+        out: List[dict] = []
+        seen_ids = set()
+        for item in raw:
+            if not isinstance(item, dict):
+                continue
+            wid = str(item.get("id") or "").strip()
+            wpath = str(item.get("path") or "").strip()
+            wlabel = str(item.get("label") or "").strip()
+            if not wid.startswith("custom_") or not wpath or wid in seen_ids:
+                continue
+            seen_ids.add(wid)
+            p = Path(wpath)
+            out.append({
+                "id": wid,
+                "label": wlabel or f"📁 {p.name or wpath}",
+                "path": wpath,
+                "custom": True,
+            })
+        return out
+    except Exception:
+        return []
+
+
+def _save_custom_workspaces(items: List[dict]) -> None:
+    fp = _custom_workspaces_file()
+    fp.parent.mkdir(parents=True, exist_ok=True)
+    clean = [
+        {
+            "id": str(x["id"]),
+            "label": str(x["label"]),
+            "path": str(x["path"]),
+        }
+        for x in items
+        if isinstance(x, dict) and x.get("id") and x.get("path")
+    ]
+    fp.write_text(json.dumps(clean, indent=2, ensure_ascii=False), encoding="utf-8")
+
+
 def _build_roots() -> Tuple[Dict[str, dict], str, dict]:
     """Return (roots_map, default_root_id, aosp_info)."""
     info = {}
@@ -124,6 +175,16 @@ def _build_roots() -> Tuple[Dict[str, dict], str, dict]:
         "path": str(toolkit_root),
         "exists": toolkit_root.is_dir(),
     }
+
+    for cw in _load_custom_workspaces():
+        p = Path(cw["path"])
+        roots[cw["id"]] = {
+            "id": cw["id"],
+            "label": cw["label"],
+            "path": cw["path"],
+            "exists": p.is_dir(),
+            "custom": True,
+        }
 
     default_id = "toolkit"
     if "project" in roots and roots["project"]["exists"]:
@@ -200,6 +261,127 @@ def api_code_info():
         "aosp_root_dir": info.get("aosp_root_dir") or "",
         "source_path": info.get("source_path") or "",
     })
+
+
+@code_bp.route("/api/code/browse-dirs", methods=["GET"])
+def api_code_browse_dirs():
+    """Browse directories on the server (e.g. /home/user/...) so users can open any project folder."""
+    raw_path = (request.args.get("path") or "").strip()
+    show_hidden = request.args.get("hidden", "0") in ("1", "true", "True")
+    home_dir = Path.home().resolve()
+    if not raw_path:
+        target = home_dir
+    else:
+        try:
+            target = Path(raw_path).expanduser().resolve()
+        except Exception as exc:
+            return jsonify({"ok": False, "error": f"Invalid path: {exc}"}), 400
+    if not target.exists():
+        return jsonify({"ok": False, "error": f"Thư mục không tồn tại: {target}"}), 404
+    if not target.is_dir():
+        target = target.parent
+
+    dirs_out: List[dict] = []
+    try:
+        for ent in target.iterdir():
+            name = ent.name
+            if not show_hidden and name.startswith("."):
+                continue
+            try:
+                if not ent.is_dir():
+                    continue
+            except OSError:
+                continue
+            has_git = False
+            try:
+                has_git = (ent / ".git").exists()
+            except OSError:
+                has_git = False
+            dirs_out.append({
+                "name": name,
+                "path": ent.as_posix() if os.name != "nt" else str(ent),
+                "has_git": has_git,
+            })
+    except PermissionError:
+        return jsonify({"ok": False, "error": f"Không có quyền đọc thư mục: {target}"}), 403
+
+    dirs_out.sort(key=lambda d: (0 if d["has_git"] else 1, d["name"].lower()))
+    parent_str = ""
+    if target.parent != target:
+        parent_str = target.parent.as_posix() if os.name != "nt" else str(target.parent)
+    cur_str = target.as_posix() if os.name != "nt" else str(target)
+    home_str = home_dir.as_posix() if os.name != "nt" else str(home_dir)
+
+    return jsonify({
+        "ok": True,
+        "current": cur_str,
+        "parent": parent_str,
+        "home": home_str,
+        "dirs": dirs_out[:200],
+    })
+
+
+@code_bp.route("/api/code/workspaces", methods=["POST"])
+def api_code_workspaces_add():
+    """Add (or reuse) a custom project folder in Visual Code workspaces."""
+    data = request.get_json(silent=True) or {}
+    raw_path = str(data.get("path") or "").strip()
+    custom_label = str(data.get("label") or "").strip()
+    if not raw_path:
+        return jsonify({"ok": False, "error": "Vui lòng nhập hoặc chọn đường dẫn thư mục."}), 400
+    try:
+        resolved = Path(raw_path).expanduser().resolve()
+    except Exception as exc:
+        return jsonify({"ok": False, "error": f"Đường dẫn không hợp lệ: {exc}"}), 400
+    if not resolved.is_dir():
+        return jsonify({"ok": False, "error": f"Thư mục không tồn tại trên máy: {resolved}"}), 404
+
+    norm_path = resolved.as_posix() if os.name != "nt" else str(resolved)
+    items = _load_custom_workspaces()
+
+    # Reuse if this exact path is already added
+    for item in items:
+        try:
+            if Path(item["path"]).resolve() == resolved:
+                if custom_label:
+                    item["label"] = custom_label if custom_label.startswith("📁") else f"📁 {custom_label}"
+                    _save_custom_workspaces(items)
+                roots, _, _ = _build_roots()
+                return jsonify({"ok": True, "workspace": item, "roots": list(roots.values())})
+        except Exception:
+            continue
+
+    slug = re.sub(r"[^a-z0-9]+", "_", (resolved.name or "dir").lower()).strip("_")[:28] or "dir"
+    existing_ids = {x["id"] for x in items}
+    wid = f"custom_{slug}"
+    idx = 2
+    while wid in existing_ids:
+        wid = f"custom_{slug}_{idx}"
+        idx += 1
+
+    label_text = custom_label or resolved.name or norm_path
+    if not label_text.startswith("📁"):
+        label_text = f"📁 {label_text}"
+    entry = {"id": wid, "label": label_text, "path": norm_path, "custom": True}
+    items.append(entry)
+    _save_custom_workspaces(items)
+    roots, _, _ = _build_roots()
+    return jsonify({"ok": True, "workspace": entry, "roots": list(roots.values())})
+
+
+@code_bp.route("/api/code/workspaces/<ws_id>", methods=["DELETE"])
+def api_code_workspaces_delete(ws_id: str):
+    """Remove a custom project folder from Visual Code workspaces."""
+    wid = str(ws_id or "").strip()
+    if not wid.startswith("custom_"):
+        return jsonify({"ok": False, "error": "Chỉ có thể xóa các workspace tùy chỉnh (custom_*)."}), 400
+    items = _load_custom_workspaces()
+    next_items = [x for x in items if x.get("id") != wid]
+    if len(next_items) == len(items):
+        return jsonify({"ok": False, "error": f"Không tìm thấy workspace '{wid}'."}), 404
+    _save_custom_workspaces(next_items)
+    roots, default_id, _ = _build_roots()
+    return jsonify({"ok": True, "deleted": wid, "default_root": default_id, "roots": list(roots.values())})
 
 
 @code_bp.route("/api/code/tree", methods=["GET"])
