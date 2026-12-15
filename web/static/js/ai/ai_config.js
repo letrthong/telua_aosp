@@ -57,10 +57,13 @@
 
       const provSel = $("#ai-cfg-provider-select");
       if (provSel) {
-        provSel.innerHTML = _aiProviders.map(p =>
-          `<option value="${esc(p.name)}" ${p.name === _aiActiveProvider ? "selected" : ""}>${esc(p.name)}</option>`
-        ).join("") || `<option value="">(no providers configured)</option>`;
+        provSel.innerHTML = _aiProviders.map(p => {
+          const hasK = Boolean(p.has_key || (p.apiKey && String(p.apiKey).trim()));
+          return `<option value="${esc(p.name)}" ${p.name === _aiActiveProvider ? "selected" : ""}>${esc(p.name)}${hasK ? " 🔑" : ""}</option>`;
+        }).join("") || `<option value="">(no providers configured)</option>`;
       }
+      const keyInput = $("#ai-cfg-key-input");
+      if (keyInput) keyInput.value = "";
       renderAIConfigModels();
 
       const jsonArea = $("#ai-cfg-json");
@@ -497,11 +500,57 @@
     }
   }
 
+  function _refreshProviderSelectKeyBadges() {
+    const provSel = $("#ai-cfg-provider-select");
+    if (!provSel) return;
+    Array.from(provSel.options).forEach((opt) => {
+      const p = _aiProviders.find(x => x.name === opt.value);
+      if (!p) return;
+      const hasK = Boolean(p.has_key || (p.apiKey && String(p.apiKey).trim()));
+      opt.textContent = `${p.name}${hasK ? " 🔑" : ""}`;
+    });
+  }
+
+  async function _autoPersistTypedKeyForProvider(providerName, rawKey) {
+    const key = String(rawKey || "").trim();
+    if (!providerName || !key) return;
+    try {
+      const res = await api("/api/ai/key", {
+        method: "POST",
+        body: JSON.stringify({ provider: providerName, apiKey: key }),
+      });
+      const entry = _aiProviders.find(p => p.name === providerName);
+      if (entry) {
+        entry.has_key = Boolean(res?.has_key ?? true);
+        entry.key_hint = res?.key_hint || entry.key_hint || "";
+        entry.apiKey = res?.key_hint || "****";
+        const jsonArea = $("#ai-cfg-json");
+        if (jsonArea) jsonArea.value = JSON.stringify(_aiProviders, null, 2);
+      }
+      _refreshProviderSelectKeyBadges();
+      toast("API key auto-saved 🔐", `Đã tự động lưu key cho ${providerName} trước khi chuyển provider.`, "ok", 2800);
+    } catch { /* non-fatal; user can still click Save key */ }
+  }
+
   function renderAIConfigModels() {
     const provSel = $("#ai-cfg-provider-select");
     const modelSel = $("#ai-cfg-model-select");
     if (!provSel || !modelSel) return;
-    _aiActiveProvider = provSel.value;
+    const prevProvider = _aiActiveProvider;
+    const nextProvider = provSel.value;
+    const keyInput = $("#ai-cfg-key-input");
+
+    // If user typed a key for the previous provider and switched dropdown without
+    // clicking 'Save key', auto-save it so switching between OpenAI/DeepSeek never loses keys.
+    if (prevProvider && prevProvider !== nextProvider && keyInput && keyInput.value.trim()) {
+      const typed = keyInput.value.trim();
+      keyInput.value = "";
+      _autoPersistTypedKeyForProvider(prevProvider, typed);
+    } else if (prevProvider && prevProvider !== nextProvider && keyInput) {
+      keyInput.value = "";
+    }
+
+    _aiActiveProvider = nextProvider;
     const entry = _aiProviders.find(p => p.name === _aiActiveProvider);
     const models = (entry && entry.models) || [];
     modelSel.innerHTML = models.map(m =>
@@ -517,34 +566,69 @@
 
   function updateAIKeyStatus(entry) {
     const el = $("#ai-cfg-key-status");
-    if (!el) return;
-    if (!entry) { el.textContent = ""; return; }
-    const hasKey = Boolean(entry.has_key || entry.apiKey);
+    const keyInput = $("#ai-cfg-key-input");
+    if (!entry) {
+      if (el) el.textContent = "";
+      if (keyInput) keyInput.placeholder = "Paste API key… (leave empty for local endpoints)";
+      return;
+    }
+    const hasKey = Boolean(entry.has_key || (entry.apiKey && String(entry.apiKey).trim()));
     const hint = entry.key_hint ? ` (${entry.key_hint})` : "";
-    el.textContent = hasKey
-      ? `✓ API key saved for this provider${hint}.`
-      : "✗ No API key set (local endpoints may not require one).";
+    if (el) {
+      el.textContent = hasKey
+        ? `✓ API key saved for ${entry.name}${hint} — tự động giữ riêng khi switch provider.`
+        : `✗ Chưa có API key cho ${entry.name} (local endpoints không cần key).`;
+      el.style.color = hasKey ? "#3fb950" : "";
+    }
+    if (keyInput) {
+      keyInput.placeholder = hasKey
+        ? `✓ Đã lưu key${hint} — để trống để giữ nguyên, hoặc dán key mới để đổi`
+        : `Paste API key for ${entry.name}…`;
+    }
   }
 
   async function saveAIKey() {
     const provSel = $("#ai-cfg-provider-select");
     const keyInput = $("#ai-cfg-key-input");
     if (!provSel?.value) return;
-    try {
-      await api("/api/ai/key", {
-        method: "POST",
-        body: JSON.stringify({ provider: provSel.value, apiKey: keyInput?.value || "" }),
+    const providerName = provSel.value;
+    const newKey = (keyInput?.value || "").trim();
+    const entry = _aiProviders.find(p => p.name === providerName);
+    const alreadyHasKey = Boolean(entry && (entry.has_key || (entry.apiKey && String(entry.apiKey).trim())));
+
+    // Prevent accidental wipe if user clicks 'Save key' with an empty input when a key is already saved
+    if (!newKey && alreadyHasKey) {
+      const ok = await confirmDialog({
+        title: `Xóa API key của ${providerName}?`,
+        message: `Ô API key đang trống. Bạn muốn xóa key đã lưu của '${providerName}' hay giữ nguyên?`,
+        confirmText: "Xóa key",
+        icon: "🔑",
       });
-      const entry = _aiProviders.find(p => p.name === provSel.value);
+      if (!ok) return;
+    }
+
+    try {
+      const res = await api("/api/ai/key", {
+        method: "POST",
+        body: JSON.stringify({ provider: providerName, apiKey: newKey }),
+      });
       if (entry) {
-        entry.apiKey = keyInput?.value || "";
-        // Keep the raw JSON textarea in sync so a later 'Save JSON' keeps the key.
+        entry.has_key = Boolean(res?.has_key);
+        entry.key_hint = res?.key_hint || "";
+        entry.apiKey = res?.key_hint || "";
+        // Keep the raw JSON textarea in sync with masked hint (backend preserves real key on Save JSON).
         const jsonArea = $("#ai-cfg-json");
         if (jsonArea) jsonArea.value = JSON.stringify(_aiProviders, null, 2);
       }
+      _refreshProviderSelectKeyBadges();
       updateAIKeyStatus(entry);
       if (keyInput) keyInput.value = "";
-      toast("API key saved 🔐", `Key updated for ${provSel.value}.`, "ok", 3500);
+      toast(
+        newKey ? "API key saved 🔐" : "API key cleared",
+        newKey ? `Đã lưu key riêng cho ${providerName} (${res?.key_hint || "***"}).` : `Đã xóa key của ${providerName}.`,
+        "ok",
+        3500
+      );
     } catch (err) {
       toast("Save key failed", err.message, "err");
     }
@@ -554,12 +638,20 @@
     const jsonArea = $("#ai-cfg-json");
     const provSel = $("#ai-cfg-provider-select");
     const modelSel = $("#ai-cfg-model-select");
+    const keyInput = $("#ai-cfg-key-input");
     let providers;
     try {
       providers = JSON.parse(jsonArea?.value || "[]");
     } catch (err) {
       toast("Invalid JSON", err.message, "err");
       return;
+    }
+    // If user typed a key in the input box and clicked 'Save JSON' directly,
+    // apply it to the selected provider so it is never lost.
+    const pendingKey = (keyInput?.value || "").trim();
+    if (pendingKey && provSel?.value && Array.isArray(providers)) {
+      const targetEntry = providers.find(p => p && p.name === provSel.value);
+      if (targetEntry) targetEntry.apiKey = pendingKey;
     }
     try {
       await api("/api/ai/config", {
@@ -570,7 +662,8 @@
           activeModel: modelSel?.value || "",
         }),
       });
-      toast("AI config saved 💾", "Provider registry written to config/ai_agent/ (keys → config/overlay/ai_agent/)", "ok", 4000);
+      if (keyInput) keyInput.value = "";
+      toast("AI config saved 💾", "Provider registry & API keys saved to config/overlay/ai_agent/ai_providers.json", "ok", 4000);
       $("#modal-ai-config")?.classList.add("hidden");
       initAI._statusLoaded = false;
       // Refresh model badge

@@ -418,7 +418,12 @@ def api_ai_key():
         _write_providers_json(providers)
     except Exception as exc:
         return jsonify({"ok": False, "error": f"Failed to save key: {exc}"}), 500
-    return jsonify({"ok": True, "provider": name, "has_key": bool(key)})
+    return jsonify({
+        "ok": True,
+        "provider": name,
+        "has_key": bool(key),
+        "key_hint": _mask_secret(key) if key else "",
+    })
 
 
 def run_ai_agent_headless(
