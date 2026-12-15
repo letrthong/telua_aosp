@@ -446,20 +446,28 @@
       const prompt = cur.prompt_tokens || 0;
       const compl = cur.completion_tokens || 0;
       const reqs = cur.requests || 0;
+      const costUsd = Number(cur.cost_usd || 0);
 
       const fmt = n => Number(n || 0).toLocaleString();
+      const fmtUsd = c => {
+        const v = Number(c || 0);
+        if (v <= 0) return "$0.00";
+        if (v < 0.01) return `~$${v.toFixed(4)}`;
+        return `~$${v.toFixed(2)}`;
+      };
 
       // Update Header Badge
       const headerBadge = $("#ai-header-token-badge");
       if (headerBadge) {
-        headerBadge.textContent = `📊 This month: ${fmt(total)} tokens`;
-        headerBadge.title = `Month ${res.current_month || ""}: Prompt ${fmt(prompt)} | Output ${fmt(compl)} | ${fmt(reqs)} queries. Click to view history.`;
+        const costTag = total > 0 ? ` (${fmtUsd(costUsd)})` : "";
+        headerBadge.textContent = `📊 This month: ${fmt(total)} tokens${costTag}`;
+        headerBadge.title = `Month ${res.current_month || ""}: Prompt ${fmt(prompt)} | Output ${fmt(compl)} | ${fmt(reqs)} queries | Est. cost: ${fmtUsd(costUsd)}. Click to view history.`;
       }
 
       // Update Modal Badge
       const modalBadge = $("#ai-token-current-month-badge");
       if (modalBadge) {
-        modalBadge.textContent = `Month ${res.current_month || ""}: ${fmt(total)} tokens`;
+        modalBadge.textContent = `Month ${res.current_month || ""}: ${fmt(total)} tokens (${fmtUsd(costUsd)})`;
       }
 
       // Update Metric Cards
@@ -477,7 +485,7 @@
       if (tbody) {
         const history = res.history || [];
         if (!history.length) {
-          tbody.innerHTML = `<tr><td colspan="5" style="text-align:center;padding:10px;color:var(--text-muted);">No token usage recorded yet</td></tr>`;
+          tbody.innerHTML = `<tr><td colspan="6" style="text-align:center;padding:10px;color:var(--text-muted);">No token usage recorded yet</td></tr>`;
         } else {
           tbody.innerHTML = history.map(h => {
             const isCurrent = h.month === res.current_month;
@@ -489,6 +497,7 @@
               <td style="padding:6px 10px;text-align:right;" class="mono">${fmt(h.prompt_tokens)}</td>
               <td style="padding:6px 10px;text-align:right;" class="mono">${fmt(h.completion_tokens)}</td>
               <td style="padding:6px 10px;text-align:right;color:var(--accent);" class="mono">${fmt(h.total_tokens)}</td>
+              <td style="padding:6px 10px;text-align:right;color:#3fb950;" class="mono">${fmtUsd(h.cost_usd)}</td>
               <td style="padding:6px 10px;text-align:center;" class="mono">${fmt(h.requests)}</td>
             </tr>
           `;

@@ -253,6 +253,81 @@ def record_ai_token_usage(prompt_tokens: int, completion_tokens: int, model: str
 # Routes
 # ------------------------------------------------------------------------------
 
+_MODEL_PRICING_PER_1M = (
+    # (substring_match, input_usd_per_1m, output_usd_per_1m)
+    ("claude-opus-5", 15.0, 75.0),
+    ("claude-opus-4", 15.0, 75.0),
+    ("claude-sonnet-5", 3.0, 15.0),
+    ("claude-sonnet-4", 3.0, 15.0),
+    ("claude-3", 3.0, 15.0),
+    ("claude-haiku", 0.80, 4.0),
+    ("flash-lite", 0.10, 0.40),
+    ("gemini-3.8-flash", 0.30, 2.50),
+    ("gemini-2.5-flash", 0.30, 2.50),
+    ("gemini-3.1-pro", 1.25, 10.0),
+    ("gemini-4", 1.25, 10.0),
+    ("gemini-", 0.30, 2.50),
+    ("deepseek-reasoner", 0.55, 2.19),
+    ("deepseek-r1", 0.55, 2.19),
+    ("deepseek-chat", 0.27, 1.10),
+    ("deepseek-", 0.27, 1.10),
+    ("gpt-4o-mini", 0.15, 0.60),
+    ("gpt-4o", 2.50, 10.0),
+    ("gpt-4.1", 2.00, 8.0),
+    ("gpt-5", 2.50, 10.0),
+    ("ollama", 0.0, 0.0),
+    (":7b", 0.0, 0.0),
+    (":70b", 0.0, 0.0),
+    ("qwen/", 0.0, 0.0),
+    ("meta/", 0.0, 0.0),
+    ("nvidia/", 0.0, 0.0),
+    ("moonshotai/", 0.0, 0.0),
+)
+
+
+def _get_model_pricing(model_id: str, model_entry=None) -> tuple:
+    """Return (input_usd_per_1m, output_usd_per_1m) for a model."""
+    if isinstance(model_entry, dict):
+        in_p = model_entry.get("inputPricePer1M")
+        out_p = model_entry.get("outputPricePer1M")
+        if in_p is not None and out_p is not None:
+            try:
+                return float(in_p), float(out_p)
+            except (TypeError, ValueError):
+                pass
+    mid = str(model_id or "").strip().lower()
+    for substr, in_p, out_p in _MODEL_PRICING_PER_1M:
+        if substr in mid:
+            return in_p, out_p
+    return 1.0, 3.0
+
+
+def _estimate_cost_usd(prompt_tokens: int, completion_tokens: int, model: str = "", model_entry=None) -> float:
+    in_p, out_p = _get_model_pricing(model, model_entry)
+    cost = (max(0, int(prompt_tokens or 0)) * in_p + max(0, int(completion_tokens or 0)) * out_p) / 1_000_000.0
+    return round(cost, 6)
+
+
+def _estimate_month_cost_usd(m_data: dict) -> float:
+    by_model = m_data.get("by_model") or {}
+    if isinstance(by_model, dict) and by_model:
+        total = 0.0
+        for m_name, m_stats in by_model.items():
+            if not isinstance(m_stats, dict):
+                continue
+            total += _estimate_cost_usd(
+                int(m_stats.get("prompt_tokens") or 0),
+                int(m_stats.get("completion_tokens") or 0),
+                model=str(m_name),
+            )
+        return round(total, 6)
+    return _estimate_cost_usd(
+        int(m_data.get("prompt_tokens") or 0),
+        int(m_data.get("completion_tokens") or 0),
+        model="",
+    )
+
+
 def _get_model_context_window(model_id: str, model_entry=None) -> int:
     """Resolve context window size (in tokens) for a model from config or model-family defaults."""
     if isinstance(model_entry, dict):
@@ -891,6 +966,7 @@ def _iter_ai_chat_stream_events(data: dict):
                 for pos in range(0, len(answer), chunk_size):
                     yield {"type": "delta", "text": answer[pos:pos + chunk_size]}
                 used_model = resp.get("model", model)
+                turn_cost = _estimate_cost_usd(turn_prompt_tokens, turn_completion_tokens, model=used_model)
                 yield {
                     "type": "done",
                     "ok": True,
@@ -905,6 +981,7 @@ def _iter_ai_chat_stream_events(data: dict):
                         "completion_tokens": turn_completion_tokens,
                         "total_tokens": turn_prompt_tokens + turn_completion_tokens,
                         "context_window": _get_model_context_window(used_model),
+                        "cost_usd": turn_cost,
                     },
                 }
                 return
@@ -1496,6 +1573,9 @@ def api_ai_token_usage():
         "by_model": {},
     })
 
+    cur_out = dict(cur)
+    cur_out["cost_usd"] = _estimate_month_cost_usd(cur)
+
     history = []
     for m in sorted(months.keys(), reverse=True):
         m_data = months[m]
@@ -1505,13 +1585,14 @@ def api_ai_token_usage():
             "completion_tokens": m_data.get("completion_tokens", 0),
             "total_tokens": m_data.get("total_tokens", 0),
             "requests": m_data.get("requests", 0),
+            "cost_usd": _estimate_month_cost_usd(m_data),
             "by_model": m_data.get("by_model", {}),
         })
 
     return jsonify({
         "ok": True,
         "current_month": now_m,
-        "current": cur,
+        "current": cur_out,
         "history": history,
         "months": months,
         "last_updated": state.get("last_updated", ""),

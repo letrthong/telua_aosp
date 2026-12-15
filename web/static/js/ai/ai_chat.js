@@ -91,6 +91,7 @@ function clearAIChatCache() {
   _aiHistory = [];
   _aiChatLog = [];
   _aiLastPromptTokens = 0;
+  _aiSessionCostUsd = 0;
   _aiCtxWarnedLevel = 0;
   try {
     localStorage.removeItem(AI_CHAT_HISTORY_KEY);
@@ -102,7 +103,15 @@ function clearAIChatCache() {
 /* ---------------- Live Session Context Window Meter & Compact ---------------- */
 let _aiContextWindow = 1000000;
 let _aiLastPromptTokens = 0;
+let _aiSessionCostUsd = 0;
 let _aiCtxWarnedLevel = 0; // 0 = ok, 1 = >=60%, 2 = >=85%, 3 = >=100%
+
+function aiFormatUsd(c) {
+  const v = Number(c || 0);
+  if (v <= 0) return "$0.00";
+  if (v < 0.01) return `~$${v.toFixed(4)}`;
+  return `~$${v.toFixed(2)}`;
+}
 
 function aiFormatCtxTokens(n) {
   const num = Math.max(0, Number(n) || 0);
@@ -149,9 +158,11 @@ function updateAIContextMeter(exactPromptTokens = null, contextWindow = null) {
       meter.classList.add("warn");
       icon = "⚠️";
     }
-    meter.textContent = `${icon} ${aiFormatCtxTokens(used)} / ${aiFormatCtxTokens(maxCtx)} (${pct}%${suffix})`;
+    const costPart = _aiSessionCostUsd > 0 ? ` · ${aiFormatUsd(_aiSessionCostUsd)}` : "";
+    meter.textContent = `${icon} ${aiFormatCtxTokens(used)} / ${aiFormatCtxTokens(maxCtx)} (${pct}%${suffix})${costPart}`;
     meter.title =
       `Session Context: ~${used.toLocaleString()} / ${maxCtx.toLocaleString()} tokens (${pct}%)` +
+      (_aiSessionCostUsd > 0 ? ` · Chi phí session: ${aiFormatUsd(_aiSessionCostUsd)}` : "") +
       (_aiLastPromptTokens > 0 ? " · đo từ API prompt_tokens" : " · ước lượng từ lịch sử chat") +
       "\n≥ 60% (vd 0.6M/1M): Vàng cảnh báo · ≥ 85% / 100%: Đỏ (nên bấm 🗜 Compact hoặc New Chat)";
   }
@@ -1181,6 +1192,8 @@ async function aiSend() {
         if (typeof updateAIContextMeter === "function") {
           const lastPt = Number(evt.usage?.last_prompt_tokens || evt.usage?.prompt_tokens || 0);
           const ctxWin = Number(evt.usage?.context_window || 0) || null;
+          const turnCost = Number(evt.usage?.cost_usd || 0);
+          if (turnCost > 0) _aiSessionCostUsd += turnCost;
           updateAIContextMeter(lastPt > 0 ? lastPt : null, ctxWin);
         }
       } else if (evt.type === "error") {
