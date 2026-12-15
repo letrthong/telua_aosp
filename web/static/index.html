@@ -1155,6 +1155,10 @@
           <span id="ai-header-token-badge" class="chip"
             style="font-size:11px;cursor:pointer;background:rgba(255,255,255,0.06);"
             title="Click to open config &amp; view detailed token statistics">📊 This month: 0 tokens</span>
+          <span id="ai-ctx-meter" class="chip ai-ctx-meter"
+            title="Context Window của session hiện tại (so với giới hạn model). Vàng ≥ 60% (0.6M/1M), Đỏ ≥ 85% / vượt 100%">🧠 0 / 1.0M (0%)</span>
+          <button type="button" id="btn-ai-compact" class="btn btn-xs ai-compact-btn hidden"
+            title="Tóm tắt các lượt chat cũ để giải phóng Context Window mà không mất mạch công việc">🗜 Compact</button>
           <button type="button" id="ai-vscode-link-chip" class="chip hidden"
             style="font-size:11px;cursor:pointer;border:1px solid rgba(56,189,248,0.5);background:rgba(56,189,248,0.14);color:var(--accent);font-weight:600;"
             title="File đang mở trong Visual Code (AI Agent đã tự nhận ngữ cảnh file này). Click để quay lại Visual Code">🧩

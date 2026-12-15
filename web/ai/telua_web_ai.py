@@ -253,6 +253,27 @@ def record_ai_token_usage(prompt_tokens: int, completion_tokens: int, model: str
 # Routes
 # ------------------------------------------------------------------------------
 
+def _get_model_context_window(model_id: str, model_entry=None) -> int:
+    """Resolve context window size (in tokens) for a model from config or model-family defaults."""
+    if isinstance(model_entry, dict):
+        raw = model_entry.get("contextWindow") or model_entry.get("context_window")
+        if raw:
+            try:
+                val = int(raw)
+                if val >= 4096:
+                    return val
+            except (TypeError, ValueError):
+                pass
+    mid = str(model_id or "").strip().lower()
+    if any(k in mid for k in ("claude-sonnet-5", "claude-opus-5", "gemini-", "gpt-4.1", "gpt-5")):
+        return 1_000_000
+    if "claude-" in mid:
+        return 200_000
+    if any(k in mid for k in ("deepseek", "gpt-4o", "o1", "o3", "o4", "qwen3", "llama-3.3", "kimi")):
+        return 128_000
+    return 128_000
+
+
 @ai_bp.get("/api/ai/status")
 def api_ai_status():
     provider, model, base_url, max_iter, active_name, active_model = _ai_settings()
@@ -272,10 +293,12 @@ def api_ai_status():
                 "anthropic" if provider == "anthropic" else "openai") else "missing"
         except ImportError:
             sdk = "missing"
+    ctx_window = _get_model_context_window(model, model_entry)
     return jsonify({
         "ok": True,
         "provider": provider,
         "model": model,
+        "context_window": ctx_window,
         "base_url": base_url,
         "max_iterations": max_iter,
         "has_api_key": has_key,
@@ -290,6 +313,7 @@ def api_ai_status():
                 "name": m.get("name", ""),
                 "url": m.get("url", ""),
                 "toolCalling": bool(m.get("toolCalling")),
+                "contextWindow": _get_model_context_window(m.get("id", ""), m),
             } for m in (p.get("models") or [])],
         } for p in providers],
         "active_provider": (entry or {}).get("name", ""),
@@ -835,6 +859,7 @@ def _iter_ai_chat_stream_events(data: dict):
     trace = []
     turn_prompt_tokens = 0
     turn_completion_tokens = 0
+    last_prompt_tokens = 0
 
     try:
         for step_idx in range(1, max_iter + 1):
@@ -846,7 +871,10 @@ def _iter_ai_chat_stream_events(data: dict):
             }
             resp = _call_llm(messages, provider, model, base_url)
             u = resp.get("usage") or {}
-            turn_prompt_tokens += int(u.get("prompt_tokens") or 0)
+            step_pt = int(u.get("prompt_tokens") or 0)
+            if step_pt > 0:
+                last_prompt_tokens = step_pt
+            turn_prompt_tokens += step_pt
             turn_completion_tokens += int(u.get("completion_tokens") or 0)
 
             if not resp["tool_calls"]:
@@ -862,18 +890,21 @@ def _iter_ai_chat_stream_events(data: dict):
                 chunk_size = 64
                 for pos in range(0, len(answer), chunk_size):
                     yield {"type": "delta", "text": answer[pos:pos + chunk_size]}
+                used_model = resp.get("model", model)
                 yield {
                     "type": "done",
                     "ok": True,
                     "answer": answer,
                     "trace": trace,
                     "pending_approvals": pending_approvals,
-                    "model": resp.get("model", model),
+                    "model": used_model,
                     "provider": resp.get("provider", provider),
                     "usage": {
                         "prompt_tokens": turn_prompt_tokens,
+                        "last_prompt_tokens": last_prompt_tokens,
                         "completion_tokens": turn_completion_tokens,
                         "total_tokens": turn_prompt_tokens + turn_completion_tokens,
+                        "context_window": _get_model_context_window(used_model),
                     },
                 }
                 return
@@ -1049,6 +1080,90 @@ def _iter_ai_chat_stream_events(data: dict):
         _CHAT_CTX.aosp_version = ""
         _CHAT_CTX.docs_dir = ""
         _CHAT_CTX.target_dir = ""
+
+
+@ai_bp.post("/api/ai/compact")
+def api_ai_compact():
+    """Compact older turns of the current AI Agent session into a concise summary to free context window."""
+    data = request.get_json(silent=True) or {}
+    history = data.get("history")
+    if not isinstance(history, list) or len(history) < 3:
+        return jsonify({
+            "ok": True,
+            "compacted": False,
+            "message": "Session còn ngắn (< 3 lượt), chưa cần compact.",
+            "history": history if isinstance(history, list) else [],
+        })
+
+    def _est_tokens(msgs: list) -> int:
+        total_chars = sum(len(str(m.get("content") or "")) for m in msgs if isinstance(m, dict))
+        return max(1, total_chars // 4)
+
+    before_tokens = _est_tokens(history)
+    keep_recent = 2
+    older = history[:-keep_recent]
+    recent = history[-keep_recent:]
+
+    transcript_lines = []
+    for m in older:
+        if not isinstance(m, dict):
+            continue
+        role = str(m.get("role") or "user").upper()
+        content = str(m.get("content") or "").strip()
+        if len(content) > 2200:
+            content = content[:2200] + "\n...[truncated]..."
+        transcript_lines.append(f"[{role}]: {content}")
+    transcript = "\n\n".join(transcript_lines)
+    if len(transcript) > 28000:
+        transcript = transcript[-28000:]
+
+    summary_text = ""
+    try:
+        provider, model, base_url, _, _, _ = _ai_settings()
+        compact_msgs = [
+            {
+                "role": "system",
+                "content": (
+                    "You are a technical session compactor for an AOSP/Android engineering assistant. "
+                    "Summarize the earlier conversation turns concisely in Vietnamese/English so the assistant "
+                    "retains all critical context: user goal, files/paths/classes discussed, decisions made, "
+                    "errors fixed, and pending next steps. Keep it under 350 words using bullet points."
+                ),
+            },
+            {"role": "user", "content": f"Compact this earlier session history:\n\n{transcript}"},
+        ]
+        resp = _call_llm(compact_msgs, provider, model, base_url)
+        summary_text = str(resp.get("text") or "").strip()
+    except Exception:
+        summary_text = ""
+
+    if not summary_text:
+        # Fast deterministic fallback if LLM is offline/unavailable
+        bullets = []
+        for m in older[-8:]:
+            role = "User" if m.get("role") == "user" else "AI"
+            snippet = str(m.get("content") or "").strip().replace("\n", " ")[:200]
+            if snippet:
+                bullets.append(f"- **{role}**: {snippet}")
+        summary_text = "Tóm tắt nhanh các lượt trao đổi trước:\n" + "\n".join(bullets)
+
+    compacted_history = [
+        {
+            "role": "assistant",
+            "content": f"[SESSION_COMPACT_SUMMARY]\n{summary_text}",
+        },
+        *recent,
+    ]
+    after_tokens = _est_tokens(compacted_history)
+    return jsonify({
+        "ok": True,
+        "compacted": True,
+        "summary": summary_text,
+        "history": compacted_history,
+        "before_tokens": before_tokens,
+        "after_tokens": after_tokens,
+        "saved_tokens": max(0, before_tokens - after_tokens),
+    })
 
 
 @ai_bp.post("/api/ai/chat/stream")

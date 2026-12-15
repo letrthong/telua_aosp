@@ -671,6 +671,9 @@
         const st = await api("/api/ai/status");
         const badge = $("#ai-model-badge");
         if (badge) badge.textContent = `model: ${st.model}`;
+        if (typeof updateAIContextMeter === "function") {
+          updateAIContextMeter(null, st.context_window || null);
+        }
       } catch { /* ignore */ }
     } catch (err) {
       toast("Save failed", err.message, "err");

@@ -90,10 +90,124 @@ function saveAIChatCache() {
 function clearAIChatCache() {
   _aiHistory = [];
   _aiChatLog = [];
+  _aiLastPromptTokens = 0;
+  _aiCtxWarnedLevel = 0;
   try {
     localStorage.removeItem(AI_CHAT_HISTORY_KEY);
     localStorage.removeItem(AI_CHAT_LOG_KEY);
   } catch { /* ignore */ }
+  if (typeof updateAIContextMeter === "function") updateAIContextMeter(0, null);
+}
+
+/* ---------------- Live Session Context Window Meter & Compact ---------------- */
+let _aiContextWindow = 1000000;
+let _aiLastPromptTokens = 0;
+let _aiCtxWarnedLevel = 0; // 0 = ok, 1 = >=60%, 2 = >=85%, 3 = >=100%
+
+function aiFormatCtxTokens(n) {
+  const num = Math.max(0, Number(n) || 0);
+  if (num >= 1000000) return `${(num / 1000000).toFixed(num % 1000000 === 0 ? 1 : 2)}M`;
+  if (num >= 1000) return `${Math.round(num / 1000)}K`;
+  return String(Math.round(num));
+}
+
+function _aiEstimateHistoryTokens() {
+  if (!Array.isArray(_aiHistory) || !_aiHistory.length) return 0;
+  let chars = 0;
+  for (const m of _aiHistory) {
+    chars += String(m?.content || "").length;
+  }
+  return Math.max(0, Math.round(chars / 4));
+}
+
+function updateAIContextMeter(exactPromptTokens = null, contextWindow = null) {
+  if (contextWindow && Number(contextWindow) >= 4096) {
+    _aiContextWindow = Number(contextWindow);
+  }
+  if (exactPromptTokens !== null && exactPromptTokens !== undefined && Number(exactPromptTokens) >= 0) {
+    _aiLastPromptTokens = Number(exactPromptTokens);
+  }
+  const est = _aiEstimateHistoryTokens();
+  const used = _aiLastPromptTokens > 0 ? Math.max(_aiLastPromptTokens, est) : est;
+  const maxCtx = Math.max(4096, _aiContextWindow || 1000000);
+  const pct = Math.round((used / maxCtx) * 100);
+
+  const meter = $("#ai-ctx-meter");
+  const compactBtn = $("#btn-ai-compact");
+  if (meter) {
+    meter.classList.remove("warn", "danger");
+    let icon = "🧠";
+    let suffix = "";
+    if (pct >= 100) {
+      meter.classList.add("danger");
+      icon = "🚨";
+      suffix = " — OVER";
+    } else if (pct >= 85) {
+      meter.classList.add("danger");
+      icon = "🔴";
+    } else if (pct >= 60) {
+      meter.classList.add("warn");
+      icon = "⚠️";
+    }
+    meter.textContent = `${icon} ${aiFormatCtxTokens(used)} / ${aiFormatCtxTokens(maxCtx)} (${pct}%${suffix})`;
+    meter.title =
+      `Session Context: ~${used.toLocaleString()} / ${maxCtx.toLocaleString()} tokens (${pct}%)` +
+      (_aiLastPromptTokens > 0 ? " · đo từ API prompt_tokens" : " · ước lượng từ lịch sử chat") +
+      "\n≥ 60% (vd 0.6M/1M): Vàng cảnh báo · ≥ 85% / 100%: Đỏ (nên bấm 🗜 Compact hoặc New Chat)";
+  }
+
+  if (compactBtn) {
+    const showCompact = _aiHistory.length >= 4 || pct >= 60;
+    compactBtn.classList.toggle("hidden", !showCompact);
+    compactBtn.classList.toggle("urgent", pct >= 85);
+  }
+
+  // One-time toast alerts when crossing 60%, 85%, or 100%
+  if (pct >= 100 && _aiCtxWarnedLevel < 3) {
+    _aiCtxWarnedLevel = 3;
+    toast("Context Window Vượt 100% 🚨", `Session đã chạm ${aiFormatCtxTokens(used)} / ${aiFormatCtxTokens(maxCtx)}. Hãy bấm 🗜 Compact hoặc Clear chat để tránh lỗi tràn context!`, "danger", 7000);
+  } else if (pct >= 85 && _aiCtxWarnedLevel < 2) {
+    _aiCtxWarnedLevel = 2;
+    toast("Context Sắp Tràn (85%+) 🔴", `Session đã dùng ${aiFormatCtxTokens(used)} / ${aiFormatCtxTokens(maxCtx)} (${pct}%). Nên bấm 🗜 Compact ngay!`, "danger", 6000);
+  } else if (pct >= 60 && _aiCtxWarnedLevel < 1) {
+    _aiCtxWarnedLevel = 1;
+    toast("Cảnh báo Context (60%+) ⚠️", `Session đã dùng ${aiFormatCtxTokens(used)} / ${aiFormatCtxTokens(maxCtx)} (${pct}%). Bạn có thể bấm 🗜 Compact để tóm tắt gọn.`, "warn", 5000);
+  }
+}
+
+async function compactAISession() {
+  if (!Array.isArray(_aiHistory) || _aiHistory.length < 3) {
+    toast("Compact Session", "Session còn ngắn (< 3 lượt), chưa cần compact.", "info", 2500);
+    return;
+  }
+  const btn = $("#btn-ai-compact");
+  if (btn) { btn.disabled = true; btn.textContent = "🗜 Compacting…"; }
+  try {
+    const res = await api("/api/ai/compact", {
+      method: "POST",
+      body: JSON.stringify({ history: _aiHistory }),
+    });
+    if (!res?.ok) throw new Error(res?.error || "Compact failed");
+    if (!res.compacted) {
+      toast("Compact Session", res.message || "Không cần compact.", "info", 2500);
+      return;
+    }
+    _aiHistory = Array.isArray(res.history) ? res.history : _aiHistory;
+    _aiLastPromptTokens = Number(res.after_tokens || 0);
+    _aiCtxWarnedLevel = 0;
+    saveAIChatCache();
+    aiAppendMsg(
+      "assistant",
+      `🗜 **Đã Compact Session** (~${aiFormatCtxTokens(res.before_tokens)} → **${aiFormatCtxTokens(res.after_tokens)}** tokens, giải phóng ~${aiFormatCtxTokens(res.saved_tokens)} tokens)\n\n${res.summary || ""}`,
+      true,
+    );
+    updateAIContextMeter(_aiLastPromptTokens, null);
+    toast("Session Compacted 🗜", `Giảm từ ~${aiFormatCtxTokens(res.before_tokens)} xuống ~${aiFormatCtxTokens(res.after_tokens)} tokens.`, "ok", 4000);
+  } catch (err) {
+    toast("Compact Failed ❌", String(err.message || err), "danger", 5000);
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = "🗜 Compact"; }
+  }
 }
 
 const _aiCodeBlockStore = new Map();
@@ -516,6 +630,7 @@ function restoreAIChatCache() {
       }
     }
   } catch { /* ignore corrupted cache */ }
+  if (typeof updateAIContextMeter === "function") updateAIContextMeter();
 }
 
 function aiSetBusy(busy) {
@@ -1063,6 +1178,11 @@ async function aiSend() {
         (evt.pending_approvals || []).forEach(aiAppendApprovalCard);
         saveAIChatCache();
         loadAITokenUsage();
+        if (typeof updateAIContextMeter === "function") {
+          const lastPt = Number(evt.usage?.last_prompt_tokens || evt.usage?.prompt_tokens || 0);
+          const ctxWin = Number(evt.usage?.context_window || 0) || null;
+          updateAIContextMeter(lastPt > 0 ? lastPt : null, ctxWin);
+        }
       } else if (evt.type === "error") {
         throw new Error(evt.error || "Agent error");
       }

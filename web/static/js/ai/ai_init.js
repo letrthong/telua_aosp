@@ -167,6 +167,9 @@ async function initAI() {
     document.querySelectorAll("#ai-cfg-pane-mcp .ai-mcp-subtab").forEach(btn => {
       btn.addEventListener("click", () => switchAIMcpSubtab(btn.dataset.aiMcpSubtab || "sources"));
     });
+    $("#btn-ai-compact")?.addEventListener("click", () => {
+      if (typeof compactAISession === "function") compactAISession();
+    });
     $("#ai-cfg-provider-select")?.addEventListener("change", () => {
       renderAIConfigModels();
     });
@@ -698,6 +701,9 @@ async function initAI() {
       if (badge) {
         badge.textContent = `model: ${st.model}`;
         badge.title = `provider: ${st.provider} · api key: ${st.has_api_key ? "✓ set" : "✗ missing"} · sdk: ${st.sdk_installed}`;
+      }
+      if (typeof updateAIContextMeter === "function") {
+        updateAIContextMeter(null, st.context_window || null);
       }
       const isBuiltin = st.sdk_installed === "builtin"; // chat-completions via urllib, no SDK needed
       if (isBuiltin) {
