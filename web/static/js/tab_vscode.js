@@ -4785,11 +4785,20 @@ function vscodeSyncAIContext(immediate = false) {
     }
   }
 
+  const rootObj = tab ? vscodeState.roots.find((r) => r.id === tab.root) : null;
+  const rootBase = String(rootObj?.path || "").replace(/[\\/]+$/, "");
+  const cleanRel = String(tab?.path || "").replace(/^\/+/, "");
+  const fullPath = tab
+    ? (rootBase && !String(tab.path || "").startsWith("/") && !/^[A-Za-z]:[\\/]/.test(String(tab.path || ""))
+      ? (cleanRel ? `${rootBase}/${cleanRel}` : rootBase)
+      : (tab.path || ""))
+    : "";
+
   if (chip) {
     if (tab) {
       const langLbl = VSCODE_LANG_LABELS[tab.lang] || tab.lang;
       chip.textContent = `🧩 ${tab.name} : L${line} (${langLbl})`;
-      chip.title = `File đang mở trong Visual Code: ${tab.path} (AI Agent tự nhận ngữ cảnh file này). Click để quay lại Visual Code`;
+      chip.title = `File đang mở trong Visual Code: ${fullPath} (AI Agent tự nhận ngữ cảnh file này). Click để quay lại Visual Code`;
       chip.classList.remove("hidden");
     } else {
       chip.classList.add("hidden");
@@ -4800,8 +4809,8 @@ function vscodeSyncAIContext(immediate = false) {
   if (targetInput && tab) {
     const curVal = (targetInput.value || "").trim();
     if (!curVal || curVal === _vscodeLastAutoTarget) {
-      targetInput.value = tab.path;
-      _vscodeLastAutoTarget = tab.path;
+      targetInput.value = fullPath;
+      _vscodeLastAutoTarget = fullPath;
     }
   }
 
@@ -4810,7 +4819,9 @@ function vscodeSyncAIContext(immediate = false) {
       ? {
         active_file: {
           root: tab.root,
-          path: tab.path,
+          root_path: rootBase,
+          path: fullPath,
+          rel_path: tab.path,
           name: tab.name,
           language: tab.lang,
           line,
@@ -4820,7 +4831,14 @@ function vscodeSyncAIContext(immediate = false) {
           selected_text: selectedText,
           content_snippet: (tab.content || "").slice(0, 12000),
         },
-        open_files: vscodeState.openTabs.map((t) => t.path),
+        open_files: vscodeState.openTabs.map((t) => {
+          const ro = vscodeState.roots.find((r) => r.id === t.root);
+          const rb = String(ro?.path || "").replace(/[\\/]+$/, "");
+          const rel = String(t.path || "").replace(/^\/+/, "");
+          return rb && !String(t.path || "").startsWith("/") && !/^[A-Za-z]:[\\/]/.test(String(t.path || ""))
+            ? (rel ? `${rb}/${rel}` : rb)
+            : t.path;
+        }),
       }
       : { active_file: null, open_files: [] };
 

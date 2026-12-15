@@ -302,8 +302,26 @@ def collect_allowed_roots(
             p_ctx_res = (p_ctx if p_ctx.is_absolute() else (root / ctx_target)).resolve()
             if p_ctx_res.is_dir():
                 allowed.append(p_ctx_res)
+            elif p_ctx_res.parent.is_dir():
+                allowed.append(p_ctx_res.parent)
         except Exception:
             pass
+
+    # Include user-added Visual Code custom project folders (config/overlay/vscode_workspaces.json)
+    try:
+        ws_file = root / "config" / "overlay" / "vscode_workspaces.json"
+        if ws_file.is_file():
+            import json
+            ws_items = json.loads(ws_file.read_text(encoding="utf-8", errors="replace"))
+            if isinstance(ws_items, list):
+                for item in ws_items:
+                    wp = str((item or {}).get("path") or "").strip() if isinstance(item, dict) else ""
+                    if wp:
+                        p_ws = Path(wp).expanduser().resolve()
+                        if p_ws.is_dir():
+                            allowed.append(p_ws)
+    except Exception:
+        pass
 
     if allow_aosp_root and aosp_info:
         try:
