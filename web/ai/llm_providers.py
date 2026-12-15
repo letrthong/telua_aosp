@@ -92,7 +92,7 @@ AI_PROVIDERS_JSON_CANDIDATES = _ai_cfg_candidates("ai_providers.json")
 AI_PROVIDERS_TEMPLATE_CANDIDATES = _ai_cfg_candidates("ai_providers.template.json")
 
 DEFAULT_PROVIDER = "anthropic"
-DEFAULT_MODEL = "claude-sonnet-4-5"
+DEFAULT_MODEL = "claude-sonnet-5-5"
 DEFAULT_MAX_ITERATIONS = 16
 DEFAULT_MAX_TOOL_OUTPUT = 100000  # ~25,000 tokens per tool result fed back to the LLM
 
@@ -245,11 +245,36 @@ def _read_providers_json() -> list:
                 providers = data
         except Exception:
             providers = []
-    existing_names = {p.get("name") for p in providers if isinstance(p, dict) and p.get("name")}
+    by_name = {
+        p.get("name"): p
+        for p in providers
+        if isinstance(p, dict) and p.get("name")
+    }
     for tpl_entry in _read_template_json():
-        if isinstance(tpl_entry, dict) and tpl_entry.get("name") and tpl_entry["name"] not in existing_names:
-            providers.append(dict(tpl_entry))
-            existing_names.add(tpl_entry["name"])
+        if not isinstance(tpl_entry, dict) or not tpl_entry.get("name"):
+            continue
+        t_name = tpl_entry["name"]
+        if t_name not in by_name:
+            cloned = dict(tpl_entry)
+            providers.append(cloned)
+            by_name[t_name] = cloned
+        else:
+            # Non-destructively merge newly shipped template models (e.g. claude-sonnet-5-5)
+            # into existing user overlay providers without touching saved apiKey or custom models.
+            cur_p = by_name[t_name]
+            cur_models = cur_p.get("models")
+            if not isinstance(cur_models, list):
+                cur_models = []
+                cur_p["models"] = cur_models
+            existing_ids = {
+                str(m.get("id") or "") for m in cur_models if isinstance(m, dict)
+            }
+            new_models = [
+                dict(m) for m in (tpl_entry.get("models") or [])
+                if isinstance(m, dict) and m.get("id") and str(m.get("id")) not in existing_ids
+            ]
+            if new_models:
+                cur_p["models"] = new_models + cur_models
     return providers
 
 
@@ -541,7 +566,7 @@ def _call_anthropic_http(messages, provider_entry, model_entry):
             "Missing Anthropic API key. Paste your key in ⚙ Config -> API Key & Provider, "
             "or set ANTHROPIC_API_KEY / TELUA_AI_API_KEY."
         )
-    model_id = model_entry.get("id") or model_entry.get("name") or "claude-sonnet-4-5-20250929"
+    model_id = model_entry.get("id") or model_entry.get("name") or "claude-sonnet-5-5"
 
     # Convert OpenAI-style tool schemas -> Anthropic tools format
     anthropic_tools = [
