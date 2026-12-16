@@ -1428,6 +1428,58 @@ esac
             self.assertEqual(new_summary["cached_tool_entries"], 0)
             self.assertIsNone(store.get_cached_tool_result("search_knowledge", {"query": "singleton"}))
 
+    def test_ai_status_config_token_usage_and_mcp_schedule_endpoints(self):
+        """Health-check /api/ai/status, /api/ai/config, /api/ai/token_usage, and /api/ai/mcp/config?lite=1."""
+        web_dir = str(REPO_ROOT / "web")
+        if web_dir not in sys.path:
+            sys.path.insert(0, web_dir)
+        from flask import Flask
+        from ai import telua_web_ai
+
+        app = Flask(__name__)
+        app.register_blueprint(telua_web_ai.ai_bp)
+        client = app.test_client()
+
+        # 1. GET /api/ai/status
+        r_st = client.get("/api/ai/status")
+        self.assertEqual(r_st.status_code, 200)
+        st = r_st.get_json()
+        self.assertTrue(st["ok"])
+        self.assertIsInstance(st.get("providers"), list)
+        self.assertGreater(len(st["providers"]), 0)
+        self.assertGreaterEqual(int(st.get("context_window") or 0), 4096)
+
+        # 2. GET /api/ai/config (must return valid providers list & never leak raw apiKey)
+        r_cfg = client.get("/api/ai/config")
+        self.assertEqual(r_cfg.status_code, 200)
+        cfg = r_cfg.get_json()
+        self.assertTrue(cfg["ok"])
+        self.assertIsInstance(cfg.get("providers"), list)
+        self.assertGreater(len(cfg["providers"]), 0)
+        for p in cfg["providers"]:
+            raw_k = str(p.get("apiKey") or "")
+            if raw_k:
+                self.assertTrue(
+                    any(tok in raw_k for tok in ("*", "...", "…", "•")) or raw_k.startswith("${"),
+                    f"Provider {p.get('name')} leaked unmasked apiKey in GET /api/ai/config",
+                )
+
+        # 3. GET /api/ai/token_usage (includes cost_usd)
+        r_tok = client.get("/api/ai/token_usage")
+        self.assertEqual(r_tok.status_code, 200)
+        tok = r_tok.get_json()
+        self.assertTrue(tok["ok"])
+        self.assertIn("cost_usd", tok.get("current") or {})
+
+        # 4. GET /api/ai/mcp/config?lite=1 (default 1h startup delay + 3h periodic schedule)
+        r_mcp = client.get("/api/ai/mcp/config?lite=1")
+        self.assertEqual(r_mcp.status_code, 200)
+        mcp = r_mcp.get_json()
+        self.assertTrue(mcp["ok"])
+        self.assertIn("config", mcp)
+        self.assertEqual(mcp["config"].get("sync_interval_hours"), 3)
+        self.assertIn("startup_delay_hours", mcp["config"])
+
     def test_python310_no_backslash_in_fstring_expressions(self):
         """Guard against Python 3.10 SyntaxError: f-string expression part cannot include a backslash."""
         import ast

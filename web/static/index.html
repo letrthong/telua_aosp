@@ -3437,9 +3437,10 @@
                   Auto-Sync
                   &amp; Indexing Schedule:</label>
                 <select id="ai-mcp-schedule-select" class="theme-select" style="width:100%;font-size:12px;">
-                  <option value="3">⚡ Web startup + Trigger every 3 hours (Recommended)</option>
-                  <option value="6">⚡ Web startup + Trigger every 6 hours</option>
-                  <option value="12">⚡ Web startup + Trigger every 12 hours</option>
+                  <option value="delay1_every3" selected>⏱ Sync 1h after startup + Every 3 hours (Default / Recommended)</option>
+                  <option value="3">⚡ Immediate startup + Trigger every 3 hours</option>
+                  <option value="6">⚡ Immediate startup + Trigger every 6 hours</option>
+                  <option value="12">⚡ Immediate startup + Trigger every 12 hours</option>
                   <option value="startup_only">⚡ Run on web startup only</option>
                   <option value="manual">🛑 Manual sync only</option>
                 </select>

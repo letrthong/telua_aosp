@@ -32,6 +32,7 @@ _ACTIVE_PROCS: Set[subprocess.Popen] = set()
 _POOL_SPECS = {
     "search": (2, "telua-vdb-search"),   # VectorDB search_knowledge queries (AI tab)
     "vscode": (2, "telua-vscode-bm25"),  # Dedicated Visual Code BM25s search / F12 / Quick Open
+    "sync": (2, "telua-vectordb-sync"),  # Isolated background VectorDB/BM25s indexing for large 100GB+ trees
     "run_tel": (2, "telua-run-tel"),     # tel b / tel t / streaming shell commands
     "notify": (2, "telua-notify"),       # Async Telegram / outbound alerts
     "schedule": (2, "telua-sched"),      # Scheduled AI/sync jobs
@@ -56,6 +57,10 @@ def get_search_pool() -> ThreadPoolExecutor:
 
 def get_vscode_pool() -> ThreadPoolExecutor:
     return get_pool("vscode")
+
+
+def get_sync_pool() -> ThreadPoolExecutor:
+    return get_pool("sync")
 
 
 def get_run_tel_pool() -> ThreadPoolExecutor:

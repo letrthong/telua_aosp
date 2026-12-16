@@ -131,6 +131,8 @@ class ShardBM25Index:
         self.meta_file = self.bm25_dir / "docs_meta.json"
         self.index_dir = self.bm25_dir / "index"
         self._lock = threading.Lock()
+        self._build_lock = threading.Lock()
+        self._dirty: bool = True
         self._doc_count: int = -1
         self._ids: List[str] = []
         self._docs: List[str] = []
@@ -138,54 +140,83 @@ class ShardBM25Index:
         self._retriever: Any = None
         self._engine: str = "none"
 
-    def invalidate(self) -> None:
-        """Drop in-memory cache and remove on-disk bm25s folder so next query rebuilds cleanly."""
-        with self._lock:
-            self._doc_count = -1
-            self._ids = []
-            self._docs = []
-            self._metas = []
-            self._retriever = None
-            self._engine = "none"
-            try:
-                if self.bm25_dir.exists():
-                    shutil.rmtree(self.bm25_dir, ignore_errors=True)
-            except Exception:
-                pass
+    def invalidate(self, drop_snapshot: bool = False) -> None:
+        """Mark index dirty so next idle rebuild refreshes it WITHOUT blocking active AI Agent queries.
 
-    def _build_from_records(
+        When `drop_snapshot=False` (default during VectorDB upsert/sync), the previous in-memory
+        BM25 snapshot remains readable at 0 ms while sync writes batches.
+        """
+        with self._lock:
+            self._dirty = True
+            if drop_snapshot:
+                self._doc_count = -1
+                self._ids = []
+                self._docs = []
+                self._metas = []
+                self._retriever = None
+                self._engine = "none"
+        try:
+            if self.bm25_dir.exists():
+                shutil.rmtree(self.bm25_dir, ignore_errors=True)
+        except Exception:
+            pass
+
+    def _build_snapshot_off_lock(
         self,
         ids: List[str],
         docs: List[str],
         metas: List[Dict[str, Any]],
         persist: bool = True,
-    ) -> None:
-        self._ids = list(ids)
-        self._docs = list(docs)
-        self._metas = [m or {} for m in metas]
-        self._doc_count = len(self._ids)
-        if self._doc_count == 0:
-            self._retriever = None
-            self._engine = "empty"
-            return
+    ) -> Tuple[List[str], List[str], List[Dict[str, Any]], Any, str]:
+        """Build BM25 index completely outside self._lock so concurrent queries never block."""
+        new_ids = list(ids)
+        new_docs = list(docs)
+        new_metas = [m or {} for m in metas]
+        cnt = len(new_ids)
+        if cnt == 0:
+            return new_ids, new_docs, new_metas, None, "empty"
 
-        tokenized = [tokenize_code(d) for d in self._docs]
+        tokenized = [tokenize_code(d) for d in new_docs]
         if HAS_BM25S and _bm25s is not None:
             try:
                 retriever = _bm25s.BM25()
                 retriever.index(tokenized, show_progress=False)
-                self._retriever = retriever
-                self._engine = "bm25s"
                 if persist:
-                    self._save_to_disk(retriever)
-                return
+                    self._save_snapshot_to_disk(new_ids, new_docs, new_metas, retriever, "bm25s")
+                return new_ids, new_docs, new_metas, retriever, "bm25s"
             except Exception:
                 pass
 
-        self._retriever = _PurePythonBM25(tokenized)
-        self._engine = "pure_bm25"
+        retriever = _PurePythonBM25(tokenized)
         if persist:
-            self._save_meta_only()
+            self._save_snapshot_to_disk(new_ids, new_docs, new_metas, None, "pure_bm25")
+        return new_ids, new_docs, new_metas, retriever, "pure_bm25"
+
+    def _save_snapshot_to_disk(
+        self,
+        ids: List[str],
+        docs: List[str],
+        metas: List[Dict[str, Any]],
+        retriever: Any,
+        engine: str,
+    ) -> None:
+        try:
+            self.bm25_dir.mkdir(parents=True, exist_ok=True)
+            payload = {
+                "count": len(ids),
+                "engine": engine,
+                "ids": ids,
+                "docs": docs,
+                "metas": metas,
+            }
+            tmp_meta = self.meta_file.with_suffix(".json.tmp")
+            tmp_meta.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
+            tmp_meta.replace(self.meta_file)
+            if retriever is not None and engine == "bm25s":
+                self.index_dir.mkdir(parents=True, exist_ok=True)
+                retriever.save(str(self.index_dir))
+        except Exception:
+            pass
 
     def _save_meta_only(self) -> None:
         try:
@@ -250,27 +281,53 @@ class ShardBM25Index:
             return False
 
     def ensure_synced_with_collection(self, collection: Any) -> None:
-        """Ensure this shard's BM25 index matches the ChromaDB collection document count."""
+        """Ensure this shard's BM25 index matches the ChromaDB collection without blocking queries."""
         try:
             cnt = int(collection.count())
         except Exception:
             return
         with self._lock:
+            has_snapshot = self._retriever is not None and self._doc_count > 0
             if cnt == 0:
                 self._doc_count = 0
                 self._retriever = None
                 self._ids, self._docs, self._metas = [], [], []
+                self._dirty = False
                 return
-            if self._retriever is not None and self._doc_count == cnt:
+            if not self._dirty and has_snapshot and self._doc_count == cnt:
                 return
-            if self._try_load_from_disk(cnt):
-                return
-            # Pull all docs from this shard's Chroma collection once and build BM25 index
+
+        # If another thread is already rebuilding AND we have a valid live snapshot,
+        # return immediately so AI Agent queries never block!
+        acquired = self._build_lock.acquire(blocking=(not has_snapshot))
+        if not acquired:
+            return
+        try:
+            with self._lock:
+                if not self._dirty and self._retriever is not None and self._doc_count == cnt:
+                    return
+                if self._try_load_from_disk(cnt):
+                    self._dirty = False
+                    return
+            # Expensive I/O + tokenization runs OUTSIDE self._lock (readers keep serving at 0 ms)
             res = collection.get(include=["documents", "metadatas"])
             ids = list(res.get("ids") or [])
             docs = list(res.get("documents") or [])
             metas = list(res.get("metadatas") or [])
-            self._build_from_records(ids, docs, metas, persist=True)
+            new_ids, new_docs, new_metas, new_ret, new_eng = self._build_snapshot_off_lock(
+                ids, docs, metas, persist=True
+            )
+            # Atomic pointer swap (< 0.1 ms)
+            with self._lock:
+                self._ids = new_ids
+                self._docs = new_docs
+                self._metas = new_metas
+                self._doc_count = len(new_ids)
+                self._retriever = new_ret
+                self._engine = new_eng
+                self._dirty = False
+        finally:
+            self._build_lock.release()
 
     def query(
         self,

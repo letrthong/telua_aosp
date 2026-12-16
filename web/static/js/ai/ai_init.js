@@ -654,11 +654,13 @@ async function initAI() {
       const val = sel.value;
       let payload = {};
       if (val === "manual") {
-        payload = { auto_sync_enabled: false };
+        payload = { auto_sync_enabled: false, startup_delay_hours: 0 };
+      } else if (val === "delay1_every3") {
+        payload = { auto_sync_enabled: true, sync_on_startup: true, startup_delay_hours: 1, sync_interval_hours: 3 };
       } else if (val === "startup_only") {
-        payload = { auto_sync_enabled: true, sync_on_startup: true, sync_interval_hours: 0 };
+        payload = { auto_sync_enabled: true, sync_on_startup: true, startup_delay_hours: 0, sync_interval_hours: 0 };
       } else {
-        payload = { auto_sync_enabled: true, sync_on_startup: true, sync_interval_hours: parseFloat(val) || 3 };
+        payload = { auto_sync_enabled: true, sync_on_startup: true, startup_delay_hours: 0, sync_interval_hours: parseFloat(val) || 3 };
       }
       try {
         await api("/api/ai/mcp/config", {

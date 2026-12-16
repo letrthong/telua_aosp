@@ -934,12 +934,16 @@ async function loadAIMcpStatus() {
 
     const schedSel = $("#ai-mcp-schedule-select");
     if (schedSel && cfgRes.config) {
+      const delayH = Number(cfgRes.config.startup_delay_hours ?? 1);
+      const intH = Number(cfgRes.config.sync_interval_hours ?? 3);
       if (!cfgRes.config.auto_sync_enabled) {
         schedSel.value = "manual";
-      } else if (!cfgRes.config.sync_interval_hours) {
+      } else if (!intH) {
         schedSel.value = "startup_only";
+      } else if (delayH >= 1 && intH === 3) {
+        schedSel.value = "delay1_every3";
       } else {
-        schedSel.value = String(cfgRes.config.sync_interval_hours || "3");
+        schedSel.value = String(intH || "3");
       }
     }
 
@@ -947,7 +951,11 @@ async function loadAIMcpStatus() {
     if (info) {
       const syncTime = cfgRes.config?.last_sync || "never synced";
       const total = cfgRes.skills_count || (skillsRes.skills && skillsRes.skills.length) || 0;
-      const sched = cfgRes.config?.auto_sync_enabled ? `Every ${cfgRes.config.sync_interval_hours || 3}h` : "manual";
+      const delayH = Number(cfgRes.config?.startup_delay_hours ?? 1);
+      const intH = Number(cfgRes.config?.sync_interval_hours ?? 3);
+      const sched = !cfgRes.config?.auto_sync_enabled
+        ? "manual"
+        : (!intH ? "startup only" : (delayH > 0 ? `After ${delayH}h + Every ${intH}h` : `Every ${intH}h`));
       const activeCount = (_aiMcpSources || []).filter(s => s.enabled).length;
       info.textContent = `Total ${total} skills (${activeCount}/${_aiMcpSources.length} sources enabled) · Schedule: ${sched} · Last sync: ${syncTime}`;
     }

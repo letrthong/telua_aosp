@@ -233,6 +233,7 @@ def get_mcp_skill_config() -> dict:
         "enabled": True,
         "auto_sync_enabled": True,
         "sync_on_startup": True,
+        "startup_delay_hours": 1,
         "sync_interval_hours": 3,
         "repo_url": DEFAULT_SKILL_REPO_URL,
         "local_path": DEFAULT_SKILL_LOCAL_PATH,
@@ -1445,6 +1446,10 @@ def _run_sync_pipeline(collection_name: str, incremental: bool) -> dict:
                         pending.append((did, he, False))
                     if len(ids) >= batch_size or len(pending) >= 2000:
                         flush()
+                        # Cooperative GIL/IO yield between batches so 100GB+ syncs never starve
+                        # Flask HTTP handlers, Visual Code BM25s, or AI Agent SSE streaming.
+                        if not _SYNC_CANCEL.is_set():
+                            time.sleep(0.02)
                 flush()
             except Exception as e:
                 _prog_error(f"writer[{s_key}]: {e}")
@@ -1544,7 +1549,11 @@ def start_sync_job(collection_name: str = "telua_knowledge", incremental: bool =
             finally:
                 _CHROMA_LOCK.release()
 
-        threading.Thread(target=_bg, name="TeluaChromaSync", daemon=True).start()
+        try:
+            from .ai_executors import get_sync_pool
+        except ImportError:
+            from ai_executors import get_sync_pool
+        get_sync_pool().submit(_bg)
     except Exception:
         _CHROMA_LOCK.release()
         raise
@@ -1581,15 +1590,30 @@ def start_mcp_background_scheduler():
     _STOP_EVENT.clear()
 
     def _worker():
-        # 1. Startup sync (delay 3 seconds so server finishes binding port)
-        if _STOP_EVENT.wait(3.0):
-            return
+        # 1. Startup sync (defaults to 1h after startup so web boot stays instant, or 3s if startup_delay_hours == 0)
+        cfg = get_mcp_skill_config()
+        try:
+            delay_h = float(cfg.get("startup_delay_hours", 1) or 0)
+        except (ValueError, TypeError):
+            delay_h = 1.0
+        if delay_h > 0:
+            delay_sec = max(30, int(delay_h * 3600))
+            for _ in range(delay_sec // 30):
+                if _STOP_EVENT.wait(30.0):
+                    return
+            rem = delay_sec % 30
+            if rem and _STOP_EVENT.wait(float(rem)):
+                return
+        else:
+            if _STOP_EVENT.wait(3.0):
+                return
+
         cfg = get_mcp_skill_config()
         if cfg.get("auto_sync_enabled", True) and cfg.get("sync_on_startup", True):
             try:
                 res = sync_skills_to_chroma(incremental=True, trigger="startup")
                 sys.stderr.write(
-                    f"[Telua MCP Sync] Startup sync completed: {res.get('indexed', 0)} updated, "
+                    f"[Telua MCP Sync] Startup sync completed (delay={delay_h:g}h): {res.get('indexed', 0)} updated, "
                     f"{res.get('skipped', 0)} cached (total {res.get('total_files', 0)} skills across {res.get('sources_count', 0)} sources).\n"
                 )
                 sys.stderr.flush()
@@ -1597,7 +1621,7 @@ def start_mcp_background_scheduler():
                 sys.stderr.write(f"[Telua MCP Sync] Startup sync warning: {e}\n")
                 sys.stderr.flush()
 
-        # 2. Periodic loop (checks every interval: 3h, 6h, etc.)
+        # 2. Periodic loop (checks every interval: 3h, 6h, 12h, etc.)
         while not _STOP_EVENT.is_set():
             cfg = get_mcp_skill_config()
             interval_val = cfg.get("sync_interval_hours", 3)
@@ -1605,6 +1629,8 @@ def start_mcp_background_scheduler():
                 interval_hours = float(interval_val)
             except (ValueError, TypeError):
                 interval_hours = 3.0
+            if interval_hours <= 0:
+                return
 
             sleep_total = max(180, int(interval_hours * 3600))
             for _ in range(sleep_total // 30):
