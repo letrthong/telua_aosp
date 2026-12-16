@@ -139,6 +139,16 @@ BUG-007 [P2][Reliability] _get_chroma_client singleton init race
 ----------------------------------------------------------------------------------
 4. inotify exhaustion — log hôm qua cho thấy tail: inotify resources exhausted. Nhiều watcher (sync ChromaDB, logcat, mirror...) đang ăn hết quota. Nên: (a) dùng polling có interval dài thay vì inotify cho file ít thay đổi, (b) document sysctl fix trong README.
 
+------------------------------------------------------
+2. Shard rỗng treo — adxxx__a16 có 0 docs (đang sync dở từ hôm qua, 13.5% ETA 1h37m). Query vào shard rỗng bị skip đúng, nhưng nên có cảnh báo UI rõ hơn
+---------------------------------------------------------------------------
+3. BM25 index rebuild toàn shard khi upsert — _invalidate_bm25 xóa cả thư mục bm25s/. Với sync incremental đang chạy (14,859 files), mỗi batch upsert có thể trigger rebuild → đây là lý do sync chậm (2.2 files/s). Nên đổi sang incremental append hoặc debounce rebuild.
+
+4. Không có re-ranking stage — RRF merge xong trả thẳng top-k. Với code, một cross-encoder reranker nhỏ (hoặc đơn giản là heuristic boost theo meta.file_path match) sẽ tăng precision đáng kể khi AI chọn context.
+
+5. Chunking dựa trên AST (code_structure_engine.py) — tốt, nhưng cần verify chunk size với embedding model: MiniLM max 256 tokens → chunk dài bị cắt giữa method, mất ngữ cảnh. bge-m3 8K ctx giải quyết được nếu switch.
+-------------------------------------------------------------------------------
+
 
 Module:   web/ai/agent_tools.py
 Location: _get_chroma_client (~lines 60-72)
