@@ -35,6 +35,12 @@ from pathlib import Path
 
 from flask import Blueprint, Response, jsonify, request, send_file, stream_with_context
 
+from .ai_agent_session import (
+    MUTATING_TOOLS,
+    canonical_tool_key,
+    get_ai_agent_session,
+    is_trivial_greeting,
+)
 from .ai_config_paths import (
     candidates as _ai_cfg_candidates,
     overlay_file as _ai_overlay_file,
@@ -783,7 +789,11 @@ def api_ai_chat():
                 call_count = seen_calls.get(call_key, 0) + 1
                 seen_calls[call_key] = call_count
 
-                # Loop Breaker Guardrail: intercept identical duplicate calls
+                # Loop Breaker Guardrail + Cross-turn Session Tool Cache
+                session = get_ai_agent_session()
+                call_key = canonical_tool_key(tool_name, args)
+                call_count = seen_calls.get(call_key, 0) + 1
+                seen_calls[call_key] = call_count
                 if loop_breaker and call_count >= 2:
                     result = (
                         f"[LOOP BREAKER SHIELD: You have executed '{tool_name}' with the exact same arguments "
@@ -798,14 +808,22 @@ def api_ai_chat():
                     except Exception as exc:
                         result = f"[ERROR staging {tool_name}] {exc}"
                 else:
-                    fn = TOOL_EXECUTORS.get(tool_name)
-                    if fn:
-                        try:
-                            result = fn(args)
-                        except Exception as exc:
-                            result = f"[ERROR executing {tool_name}] {exc}"
+                    cached_res = session.get_cached_tool_result(tool_name, args)
+                    if cached_res is not None:
+                        result = f"[SESSION CACHE HIT — already retrieved earlier in this session]\n{cached_res}"
                     else:
-                        result = f"[ERROR] unknown tool: {tool_name}"
+                        fn = TOOL_EXECUTORS.get(tool_name)
+                        if fn:
+                            try:
+                                result = fn(args)
+                                if tool_name in MUTATING_TOOLS:
+                                    session.invalidate_fs_cache()
+                                else:
+                                    session.put_tool_result(tool_name, args, result)
+                            except Exception as exc:
+                                result = f"[ERROR executing {tool_name}] {exc}"
+                        else:
+                            result = f"[ERROR] unknown tool: {tool_name}"
 
                 # Enforce output length limit
                 if len(result) > max_output:
@@ -903,6 +921,9 @@ def _build_ai_chat_messages(data: dict):
             resolved_target = aosp_dir
     _CHAT_CTX.target_dir = resolved_target
 
+    session = get_ai_agent_session()
+    session.ensure_session_for_turn(len(history))
+
     messages = []
     for h in history[-10:]:
         role = h.get("role")
@@ -910,13 +931,19 @@ def _build_ai_chat_messages(data: dict):
         if role in ("user", "assistant") and content:
             messages.append({"role": role, "content": content})
 
-    ctx_parts = [f"Current_DateTime={datetime.now().strftime('%Y-%m-%d %H:%M:%S (%A)')}"]
+    # Fast-path for simple greetings ("hi", "hello", "ok", "thanks") — do NOT inject workspace
+    # metadata so the LLM replies immediately without running list_files / grep_search.
+    if is_trivial_greeting(user_msg):
+        messages.append({"role": "user", "content": user_msg})
+        return user_msg, messages
+
+    ctx_dict: dict = {"Current_Date": datetime.now().strftime("%Y-%m-%d (%A)")}
     if chat_project:
-        ctx_parts.append(f"Project={chat_project}")
+        ctx_dict["Project"] = chat_project
     if chat_version:
-        ctx_parts.append(f"AOSP_Version={chat_version}")
+        ctx_dict["AOSP_Version"] = chat_version
     if active_docs_dir:
-        ctx_parts.append(f"Active_Docs_Dir={active_docs_dir}")
+        ctx_dict["Active_Docs_Dir"] = active_docs_dir
     aosp_info = _get_aosp_build_info()
     if aosp_info and aosp_info.get("active_project"):
         ap = aosp_info["active_project"]
@@ -932,13 +959,13 @@ def _build_ai_chat_messages(data: dict):
             f"src={src_p}" if src_p else "",
             f"deploy={dep_p}" if dep_p else "",
         ] if x)
-        ctx_parts.append(f"AOSP_Tab_Profile={ap}({details})" if details else f"AOSP_Tab_Profile={ap}")
+        ctx_dict["AOSP_Tab_Profile"] = f"{ap}({details})" if details else ap
     try:
         from telua_web_bi import get_bi_ai_context
         bi_ctx = get_bi_ai_context()
         if bi_ctx.get("enabled") and bi_ctx.get("source_name"):
-            ctx_parts.append(
-                f"BI_Studio_AI_Analyze=ON({bi_ctx['source_name']}/{bi_ctx.get('active_sheet') or 'Sheet1'}, "
+            ctx_dict["BI_Studio_AI_Analyze"] = (
+                f"ON({bi_ctx['source_name']}/{bi_ctx.get('active_sheet') or 'Sheet1'}, "
                 f"{bi_ctx.get('filtered_rows', 0)} rows, {len(bi_ctx.get('columns') or [])} cols)"
             )
     except Exception:
@@ -949,13 +976,17 @@ def _build_ai_chat_messages(data: dict):
         af = code_ctx.get("active_file")
         if isinstance(af, dict) and af.get("path"):
             sel_hint = f", selected={len(af.get('selected_text') or '')} chars" if af.get("selected_text") else ""
-            ctx_parts.append(
-                f"Visual_Code_Active_File={af['path']} (lang={af.get('language')}, "
+            ctx_dict["Visual_Code_Active_File"] = (
+                f"{af['path']} (lang={af.get('language')}, "
                 f"line={af.get('line', 1)}/{af.get('total_lines', 0)}, root={af.get('root')}{sel_hint}; "
                 f"call vscode_get_active_file to inspect buffer/selection)"
             )
     except Exception:
         pass
+
+    # Only send context keys that are new or changed since the previous turn in this session
+    delta_ctx = session.build_delta_context(ctx_dict)
+    ctx_parts = [f"{k}={v}" for k, v in delta_ctx.items()]
     effective_msg = f"[Active Context: {' | '.join(ctx_parts)}]\n{user_msg}" if ctx_parts else user_msg
     messages.append({"role": "user", "content": effective_msg})
     return user_msg, messages
@@ -1062,7 +1093,8 @@ def _iter_ai_chat_stream_events(data: dict):
                     "args": args,
                 }
 
-                call_key = f"{tool_name}:{json.dumps(args, sort_keys=True)}"
+                session = get_ai_agent_session()
+                call_key = canonical_tool_key(tool_name, args)
                 call_count = seen_calls.get(call_key, 0) + 1
                 seen_calls[call_key] = call_count
                 approval_item = None
@@ -1081,58 +1113,67 @@ def _iter_ai_chat_stream_events(data: dict):
                     except Exception as exc:
                         result = f"[ERROR staging {tool_name}] {exc}"
                 else:
-                    fn = TOOL_EXECUTORS.get(tool_name)
-                    if fn:
-                        if tool_name == "run_tel":
-                            import queue as _q
-                            log_q: "_q.Queue[str]" = _q.Queue()
-                            ctx_snapshot = dict(getattr(_CHAT_CTX, "__dict__", {}))
-                            holder = {"result": ""}
-
-                            def _run_streaming_tool() -> None:
-                                try:
-                                    for k, v in ctx_snapshot.items():
-                                        setattr(_CHAT_CTX, k, v)
-                                    _CHAT_CTX.tool_log_cb = lambda chunk: log_q.put(str(chunk))
-                                    holder["result"] = fn(args)
-                                except Exception as exc:
-                                    holder["result"] = f"[ERROR executing {tool_name}] {exc}"
-                                finally:
-                                    _CHAT_CTX.tool_log_cb = None
-
-                            from .ai_executors import get_run_tel_pool
-                            fut_worker = get_run_tel_pool().submit(_run_streaming_tool)
-                            while not fut_worker.done() or not log_q.empty():
-                                batch_parts = []
-                                try:
-                                    first = log_q.get(timeout=0.2)
-                                    batch_parts.append(first)
-                                    while len(batch_parts) < 40:
-                                        try:
-                                            batch_parts.append(log_q.get_nowait())
-                                        except _q.Empty:
-                                            break
-                                except _q.Empty:
-                                    pass
-                                if batch_parts:
-                                    yield {
-                                        "type": "tool_log",
-                                        "step": step_idx,
-                                        "tool": tool_name,
-                                        "chunk": "".join(batch_parts),
-                                    }
-                            try:
-                                fut_worker.result(timeout=1.0)
-                            except Exception:
-                                pass
-                            result = holder["result"]
-                        else:
-                            try:
-                                result = fn(args)
-                            except Exception as exc:
-                                result = f"[ERROR executing {tool_name}] {exc}"
+                    cached_res = session.get_cached_tool_result(tool_name, args)
+                    if cached_res is not None:
+                        result = f"[SESSION CACHE HIT — already retrieved earlier in this session]\n{cached_res}"
                     else:
-                        result = f"[ERROR] unknown tool: {tool_name}"
+                        fn = TOOL_EXECUTORS.get(tool_name)
+                        if fn:
+                            if tool_name == "run_tel":
+                                import queue as _q
+                                log_q: "_q.Queue[str]" = _q.Queue()
+                                ctx_snapshot = dict(getattr(_CHAT_CTX, "__dict__", {}))
+                                holder = {"result": ""}
+
+                                def _run_streaming_tool() -> None:
+                                    try:
+                                        for k, v in ctx_snapshot.items():
+                                            setattr(_CHAT_CTX, k, v)
+                                        _CHAT_CTX.tool_log_cb = lambda chunk: log_q.put(str(chunk))
+                                        holder["result"] = fn(args)
+                                    except Exception as exc:
+                                        holder["result"] = f"[ERROR executing {tool_name}] {exc}"
+                                    finally:
+                                        _CHAT_CTX.tool_log_cb = None
+
+                                from .ai_executors import get_run_tel_pool
+                                fut_worker = get_run_tel_pool().submit(_run_streaming_tool)
+                                while not fut_worker.done() or not log_q.empty():
+                                    batch_parts = []
+                                    try:
+                                        first = log_q.get(timeout=0.2)
+                                        batch_parts.append(first)
+                                        while len(batch_parts) < 40:
+                                            try:
+                                                batch_parts.append(log_q.get_nowait())
+                                            except _q.Empty:
+                                                break
+                                    except _q.Empty:
+                                        pass
+                                    if batch_parts:
+                                        yield {
+                                            "type": "tool_log",
+                                            "step": step_idx,
+                                            "tool": tool_name,
+                                            "chunk": "".join(batch_parts),
+                                        }
+                                try:
+                                    fut_worker.result(timeout=1.0)
+                                except Exception:
+                                    pass
+                                result = holder["result"]
+                                session.invalidate_fs_cache()
+                            else:
+                                try:
+                                    result = fn(args)
+                                    if tool_name in MUTATING_TOOLS:
+                                        session.invalidate_fs_cache()
+                                    else:
+                                        session.put_tool_result(tool_name, args, result)
+                                except Exception as exc:
+                                    result = f"[ERROR executing {tool_name}] {exc}"
+                        else:
+                            result = f"[ERROR] unknown tool: {tool_name}"
 
                 if len(result) > max_output:
                     result = result[:max_output] + f"\n... [Truncated at {max_output} chars to protect token budget]"
@@ -1213,6 +1254,13 @@ def _iter_ai_chat_stream_events(data: dict):
         _CHAT_CTX.aosp_version = ""
         _CHAT_CTX.docs_dir = ""
         _CHAT_CTX.target_dir = ""
+
+
+@ai_bp.post("/api/ai/session/new")
+def api_ai_session_new():
+    """Start a fresh AI Agent session (clears RAM tool cache + writes clean session file)."""
+    summary = get_ai_agent_session().start_new_session()
+    return jsonify({"ok": True, "session": summary})
 
 
 @ai_bp.post("/api/ai/compact")

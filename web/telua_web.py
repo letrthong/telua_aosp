@@ -456,9 +456,23 @@ def _disable_static_cache(response):
     return response
 
 
+_SERVER_BOOT_VER = str(int(time.time()))
+_STATIC_ASSET_RE = re.compile(r'((?:src|href)=["\'])(/static/[^"\']+\.(?:js|css))(?:\?[^"\']*)?(["\'])')
+
+
 @app.get("/")
 def index():
-    return send_from_directory(str(STATIC_DIR), "index.html", max_age=0, conditional=False)
+    """Serve index.html with an automatic per-boot cache-busting ?v= query on all local JS/CSS assets."""
+    index_path = STATIC_DIR / "index.html"
+    try:
+        html = index_path.read_text(encoding="utf-8")
+        html = _STATIC_ASSET_RE.sub(
+            lambda m: f"{m.group(1)}{m.group(2)}?v={_SERVER_BOOT_VER}{m.group(3)}",
+            html,
+        )
+        return app.response_class(html, mimetype="text/html; charset=utf-8")
+    except OSError:
+        return send_from_directory(str(STATIC_DIR), "index.html", max_age=0, conditional=False)
 
 
 @app.get("/favicon.ico")

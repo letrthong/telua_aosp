@@ -1375,6 +1375,59 @@ esac
         cached_oai = telua_web_ai._estimate_cost_usd(1_000_000, 0, "gpt-4o", cached_tokens=1_000_000)
         self.assertAlmostEqual(cached_oai, 1.25, places=5)
 
+    def test_ai_agent_session_cache_delta_context_and_reset(self):
+        web_dir = str(REPO_ROOT / "web")
+        if web_dir not in sys.path:
+            sys.path.insert(0, web_dir)
+        from ai.ai_agent_session import AIAgentSessionStore, is_trivial_greeting
+
+        # 1. Trivial greeting detector skips workspace context on "hi" / "ok" / "thanks"
+        self.assertTrue(is_trivial_greeting("hi"))
+        self.assertTrue(is_trivial_greeting("Hello!"))
+        self.assertTrue(is_trivial_greeting("cảm ơn"))
+        self.assertFalse(is_trivial_greeting("hi, please fix GlobalConfigManager.java"))
+
+        with tempfile.TemporaryDirectory() as tmp:
+            sess_file = Path(tmp) / "ai_agent_session.json"
+            store = AIAgentSessionStore(file_path=sess_file)
+
+            # 2. Delta context sends full context on turn 1, empty delta when unchanged on turn 2
+            ctx1 = {"Project": "demo_spec_kit", "AOSP_Version": "v1", "Visual_Code_Active_File": "/opt/a.java"}
+            d1 = store.build_delta_context(ctx1)
+            self.assertEqual(d1, ctx1)
+            d2 = store.build_delta_context(ctx1)
+            self.assertEqual(d2, {})
+            # Only changed key is sent on turn 3
+            ctx3 = dict(ctx1, Visual_Code_Active_File="/opt/b.java")
+            d3 = store.build_delta_context(ctx3)
+            self.assertEqual(d3, {"Visual_Code_Active_File": "/opt/b.java"})
+
+            # 3. Read-only tool cache hits from RAM & persists to JSON file (whitespace-insensitive)
+            store.put_tool_result("grep_search", {"query": "public  static", "path": "src"}, "src/A.java:10")
+            hit = store.get_cached_tool_result("grep_search", {"path": "src", "query": "public static"})
+            self.assertEqual(hit, "src/A.java:10")
+            self.assertTrue(sess_file.is_file())
+
+            # Reloading from disk preserves cache across restart
+            reloaded = AIAgentSessionStore(file_path=sess_file)
+            self.assertEqual(
+                reloaded.get_cached_tool_result("grep_search", {"query": "public static", "path": "src"}),
+                "src/A.java:10",
+            )
+
+            # 4. Mutating tools invalidate filesystem caches so stale contents are never served
+            removed = store.invalidate_fs_cache()
+            self.assertEqual(removed, 1)
+            self.assertIsNone(store.get_cached_tool_result("grep_search", {"query": "public static", "path": "src"}))
+
+            # 5. Starting a new session wipes RAM + saves fresh session_id to disk
+            old_id = store.get_summary()["session_id"]
+            store.put_tool_result("search_knowledge", {"query": "singleton"}, "hit1")
+            new_summary = store.start_new_session()
+            self.assertNotEqual(new_summary["session_id"], old_id)
+            self.assertEqual(new_summary["cached_tool_entries"], 0)
+            self.assertIsNone(store.get_cached_tool_result("search_knowledge", {"query": "singleton"}))
+
     def test_python310_no_backslash_in_fstring_expressions(self):
         """Guard against Python 3.10 SyntaxError: f-string expression part cannot include a backslash."""
         import ast

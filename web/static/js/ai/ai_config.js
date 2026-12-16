@@ -40,38 +40,72 @@
   async function openAIConfigModal(initialTab = "provider") {
     const tab = typeof initialTab === "string" ? initialTab : "provider";
     switchAIConfigTab(tab);
-    // Show modal immediately so the Config button always feels responsive even if
-    // backend config fetches are slow or one sub-loader fails.
+    // Show modal immediately with a clear loading state so it never appears blank
+    // while async fetches complete or while the server is restarting.
     $("#modal-ai-config")?.classList.remove("hidden");
-    try {
-      // Fetch BOTH: status (active selection) and raw config (full JSON with
-      // apiKey fields — the status endpoint strips keys for display).
-      const [st, raw] = await Promise.all([
-        api("/api/ai/status"),
-        api("/api/ai/config"),
-      ]);
-      _aiProviders = raw.providers || st.providers || [];
-      _aiActiveProvider = st.active_provider || (_aiProviders[0] && _aiProviders[0].name) || "";
-      const entry = _aiProviders.find(p => p.name === _aiActiveProvider);
-      _aiActiveModel = st.active_model || (entry && entry.models && entry.models[0] && entry.models[0].id) || "";
+    const provSel = $("#ai-cfg-provider-select");
+    const modelSel = $("#ai-cfg-model-select");
+    const provInfo = $("#ai-cfg-provider-info");
+    if (!_aiProviders.length) {
+      if (provSel) provSel.innerHTML = `<option value="">⏳ Đang tải providers…</option>`;
+      if (modelSel) modelSel.innerHTML = `<option value="">⏳ Đang tải models…</option>`;
+    }
+    if (provInfo) provInfo.textContent = "⏳ Đang đồng bộ cấu hình từ server…";
 
-      const provSel = $("#ai-cfg-provider-select");
-      if (provSel) {
-        provSel.innerHTML = _aiProviders.map(p => {
-          const hasK = Boolean(p.has_key || (p.apiKey && String(p.apiKey).trim()));
-          return `<option value="${esc(p.name)}" ${p.name === _aiActiveProvider ? "selected" : ""}>${esc(p.name)}${hasK ? " 🔑" : ""}</option>`;
-        }).join("") || `<option value="">(no providers configured)</option>`;
+    const maxAttempts = 3;
+    let loaded = false;
+    let lastErr = null;
+    for (let attempt = 1; attempt <= maxAttempts; attempt++) {
+      try {
+        // Fetch BOTH: status (active selection) and raw config (full JSON with
+        // apiKey fields — the status endpoint strips keys for display).
+        const [st, raw] = await Promise.all([
+          api("/api/ai/status"),
+          api("/api/ai/config"),
+        ]);
+        _aiProviders = raw.providers || st.providers || [];
+        _aiActiveProvider = st.active_provider || (_aiProviders[0] && _aiProviders[0].name) || "";
+        const entry = _aiProviders.find(p => p.name === _aiActiveProvider);
+        _aiActiveModel = st.active_model || (entry && entry.models && entry.models[0] && entry.models[0].id) || "";
+
+        if (provSel) {
+          provSel.innerHTML = _aiProviders.map(p => {
+            const hasK = Boolean(p.has_key || (p.apiKey && String(p.apiKey).trim()));
+            return `<option value="${esc(p.name)}" ${p.name === _aiActiveProvider ? "selected" : ""}>${esc(p.name)}${hasK ? " 🔑" : ""}</option>`;
+          }).join("") || `<option value="">(no providers configured)</option>`;
+        }
+        const keyInput = $("#ai-cfg-key-input");
+        if (keyInput) keyInput.value = "";
+        renderAIConfigModels();
+
+        const jsonArea = $("#ai-cfg-json");
+        if (jsonArea) jsonArea.value = JSON.stringify(_aiProviders, null, 2);
+
+        if (typeof updateAIKeyStatus === "function") updateAIKeyStatus(entry);
+        loaded = true;
+        break;
+      } catch (err) {
+        lastErr = err;
+        if (attempt < maxAttempts) {
+          if (provInfo) {
+            provInfo.textContent = `⏳ Server đang khởi động lại — tự thử lại (${attempt + 1}/${maxAttempts})…`;
+          }
+          await new Promise(r => setTimeout(r, attempt * 900));
+        }
       }
-      const keyInput = $("#ai-cfg-key-input");
-      if (keyInput) keyInput.value = "";
-      renderAIConfigModels();
+    }
 
-      const jsonArea = $("#ai-cfg-json");
-      if (jsonArea) jsonArea.value = JSON.stringify(_aiProviders, null, 2);
-
-      if (typeof updateAIKeyStatus === "function") updateAIKeyStatus(entry);
-    } catch (err) {
-      toast("AI Config", err.message, "err");
+    if (!loaded && lastErr) {
+      if (provSel && !_aiProviders.length) {
+        provSel.innerHTML = `<option value="">⚠️ Không kết nối được server</option>`;
+      }
+      if (provInfo) {
+        provInfo.innerHTML =
+          `<span style="color:#f85149;">⚠️ Lỗi tải cấu hình (${esc(lastErr.message || "Network error")}).</span> ` +
+          `<button type="button" class="btn btn-xs" id="btn-ai-cfg-retry" style="margin-left:6px;padding:1px 8px;">⟳ Thử lại</button>`;
+        $("#btn-ai-cfg-retry")?.addEventListener("click", () => openAIConfigModal(tab));
+      }
+      toast("AI Config", lastErr.message || "Failed to load AI config", "err");
     }
     if (typeof loadAIMcpStatus === "function") loadAIMcpStatus();
     if (typeof loadAIMcpGithubToken === "function") loadAIMcpGithubToken();

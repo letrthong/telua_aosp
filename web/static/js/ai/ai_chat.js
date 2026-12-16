@@ -99,6 +99,7 @@ function clearAIChatCache() {
     localStorage.removeItem(AI_CHAT_HISTORY_KEY);
     localStorage.removeItem(AI_CHAT_LOG_KEY);
   } catch { /* ignore */ }
+  fetch("/api/ai/session/new", { method: "POST" }).catch(() => {});
   if (typeof updateAIContextMeter === "function") updateAIContextMeter(0, null);
 }
 
