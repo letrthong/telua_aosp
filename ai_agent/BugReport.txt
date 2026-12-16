@@ -94,18 +94,7 @@ Suggested fix:
   - Unit test: N threads race _get_chroma_client, assert single instance.
 
 --------------------------------------------------------------------------------
-OPEN ENHANCEMENT NOTES (RAG / Flow / Ops)
---------------------------------------------------------------------------------
  
-2. VectorDB / RAG quality & ops:
-   - Shard bloat check: kiểm tra tỷ lệ size/doc bất thường (vd shard 5.4GB / 178K docs),
-     thêm tool/unittest dedup & re-index.
-   - Shard rỗng đang sync dở: hiển thị cảnh báo UI rõ hơn khi query vào shard 0 docs.
-   - Re-ranking stage: thêm cross-encoder nhỏ hoặc heuristic boost theo meta.file_path
-     sau bước RRF merge để tăng precision.
-   - Chunk size vs MiniLM (max 256 tokens): verify chunk size hoặc khuyến nghị bge-m3 (8K ctx).
-   - inotify exhaustion (`tail: inotify resources exhausted`): document `sysctl` fix trong README.
-
 --------------------------------------------------------------------------------
 TESTING GAPS (cross-cutting)
 --------------------------------------------------------------------------------
