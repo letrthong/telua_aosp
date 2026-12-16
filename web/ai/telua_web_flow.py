@@ -191,11 +191,26 @@ def get_constitution() -> str:
         return p.read_text(encoding="utf-8", errors="replace")
 
 
+_ARTIFACT_FOOTER_RE = re.compile(
+    r"\n*---\n\*Last updated:\s*\d{2}:\d{2}\s+\d{2}/\d{2}/\d{4}\*\s*$"
+)
+
+
+def _stamp_artifact_footer(content: str) -> str:
+    """Append or refresh a clean `*Last updated: HH:MM dd/mm/yyyy*` footer at the end of a Flow artifact."""
+    txt = str(content or "")
+    if not txt.strip():
+        return txt
+    body = _ARTIFACT_FOOTER_RE.sub("", txt).rstrip()
+    ts = datetime.now().strftime("%H:%M %d/%m/%Y")
+    return f"{body}\n\n---\n*Last updated: {ts}*\n"
+
+
 def save_constitution(content: str) -> str:
     with _FLOW_LOCK:
         p = _speckit_dir() / "constitution.md"
         p.parent.mkdir(parents=True, exist_ok=True)
-        txt = str(content or "")
+        txt = _stamp_artifact_footer(str(content or ""))
         p.write_text(txt, encoding="utf-8")
         return txt
 
@@ -605,7 +620,7 @@ def create_feature(payload: dict) -> Tuple[Optional[dict], str]:
             "- _(None yet — click **Clarify** to ask AI Agent to surface ambiguities before planning)_",
             "",
         ])
-        spec_text = "\n".join(spec_lines)
+        spec_text = _stamp_artifact_footer("\n".join(spec_lines))
         (fdir / "spec.md").write_text(spec_text, encoding="utf-8")
         (fdir / "plan.md").write_text("", encoding="utf-8")
         (fdir / "tasks.md").write_text("", encoding="utf-8")
@@ -669,7 +684,8 @@ def save_feature_artifact(
         now = _now_iso()
 
         if art and content is not None:
-            (fdir / f"{art}.md").write_text(str(content), encoding="utf-8")
+            stamped = _stamp_artifact_footer(str(content))
+            (fdir / f"{art}.md").write_text(stamped, encoding="utf-8")
 
         spec_text = (fdir / "spec.md").read_text(encoding="utf-8", errors="replace") if (fdir / "spec.md").is_file() else ""
         spec_hash = _sha1_short(spec_text)
