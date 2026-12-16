@@ -1480,6 +1480,34 @@ esac
         self.assertEqual(mcp["config"].get("sync_interval_hours"), 3)
         self.assertIn("startup_delay_hours", mcp["config"])
 
+    def test_search_knowledge_content_dedup_and_path_rerank(self):
+        """Verify _filter_rag_records removes duplicate chunk content and boosts exact filename matches."""
+        web_dir = str(REPO_ROOT / "web")
+        if web_dir not in sys.path:
+            sys.path.insert(0, web_dir)
+        from ai.agent_tools import _filter_rag_records
+
+        dup_body = "public class GlobalConfigManager {\n    private static volatile GlobalConfigManager sInst;\n}"
+        recs = [
+            {
+                "text": f"FILE: other/CopyOfManager.java\n\n{dup_body}",
+                "meta": {"rel_path": "other/CopyOfManager.java", "start_line": 1},
+            },
+            {
+                "text": f"FILE: copy2/Copy2.java\n\n{dup_body}   ",
+                "meta": {"rel_path": "copy2/Copy2.java", "start_line": 1},
+            },
+            {
+                "text": "FILE: src/GlobalConfigManager.java\n\npublic class GlobalConfigManager { public static GlobalConfigManager getInstance() { return Holder.INST; } }",
+                "meta": {"rel_path": "src/GlobalConfigManager.java", "start_line": 10},
+            },
+        ]
+        out = _filter_rag_records(recs, allow_private=True, limit=5, query="GlobalConfigManager getInstance")
+        # Duplicate body from copy2/Copy2.java must be removed (only 2 unique chunks remain)
+        self.assertEqual(len(out), 2)
+        # Exact filename match src/GlobalConfigManager.java must be promoted to #1
+        self.assertEqual(out[0]["meta"]["rel_path"], "src/GlobalConfigManager.java")
+
     def test_python310_no_backslash_in_fstring_expressions(self):
         """Guard against Python 3.10 SyntaxError: f-string expression part cannot include a backslash."""
         import ast

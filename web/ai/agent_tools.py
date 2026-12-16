@@ -1464,10 +1464,60 @@ def _is_private_rag_record(rec: dict) -> bool:
     return str(meta.get("visibility") or "").strip().lower() == "private"
 
 
-def _filter_rag_records(records: list, allow_private: bool, limit: int) -> list:
-    if allow_private:
-        return list(records or [])[:limit]
-    return [r for r in (records or []) if not _is_private_rag_record(r)][:limit]
+def _filter_rag_records(records: list, allow_private: bool, limit: int, query: str = "") -> list:
+    """Filter private records, deduplicate identical/copied chunk content, and apply 0ms path/symbol boost."""
+    import hashlib
+    from .db.utils import strip_chunk_header
+
+    raw = list(records or [])
+    if not allow_private:
+        raw = [r for r in raw if not _is_private_rag_record(r)]
+    if not raw:
+        return []
+
+    # 1. Deduplicate by normalized content body (prevents sending duplicate chunks to LLM)
+    unique: list = []
+    seen_hashes = set()
+    seen_locs = set()
+    for rec in raw:
+        m = rec.get("meta") or {}
+        rel = str(m.get("abs_path") or m.get("rel_path") or m.get("source") or "").strip().lower()
+        sl = str(m.get("start_line") or "")
+        if rel and sl:
+            loc_key = (rel, sl)
+            if loc_key in seen_locs:
+                continue
+            seen_locs.add(loc_key)
+
+        body_lines = strip_chunk_header(str(rec.get("text") or ""))
+        body = "\n".join(body_lines) if isinstance(body_lines, list) else str(body_lines or "")
+        norm = re.sub(r"\s+", " ", body).strip()
+        if norm:
+            h = hashlib.md5(norm.encode("utf-8", errors="ignore")).hexdigest()
+            if h in seen_hashes:
+                continue
+            seen_hashes.add(h)
+        unique.append(rec)
+
+    # 2. Lightweight 0ms heuristic re-ranker: boost hits whose file/class path matches query tokens
+    q_tokens = [t.lower() for t in re.findall(r"[A-Za-z0-9_]{3,}", str(query or ""))]
+    if q_tokens and len(unique) > 1:
+        def _rank_key(pair):
+            orig_idx, rec = pair
+            m = rec.get("meta") or {}
+            path_l = str(m.get("rel_path") or m.get("source") or "").lower()
+            base_l = path_l.rsplit("/", 1)[-1]
+            boost = 0
+            for tok in q_tokens:
+                if tok in base_l:
+                    boost += 3
+                elif tok in path_l:
+                    boost += 1
+            return (-boost, orig_idx)
+
+        unique = [rec for _, rec in sorted(enumerate(unique), key=_rank_key)]
+
+    return unique[:limit]
 
 
 def _tool_search_knowledge(args: dict) -> str:
@@ -1558,7 +1608,7 @@ def _tool_search_knowledge_impl(args: dict) -> str:
             source_id=source_id,
             collection_name=CHROMA_COLLECTION_NAME,
         )
-        records = _filter_rag_records(raw_records, allow_private, n_results)
+        records = _filter_rag_records(raw_records, allow_private, n_results, query=query)
         if not records:
             filt_str = f" with filter {where}" if where else ""
             return f"(No knowledge records matched query: '{query}'{filt_str})"
