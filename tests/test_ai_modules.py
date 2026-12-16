@@ -1288,6 +1288,93 @@ esac
                 profs3 = {p["id"]: p for p in r_list3.get_json()["profiles"]}
                 self.assertNotIn("my_hvac_service", profs3)
 
+    def test_prompt_caching_breakpoints_and_cost_discount(self):
+        web_dir = str(REPO_ROOT / "web")
+        if web_dir not in sys.path:
+            sys.path.insert(0, web_dir)
+        from ai import llm_providers, telua_web_ai
+
+        # 1. Anthropic cache breakpoints split static vs dynamic system prompt & stay <= 3 breakpoints
+        sys_prompt = ("S" * 300) + "\n[Visual Code] Main.java:42"
+        tools = [{"name": "t1"}, {"name": "t2"}]
+        msgs = [{"role": "user", "content": "Explain Main.java"}]
+        sb, tb, mb = llm_providers._apply_anthropic_cache_breakpoints(sys_prompt, tools, msgs)
+        self.assertEqual(len(sb), 2)
+        self.assertEqual(sb[0].get("cache_control"), {"type": "ephemeral"})
+        self.assertNotIn("cache_control", sb[1])
+        self.assertNotIn("cache_control", tb[0])
+        self.assertEqual(tb[-1].get("cache_control"), {"type": "ephemeral"})
+        self.assertEqual(mb[-1]["content"][0].get("cache_control"), {"type": "ephemeral"})
+
+        # Empty last message must NOT produce an invalid empty text block with cache_control
+        _, _, mb_empty = llm_providers._apply_anthropic_cache_breakpoints(
+            "Static prompt", tools, [{"role": "user", "content": "   "}]
+        )
+        self.assertEqual(mb_empty[-1]["content"], "   ")
+
+        # 2. _call_anthropic_http sends cache_control & reads cache_read/creation tokens
+        captured = {}
+
+        class _FakeResp:
+            def __init__(self, body: dict):
+                self._raw = json.dumps(body).encode("utf-8")
+            def read(self):
+                return self._raw
+            def __enter__(self):
+                return self
+            def __exit__(self, *args):
+                return False
+
+        def _fake_urlopen(req, timeout=180):
+            captured["payload"] = json.loads(req.data.decode("utf-8"))
+            if "anthropic.com" in req.full_url:
+                return _FakeResp({
+                    "content": [{"type": "text", "text": "ok"}],
+                    "usage": {
+                        "input_tokens": 200,
+                        "cache_read_input_tokens": 8000,
+                        "cache_creation_input_tokens": 500,
+                        "output_tokens": 100,
+                    },
+                })
+            return _FakeResp({
+                "choices": [{"message": {"content": "ok"}}],
+                "usage": {
+                    "prompt_tokens": 10000,
+                    "completion_tokens": 200,
+                    "prompt_tokens_details": {"cached_tokens": 8500},
+                },
+            })
+
+        import urllib.request
+        with patch.object(urllib.request, "urlopen", side_effect=_fake_urlopen):
+            res_anth = llm_providers._call_anthropic_http(
+                [{"role": "user", "content": "hello"}],
+                {"name": "Anthropic", "apiKey": "sk-test"},
+                {"id": "claude-sonnet-5-5", "url": "https://api.anthropic.com/v1/messages"},
+            )
+            self.assertEqual(res_anth["usage"]["prompt_tokens"], 8700)
+            self.assertEqual(res_anth["usage"]["cached_tokens"], 8000)
+            self.assertEqual(res_anth["usage"]["cache_write_tokens"], 500)
+            self.assertIsInstance(captured["payload"]["system"], list)
+            self.assertEqual(captured["payload"]["system"][0]["cache_control"], {"type": "ephemeral"})
+
+            res_oai = llm_providers._call_chat_completions(
+                [{"role": "user", "content": "hello"}],
+                {"name": "Gemini", "apiKey": "gk-test"},
+                {"id": "gemini-3.5-flash-lite", "url": "https://generativelanguage.googleapis.com/v1beta/openai/chat/completions"},
+            )
+            self.assertEqual(res_oai["usage"]["prompt_tokens"], 10000)
+            self.assertEqual(res_oai["usage"]["cached_tokens"], 8500)
+
+        # 3. Discounted cost calculation (90% off Claude/Gemini/DeepSeek, 50% off OpenAI)
+        full_claude = telua_web_ai._estimate_cost_usd(1_000_000, 0, "claude-sonnet-5-5")
+        cached_claude = telua_web_ai._estimate_cost_usd(1_000_000, 0, "claude-sonnet-5-5", cached_tokens=900_000)
+        self.assertAlmostEqual(full_claude, 3.0, places=5)
+        self.assertAlmostEqual(cached_claude, 0.57, places=5)
+        cached_oai = telua_web_ai._estimate_cost_usd(1_000_000, 0, "gpt-4o", cached_tokens=1_000_000)
+        self.assertAlmostEqual(cached_oai, 1.25, places=5)
+
     def test_python310_no_backslash_in_fstring_expressions(self):
         """Guard against Python 3.10 SyntaxError: f-string expression part cannot include a backslash."""
         import ast

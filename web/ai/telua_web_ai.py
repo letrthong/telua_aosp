@@ -197,8 +197,15 @@ def get_ai_token_usage() -> dict:
         return default_state
 
 
-def record_ai_token_usage(prompt_tokens: int, completion_tokens: int, model: str = "", provider: str = "") -> dict:
-    """Record token consumption for the current month and retain past 3-6 months history."""
+def record_ai_token_usage(
+    prompt_tokens: int,
+    completion_tokens: int,
+    model: str = "",
+    provider: str = "",
+    cached_tokens: int = 0,
+    cache_write_tokens: int = 0,
+) -> dict:
+    """Record token consumption (including prompt cache hits) for the current month."""
     if prompt_tokens <= 0 and completion_tokens <= 0:
         return get_ai_token_usage()
 
@@ -208,6 +215,8 @@ def record_ai_token_usage(prompt_tokens: int, completion_tokens: int, model: str
 
     cur = months.setdefault(now_m, {
         "prompt_tokens": 0,
+        "cached_tokens": 0,
+        "cache_write_tokens": 0,
         "completion_tokens": 0,
         "total_tokens": 0,
         "requests": 0,
@@ -215,6 +224,8 @@ def record_ai_token_usage(prompt_tokens: int, completion_tokens: int, model: str
     })
 
     cur["prompt_tokens"] = int(cur.get("prompt_tokens", 0)) + int(prompt_tokens)
+    cur["cached_tokens"] = int(cur.get("cached_tokens", 0)) + int(cached_tokens or 0)
+    cur["cache_write_tokens"] = int(cur.get("cache_write_tokens", 0)) + int(cache_write_tokens or 0)
     cur["completion_tokens"] = int(cur.get("completion_tokens", 0)) + int(completion_tokens)
     cur["total_tokens"] = int(cur.get("total_tokens", 0)) + int(prompt_tokens + completion_tokens)
     cur["requests"] = int(cur.get("requests", 0)) + 1
@@ -223,11 +234,15 @@ def record_ai_token_usage(prompt_tokens: int, completion_tokens: int, model: str
         by_model = cur.setdefault("by_model", {})
         m_entry = by_model.setdefault(model, {
             "prompt_tokens": 0,
+            "cached_tokens": 0,
+            "cache_write_tokens": 0,
             "completion_tokens": 0,
             "total_tokens": 0,
             "requests": 0,
         })
         m_entry["prompt_tokens"] = int(m_entry.get("prompt_tokens", 0)) + int(prompt_tokens)
+        m_entry["cached_tokens"] = int(m_entry.get("cached_tokens", 0)) + int(cached_tokens or 0)
+        m_entry["cache_write_tokens"] = int(m_entry.get("cache_write_tokens", 0)) + int(cache_write_tokens or 0)
         m_entry["completion_tokens"] = int(m_entry.get("completion_tokens", 0)) + int(completion_tokens)
         m_entry["total_tokens"] = int(m_entry.get("total_tokens", 0)) + int(prompt_tokens + completion_tokens)
         m_entry["requests"] = int(m_entry.get("requests", 0)) + 1
@@ -302,9 +317,30 @@ def _get_model_pricing(model_id: str, model_entry=None) -> tuple:
     return 1.0, 3.0
 
 
-def _estimate_cost_usd(prompt_tokens: int, completion_tokens: int, model: str = "", model_entry=None) -> float:
+def _estimate_cost_usd(
+    prompt_tokens: int,
+    completion_tokens: int,
+    model: str = "",
+    model_entry=None,
+    cached_tokens: int = 0,
+    cache_write_tokens: int = 0,
+) -> float:
     in_p, out_p = _get_model_pricing(model, model_entry)
-    cost = (max(0, int(prompt_tokens or 0)) * in_p + max(0, int(completion_tokens or 0)) * out_p) / 1_000_000.0
+    pt = max(0, int(prompt_tokens or 0))
+    ct = max(0, int(completion_tokens or 0))
+    c_read = min(pt, max(0, int(cached_tokens or 0)))
+    c_write = min(max(0, pt - c_read), max(0, int(cache_write_tokens or 0)))
+    uncached_in = max(0, pt - c_read - c_write)
+    mid = str(model or "").strip().lower()
+    # Anthropic / Gemini / DeepSeek charge ~10% on cached input reads; OpenAI charges ~50%
+    cache_read_mult = 0.50 if any(k in mid for k in ("gpt-", "o1", "o3", "o4")) else 0.10
+    cache_write_mult = 1.25 if "claude" in mid else 1.0
+    cost = (
+        uncached_in * in_p
+        + c_read * in_p * cache_read_mult
+        + c_write * in_p * cache_write_mult
+        + ct * out_p
+    ) / 1_000_000.0
     return round(cost, 6)
 
 
@@ -319,12 +355,16 @@ def _estimate_month_cost_usd(m_data: dict) -> float:
                 int(m_stats.get("prompt_tokens") or 0),
                 int(m_stats.get("completion_tokens") or 0),
                 model=str(m_name),
+                cached_tokens=int(m_stats.get("cached_tokens") or 0),
+                cache_write_tokens=int(m_stats.get("cache_write_tokens") or 0),
             )
         return round(total, 6)
     return _estimate_cost_usd(
         int(m_data.get("prompt_tokens") or 0),
         int(m_data.get("completion_tokens") or 0),
         model="",
+        cached_tokens=int(m_data.get("cached_tokens") or 0),
+        cache_write_tokens=int(m_data.get("cache_write_tokens") or 0),
     )
 
 
@@ -933,6 +973,8 @@ def _iter_ai_chat_stream_events(data: dict):
     pending_approvals = []
     trace = []
     turn_prompt_tokens = 0
+    turn_cached_tokens = 0
+    turn_cache_write_tokens = 0
     turn_completion_tokens = 0
     last_prompt_tokens = 0
 
@@ -950,6 +992,8 @@ def _iter_ai_chat_stream_events(data: dict):
             if step_pt > 0:
                 last_prompt_tokens = step_pt
             turn_prompt_tokens += step_pt
+            turn_cached_tokens += int(u.get("cached_tokens") or 0)
+            turn_cache_write_tokens += int(u.get("cache_write_tokens") or 0)
             turn_completion_tokens += int(u.get("completion_tokens") or 0)
 
             if not resp["tool_calls"]:
@@ -960,13 +1004,22 @@ def _iter_ai_chat_stream_events(data: dict):
                         turn_completion_tokens,
                         model=resp.get("model", model),
                         provider=resp.get("provider", provider),
+                        cached_tokens=turn_cached_tokens,
+                        cache_write_tokens=turn_cache_write_tokens,
                     )
                 # Stream answer progressively in smooth chunks so UI renders incrementally
                 chunk_size = 64
                 for pos in range(0, len(answer), chunk_size):
                     yield {"type": "delta", "text": answer[pos:pos + chunk_size]}
                 used_model = resp.get("model", model)
-                turn_cost = _estimate_cost_usd(turn_prompt_tokens, turn_completion_tokens, model=used_model)
+                turn_cost = _estimate_cost_usd(
+                    turn_prompt_tokens,
+                    turn_completion_tokens,
+                    model=used_model,
+                    cached_tokens=turn_cached_tokens,
+                    cache_write_tokens=turn_cache_write_tokens,
+                )
+                cache_hit_pct = round(100.0 * turn_cached_tokens / turn_prompt_tokens) if turn_prompt_tokens > 0 else 0
                 yield {
                     "type": "done",
                     "ok": True,
@@ -978,6 +1031,9 @@ def _iter_ai_chat_stream_events(data: dict):
                     "usage": {
                         "prompt_tokens": turn_prompt_tokens,
                         "last_prompt_tokens": last_prompt_tokens,
+                        "cached_tokens": turn_cached_tokens,
+                        "cache_write_tokens": turn_cache_write_tokens,
+                        "cache_hit_pct": cache_hit_pct,
                         "completion_tokens": turn_completion_tokens,
                         "total_tokens": turn_prompt_tokens + turn_completion_tokens,
                         "context_window": _get_model_context_window(used_model),

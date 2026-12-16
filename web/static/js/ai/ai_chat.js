@@ -92,6 +92,8 @@ function clearAIChatCache() {
   _aiChatLog = [];
   _aiLastPromptTokens = 0;
   _aiSessionCostUsd = 0;
+  _aiSessionCachedTokens = 0;
+  _aiSessionPromptTokens = 0;
   _aiCtxWarnedLevel = 0;
   try {
     localStorage.removeItem(AI_CHAT_HISTORY_KEY);
@@ -104,6 +106,8 @@ function clearAIChatCache() {
 let _aiContextWindow = 1000000;
 let _aiLastPromptTokens = 0;
 let _aiSessionCostUsd = 0;
+let _aiSessionCachedTokens = 0;
+let _aiSessionPromptTokens = 0;
 let _aiCtxWarnedLevel = 0; // 0 = ok, 1 = >=60%, 2 = >=85%, 3 = >=100%
 
 function aiFormatUsd(c) {
@@ -159,10 +163,15 @@ function updateAIContextMeter(exactPromptTokens = null, contextWindow = null) {
       icon = "⚠️";
     }
     const costPart = _aiSessionCostUsd > 0 ? ` · ${aiFormatUsd(_aiSessionCostUsd)}` : "";
-    meter.textContent = `${icon} ${aiFormatCtxTokens(used)} / ${aiFormatCtxTokens(maxCtx)} (${pct}%${suffix})${costPart}`;
+    const cachePct = _aiSessionPromptTokens > 0
+      ? Math.round((_aiSessionCachedTokens / _aiSessionPromptTokens) * 100)
+      : 0;
+    const cachePart = _aiSessionCachedTokens > 0 ? ` · ⚡${cachePct}%` : "";
+    meter.textContent = `${icon} ${aiFormatCtxTokens(used)} / ${aiFormatCtxTokens(maxCtx)} (${pct}%${suffix})${costPart}${cachePart}`;
     meter.title =
       `Session Context: ~${used.toLocaleString()} / ${maxCtx.toLocaleString()} tokens (${pct}%)` +
       (_aiSessionCostUsd > 0 ? ` · Chi phí session: ${aiFormatUsd(_aiSessionCostUsd)}` : "") +
+      (_aiSessionCachedTokens > 0 ? ` · Prompt Cache hit: ${cachePct}% (${_aiSessionCachedTokens.toLocaleString()} cached tokens)` : "") +
       (_aiLastPromptTokens > 0 ? " · đo từ API prompt_tokens" : " · ước lượng từ lịch sử chat") +
       "\n≥ 60% (vd 0.6M/1M): Vàng cảnh báo · ≥ 85% / 100%: Đỏ (nên bấm 🗜 Compact hoặc New Chat)";
   }
@@ -1193,7 +1202,11 @@ async function aiSend() {
           const lastPt = Number(evt.usage?.last_prompt_tokens || evt.usage?.prompt_tokens || 0);
           const ctxWin = Number(evt.usage?.context_window || 0) || null;
           const turnCost = Number(evt.usage?.cost_usd || 0);
+          const turnPt = Number(evt.usage?.prompt_tokens || 0);
+          const turnCached = Number(evt.usage?.cached_tokens || 0);
           if (turnCost > 0) _aiSessionCostUsd += turnCost;
+          if (turnPt > 0) _aiSessionPromptTokens += turnPt;
+          if (turnCached > 0) _aiSessionCachedTokens += turnCached;
           updateAIContextMeter(lastPt > 0 ? lastPt : null, ctxWin);
         }
       } else if (evt.type === "error") {

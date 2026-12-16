@@ -377,6 +377,49 @@ def _ai_settings():
 
 
 
+def _apply_anthropic_cache_breakpoints(system_prompt: str, anthropic_tools: list, converted_msgs: list):
+    """Attach Anthropic ephemeral prompt-caching breakpoints (up to 3 of 4 max):
+    1. Static system prompt prefix (splits dynamic Visual Code / runtime suffix if present)
+    2. Last tool schema definition (caches all ~30 tool schemas together)
+    3. Last non-empty message block (caches multi-turn & tool-loop prefix for next step)
+    """
+    cache_marker = {"type": "ephemeral"}
+    sys_text = str(system_prompt or "")
+    dyn_markers = ("\n[Visual Code", "\n--- Active Visual Code", "\n[LIVE_VSCODE", "\nActive Target")
+    split_at = -1
+    for dm in dyn_markers:
+        pos = sys_text.find(dm)
+        if pos > 200 and (split_at == -1 or pos < split_at):
+            split_at = pos
+    if split_at > 0:
+        system_blocks = [
+            {"type": "text", "text": sys_text[:split_at], "cache_control": dict(cache_marker)},
+            {"type": "text", "text": sys_text[split_at:]},
+        ]
+    else:
+        system_blocks = [{"type": "text", "text": sys_text, "cache_control": dict(cache_marker)}]
+
+    tools_out = [dict(t) for t in (anthropic_tools or [])]
+    if tools_out:
+        tools_out[-1] = {**tools_out[-1], "cache_control": dict(cache_marker)}
+
+    msgs_out = [dict(m) for m in (converted_msgs or [])]
+    if msgs_out:
+        last_m = dict(msgs_out[-1])
+        c = last_m.get("content")
+        if isinstance(c, str) and c.strip():
+            last_m["content"] = [{"type": "text", "text": c, "cache_control": dict(cache_marker)}]
+            msgs_out[-1] = last_m
+        elif isinstance(c, list) and c:
+            blocks = [dict(b) if isinstance(b, dict) else b for b in c]
+            if isinstance(blocks[-1], dict):
+                blocks[-1]["cache_control"] = dict(cache_marker)
+                last_m["content"] = blocks
+                msgs_out[-1] = last_m
+
+    return system_blocks, tools_out, msgs_out
+
+
 # ------------------------------------------------------------------------------
 # Provider adapters
 # ------------------------------------------------------------------------------
@@ -407,16 +450,20 @@ def _call_anthropic(messages, model, base_url):
         else:
             converted.append(msg)
 
+    raw_tools = [{
+        "name": t["function"]["name"],
+        "description": t["function"]["description"],
+        "input_schema": t["function"]["parameters"],
+    } for t in _get_tool_schemas()]
+    sys_blocks, cached_tools, cached_msgs = _apply_anthropic_cache_breakpoints(
+        _build_system_prompt(), raw_tools, converted
+    )
     resp = client.messages.create(
         model=model,
         max_tokens=8192,
-        system=_build_system_prompt(),
-        messages=converted,
-        tools=[{
-            "name": t["function"]["name"],
-            "description": t["function"]["description"],
-            "input_schema": t["function"]["parameters"],
-        } for t in _get_tool_schemas()],
+        system=sys_blocks,
+        messages=cached_msgs,
+        tools=cached_tools,
     )
 
     text_parts = [b.text for b in resp.content if getattr(b, "type", "") == "text"]
@@ -427,7 +474,10 @@ def _call_anthropic(messages, model, base_url):
     } for b in resp.content if getattr(b, "type", "") == "tool_use"]
 
     usage_data = getattr(resp, "usage", None)
-    input_tokens = int(getattr(usage_data, "input_tokens", 0) if usage_data else 0)
+    raw_in = int(getattr(usage_data, "input_tokens", 0) if usage_data else 0)
+    cache_read = int(getattr(usage_data, "cache_read_input_tokens", 0) if usage_data else 0)
+    cache_write = int(getattr(usage_data, "cache_creation_input_tokens", 0) if usage_data else 0)
+    input_tokens = raw_in + cache_read + cache_write
     output_tokens = int(getattr(usage_data, "output_tokens", 0) if usage_data else 0)
 
     return {
@@ -443,6 +493,8 @@ def _call_anthropic(messages, model, base_url):
         },
         "usage": {
             "prompt_tokens": input_tokens,
+            "cached_tokens": cache_read,
+            "cache_write_tokens": cache_write,
             "completion_tokens": output_tokens,
             "total_tokens": input_tokens + output_tokens,
         },
@@ -614,12 +666,15 @@ def _call_anthropic_http(messages, provider_entry, model_entry):
         else:
             converted.append({"role": role if role in ("user", "assistant") else "user", "content": str(msg.get("content") or "")})
 
+    sys_blocks, cached_tools, cached_msgs = _apply_anthropic_cache_breakpoints(
+        _build_system_prompt(), anthropic_tools, converted
+    )
     payload = {
         "model": model_id,
         "max_tokens": int(model_entry.get("max_tokens") or 8192),
-        "system": _build_system_prompt(),
-        "tools": anthropic_tools,
-        "messages": converted,
+        "system": sys_blocks,
+        "tools": cached_tools,
+        "messages": cached_msgs,
     }
     headers = {
         "Content-Type": "application/json",
@@ -672,13 +727,21 @@ def _call_anthropic_http(messages, provider_entry, model_entry):
         ]
 
     u = data.get("usage") or {}
+    raw_in = int(u.get("input_tokens") or 0)
+    cache_read = int(u.get("cache_read_input_tokens") or 0)
+    cache_write = int(u.get("cache_creation_input_tokens") or 0)
+    total_in = raw_in + cache_read + cache_write
+    out_tok = int(u.get("output_tokens") or 0)
     return {
         "text": text,
         "tool_calls": tool_calls,
         "raw_assistant_message": raw_msg,
         "usage": {
-            "prompt_tokens": int(u.get("input_tokens") or 0),
-            "completion_tokens": int(u.get("output_tokens") or 0),
+            "prompt_tokens": total_in,
+            "cached_tokens": cache_read,
+            "cache_write_tokens": cache_write,
+            "completion_tokens": out_tok,
+            "total_tokens": total_in + out_tok,
         },
     }
 
@@ -789,6 +852,13 @@ def _call_chat_completions(messages, provider_entry, model_entry):
     u = data.get("usage") or {}
     pt = int(u.get("prompt_tokens") or 0)
     ct = int(u.get("completion_tokens") or 0)
+    pt_details = u.get("prompt_tokens_details") if isinstance(u.get("prompt_tokens_details"), dict) else {}
+    cached_tok = int(
+        pt_details.get("cached_tokens")
+        or u.get("prompt_cache_hit_tokens")
+        or u.get("cached_content_token_count")
+        or 0
+    )
     if pt == 0 and ct == 0:
         pt = max(1, sum(len(str(m.get("content", ""))) for m in messages) // 4)
         ct = max(1, len(str(msg.get("content", ""))) // 4)
@@ -799,6 +869,8 @@ def _call_chat_completions(messages, provider_entry, model_entry):
         "raw_assistant_message": raw,
         "usage": {
             "prompt_tokens": pt,
+            "cached_tokens": cached_tok,
+            "cache_write_tokens": 0,
             "completion_tokens": ct,
             "total_tokens": pt + ct,
         },
