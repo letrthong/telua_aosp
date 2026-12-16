@@ -126,7 +126,9 @@ Reproduction:
 -----------------------------------------------------
 AI agent
  The context is truncated again, so I'll read the files directly from disk.
- 
+
+tab flow
+cần tao mmh:hh ddmmyyyy ở cuối file sau khi tạo hay update
  
 --------------------------------------------------------------------------------
 BUG-007 [P2][Reliability] _get_chroma_client singleton init race
