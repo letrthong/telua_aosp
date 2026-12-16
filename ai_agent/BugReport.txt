@@ -181,8 +181,7 @@ Chèn đoạn code vào vị trí con trỏ hiện tại trong 'xxxx.java'? (M�
  
 TESTING GAPS (cross-cutting) — updated 2026-12-01
 --------------------------------------------------------------------
-
-Error: All endpoints failed for esc/glm-5.3-flashr: 504: Upstream request timed out
+ 
 ---------------------------
  run_tel live output
    grep -rln
@@ -193,22 +192,7 @@ https://platform.claude.com/docs/en/build-with-claude/prompt-caching
 gram.plantuml   
 -------------------------------------------------------------------
  
-
- --------------------------------
- 127.0.0.1 - - [16/Dec/2026 10:04:44] "GET /api/ai/token_usage HTTP/1.1" 200 -
-tail: inotify resources exhausted
-tail: inotify cannot be used, reverting to polling
- tel web log
--- 
--
-curl -s http://127.0.0.1:8788/api/ai/status | head -c 2000; echo; echo "----CONFIG----"; curl -s http://127.0.0.1:8788/api/ai/config | head -c 2000
--------------------------------------------------------------------------------
  
- -- -----------------------------------------------------
-
- --------------------
- 
- ---------------
   proguard.flags  proto  res  src  TEST_MAPPING
   tel init
 x
