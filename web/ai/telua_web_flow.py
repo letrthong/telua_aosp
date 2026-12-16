@@ -1592,7 +1592,10 @@ def _tool_speckit_write_artifact(args: dict) -> str:
         if content is None or not str(content).strip():
             return "[ERROR] `content` cannot be empty."
         saved = save_constitution(str(content))
-        return f"[SUCCESS] Updated Spec-Kit `constitution.md` ({len(saved)} chars). User can review in the Flow tab."
+        return (
+            f"[SUCCESS] Saved Spec-Kit `constitution.md` ({len(saved)} chars) to disk. "
+            "Do NOT call `speckit_write_artifact` again for this stage — summarize the result for the user now."
+        )
     stage_alias = {"specify": "spec", "spec": "spec", "plan": "plan", "tasks": "tasks", "verify": "verify"}
     art = stage_alias.get(stage, "")
     if not slug:
@@ -1604,7 +1607,11 @@ def _tool_speckit_write_artifact(args: dict) -> str:
     data, err = save_feature_artifact(slug, art, content=str(content), stage_state="draft")
     if err or not data:
         return f"[ERROR] {err}"
-    return f"[SUCCESS] Updated Spec-Kit `{slug}/{art}.md` ({len(str(content))} chars). User can review & approve in the Flow tab."
+    return (
+        f"[SUCCESS] Saved Spec-Kit `{slug}/{art}.md` ({len(str(content))} chars) to disk. "
+        "User can review & approve in the Flow tab. "
+        "Do NOT call `speckit_write_artifact` again for this stage — present a concise summary to the user now."
+    )
 
 
 def _tool_speckit_check_task(args: dict) -> str:

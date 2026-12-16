@@ -627,21 +627,93 @@ def fetch_rtc_work_items(
     return True, items[:lim], ""
 
 
+def _rtc_query_single_work_item(wid: str, creds: dict) -> Tuple[bool, dict, str]:
+    """Fallback lookup for one work item via OSLC query (same endpoint Tab Tasks uses)."""
+    proj = str(creds.get("project_area") or "").strip()
+    proj_uuid = _resolve_project_area_uuid(proj, creds) if proj else ""
+    params = [
+        ("oslc.pageSize", "5"),
+        ("oslc.where", f"dcterms:identifier={wid}"),
+        ("oslc.properties", "dcterms:identifier,dcterms:title,dcterms:type,dcterms:modified,dcterms:description,oslc_cm:status,oslc_cmx:priority,rtc_cm:ownedBy,dcterms:contributor,rtc_cm:comments{*}"),
+    ]
+    qs = urllib.parse.urlencode(params)
+    candidate_paths: List[str] = []
+    if proj_uuid:
+        candidate_paths.append(f"/oslc/contexts/{urllib.parse.quote(proj_uuid)}/workitems.json?{qs}")
+    candidate_paths.append(f"/oslc/workitems.json?{qs}")
+
+    last_err = ""
+    for path in candidate_paths:
+        ok, data, req_err = _rtc_request_json(path, creds, timeout=20)
+        if not ok:
+            last_err = req_err
+            continue
+        raw_items = []
+        if isinstance(data, dict):
+            raw_items = (
+                data.get("oslc:results")
+                or data.get("oslc_cm:results")
+                or data.get("rdfs:member")
+                or []
+            )
+        elif isinstance(data, list):
+            raw_items = data
+        for it in raw_items:
+            if not isinstance(it, dict):
+                continue
+            it_id = re.sub(r"[^0-9]", "", str(it.get("dcterms:identifier") or it.get("dc:identifier") or it.get("id") or ""))
+            if it_id == wid or not it_id:
+                return True, it, ""
+    return False, {}, last_err or f"Work item {wid} not found via OSLC query."
+
+
+def _rtc_relative_or_abs_path(url_or_path: str, base_url: str) -> str:
+    s = str(url_or_path or "").strip()
+    b = str(base_url or "").rstrip("/")
+    if b and s.startswith(b):
+        return s[len(b):]
+    return s
+
+
 def fetch_rtc_work_item_detail(work_item_id: str, override: Optional[dict] = None) -> Tuple[bool, dict, str]:
-    """Fetch full detail for one IBM RTC Work Item by numeric ID."""
+    """Fetch full detail for one IBM RTC Work Item by numeric ID (with OSLC & project-context fallbacks)."""
     creds, err = _resolve_rtc_creds(override)
     if err or not creds:
         return False, {}, err
     wid = re.sub(r"[^0-9]", "", str(work_item_id or "").strip())
     if not wid:
         return False, {}, "Invalid IBM RTC work item ID (expected numeric ID, e.g. '12345')."
-    ok, data, req_err = _rtc_request_json(f"/oslc/workitems/{wid}.json", creds, timeout=20)
-    if not ok:
-        return False, {}, req_err
-    if not isinstance(data, dict):
-        return False, {}, "Unexpected response from IBM RTC."
-    item = _normalize_work_item(data, creds["base_url"])
-    return True, item, ""
+
+    # 1. Try direct OSLC-CM resource endpoints (some RTC/EWM servers reject '.json' or require itemName)
+    direct_paths = [
+        f"/oslc/workitems/{wid}.json",
+        f"/oslc/workitems/{wid}",
+        f"/resource/itemName/com.ibm.team.workitem.WorkItem/{wid}",
+    ]
+    last_err = ""
+    for path in direct_paths:
+        ok, data, req_err = _rtc_request_json(path, creds, timeout=20)
+        if ok and isinstance(data, dict):
+            return True, _normalize_work_item(data, creds["base_url"]), ""
+        last_err = req_err
+        # Only try fallback URLs on 404/406/400 (do not retry auth/network failures)
+        if not any(code in str(req_err) for code in ("404", "406", "400")):
+            return False, {}, req_err
+
+    # 2. Fallback: query via OSLC project-area endpoint (same path Tab Tasks -> RTC uses)
+    ok_q, raw_q, q_err = _rtc_query_single_work_item(wid, creds)
+    if ok_q and isinstance(raw_q, dict):
+        # If the query returned an rdf:about link, try fetching full detail from it once
+        about = str(raw_q.get("rdf:about") or "").strip()
+        if about:
+            rel_about = _rtc_relative_or_abs_path(about, creds["base_url"])
+            if rel_about not in direct_paths:
+                ok_a, data_a, _ = _rtc_request_json(rel_about, creds, timeout=20)
+                if ok_a and isinstance(data_a, dict):
+                    return True, _normalize_work_item(data_a, creds["base_url"]), ""
+        return True, _normalize_work_item(raw_q, creds["base_url"]), ""
+
+    return False, {}, last_err or q_err or "Unexpected response from IBM RTC."
 
 
 def _normalize_rtc_comment(raw: dict) -> dict:
@@ -674,12 +746,25 @@ def _normalize_rtc_comment(raw: dict) -> dict:
     }
 
 
+def _extract_raw_comments_list(data: object) -> list:
+    if isinstance(data, list):
+        return data
+    if isinstance(data, dict):
+        for key in ("oslc_cm:results", "oslc:results", "rtc_cm:comments", "rdfs:member", "results", "comments"):
+            val = data.get(key)
+            if isinstance(val, list):
+                return val
+            if isinstance(val, dict):
+                return [val]
+    return []
+
+
 def fetch_rtc_work_item_comments(
     work_item_id: str,
     limit: int = 25,
     override: Optional[dict] = None,
 ) -> Tuple[bool, List[dict], str]:
-    """Fetch comments of an IBM RTC work item via OSLC-CM (/oslc/workitems/<id>/rtc_cm:comments.json)."""
+    """Fetch comments of an IBM RTC work item (with OSLC & project-context fallbacks)."""
     creds, err = _resolve_rtc_creds(override)
     if err or not creds:
         return False, [], err
@@ -688,22 +773,47 @@ def fetch_rtc_work_item_comments(
         return False, [], "Invalid IBM RTC work item ID (expected numeric ID, e.g. '12345')."
 
     limit = max(1, min(int(limit or 25), 100))
-    ok, data, req_err = _rtc_request_json(f"/oslc/workitems/{wid}/rtc_cm:comments.json", creds, timeout=20)
-    if not ok:
-        return False, [], req_err
-
+    direct_paths = [
+        f"/oslc/workitems/{wid}/rtc_cm:comments.json",
+        f"/oslc/workitems/{wid}/rtc_cm:comments",
+        f"/resource/itemName/com.ibm.team.workitem.WorkItem/{wid}/rtc_cm:comments",
+    ]
+    last_err = ""
     raw_items: list = []
-    if isinstance(data, list):
-        raw_items = data
-    elif isinstance(data, dict):
-        for key in ("oslc_cm:results", "oslc:results", "rtc_cm:comments", "rdfs:member", "results", "comments"):
-            val = data.get(key)
-            if isinstance(val, list):
-                raw_items = val
-                break
-            if isinstance(val, dict):
-                raw_items = [val]
-                break
+    found_ok = False
+    for path in direct_paths:
+        ok, data, req_err = _rtc_request_json(path, creds, timeout=20)
+        if ok:
+            raw_items = _extract_raw_comments_list(data)
+            found_ok = True
+            break
+        last_err = req_err
+        if not any(code in str(req_err) for code in ("404", "406", "400")):
+            return False, [], req_err
+
+    # Fallback: locate the item via OSLC project-area query (same as Tab Tasks -> RTC)
+    if not found_ok:
+        ok_q, raw_q, _ = _rtc_query_single_work_item(wid, creds)
+        if ok_q and isinstance(raw_q, dict):
+            embedded = _extract_raw_comments_list(raw_q)
+            if embedded:
+                raw_items = embedded
+                found_ok = True
+            else:
+                about = str(raw_q.get("rdf:about") or "").strip().rstrip("/")
+                if about:
+                    rel_c = _rtc_relative_or_abs_path(f"{about}/rtc_cm:comments", creds["base_url"])
+                    ok_c, data_c, _ = _rtc_request_json(rel_c, creds, timeout=20)
+                    if ok_c:
+                        raw_items = _extract_raw_comments_list(data_c)
+                        found_ok = True
+                if not found_ok:
+                    # Item exists via OSLC query, just has no comments endpoint / 0 comments
+                    found_ok = True
+                    raw_items = []
+
+    if not found_ok:
+        return False, [], last_err or f"Unable to fetch comments for RTC work item {wid}."
 
     comments = [_normalize_rtc_comment(it) for it in raw_items if isinstance(it, dict)]
     comments = [c for c in comments if c.get("text") or c.get("author")]
