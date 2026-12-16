@@ -123,7 +123,11 @@ Reproduction:
      endpoint.
   2. While it hangs, click ⚙ Config in another tab → dialog never appears;
      curl http://127.0.0.1:8788/ → timeout.
-
+-----------------------------------------------------
+AI agent
+ The context is truncated again, so I'll read the files directly from disk.
+ 
+ 
 --------------------------------------------------------------------------------
 BUG-007 [P2][Reliability] _get_chroma_client singleton init race
 (promoted from BUG-003 "Related" to its own bug)
@@ -203,7 +207,8 @@ curl -s http://127.0.0.1:8788/api/ai/status | head -c 2000; echo; echo "----CONF
  Tab Tasks ->> RTC vẫn load và hiện task id đó được
  -- -----------------------------------------------------
  'speckit_write_artifact' with the exact same arguments 2 times in this turn. To protect token limits and prevent infinite loops, do not repeat this tool call. Please synthesize your final response now.]
- 
+ --------------------
+ [BLOCKED BY PERFORMANCE GUARDRAIL] Do NOT run recursive shell grep/find/rg via `run_tel` (can hang for minutes/hours on large 100GB–1TB AOSP trees). Use `search_knowledge(query=...)` (VectorDB — instant indexed search) FIRST! Only if VectorDB lacks specific details, use `grep_search(query=..., path='<specific_file_or_small_subdir>')` or `read_file(path='<exact_Path_from_VectorDB>')`.
  
  ---------------
   proguard.flags  proto  res  src  TEST_MAPPING
