@@ -169,6 +169,20 @@ Error: All endpoints failed for esc/glm-5.3-flashr: 504: Upstream request timed 
 https://platform.claude.com/docs/en/build-with-claude/prompt-caching
 
 gram.plantuml   
+-------------------------------------------------------------------
+truncated). Nếu bạn mở modal trong lúc server đang restart → các fetch /api/ai/status, /api/ai/config fail → modal mở nhưng rỗng (code cố ý mở modal ngay để responsive, data load async sau).
+
+Data load async — modal mở ngay lập tức, select/API key/JSON được đổ vào sau ~1-2s. Nếu nhìn nhanh sẽ thấy trống.
+
+Cache JS cũ — các file JS có version param (ai_config.js?v=20261208_2). Nếu browser cache bản cũ có thể lỗi render.
+
+Cách xử lý nếu gặp lại
+Hard refresh: Ctrl+Shift+R (hoặc Ctrl+F5) để xóa cache JS
+Đợi 1-2s sau khi mở modal để data load xong
+Nếu vẫn trống, check console (F12) xem fetch /api/ai/* có lỗi không
+Restart server: tel web restart (bạn đã chạy, giờ server OK)
+Hiện tại không cần sửa code — UI hoạt động đúng.
+
  --------------------------------
  127.0.0.1 - - [16/Dec/2026 10:04:44] "GET /api/ai/token_usage HTTP/1.1" 200 -
 tail: inotify resources exhausted
