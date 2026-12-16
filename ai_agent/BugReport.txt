@@ -134,6 +134,10 @@ cần tao mmh:hh ddmmyyyy ở cuối file sau khi tạo hay update
 BUG-007 [P2][Reliability] _get_chroma_client singleton init race
 (promoted from BUG-003 "Related" to its own bug)
 --------------------------------------------------------------------------------
+
+. Shard abc3__a12 = 5.4GB nhưng chỉ 178K docs — tỷ lệ bất thường (aosp_aaos__a12: 2.2GB/22K docs). Có thể do chunk trùng lặp hoặc index bloat. Nên chạy dedup/re-index kiểm tra. có thể thêm unittest chạy và test ?
+
+
 Module:   web/ai/agent_tools.py
 Location: _get_chroma_client (~lines 60-72)
 
