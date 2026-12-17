@@ -1537,7 +1537,10 @@ def _run_sync_pipeline(collection_name: str, incremental: bool) -> dict:
                     # Identify stale chunk IDs (e.g. deleted/renamed/shifted methods or moved shard)
                     stale_same = [oid for oid in prev_ids if oid not in new_id_set] if prev_k == s_key else []
                     stale_other = (prev_k, prev_ids) if (prev_k and prev_k != s_key and prev_ids) else None
-                    _prog_set(current_file=f"[{s_key}] {src['id']}/{rel}")
+                    _prog_set(
+                        current_source=f"{src.get('name') or src['id']} [{s_key}]",
+                        current_file=f"[{s_key}] {src['id']}/{rel}",
+                    )
                     put(target_q, ("docs", doc_id, hash_entry, records, stale_same, stale_other))
                     _prog_inc(files_processed=1, bytes_processed=size)
                 except Exception as e:
@@ -1583,6 +1586,13 @@ def _run_sync_pipeline(collection_name: str, incremental: bool) -> dict:
                             _prog_error(f"delete_moved[{old_sk}]: {e}")
                 if ids:
                     try:
+                        last_meta = metas[-1] if metas else {}
+                        active_src_lbl = str(last_meta.get("source_name") or last_meta.get("source_id") or s_key).strip()
+                        active_file_lbl = str(last_meta.get("rel_path") or last_meta.get("file") or "").strip()
+                        _prog_set(
+                            current_source=f"{active_src_lbl} [{s_key}]",
+                            current_file=f"[{s_key}] {active_file_lbl}" if active_file_lbl else f"[{s_key}] ({len(ids)} chunks)",
+                        )
                         vdb.upsert(
                             ids=ids,
                             documents=docs,
