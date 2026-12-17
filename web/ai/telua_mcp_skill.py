@@ -1620,6 +1620,8 @@ def _run_sync_pipeline(collection_name: str, incremental: bool) -> dict:
             sentinels = 0
             try:
                 while sentinels < n_readers:
+                    if stopped():
+                        break
                     try:
                         item = doc_q.get(timeout=0.5)
                     except queue.Empty:
@@ -1652,7 +1654,8 @@ def _run_sync_pipeline(collection_name: str, incremental: bool) -> dict:
                         # Flask HTTP handlers, Visual Code BM25s, or AI Agent SSE streaming.
                         if not _SYNC_CANCEL.is_set():
                             time.sleep(0.02)
-                flush()
+                if not stopped():
+                    flush()
             except Exception as e:
                 _prog_error(f"writer[{s_key}]: {e}")
                 abort.set()
@@ -1675,22 +1678,24 @@ def _run_sync_pipeline(collection_name: str, incremental: bool) -> dict:
     except Exception as e:
         _prog_error(f"save hashes: {e}")
 
+    cancelled = _SYNC_CANCEL.is_set()
+
     # BM25 warmup: schedule asynchronously on the dedicated bounded BM25 thread pool
     # right after VectorDB sync finishes so sync completion is never blocked and
-    # each shard is protected by a per-shard timeout.
+    # each shard is protected by a per-shard timeout. Skip on cancel/abort (e.g. shutdown drain).
     bm25_warmup = {"scheduled": False}
-    try:
-        warm_async = getattr(vdb, "warmup_bm25_snapshots_async", None)
-        if callable(warm_async):
-            bm25_warmup = {"scheduled": bool(warm_async(collection_name=collection_name))}
-        else:
-            warm = getattr(vdb, "warmup_bm25_snapshots", None)
-            if callable(warm):
-                bm25_warmup = warm(collection_name=collection_name)
-    except Exception as e:
-        _prog_error(f"bm25 warmup: {e}")
+    if not cancelled and not abort.is_set():
+        try:
+            warm_async = getattr(vdb, "warmup_bm25_snapshots_async", None)
+            if callable(warm_async):
+                bm25_warmup = {"scheduled": bool(warm_async(collection_name=collection_name))}
+            else:
+                warm = getattr(vdb, "warmup_bm25_snapshots", None)
+                if callable(warm):
+                    bm25_warmup = warm(collection_name=collection_name)
+        except Exception as e:
+            _prog_error(f"bm25 warmup: {e}")
 
-    cancelled = _SYNC_CANCEL.is_set()
     p = get_sync_progress()
     timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
     if not cancelled and not abort.is_set():
@@ -1785,6 +1790,32 @@ def cancel_sync_job() -> dict:
     _SYNC_CANCEL.set()
     _prog_set(cancel_requested=True, phase="cancelling")
     return {"ok": True}
+
+
+def drain_sync_on_shutdown(timeout_s: float = 8.0) -> dict:
+    """Gracefully cancel and wait for any active VectorDB sync batch to flush & checkpoint hashes.
+
+    Called from SIGTERM/SIGINT shutdown handlers so `telua web restart` never cuts through
+    an active ChromaDB HNSW/SQLite `upsert()` mid-write. Returns immediately if no sync is running.
+    """
+    _STOP_EVENT.set()
+    is_running = bool(get_sync_progress().get("running")) or _CHROMA_LOCK.locked()
+    if not is_running:
+        return {"was_running": False, "drained": True, "elapsed_s": 0.0}
+
+    t0 = time.monotonic()
+    _SYNC_CANCEL.set()
+    _prog_set(cancel_requested=True, phase="cancelling")
+
+    deadline = t0 + max(0.5, float(timeout_s))
+    drained = False
+    while time.monotonic() < deadline:
+        if _CHROMA_LOCK.acquire(timeout=0.05):
+            _CHROMA_LOCK.release()
+            drained = True
+            break
+    elapsed = round(time.monotonic() - t0, 3)
+    return {"was_running": True, "drained": drained, "elapsed_s": elapsed}
 
 
 # ==============================================================================

@@ -927,6 +927,99 @@ class TestAgentToolsAndProviders(unittest.TestCase):
                 f"Expected Beta source in writer progress updates, got: {observed_sources}",
             )
 
+    def test_graceful_sync_drain_on_shutdown(self):
+        """drain_sync_on_shutdown cancels an active sync, waits for the in-flight upsert + hash checkpoint, and skips BM25 warmup."""
+        import threading
+        import time
+        from web.ai import telua_mcp_skill
+
+        # 1. Idle fast-path
+        idle = telua_mcp_skill.drain_sync_on_shutdown(timeout_s=1.0)
+        self.assertFalse(idle["was_running"])
+        self.assertTrue(idle["drained"])
+
+        # 2. Active sync mid-upsert drain
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            src_dir = root / "repos" / "alpha_src"
+            src_dir.mkdir(parents=True, exist_ok=True)
+            for i in range(6):
+                (src_dir / f"doc_{i}.md").write_text(f"# Doc {i}\nContent for graceful drain test {i}.\n", encoding="utf-8")
+
+            in_upsert = threading.Event()
+            release_upsert = threading.Event()
+            saved_hashes_calls = []
+            bm25_called = []
+
+            class _SlowFakeVdb:
+                backend_name = "chroma"
+
+                def is_available(self):
+                    return True, ""
+
+                def upsert(self, ids, documents, metadatas, project, aosp_version, collection_name):
+                    in_upsert.set()
+                    release_upsert.wait(timeout=3.0)
+
+                def delete_ids(self, *a, **kw):
+                    pass
+
+                def count(self, *a, **kw):
+                    return 1
+
+                def warmup_bm25_snapshots_async(self, collection_name="telua_knowledge"):
+                    bm25_called.append(True)
+                    return True
+
+            fake_sources = [{
+                "id": "alpha_src",
+                "name": "Alpha Docs",
+                "local_path": "repos/alpha_src",
+                "project": "alpha_proj",
+                "aosp_version": "a16",
+                "enabled": True,
+                "exists": True,
+                "dir": src_dir,
+                "visibility": "public",
+                "is_private": False,
+            }]
+            sync_result = {}
+
+            with patch.object(telua_mcp_skill, "_repo_root", return_value=root), \
+                 patch.object(telua_mcp_skill, "resolve_skill_sources", return_value=fake_sources), \
+                 patch.object(telua_mcp_skill, "save_mcp_skill_state", return_value=None), \
+                 patch.object(telua_mcp_skill, "_load_skill_hashes", return_value={}), \
+                 patch.object(telua_mcp_skill, "_save_skill_hashes", side_effect=lambda h, **kw: saved_hashes_calls.append(dict(h))), \
+                 patch.object(telua_mcp_skill, "_pre_sync_git_sources", return_value={"enabled": False, "synced": [], "warnings": []}), \
+                 patch.object(telua_mcp_skill, "get_mcp_skill_config", return_value={"auto_git_pull": False, "sync_batch_size": 2, "sync_reader_threads": 1}), \
+                 patch("web.ai.db.get_vector_db", return_value=_SlowFakeVdb()):
+
+                def _run():
+                    sync_result["res"] = telua_mcp_skill.sync_skills_to_chroma(incremental=False)
+
+                t = threading.Thread(target=_run, daemon=True)
+                t.start()
+                try:
+                    self.assertTrue(in_upsert.wait(timeout=5.0), f"Sync never reached upsert(): {telua_mcp_skill.get_sync_progress()}")
+
+                    # Simulate SIGTERM/SIGINT arriving mid-upsert, then let the in-flight batch finish shortly after
+                    def _finish_batch():
+                        time.sleep(0.15)
+                        release_upsert.set()
+
+                    threading.Thread(target=_finish_batch, daemon=True).start()
+                    drain = telua_mcp_skill.drain_sync_on_shutdown(timeout_s=5.0)
+                finally:
+                    release_upsert.set()
+                    t.join(timeout=5.0)
+
+            self.assertTrue(drain["was_running"])
+            self.assertTrue(drain["drained"])
+            self.assertTrue(sync_result.get("res", {}).get("cancelled"))
+            self.assertGreaterEqual(len(saved_hashes_calls), 1, "Expected hash checkpoint after drain")
+            self.assertEqual(bm25_called, [], "BM25 warmup must be skipped when sync is cancelled/drained")
+            self.assertFalse(telua_mcp_skill._CHROMA_LOCK.locked())
+
     def test_aosp_project_source_dir_opt_and_qssi_resolution(self):
         web_dir = str(REPO_ROOT / "web")
         if web_dir not in sys.path:

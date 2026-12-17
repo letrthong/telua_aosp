@@ -20,6 +20,7 @@ import atexit
 import os
 import signal
 import subprocess
+import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from typing import Dict, Set
@@ -28,6 +29,7 @@ _LOCK = threading.Lock()
 _POOLS: Dict[str, ThreadPoolExecutor] = {}
 _PROC_LOCK = threading.Lock()
 _ACTIVE_PROCS: Set[subprocess.Popen] = set()
+_SHUTTING_DOWN = threading.Event()
 
 _POOL_SPECS = {
     "search": (2, "telua-vdb-search"),   # VectorDB search_knowledge queries (AI tab)
@@ -166,13 +168,39 @@ def shutdown_all_pools(wait: bool = False) -> None:
             pass
 
 
-def install_signal_handlers() -> None:
-    """Install SIGTERM / SIGINT handlers in main thread to kill child subprocesses & exit cleanly."""
+def drain_vectordb_sync(timeout_s: float = 8.0) -> dict:
+    """Gracefully cancel & wait for any active VectorDB sync batch before process exit."""
+    try:
+        try:
+            from .telua_mcp_skill import drain_sync_on_shutdown
+        except ImportError:
+            from telua_mcp_skill import drain_sync_on_shutdown
+        return drain_sync_on_shutdown(timeout_s=timeout_s)
+    except Exception:
+        return {"was_running": False, "drained": True, "elapsed_s": 0.0}
+
+
+def install_signal_handlers(sync_drain_timeout_s: float = 8.0) -> None:
+    """Install SIGTERM / SIGINT handlers in main thread to drain VectorDB sync, kill child subprocesses & exit cleanly."""
     if threading.current_thread() is not threading.main_thread():
         return
 
     def _on_signal(signum, _frame):
+        # Second signal forces immediate exit (e.g., double Ctrl+C)
+        if _SHUTTING_DOWN.is_set():
+            os._exit(0)
+        _SHUTTING_DOWN.set()
         try:
+            res = drain_vectordb_sync(timeout_s=sync_drain_timeout_s)
+            if res.get("was_running"):
+                status = "cleanly drained" if res.get("drained") else f"timed out after {sync_drain_timeout_s:.0f}s"
+                try:
+                    sys.stderr.write(
+                        f"[telua_web] Signal {signum} during VectorDB sync — {status} ({res.get('elapsed_s', 0)}s).\n"
+                    )
+                    sys.stderr.flush()
+                except Exception:
+                    pass
             shutdown_all_pools(wait=False)
         finally:
             os._exit(0)
