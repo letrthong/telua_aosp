@@ -675,7 +675,10 @@ class TestAgentToolsAndProviders(unittest.TestCase):
                     "visibility": "private",
                 })
                 self.assertEqual(r_add.status_code, 200, r_add.get_data(as_text=True))
-                self.assertEqual(r_add.get_json()["source"]["id"], "sample_skill")
+                created_src = r_add.get_json()["source"]
+                self.assertEqual(created_src["id"], "sample_skill")
+                self.assertTrue(created_src.get("uuid"), "Created source must include a stable UUID")
+                src_uuid = created_src["uuid"]
 
                 # Duplicate ID rejected cleanly
                 r_dup = client.post("/api/ai/mcp/sources", json={
@@ -691,20 +694,21 @@ class TestAgentToolsAndProviders(unittest.TestCase):
                 ids = [s["id"] for s in r_get.get_json()["sources"]]
                 self.assertIn("sample_skill", ids)
 
-                # 3. PUT edit source (rename, disable, switch visibility)
-                r_put = client.put("/api/ai/mcp/sources/sample_skill", json={
+                # 3. PUT edit source by UUID (rename, disable, switch visibility)
+                r_put = client.put(f"/api/ai/mcp/sources/{src_uuid}", json={
                     "name": "Sample Skill Updated",
                     "enabled": False,
                     "visibility": "public",
                 })
                 self.assertEqual(r_put.status_code, 200)
                 upd = r_put.get_json()["source"]
+                self.assertEqual(upd["uuid"], src_uuid)
                 self.assertEqual(upd["name"], "Sample Skill Updated")
                 self.assertFalse(upd["enabled"])
                 self.assertEqual(upd["visibility"], "public")
 
-                # 4. DELETE single source
-                r_del = client.delete("/api/ai/mcp/sources/sample_skill")
+                # 4. DELETE single source by UUID
+                r_del = client.delete(f"/api/ai/mcp/sources/{src_uuid}")
                 self.assertEqual(r_del.status_code, 200)
                 ids_after = [s["id"] for s in r_del.get_json()["sources"]]
                 self.assertNotIn("sample_skill", ids_after)
@@ -844,6 +848,84 @@ class TestAgentToolsAndProviders(unittest.TestCase):
             self.assertEqual(llm_providers._get_llm_http_timeout({"timeout": 45}), 45)
             self.assertEqual(llm_providers._get_llm_http_timeout({"timeout": 5}), 15)
             self.assertEqual(llm_providers._get_llm_http_timeout({"timeout": 999}), 300)
+
+    def test_sync_progress_updates_current_source_during_indexing(self):
+        from web.ai import telua_mcp_skill
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            s1_dir = root / "repos" / "alpha_src"
+            s2_dir = root / "repos" / "beta_src"
+            s1_dir.mkdir(parents=True)
+            s2_dir.mkdir(parents=True)
+            (s1_dir / "guide.md").write_text("# Alpha Guide\nSome technical content for indexing.\n", encoding="utf-8")
+            (s2_dir / "notes.md").write_text("# Beta Notes\nMore technical content for indexing.\n", encoding="utf-8")
+
+            observed_sources = []
+
+            class _FakeVdb:
+                backend_name = "chroma"
+
+                def is_available(self):
+                    return True, ""
+
+                def upsert(self, ids, documents, metadatas, project, aosp_version, collection_name):
+                    st = telua_mcp_skill.get_sync_progress()
+                    observed_sources.append(st.get("current_source", ""))
+
+                def delete_ids(self, *a, **kw):
+                    pass
+
+                def count(self, *a, **kw):
+                    return len(observed_sources)
+
+                def warmup_bm25_snapshots_async(self, collection_name="telua_knowledge"):
+                    return True
+
+            fake_sources = [
+                {
+                    "id": "alpha_src",
+                    "name": "Alpha Platform Docs",
+                    "local_path": "repos/alpha_src",
+                    "project": "alpha_proj",
+                    "aosp_version": "a16",
+                    "enabled": True,
+                    "exists": True,
+                    "dir": s1_dir,
+                    "visibility": "public",
+                    "is_private": False,
+                },
+                {
+                    "id": "beta_src",
+                    "name": "Beta Coding Skills",
+                    "local_path": "repos/beta_src",
+                    "project": "beta_proj",
+                    "aosp_version": "a15",
+                    "enabled": True,
+                    "exists": True,
+                    "dir": s2_dir,
+                    "visibility": "public",
+                    "is_private": False,
+                },
+            ]
+
+            with patch.object(telua_mcp_skill, "_repo_root", return_value=root), \
+                 patch.object(telua_mcp_skill, "resolve_skill_sources", return_value=fake_sources), \
+                 patch.object(telua_mcp_skill, "save_mcp_skill_state", return_value=None), \
+                 patch.object(telua_mcp_skill, "_load_skill_hashes", return_value={}), \
+                 patch.object(telua_mcp_skill, "_save_skill_hashes", return_value=None), \
+                 patch("web.ai.db.get_vector_db", return_value=_FakeVdb()):
+                res = telua_mcp_skill.sync_skills_to_chroma(incremental=False)
+
+            self.assertTrue(res.get("ok"), res)
+            self.assertTrue(
+                any("Alpha Platform Docs" in s or "alpha_src" in s for s in observed_sources),
+                f"Expected Alpha source in writer progress updates, got: {observed_sources}",
+            )
+            self.assertTrue(
+                any("Beta Coding Skills" in s or "beta_src" in s for s in observed_sources),
+                f"Expected Beta source in writer progress updates, got: {observed_sources}",
+            )
 
     def test_aosp_project_source_dir_opt_and_qssi_resolution(self):
         web_dir = str(REPO_ROOT / "web")
