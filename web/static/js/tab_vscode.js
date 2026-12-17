@@ -1969,7 +1969,7 @@ function vscodeWireEvents() {
     vscodeUpdateCursorPos();
     if (e.ctrlKey || e.metaKey) {
       // Ctrl+Click -> Go to Definition!
-      const sym = vscodeWordAtCursor();
+      const sym = _vscodeWordAtMouse(ta, e) || vscodeWordAtCursor();
       if (sym) {
         e.preventDefault();
         vscodeGoToDefinition(sym);
@@ -1982,10 +1982,29 @@ function vscodeWireEvents() {
     const tab = vscodeGetActiveTab();
     if (!tab) return;
     e.preventDefault();
-    const sym = vscodeWordAtCursor();
+    const fullText = ta.value || "";
+    const selStart = ta.selectionStart || 0;
+    const selEnd = ta.selectionEnd || 0;
+    const selWord = selEnd > selStart ? fullText.slice(selStart, selEnd).trim() : "";
+    let sym = "";
+    let symLine = "";
+    if (/^[A-Za-z_][A-Za-z0-9_]*$/.test(selWord)) {
+      sym = selWord;
+      symLine = _vscodeLineTextAtOffset(fullText, selStart);
+    } else {
+      const hit = _vscodeWordAndLineAtMouse(ta, e);
+      if (hit.word) {
+        sym = hit.word;
+        symLine = hit.lineText;
+      } else {
+        sym = vscodeWordAtCursor();
+        symLine = _vscodeLineTextAtOffset(fullText, selStart);
+      }
+    }
+    const isDefSite = Boolean(sym && _vscodeIsSymbolDefinitionOnLine(symLine, sym, tab.lang));
     vscodeState.edCtxSymbol = sym;
-    vscodeState.edCtxSel = { start: ta.selectionStart || 0, end: ta.selectionEnd || 0 };
-    vscodeShowEditorContextMenu(e.clientX, e.clientY, sym);
+    vscodeState.edCtxSel = { start: selStart, end: selEnd };
+    vscodeShowEditorContextMenu(e.clientX, e.clientY, sym, isDefSite);
   });
 
   ta?.addEventListener("keydown", (e) => {
@@ -3550,7 +3569,71 @@ function vscodeWordAtCursor() {
   return val.slice(s, e);
 }
 
-function vscodeShowEditorContextMenu(x, y, symbol) {
+function _vscodeLineTextAtOffset(text, offset) {
+  const s = String(text || "");
+  const pos = Math.max(0, Math.min(offset || 0, s.length));
+  const lStart = s.lastIndexOf("\n", Math.max(0, pos - 1)) + 1;
+  const nNl = s.indexOf("\n", pos);
+  return s.slice(lStart, nNl === -1 ? s.length : nNl);
+}
+
+function _vscodeIsSymbolDefinitionOnLine(lineText, symbol, lang = "") {
+  const sym = String(symbol || "").trim();
+  const line = String(lineText || "").trim();
+  if (!sym || !line) return false;
+  // Ignore comment-only lines
+  if (/^(?:\/\/|#|\/\*|\*|--)/.test(line)) return false;
+
+  const escSym = sym.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  const l = String(lang || "").toLowerCase();
+
+  // Python: def foo(...), async def foo(...), class Foo...
+  if (new RegExp(`^(?:async\\s+)?(?:def|class)\\s+${escSym}\\b`).test(line)) return true;
+
+  // JS / TS: function foo(, async function* foo(, class/interface/type/enum Foo, const foo = (...) =>
+  if (new RegExp(`^(?:export\\s+)?(?:default\\s+)?(?:declare\\s+)?(?:async\\s+)?(?:function\\*?\\s+|class\\s+|interface\\s+|type\\s+|enum\\s+)${escSym}\\b`).test(line)) return true;
+  if (new RegExp(`^(?:export\\s+)?(?:const|let|var)\\s+${escSym}\\s*=\\s*(?:async\\s+)?(?:function\\b|\\([^)]*\\)\\s*=>|[A-Za-z_]\\w*\\s*=>)`).test(line)) return true;
+
+  // Kotlin: fun foo( / suspend fun Foo.bar(
+  if (new RegExp(`^(?:(?:public|private|protected|internal|override|suspend|inline|open|abstract|final|infix|operator|tailrec|external|actual|expect)\\s+)*fun\\s+(?:<[^>]+>\\s+)?(?:[A-Za-z_][\\w.<>]*\\.)?${escSym}\\s*\\(`).test(line)) return true;
+
+  // Go: func foo( / func (r *Recv) foo( / type Foo
+  if (new RegExp(`^func\\s+(?:\\([^)]+\\)\\s+)?${escSym}\\s*\\(`).test(line)) return true;
+  if (l === "go" && new RegExp(`^type\\s+${escSym}\\b`).test(line)) return true;
+
+  // Rust: fn / struct / enum / trait / mod
+  if (new RegExp(`^(?:pub(?:\\([^)]*\\))?\\s+)?(?:async\\s+)?(?:unsafe\\s+)?(?:const\\s+)?(?:fn|struct|enum|trait|mod)\\s+${escSym}\\b`).test(line)) return true;
+
+  // Shell / Bash: foo() { or function foo
+  if (new RegExp(`^(?:function\\s+${escSym}\\b|${escSym}\\s*\\(\\s*\\)\\s*\\{?)`).test(line)) return true;
+
+  // Java / Kotlin / C# / C++ type declarations: class/interface/struct/enum/record Foo
+  if (new RegExp(`^(?:(?:public|private|protected|internal|static|final|abstract|sealed|open|data|enum|template\\s*<[^>]+>)\\s+)*(?:class|interface|struct|union|enum|record|@interface)\\s+${escSym}\\b`).test(line)) return true;
+
+  // Java / C / C++ / C# method or function definition:
+  // Has return type (or class::) before `<sym>(` — NOT a call like `obj.sym(`, `return sym(`, `if (sym(`, `x = sym(`
+  const mCall = new RegExp(`^(.*?)\\b${escSym}\\s*\\(`).exec(line);
+  if (mCall) {
+    const before = mCall[1].trim();
+    if (before && !/[.=(\[,!&|?:+\-*/<>]$/.test(before) && !/->$/.test(before)) {
+      const lastTok = before.split(/\s+/).pop() || "";
+      const nonDefKw = new Set([
+        "return", "new", "throw", "delete", "sizeof", "typeof", "await", "yield",
+        "if", "else", "for", "while", "switch", "catch", "case", "elif", "assert",
+        "import", "from", "raise", "print", "echo", "call",
+      ]);
+      if (!nonDefKw.has(lastTok)) {
+        // Require either a C++ `Class::sym(` prefix or a return-type token before `sym(`
+        if (/^[A-Za-z_~][\w:<>*&\s,\[\]]*$/.test(before)) {
+          return true;
+        }
+      }
+    }
+  }
+  return false;
+}
+
+function vscodeShowEditorContextMenu(x, y, symbol, isDefSite = false) {
   const menu = $("#vscode-editor-ctx-menu");
   if (!menu) return;
   const tab = vscodeGetActiveTab();
@@ -3560,13 +3643,23 @@ function vscodeShowEditorContextMenu(x, y, symbol) {
   if (hdr) {
     if (hasSelection) {
       const selLines = (tab?.content || "").slice(sel.start, sel.end).split("\n").length;
-      hdr.textContent = `✂ Selected (${selLines} line${selLines > 1 ? "s" : ""})`;
+      hdr.textContent = symbol
+        ? `🎯 ${symbol}${isDefSite ? " (definition)" : ""}`
+        : `✂ Selected (${selLines} line${selLines > 1 ? "s" : ""})`;
     } else {
-      hdr.textContent = symbol ? `🎯 ${symbol}` : "🧩 Editor Actions";
+      hdr.textContent = symbol
+        ? `🎯 ${symbol}${isDefSite ? " (definition)" : ""}`
+        : "🧩 Editor Actions";
     }
   }
   const gotoBtn = $("#btn-vscode-ed-goto-def");
-  if (gotoBtn) gotoBtn.disabled = !symbol;
+  if (gotoBtn) {
+    gotoBtn.classList.toggle("hidden", Boolean(isDefSite));
+    gotoBtn.disabled = !symbol || isDefSite;
+    gotoBtn.title = isDefSite
+      ? "Already at the definition of this symbol — use Find References instead"
+      : (symbol ? `Go to Definition of ${symbol} (F12)` : "Place cursor or right-click on a symbol");
+  }
   const refsBtn = $("#btn-vscode-ed-find-refs");
   if (refsBtn) refsBtn.disabled = !symbol;
   const fmtBtn = $("#btn-vscode-ed-format");
@@ -4397,25 +4490,54 @@ function vscodeHideHoverCard() {
   $("#vscode-hover-card")?.classList.add("hidden");
 }
 
-function _vscodeWordAtMouse(ta, e) {
+function _vscodeWordAndLineAtMouse(ta, e) {
+  if (!ta) return { word: "", lineText: "" };
   const rect = ta.getBoundingClientRect();
-  const relX = (e.clientX - rect.left) + ta.scrollLeft - 14;
-  const relY = (e.clientY - rect.top) + ta.scrollTop - 10;
-  const lineH = Math.round(vscodeState.fontSize * 1.54);
-  const charW = vscodeState.fontSize * 0.602;
+  const cs = window.getComputedStyle ? window.getComputedStyle(ta) : null;
+  const padL = cs ? (parseFloat(cs.paddingLeft) || 14) : 14;
+  const padT = cs ? (parseFloat(cs.paddingTop) || 10) : 10;
+  const fs = cs ? (parseFloat(cs.fontSize) || vscodeState.fontSize || 13) : (vscodeState.fontSize || 13);
+  const parsedLH = cs ? parseFloat(cs.lineHeight) : NaN;
+  const lineH = Number.isFinite(parsedLH) && parsedLH > 0 ? parsedLH : Math.round(fs * 1.54);
+  let charW = fs * 0.602;
+  try {
+    const cv = _vscodeWordAndLineAtMouse._cv || (_vscodeWordAndLineAtMouse._cv = document.createElement("canvas"));
+    const ctx = cv.getContext("2d");
+    if (ctx && cs) {
+      ctx.font = `${cs.fontWeight || "normal"} ${cs.fontSize || `${fs}px`} ${cs.fontFamily || "monospace"}`;
+      const m = ctx.measureText("MMMMMMMMMM");
+      if (m && m.width > 0) charW = m.width / 10;
+    }
+  } catch { /* fallback to ratio */ }
+
+  const relX = (e.clientX - rect.left) + ta.scrollLeft - padL;
+  const relY = (e.clientY - rect.top) + ta.scrollTop - padT;
   const lineIdx = Math.floor(relY / lineH);
   const colIdx = Math.floor(relX / charW);
   const lines = (ta.value || "").split("\n");
-  if (lineIdx < 0 || lineIdx >= lines.length) return "";
+  if (lineIdx < 0 || lineIdx >= lines.length) return { word: "", lineText: "" };
   const ln = lines[lineIdx] || "";
-  if (colIdx < 0 || colIdx > ln.length) return "";
-  let s = colIdx;
-  let end = colIdx;
+  if (colIdx < 0 || colIdx > ln.length + 1) return { word: "", lineText: ln };
+
+  let probe = Math.min(colIdx, ln.length);
+  if (probe < ln.length && !/[A-Za-z0-9_]/.test(ln[probe])) {
+    if (probe > 0 && /[A-Za-z0-9_]/.test(ln[probe - 1])) probe -= 1;
+    else if (probe + 1 < ln.length && /[A-Za-z0-9_]/.test(ln[probe + 1])) probe += 1;
+  } else if (probe === ln.length && probe > 0 && /[A-Za-z0-9_]/.test(ln[probe - 1])) {
+    probe -= 1;
+  }
+
+  let s = probe;
+  let end = probe;
   while (s > 0 && /[A-Za-z0-9_]/.test(ln[s - 1])) s--;
   while (end < ln.length && /[A-Za-z0-9_]/.test(ln[end])) end++;
   const word = ln.slice(s, end);
-  if (!word || word.length < 2 || /^\d+$/.test(word)) return "";
-  return word;
+  if (!word || word.length < 2 || /^\d+$/.test(word)) return { word: "", lineText: ln };
+  return { word, lineText: ln };
+}
+
+function _vscodeWordAtMouse(ta, e) {
+  return _vscodeWordAndLineAtMouse(ta, e).word;
 }
 
 function _vscodeRenderHoverCard(ta, e, info) {

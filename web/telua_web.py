@@ -563,14 +563,23 @@ _SERVER_BOOT_VER = str(int(time.time()))
 _STATIC_ASSET_RE = re.compile(r'((?:src|href)=["\'])(/static/[^"\']+\.(?:js|css))(?:\?[^"\']*)?(["\'])')
 
 
+def _static_asset_ver(url_path: str) -> str:
+    """Return per-file mtime version for /static/*.js|css so edits bust browser cache without server restart."""
+    rel = url_path[len("/static/"):]
+    try:
+        return str(int((STATIC_DIR / rel).stat().st_mtime))
+    except OSError:
+        return _SERVER_BOOT_VER
+
+
 @app.get("/")
 def index():
-    """Serve index.html with an automatic per-boot cache-busting ?v= query on all local JS/CSS assets."""
+    """Serve index.html with an automatic per-file mtime cache-busting ?v= query on all local JS/CSS assets."""
     index_path = STATIC_DIR / "index.html"
     try:
         html = index_path.read_text(encoding="utf-8")
         html = _STATIC_ASSET_RE.sub(
-            lambda m: f"{m.group(1)}{m.group(2)}?v={_SERVER_BOOT_VER}{m.group(3)}",
+            lambda m: f"{m.group(1)}{m.group(2)}?v={_static_asset_ver(m.group(2))}{m.group(3)}",
             html,
         )
         return app.response_class(html, mimetype="text/html; charset=utf-8")
