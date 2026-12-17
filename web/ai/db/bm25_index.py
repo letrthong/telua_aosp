@@ -33,7 +33,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-from .utils import is_symbol_like_query, matches_meta_filters
+from .utils import iter_collection_documents, is_symbol_like_query, matches_meta_filters
 
 try:
     import bm25s as _bm25s  # type: ignore
@@ -310,10 +310,23 @@ class ShardBM25Index:
                     self._dirty = False
                     return
             # Expensive I/O + tokenization runs OUTSIDE self._lock (readers keep serving at 0 ms)
-            res = collection.get(include=["documents", "metadatas"])
-            ids = list(res.get("ids") or [])
-            docs = list(res.get("documents") or [])
-            metas = list(res.get("metadatas") or [])
+            # Page through the collection in bounded batches (shared VDB_SQL_BATCH_SIZE
+            # define): a single get() on a 100K+ chunk shard overflows SQLite's
+            # bind-variable limit ("too many SQL variables"), so the BM25 snapshot
+            # never persisted and every query paid a full rebuild (73s all-shard scans).
+            ids: List[str] = []
+            docs: List[str] = []
+            metas: List[Dict[str, Any]] = []
+            try:
+                for b_ids, b_docs, b_metas in iter_collection_documents(collection):
+                    ids.extend(b_ids)
+                    docs.extend(b_docs)
+                    metas.extend(b_metas)
+            except Exception:
+                # Keep serving the previous snapshot (if any); stay dirty so the
+                # next query automatically retries the rebuild.
+                self._dirty = True
+                return
             new_ids, new_docs, new_metas, new_ret, new_eng = self._build_snapshot_off_lock(
                 ids, docs, metas, persist=True
             )

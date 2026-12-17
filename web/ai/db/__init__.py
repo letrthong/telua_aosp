@@ -40,6 +40,11 @@ from .embeddings import (
     minilm_onnx_path,
     test_embedding_model,
 )
+from .utils import (
+    VDB_SQL_BATCH_SIZE,
+    VDB_SQL_RETRIES,
+    iter_collection_documents,
+)
 from .weaviate import WeaviateVectorDB
 
 _BACKENDS: Dict[str, Type[VectorDB]] = {
@@ -426,6 +431,9 @@ __all__ = [
     "WeaviateVectorDB",
     "DEFAULT_COLLECTION_NAME",
     "DEFAULT_DATA_DIR",
+    "VDB_SQL_BATCH_SIZE",
+    "VDB_SQL_RETRIES",
+    "iter_collection_documents",
     "clean_tag",
     "shard_key",
     "parse_shard_key",

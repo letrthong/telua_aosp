@@ -183,6 +183,31 @@ except Exception:
     pass
 
 
+def _warmup_bm25_snapshots_bg():
+    """Rebuild/verify BM25 sidecar snapshots in the background at boot.
+
+    Guarantees hybrid VectorDB queries serve from a warm persisted snapshot
+    instead of paying a full 100K+ chunk rebuild inside the first AI Agent
+    query (which previously blew the 30s search_knowledge timeout).
+    """
+    def _run():
+        try:
+            from ai.db import get_vector_db
+            from ai.agent_tools import CHROMA_COLLECTION_NAME, CHROMA_DATA_DIR
+            vdb = get_vector_db(base_dir=CHROMA_DATA_DIR)
+            warm = getattr(vdb, "warmup_bm25_snapshots", None)
+            if callable(warm):
+                summary = warm(collection_name=CHROMA_COLLECTION_NAME)
+                print(f"[Telua BM25s] boot warmup done: {summary}", flush=True)
+        except Exception as exc:
+            print(f"[Telua BM25s] boot warmup skipped: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
+
+    threading.Thread(target=_run, name="TeluaBM25Warmup", daemon=True).start()
+
+
+_warmup_bm25_snapshots_bg()
+
+
 @app.errorhandler(HTTPException)
 def handle_http_exception(exc):
     """Return JSON instead of HTML for all abort() errors so the Web UI shows exact messages."""

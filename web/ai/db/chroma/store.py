@@ -35,7 +35,10 @@ from ..bm25_index import (
     ShardBM25Index,
     merge_hybrid_rrf,
 )
-from ..utils import resolve_search_params
+from ..utils import (
+    VDB_SQL_BATCH_SIZE,
+    resolve_search_params,
+)
 
 
 def _chroma_where(project: str = "", aosp_version: str = "", source_id: str = "") -> Optional[dict]:
@@ -92,6 +95,31 @@ class ChromaVectorDB(VectorDB):
             bm25_dir = db_path / "bm25s"
             if bm25_dir.exists():
                 shutil.rmtree(bm25_dir, ignore_errors=True)
+
+    def warmup_bm25_snapshots(self, collection_name: str = DEFAULT_COLLECTION_NAME) -> Dict[str, Any]:
+        """Rebuild/verify the BM25 sidecar snapshot of every existing shard.
+
+        Called after a VectorDB sync and at web-server boot so hybrid queries
+        always serve from a warm, persisted BM25 snapshot instead of paying a
+        full rebuild inside the first AI Agent query (30s timeout protection).
+        Never raises: per-shard failures are reported in the summary dict.
+        """
+        summary: Dict[str, Any] = {"rebuilt": 0, "skipped": 0, "failed": 0, "shards": []}
+        for key, path, _is_legacy in self._iter_existing_shards():
+            try:
+                col = self._open_collection(path, collection_name)
+                cnt = int(col.count())
+                if cnt <= 0:
+                    summary["skipped"] += 1
+                    continue
+                idx = self._get_bm25_index(path, key)
+                idx.ensure_synced_with_collection(col)
+                summary["rebuilt"] += 1
+                summary["shards"].append({"shard": key, "docs": cnt})
+            except Exception as exc:
+                summary["failed"] += 1
+                summary.setdefault("errors", []).append(f"{key}: {type(exc).__name__}: {exc}")
+        return summary
 
     @property
     def shards_dir(self) -> Path:
@@ -336,7 +364,11 @@ class ChromaVectorDB(VectorDB):
         try:
             col = self._get_collection(project, aosp_version, collection_name)
             before = col.count()
-            col.delete(ids=list(dict.fromkeys(ids)))
+            unique_ids = list(dict.fromkeys(ids))
+            # Chunked delete (shared VDB_SQL_BATCH_SIZE define): huge id lists
+            # overflow SQLite's bind-variable limit just like giant get() calls.
+            for i in range(0, len(unique_ids), VDB_SQL_BATCH_SIZE):
+                col.delete(ids=unique_ids[i:i + VDB_SQL_BATCH_SIZE])
             self._invalidate_bm25(db_path)
             return max(0, before - col.count())
         except Exception:

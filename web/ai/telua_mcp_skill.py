@@ -1473,6 +1473,17 @@ def _run_sync_pipeline(collection_name: str, incremental: bool) -> dict:
     except Exception as e:
         _prog_error(f"save hashes: {e}")
 
+    # BM25 warmup: rebuild/verify every shard's BM25 sidecar snapshot right after
+    # sync so hybrid queries always serve from a warm persisted snapshot instead
+    # of paying a full rebuild inside the first AI Agent query (30s timeout).
+    bm25_warmup = {"rebuilt": 0, "skipped": 0, "failed": 0}
+    try:
+        warm = getattr(vdb, "warmup_bm25_snapshots", None)
+        if callable(warm):
+            bm25_warmup = warm(collection_name=collection_name)
+    except Exception as e:
+        _prog_error(f"bm25 warmup: {e}")
+
     cancelled = _SYNC_CANCEL.is_set()
     p = get_sync_progress()
     timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
@@ -1497,6 +1508,7 @@ def _run_sync_pipeline(collection_name: str, incremental: bool) -> dict:
         "last_sync": timestamp,
         "collection": collection_name,
         "chroma_path": str(chroma_base / "shards"),
+        "bm25_warmup": bm25_warmup,
     }
 
 

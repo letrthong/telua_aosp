@@ -19,7 +19,62 @@
 # ==============================================================================
 
 import re
-from typing import Dict, List, Optional, Tuple
+import time
+from typing import Any, Dict, Generator, List, Optional, Tuple
+
+# ------------------------------------------------------------------------------
+# Shared VectorDB bulk-operation defines (single source of truth for all backends)
+# ------------------------------------------------------------------------------
+# ChromaDB binds one SQL variable per returned/deleted row. On large shards
+# (100K+ chunks) a single collection.get()/delete() overflows SQLite's
+# SQLITE_MAX_VARIABLE_NUMBER limit and fails with:
+#   "InternalError: ... (code: 1) too many SQL variables"
+# which silently broke BM25 snapshot persistence (full rebuild on every query).
+# All bulk ChromaDB operations MUST page/chunk through VDB_SQL_BATCH_SIZE.
+VDB_SQL_BATCH_SIZE = 5000  # rows per collection.get() page / delete() chunk
+VDB_SQL_RETRIES = 2        # retries per chunk on transient SQLite errors
+
+
+def iter_collection_documents(
+    collection: Any,
+    batch_size: int = VDB_SQL_BATCH_SIZE,
+    retries: int = VDB_SQL_RETRIES,
+) -> Generator[Tuple[List[str], List[str], List[Dict[str, Any]]], None, None]:
+    """Yield ``(ids, documents, metadatas)`` batches from a ChromaDB collection.
+
+    Pages with limit/offset instead of one giant get() so SQLite never sees
+    more bind variables than ``batch_size`` (prevents 'too many SQL variables'
+    on 100K+ chunk shards). Each page is retried ``retries`` times on transient
+    SQLite errors before giving up (re-raises the last exception).
+    """
+    offset = 0
+    while True:
+        batch: Optional[Dict[str, Any]] = None
+        last_exc: Optional[Exception] = None
+        for attempt in range(max(1, retries)):
+            try:
+                batch = collection.get(
+                    include=["documents", "metadatas"],
+                    limit=batch_size,
+                    offset=offset,
+                )
+                last_exc = None
+                break
+            except Exception as exc:  # transient SQLite lock/plan errors
+                last_exc = exc
+                time.sleep(0.2 * (attempt + 1))
+        if batch is None:
+            if last_exc is not None:
+                raise last_exc
+            return
+        b_ids = list(batch.get("ids") or [])
+        if not b_ids:
+            return
+        yield b_ids, list(batch.get("documents") or []), list(batch.get("metadatas") or [])
+        if len(b_ids) < batch_size:
+            return
+        offset += len(b_ids)
+
 
 CHUNK_HEADER_PREFIXES: Tuple[str, ...] = (
     "PROJECT:",
