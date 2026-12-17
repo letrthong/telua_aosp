@@ -81,6 +81,7 @@ BLOCKED_CMD_PATTERNS = [
 
 CHROMA_DATA_DIR = _repo_root() / "ai_agent" / "data"
 _CHROMA_CLIENT = None
+_CHROMA_CLIENT_LOCK = threading.Lock()
 CHROMA_COLLECTION_NAME = "telua_knowledge"
 
 
@@ -88,13 +89,16 @@ def _get_chroma_client():
     global _CHROMA_CLIENT
     if _CHROMA_CLIENT is not None:
         return _CHROMA_CLIENT
-    try:
-        import chromadb
-        CHROMA_DATA_DIR.mkdir(parents=True, exist_ok=True)
-        _CHROMA_CLIENT = chromadb.PersistentClient(path=str(CHROMA_DATA_DIR))
-        return _CHROMA_CLIENT
-    except Exception:
-        return None
+    with _CHROMA_CLIENT_LOCK:
+        if _CHROMA_CLIENT is not None:
+            return _CHROMA_CLIENT
+        try:
+            import chromadb
+            CHROMA_DATA_DIR.mkdir(parents=True, exist_ok=True)
+            _CHROMA_CLIENT = chromadb.PersistentClient(path=str(CHROMA_DATA_DIR))
+            return _CHROMA_CLIENT
+        except Exception:
+            return None
 
 
 def _get_chroma_collection(name: str = CHROMA_COLLECTION_NAME):

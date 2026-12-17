@@ -33,9 +33,9 @@ def _get_tool_schemas():
 
 
 def _build_system_prompt() -> str:
-    """Return SYSTEM_PROMPT augmented with the live local date/time and runtime flags
-    (such as Gerrit review docs generation)."""
-    now_str = datetime.now().strftime("%Y-%m-%d %H:%M:%S (%A)")
+    """Return SYSTEM_PROMPT augmented with the local date (day-granular for stable prompt caching)
+    and runtime flags (such as Gerrit review docs generation)."""
+    now_str = datetime.now().strftime("%Y-%m-%d (%A)")
     allow_review_docs = True
     try:
         from .ai_gerrit import get_ai_gerrit_config

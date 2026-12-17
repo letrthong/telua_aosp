@@ -1,7 +1,7 @@
 ================================================================================
 TELUA AOSP — AI AGENT BUG REPORT (OPEN BUGS ONLY)
 ================================================================================
-Date:        2026-11-27 (cleaned: 2026-12-16)
+Date:        2026-11-27 (cleaned: 2026-12-17)
 Component:   Telua Web AI Agent (web/ai/*)
 Repo:        /home/xxx/telua_aosp
 Reporter:    Code review session (Copilot agent)
@@ -9,13 +9,17 @@ Severity:    P1 = Critical | P2 = Major | P3 = Minor
 Status:      FIXED & REMOVED:
              - BUG-001, BUG-002, BUG-003 (2026-11-29)
              - Prompt Caching (Claude cache_control + Gemini/DeepSeek/OpenAI)
-             - Non-blocking BM25s snapshot swap during VectorDB sync
+             - Non-blocking BM25s snapshot swap + dedicated bounded BM25 thread pool (2026-12-17)
              - VIEW vs EDIT mode (hide Apply to Visual Code on design/read-only)
-             - run_tel live streaming & grep -rln / find performance guardrail
-             - .plantuml/.puml indexing support
-             - Session Tool Cache + Loop Breaker + unit tests
+             - run_tel live streaming, sliding 300s idle timeout & grep/find performance guardrail
+             - .plantuml/.puml indexing support & Mermaid 10.9.8 strict RST validator + auto toctree
+             - Session Tool Cache + Loop Breaker (dead duplicate call_key removed 2026-12-17)
+             - VectorDB LRU/TTL query cache + deferred embedding warmup (2026-12-17)
+             - GET /api/health probe, configurable LLM HTTP timeout (90s), gzip & staggered boot (2026-12-17)
+             - Backend CRUD API for Configured Knowledge Sources (/api/ai/mcp/sources) (2026-12-17)
+             - BUG-007 (_get_chroma_client double-checked lock) & BUG-008 (day-granular system prompt for prompt caching) (2026-12-17)
              - apk.config / apk_overlays.config schema validation on upload
-             OPEN: BUG-004 (P2), BUG-005 (P3), BUG-006 (P1 - partial), BUG-007 (P2)
+             OPEN: BUG-004 (P2), BUG-005 (P3), BUG-006 (P1 - partial)
 Note:        Bug numbers stay stable (no renumbering) for traceability with
              earlier commits and test names.
 ================================================================================
@@ -61,56 +65,30 @@ Suggested fix:
   - Add unit tests for _cmd_is_blocked with bypass payloads.
 
 --------------------------------------------------------------------------------
-BUG-006 [P1][Reliability] [PARTIALLY MITIGATED — watchdog/healthcheck still OPEN]
-Web server hangs: no /api/health endpoint or auto-restart watchdog
+BUG-006 [P1][Reliability] [PARTIALLY MITIGATED — watchdog / gunicorn / api() timeout still OPEN]
+Web server resilience: auto-restart watchdog & frontend fetch timeout
 --------------------------------------------------------------------------------
-Module:   web/telua_web.py, web/ai/llm_providers.py, src/telua_web.sh
-Location: app.run(..., threaded=True) (telua_web.py);
-          llm_providers.py urlopen(req, timeout=180)
+Module:   web/telua_web.py, src/telua_web.sh, web/static/js/core.js
 
 Already mitigated:
-  - Isolated bounded ThreadPoolExecutors added (web/ai/ai_executors.py).
+  - Isolated bounded ThreadPoolExecutors added (web/ai/ai_executors.py) + dedicated BM25 pool.
+  - GET /api/health liveness probe added (zero ADB/Chroma/disk scans).
+  - LLM HTTP urlopen timeout reduced from 180s -> configurable 90s (TELUA_LLM_TIMEOUT).
+  - Gzip compression, versioned static caching & non-blocking staggered UI boot added.
   - openAIConfigModal() now shows loading state, auto-retries 3x, and has Retry button.
-  - Dynamic per-boot ?v= cache-busting prevents stale JS cache after restart.
 
 Still remaining:
-  1. Add GET /api/health (ok + uptime + thread count) and watchdog in src/telua_web.sh.
+  1. Add auto-restart watchdog polling GET /api/health in src/telua_web.sh.
   2. Consider gunicorn (gthread, workers=2, threads=8) instead of Flask dev server.
   3. Add AbortController timeout (~15s) to frontend api() helper.
 
 --------------------------------------------------------------------------------
-BUG-007 [P2][Reliability] [OPEN]
-_get_chroma_client singleton init race
---------------------------------------------------------------------------------
-Module:   web/ai/agent_tools.py
-Location: _get_chroma_client (~lines 83-95)
-
-Description:
-  _CHROMA_CLIENT global is initialized without a lock. Two threads calling
-  _get_chroma_client concurrently can both construct chromadb.PersistentClient.
-
-Suggested fix:
-  - Double-checked locking with _CHROMA_CLIENT_LOCK = threading.Lock().
-  - Unit test: N threads race _get_chroma_client, assert single instance.
-------------------------------------------------------------------------------
-telua_web_ai.py:782-790: call_key bị tính 2 lần — lần đầu bằng json.dumps rồi ngay sau đó ghi đè bằng canonical_tool_key(). Lần tính đầu là dead code.
-urlopen(timeout=180) khá dài — kết hợp Flask dev server + chưa có /api/health → khó phát hiện khi server treo (BUG-006).
-🎯 Kết luận
---------------------------------------------------------------------------------
- 
- 
- -------------------------------------------------------------------------
- BUG-008 — Prompt caching bị vô hiệu hóa: timestamp đến giây trong system prompt làm cache hit = 0% → đốt tiền API mỗi request. Fix ~15 dòng.
-BUG-006 — Không có /api/health + watchdog: hôm nay server chết im lặng (chính là lỗi "Failed to fetch" bạn gặp) mà không có gì tự phát hiện/tự restart. Fix ~30 dòng.
-Cộng thêm BUG-0
-----------------------------------------------------------------------------------------------------
-  STILL MISSING:
-    - Unit test for the /api/ai/chat agent loop with a mocked LLM.
-    - _cmd_is_blocked bypass payloads (rm -fr /, split flags, shell vars,
-      base64 pipe) — see BUG-005.
-    - _get_chroma_client race test (BUG-007).
-    - /api/health endpoint test (BUG-006).
-    - Frontend JS smoke test verifying every $("#btn-...") id exists in index.html.
+TESTING GAPS (STILL MISSING):
+  - Unit test for the /api/ai/chat agent loop with a mocked LLM.
+  - _cmd_is_blocked bypass payloads (rm -fr /, split flags, shell vars,
+    base64 pipe) — see BUG-005.
+  - /api/health endpoint test (BUG-006).
+  - Frontend JS smoke test verifying every $("#btn-...") id exists in index.html.
 
 ================================================================================
 END OF REPORT

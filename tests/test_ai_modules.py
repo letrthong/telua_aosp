@@ -713,6 +713,36 @@ class TestAgentToolsAndProviders(unittest.TestCase):
                 r_404 = client.delete("/api/ai/mcp/sources/nonexistent_id")
                 self.assertEqual(r_404.status_code, 404)
 
+    def test_bug007_chroma_client_singleton_thread_safe_and_bug008_stable_prompt(self):
+        import concurrent.futures
+        import types
+
+        # BUG-008: system prompt must not contain HH:MM:SS per-second timestamp
+        p1 = llm_providers._build_system_prompt()
+        self.assertNotRegex(p1, r"\d{4}-\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}")
+
+        # BUG-007: concurrent _get_chroma_client() calls construct PersistentClient exactly once
+        created = []
+
+        class _FakeClient:
+            def __init__(self, path):
+                import time as _t
+                _t.sleep(0.02)
+                self.path = path
+                created.append(self)
+
+        fake_mod = types.SimpleNamespace(PersistentClient=_FakeClient)
+        prev_client = agent_tools._CHROMA_CLIENT
+        try:
+            agent_tools._CHROMA_CLIENT = None
+            with patch.dict(sys.modules, {"chromadb": fake_mod}):
+                with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+                    results = list(pool.map(lambda _: agent_tools._get_chroma_client(), range(8)))
+            self.assertEqual(len(created), 1, f"Expected single PersistentClient, got {len(created)}")
+            self.assertTrue(all(r is created[0] for r in results))
+        finally:
+            agent_tools._CHROMA_CLIENT = prev_client
+
     def test_aosp_project_source_dir_opt_and_qssi_resolution(self):
         web_dir = str(REPO_ROOT / "web")
         if web_dir not in sys.path:
