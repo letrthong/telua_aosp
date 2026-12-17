@@ -92,7 +92,10 @@ Description:
 Suggested fix:
   - Double-checked locking with _CHROMA_CLIENT_LOCK = threading.Lock().
   - Unit test: N threads race _get_chroma_client, assert single instance.
-
+------------------------------------------------------------------------------
+telua_web_ai.py:782-790: call_key bị tính 2 lần — lần đầu bằng json.dumps rồi ngay sau đó ghi đè bằng canonical_tool_key(). Lần tính đầu là dead code.
+urlopen(timeout=180) khá dài — kết hợp Flask dev server + chưa có /api/health → khó phát hiện khi server treo (BUG-006).
+🎯 Kết luận
 --------------------------------------------------------------------------------
   Running on http://127.0.0.1:8788
 Press CTRL+C to quit
