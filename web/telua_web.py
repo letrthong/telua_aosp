@@ -539,6 +539,7 @@ def _optimize_response_headers_and_gzip(response):
                     else:
                         gz_data = gzip.compress(fpath.read_bytes(), compresslevel=5)
                         _STATIC_GZIP_CACHE[path] = (st.st_size, st.st_mtime_ns, gz_data)
+                    response.close()
                     response.direct_passthrough = False
                     response.set_data(gz_data)
                     response.headers["Content-Encoding"] = "gzip"

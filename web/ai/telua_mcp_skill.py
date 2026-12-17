@@ -374,7 +374,10 @@ def save_mcp_skill_config(cfg: dict) -> dict:
                 s_id = local_path.replace("\\", "/").rstrip("/").split("/")[-1].lower().replace("-", "_").replace(".", "_")
             kept_ids.add(s_id.lower())
             is_priv = bool(s.get("visibility") == "private" or s.get("is_private"))
+            import uuid as _uuid
+            s_uuid = str(s.get("uuid") or "").strip() or str(_uuid.uuid4())
             entry = {
+                "uuid": s_uuid,
                 "id": s_id,
                 "name": name,
                 "local_path": local_path,
@@ -594,6 +597,7 @@ def get_all_configured_sources() -> List[dict]:
         final_br = str(s.get("branch", "")).strip() or detected.get("branch") or ""
 
         result.append({
+            "uuid": str(s.get("uuid") or "").strip(),
             "id": s_id,
             "name": s.get("name") or s_id,
             "repo_url": s.get("repo_url", ""),
@@ -615,6 +619,7 @@ def get_all_configured_sources() -> List[dict]:
 def serialize_mcp_source(s: dict, count_map: dict = None) -> dict:
     """Serialize a configured source dict for JSON API responses."""
     return {
+        "uuid": str(s.get("uuid") or "").strip(),
         "id": s["id"],
         "name": s["name"],
         "repo_url": s.get("repo_url", ""),
@@ -636,6 +641,7 @@ def _strip_source_runtime_fields(s: dict) -> dict:
     """Keep only persistent fields when rewriting the sources list."""
     is_priv = bool(s.get("visibility") == "private" or s.get("is_private"))
     return {
+        "uuid": str(s.get("uuid") or "").strip(),
         "id": str(s.get("id") or "").strip(),
         "name": str(s.get("name") or "").strip(),
         "local_path": str(s.get("local_path") or "").strip(),
@@ -683,7 +689,10 @@ def add_mcp_source(payload: dict) -> Tuple[Optional[dict], List[dict], str]:
     if not project or project == "__manage__":
         project = "aosp_aaos"
 
+    import uuid as _uuid
+    new_uuid = str(payload.get("uuid") or "").strip() or str(_uuid.uuid4())
     new_entry = {
+        "uuid": new_uuid,
         "id": raw_id,
         "name": name,
         "local_path": local_path,
@@ -715,10 +724,16 @@ def update_mcp_source(source_id: str, updates: dict) -> Tuple[Optional[dict], Li
     existing = get_all_configured_sources()
     merged = []
     matched = False
+    matched_id = ""
     for s in existing:
         item = _strip_source_runtime_fields(s)
-        if item["id"].lower() == target_id:
+        is_match = (
+            (item["uuid"] and item["uuid"].lower() == target_id)
+            or item["id"].lower() == target_id
+        )
+        if is_match:
             matched = True
+            matched_id = item["uuid"] or item["id"]
             if "name" in updates and str(updates["name"]).strip():
                 item["name"] = str(updates["name"]).strip()
             if "local_path" in updates and str(updates["local_path"]).strip():
@@ -747,12 +762,19 @@ def update_mcp_source(source_id: str, updates: dict) -> Tuple[Optional[dict], Li
     save_mcp_skill_config({"sources": merged})
     invalidate_skill_scan_cache()
     fresh = get_all_configured_sources()
-    updated = next((s for s in fresh if str(s.get("id") or "").lower() == target_id), None)
+    updated = next(
+        (
+            s for s in fresh
+            if (str(s.get("uuid") or "").lower() == matched_id.lower())
+            or (str(s.get("id") or "").lower() == target_id)
+        ),
+        None,
+    )
     return (serialize_mcp_source(updated) if updated else None), [serialize_mcp_source(s) for s in fresh], ""
 
 
 def delete_mcp_source(source_id: str) -> Tuple[Optional[dict], List[dict], str]:
-    """Atomically delete a single knowledge source by ID on the backend (and purge its VectorDB chunks)."""
+    """Atomically delete a single knowledge source by UUID or ID on the backend (and purge its VectorDB chunks)."""
     target_id = str(source_id or "").strip().lower()
     if not target_id:
         return None, [], "Missing source_id."
@@ -761,7 +783,9 @@ def delete_mcp_source(source_id: str) -> Tuple[Optional[dict], List[dict], str]:
     remaining = []
     removed = None
     for s in existing:
-        if str(s.get("id") or "").strip().lower() == target_id:
+        s_uuid = str(s.get("uuid") or "").strip().lower()
+        s_id = str(s.get("id") or "").strip().lower()
+        if (s_uuid and s_uuid == target_id) or s_id == target_id:
             removed = serialize_mcp_source(s)
         else:
             remaining.append(_strip_source_runtime_fields(s))

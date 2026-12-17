@@ -743,6 +743,108 @@ class TestAgentToolsAndProviders(unittest.TestCase):
         finally:
             agent_tools._CHROMA_CLIENT = prev_client
 
+    def test_health_endpoint_gzip_and_static_cache_headers(self):
+        web_dir = str(REPO_ROOT / "web")
+        if web_dir not in sys.path:
+            sys.path.insert(0, web_dir)
+        import telua_web
+
+        client = telua_web.app.test_client()
+        r_health = client.get("/api/health")
+        self.assertEqual(r_health.status_code, 200)
+        body = r_health.get_json()
+        self.assertTrue(body["ok"])
+        self.assertEqual(body["status"], "healthy")
+        self.assertGreaterEqual(int(body["threads_active"]), 1)
+
+        r_idx = client.get("/", headers={"Accept-Encoding": "gzip"})
+        self.assertEqual(r_idx.status_code, 200)
+        self.assertEqual(r_idx.headers.get("Content-Encoding"), "gzip")
+        self.assertIn("no-store", r_idx.headers.get("Cache-Control", ""))
+
+        r_css = client.get("/static/style.css?v=test_boot", headers={"Accept-Encoding": "gzip"})
+        self.assertEqual(r_css.status_code, 200)
+        self.assertEqual(r_css.headers.get("Content-Encoding"), "gzip")
+        self.assertIn("max-age=86400", r_css.headers.get("Cache-Control", ""))
+
+    def test_search_knowledge_lru_cache_invalidation_and_timeout_guard(self):
+        agent_tools.invalidate_search_knowledge_cache()
+        calls = []
+
+        def _fake_impl(a):
+            calls.append(a)
+            return "HIT_FROM_VDB"
+
+        with patch.object(agent_tools, "_tool_search_knowledge_impl", side_effect=_fake_impl):
+            r1 = agent_tools._tool_search_knowledge({"query": "  Java_Android   Locking "})
+            r2 = agent_tools._tool_search_knowledge({"query": "java_android locking"})
+            self.assertEqual(r1, "HIT_FROM_VDB")
+            self.assertEqual(r2, "HIT_FROM_VDB")
+            self.assertEqual(len(calls), 1, "Identical normalized query must hit in-memory LRU/TTL cache")
+
+            agent_tools.invalidate_search_knowledge_cache()
+            r3 = agent_tools._tool_search_knowledge({"query": "java_android locking"})
+            self.assertEqual(r3, "HIT_FROM_VDB")
+            self.assertEqual(len(calls), 2, "Cache invalidation must trigger a fresh query")
+
+        # Timeout guard must return [TIMEOUT] cleanly without caching the timeout
+        agent_tools.invalidate_search_knowledge_cache()
+        from concurrent.futures import TimeoutError as FuturesTimeoutError
+
+        class _TimeoutFuture:
+            def result(self, timeout=None):
+                raise FuturesTimeoutError()
+
+        class _FakePool:
+            def submit(self, fn, *a, **kw):
+                return _TimeoutFuture()
+
+        with patch("web.ai.ai_executors.get_search_pool", return_value=_FakePool()):
+            r_to = agent_tools._tool_search_knowledge({"query": "slow query"})
+            self.assertTrue(r_to.startswith("[TIMEOUT]"), r_to)
+            self.assertIn("list_telua_skills", r_to)
+
+    def test_bm25_pool_per_shard_timeout_does_not_hang_other_shards(self):
+        from concurrent.futures import TimeoutError as FuturesTimeoutError
+        from web.ai.db.chroma import store as chroma_store
+
+        with tempfile.TemporaryDirectory() as tmp:
+            vdb = chroma_store.ChromaVectorDB(base_dir=Path(tmp))
+            shards = [
+                ("stuck_shard", Path(tmp) / "s1", False),
+                ("fast_shard", Path(tmp) / "s2", False),
+            ]
+
+            class _FakeFut:
+                def __init__(self, key):
+                    self.key = key
+
+                def result(self, timeout=None):
+                    if self.key == "stuck_shard":
+                        raise FuturesTimeoutError()
+                    return ("rebuilt", 42)
+
+            class _FakePool:
+                def submit(self, fn, key, path, col_name):
+                    return _FakeFut(key)
+
+            with patch.object(vdb, "_iter_existing_shards", return_value=shards), \
+                 patch.object(chroma_store, "_get_bm25_pool", return_value=_FakePool()):
+                summary = vdb.warmup_bm25_snapshots(per_shard_timeout_s=5.0)
+            self.assertEqual(summary["timed_out"], 1)
+            self.assertEqual(summary["failed"], 1)
+            self.assertEqual(summary["rebuilt"], 1)
+            self.assertEqual(summary["shards"], [{"shard": "fast_shard", "docs": 42}])
+
+    def test_llm_http_timeout_default_and_clamping(self):
+        import os
+        with patch.dict(os.environ, {}, clear=False):
+            os.environ.pop("TELUA_LLM_TIMEOUT", None)
+            self.assertEqual(llm_providers._get_llm_http_timeout({}), 90)
+            self.assertEqual(llm_providers._get_llm_http_timeout({"timeout": 45}), 45)
+            self.assertEqual(llm_providers._get_llm_http_timeout({"timeout": 5}), 15)
+            self.assertEqual(llm_providers._get_llm_http_timeout({"timeout": 999}), 300)
+
     def test_aosp_project_source_dir_opt_and_qssi_resolution(self):
         web_dir = str(REPO_ROOT / "web")
         if web_dir not in sys.path:

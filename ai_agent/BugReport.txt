@@ -87,7 +87,6 @@ TESTING GAPS (STILL MISSING):
   - Unit test for the /api/ai/chat agent loop with a mocked LLM.
   - _cmd_is_blocked bypass payloads (rm -fr /, split flags, shell vars,
     base64 pipe) — see BUG-005.
-  - /api/health endpoint test (BUG-006).
   - Frontend JS smoke test verifying every $("#btn-...") id exists in index.html.
 
 ================================================================================

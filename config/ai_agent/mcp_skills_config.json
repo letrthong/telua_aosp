@@ -8,6 +8,7 @@
   "local_path": "repos/telua_skill/Java_Android",
   "sources": [
     {
+      "uuid": "3f98386a-b20a-4a5c-a75a-cc646e9ddb06",
       "id": "telua_skill",
       "name": "Telua Java/Android & AAOS",
       "local_path": "repos/telua_skill/Java_Android",
@@ -21,6 +22,7 @@
       "is_private": false
     },
     {
+      "uuid": "312050ba-950e-46cd-9bfb-442d3167deee",
       "id": "claude_code_java",
       "name": "Claude Code Java Agent Skills",
       "local_path": "repos/claude-code-java",

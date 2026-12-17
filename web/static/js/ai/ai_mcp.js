@@ -768,10 +768,51 @@ function renderAIMcpSourcesList() {
     container.innerHTML = `<div class="meta" style="padding:8px;text-align:center;">(No knowledge sources configured yet. Enter details below and click "➕ Add Source")</div>`;
     return;
   }
+  const buildEditProjectOpts = (curProj) => {
+    const cur = String(curProj || "").trim();
+    const seen = new Set();
+    const opts = [];
+    for (const p of (_aiProjects || [])) {
+      const pid = String(p?.id || "").trim();
+      if (!pid || seen.has(pid.toLowerCase())) continue;
+      if (p.enabled === false && pid.toLowerCase() !== cur.toLowerCase()) continue;
+      seen.add(pid.toLowerCase());
+      opts.push(`<option value="${esc(pid)}" ${pid.toLowerCase() === cur.toLowerCase() ? "selected" : ""}>${esc(p.name || pid)} (${esc(pid)})</option>`);
+    }
+    if (cur && !seen.has(cur.toLowerCase())) {
+      opts.unshift(`<option value="${esc(cur)}" selected>${esc(cur)}</option>`);
+    }
+    return opts.join("") || `<option value="${esc(cur || "aosp_aaos")}" selected>${esc(cur || "aosp_aaos")}</option>`;
+  };
+
+  const buildEditVersionOpts = (curVer) => {
+    const cur = String(curVer || "").trim();
+    const seen = new Set();
+    const opts = [];
+    const hasAutoInList = (_aiAospVersions || []).some(v => String(v?.id || "").trim().toLowerCase() === "auto");
+    if (!hasAutoInList) {
+      opts.push(`<option value="" ${!cur ? "selected" : ""}>⚡ Auto-detect</option>`);
+    }
+    for (const v of (_aiAospVersions || [])) {
+      const vid = String(v?.id || "").trim();
+      if (!vid || seen.has(vid.toLowerCase())) continue;
+      seen.add(vid.toLowerCase());
+      const isAuto = vid.toLowerCase() === "auto" || Boolean(v.is_auto);
+      const val = isAuto ? "" : vid;
+      const selected = isAuto ? (!cur) : (vid.toLowerCase() === cur.toLowerCase());
+      opts.push(`<option value="${esc(val)}" ${selected ? "selected" : ""}>${esc(v.name || vid)}</option>`);
+    }
+    if (cur && !seen.has(cur.toLowerCase())) {
+      opts.push(`<option value="${esc(cur)}" selected>${esc(cur)}</option>`);
+    }
+    return opts.join("");
+  };
+
   container.innerHTML = _aiMcpSources.map((s, idx) => {
+    const srcKey = s.uuid || s.id;
     const isOk = s.exists !== false;
     const isPriv = (s.visibility === "private" || s.is_private === true);
-    const isEditing = _aiMcpEditingSourceId && _aiMcpEditingSourceId === s.id;
+    const isEditing = _aiMcpEditingSourceId && _aiMcpEditingSourceId === srcKey;
     const visBadge = `
       <span class="chip ai-mcp-src-vis-toggle" data-idx="${idx}" style="font-size:10px;padding:1px 6px;cursor:pointer;border:1px solid ${isPriv ? 'rgba(255,165,0,0.3)' : 'rgba(56,139,253,0.3)'};background:${isPriv ? 'rgba(255,165,0,0.12)' : 'rgba(56,139,253,0.12)'};color:${isPriv ? '#f0883e' : '#58a6ff'};" title="Click to toggle between Private (stored in overlay, git-ignored) and Public (shared via git) — saves immediately on backend">
         ${isPriv ? '🔒 Private' : '🌐 Public'}
@@ -788,15 +829,18 @@ function renderAIMcpSourcesList() {
       : '';
 
     const editForm = isEditing ? `
-      <div class="ai-mcp-src-edit-box" data-id="${esc(s.id)}" style="margin-top:6px;padding:8px;border-top:1px dashed var(--border);display:grid;grid-template-columns:1fr 1fr;gap:6px;">
+      <div class="ai-mcp-src-edit-box" data-key="${esc(srcKey)}" style="margin-top:6px;padding:8px;border-top:1px dashed var(--border);display:grid;grid-template-columns:1fr 1fr;gap:6px;">
         <input type="text" class="term-input ai-mcp-edit-name" value="${esc(s.name || '')}" placeholder="Source name" style="font-size:11px;padding:3px 6px;">
         <input type="text" class="term-input mono ai-mcp-edit-path" value="${esc(s.local_path || '')}" placeholder="Local folder path" style="font-size:11px;padding:3px 6px;">
-        <input type="text" class="term-input mono ai-mcp-edit-project" value="${esc(s.project || '')}" placeholder="Project ID (e.g. aosp_aaos)" style="font-size:11px;padding:3px 6px;">
-        <input type="text" class="term-input mono ai-mcp-edit-version" value="${esc(s.aosp_version || '')}" placeholder="Version (e.g. a16, leave blank for auto)" style="font-size:11px;padding:3px 6px;">
+        <select class="theme-select ai-mcp-edit-project" style="font-size:11px;padding:4px 6px;" title="Project Target">${buildEditProjectOpts(s.project)}</select>
+        <select class="theme-select ai-mcp-edit-version" style="font-size:11px;padding:4px 6px;" title="AOSP / Target Version">${buildEditVersionOpts(s.aosp_version)}</select>
         <input type="text" class="term-input mono ai-mcp-edit-url" value="${esc(s.repo_url || '')}" placeholder="Git URL (optional)" style="grid-column:1 / -1;font-size:11px;padding:3px 6px;">
-        <div style="grid-column:1 / -1;display:flex;justify-content:flex-end;gap:6px;">
-          <button type="button" class="btn btn-xs ai-mcp-edit-cancel">Cancel</button>
-          <button type="button" class="btn btn-xs primary ai-mcp-edit-save" data-id="${esc(s.id)}">💾 Save</button>
+        <div style="grid-column:1 / -1;display:flex;justify-content:space-between;align-items:center;gap:6px;">
+          <span class="meta mono" style="font-size:9.5px;opacity:0.75;">${s.uuid ? `uuid: ${esc(s.uuid)}` : `id: ${esc(s.id)}`}</span>
+          <div style="display:flex;gap:6px;">
+            <button type="button" class="btn btn-xs ai-mcp-edit-cancel">Cancel</button>
+            <button type="button" class="btn btn-xs primary ai-mcp-edit-save" data-key="${esc(srcKey)}">💾 Save</button>
+          </div>
         </div>
       </div>
     ` : "";
@@ -819,7 +863,7 @@ function renderAIMcpSourcesList() {
             </div>
           </div>
           ${gitSyncBtn}
-          <button type="button" class="btn btn-xs ghost ai-mcp-src-edit" data-id="${esc(s.id)}" style="padding:2px 7px;font-size:11px;" title="Edit this source">✏️</button>
+          <button type="button" class="btn btn-xs ghost ai-mcp-src-edit" data-key="${esc(srcKey)}" style="padding:2px 7px;font-size:11px;" title="Edit this source">✏️</button>
           <button type="button" class="btn danger ai-mcp-src-del" data-idx="${idx}" style="padding:2px 7px;font-size:11px;" title="Delete this source">🗑</button>
         </div>
         ${editForm}
@@ -831,11 +875,12 @@ function renderAIMcpSourcesList() {
     btn.addEventListener("click", async (e) => {
       const idx = parseInt(e.currentTarget.dataset.idx, 10);
       const src = _aiMcpSources[idx];
-      if (!src?.id) return;
+      const srcKey = src?.uuid || src?.id;
+      if (!srcKey) return;
       const wasPriv = (src.visibility === "private" || src.is_private === true);
       const nextVis = wasPriv ? "public" : "private";
       try {
-        const res = await api(`/api/ai/mcp/sources/${encodeURIComponent(src.id)}`, {
+        const res = await api(`/api/ai/mcp/sources/${encodeURIComponent(srcKey)}`, {
           method: "PUT",
           body: JSON.stringify({ visibility: nextVis, is_private: !wasPriv }),
         });
@@ -853,10 +898,11 @@ function renderAIMcpSourcesList() {
     cb.addEventListener("change", async (e) => {
       const idx = parseInt(e.currentTarget.dataset.idx, 10);
       const src = _aiMcpSources[idx];
-      if (!src?.id) return;
+      const srcKey = src?.uuid || src?.id;
+      if (!srcKey) return;
       const nextEnabled = Boolean(e.currentTarget.checked);
       try {
-        const res = await api(`/api/ai/mcp/sources/${encodeURIComponent(src.id)}`, {
+        const res = await api(`/api/ai/mcp/sources/${encodeURIComponent(srcKey)}`, {
           method: "PUT",
           body: JSON.stringify({ enabled: nextEnabled }),
         });
@@ -873,8 +919,8 @@ function renderAIMcpSourcesList() {
 
   container.querySelectorAll(".ai-mcp-src-edit").forEach(btn => {
     btn.addEventListener("click", (e) => {
-      const sid = e.currentTarget.dataset.id || "";
-      _aiMcpEditingSourceId = (_aiMcpEditingSourceId === sid) ? "" : sid;
+      const skey = e.currentTarget.dataset.key || "";
+      _aiMcpEditingSourceId = (_aiMcpEditingSourceId === skey) ? "" : skey;
       renderAIMcpSourcesList();
     });
   });
@@ -889,9 +935,9 @@ function renderAIMcpSourcesList() {
   container.querySelectorAll(".ai-mcp-edit-save").forEach(btn => {
     btn.addEventListener("click", async (e) => {
       const b = e.currentTarget;
-      const sid = b.dataset.id || "";
+      const skey = b.dataset.key || "";
       const box = b.closest(".ai-mcp-src-edit-box");
-      if (!sid || !box) return;
+      if (!skey || !box) return;
       const payload = {
         name: (box.querySelector(".ai-mcp-edit-name")?.value || "").trim(),
         local_path: (box.querySelector(".ai-mcp-edit-path")?.value || "").trim(),
@@ -906,12 +952,12 @@ function renderAIMcpSourcesList() {
       b.disabled = true;
       b.textContent = "⏳…";
       try {
-        await api(`/api/ai/mcp/sources/${encodeURIComponent(sid)}`, {
+        await api(`/api/ai/mcp/sources/${encodeURIComponent(skey)}`, {
           method: "PUT",
           body: JSON.stringify(payload),
         });
         _aiMcpEditingSourceId = "";
-        toast("Source Updated 💾", `Saved changes to "${payload.name || sid}".`, "ok", 2800);
+        toast("Source Updated 💾", `Saved changes to "${payload.name || skey}".`, "ok", 2800);
         await loadAIMcpStatus();
       } catch (err) {
         toast("Edit Source Failed", err.message, "err");
@@ -955,7 +1001,8 @@ function renderAIMcpSourcesList() {
     btn.addEventListener("click", async (e) => {
       const idx = parseInt(e.currentTarget.dataset.idx, 10);
       const src = _aiMcpSources[idx];
-      if (!src?.id) return;
+      const srcKey = src?.uuid || src?.id;
+      if (!srcKey) return;
       const name = src.name || src.id || "this source";
       const ok = await confirmDialog({
         title: "Delete Knowledge Source?",
@@ -969,7 +1016,7 @@ function renderAIMcpSourcesList() {
       if (!ok) return;
 
       try {
-        await api(`/api/ai/mcp/sources/${encodeURIComponent(src.id)}`, { method: "DELETE" });
+        await api(`/api/ai/mcp/sources/${encodeURIComponent(srcKey)}`, { method: "DELETE" });
         toast("Source Deleted 🗑", `Removed "${name}" and cleaned its VectorDB data.`, "ok", 4000);
         await loadAIMcpStatus();
       } catch (err) {
