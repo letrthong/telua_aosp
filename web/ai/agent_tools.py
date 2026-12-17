@@ -1521,17 +1521,64 @@ def _filter_rag_records(records: list, allow_private: bool, limit: int, query: s
 
 
 _SEARCH_WARMED_UP = False
+_VDB_QUERY_CACHE_LOCK = threading.Lock()
+_VDB_QUERY_CACHE: "dict" = {}  # insertion-ordered dict used as LRU + TTL cache: key -> (ts, result_str)
+_VDB_QUERY_CACHE_TTL = 600.0   # 10 minutes
+_VDB_QUERY_CACHE_MAX = 128
+
+
+def invalidate_search_knowledge_cache() -> None:
+    """Clear in-memory VectorDB query cache (called after VectorDB sync or save_training_knowledge)."""
+    with _VDB_QUERY_CACHE_LOCK:
+        _VDB_QUERY_CACHE.clear()
+
+
+def _make_vdb_cache_key(args: dict, allow_private: bool) -> Tuple:
+    q_norm = re.sub(r"\s+", " ", str(args.get("query", "")).strip()).lower()
+    project = _clean_filter_val(args.get("project")) or _clean_filter_val(getattr(_CHAT_CTX, "project", ""))
+    source_id = _clean_filter_val(args.get("source_id"))
+    versions = tuple(_parse_version_list(args.get("aosp_versions")))
+    aosp_version = (
+        (versions[0] if len(versions) == 1 else "")
+        or _clean_filter_val(args.get("aosp_version"))
+        or _clean_filter_val(getattr(_CHAT_CTX, "aosp_version", ""))
+    )
+    n_res = args.get("n_results")
+    try:
+        n_res_key = int(n_res) if n_res is not None else -1
+    except (TypeError, ValueError):
+        n_res_key = -1
+    return (q_norm, project, aosp_version, versions, source_id, n_res_key, bool(allow_private))
 
 
 def _tool_search_knowledge(args: dict) -> str:
-    """Timeout-guarded wrapper around VectorDB search using bounded ThreadPoolExecutor.
+    """Timeout-guarded & LRU/TTL-cached wrapper around VectorDB search using bounded ThreadPoolExecutor.
 
-    Allows a 75s grace window on the first cold-start call (loading local bge-m3/ONNX
-    embedding model over HGFS), then enforces a strict 30s timeout once warm.
+    - Identical queries return instantly (<0.1ms) from in-memory LRU/TTL cache (auto-invalidated on sync/save).
+    - Allows a 75s grace window on the first cold-start call (loading local bge-m3/ONNX
+      embedding model over HGFS), then enforces a strict 30s timeout once warm.
     """
     global _SEARCH_WARMED_UP
     from concurrent.futures import TimeoutError as FuturesTimeoutError
     from .ai_executors import get_search_pool
+
+    query = str((args or {}).get("query", "")).strip()
+    if not query:
+        return "[ERROR] missing 'query' parameter"
+
+    allow_private = bool(get_ai_guardrails().get("allow_private_in_rag", False))
+    cache_key = _make_vdb_cache_key(args, allow_private)
+    now_t = time.monotonic()
+    with _VDB_QUERY_CACHE_LOCK:
+        entry = _VDB_QUERY_CACHE.get(cache_key)
+        if entry is not None:
+            ts, cached_out = entry
+            if (now_t - ts) <= _VDB_QUERY_CACHE_TTL:
+                # Refresh LRU position
+                _VDB_QUERY_CACHE.pop(cache_key, None)
+                _VDB_QUERY_CACHE[cache_key] = (ts, cached_out)
+                return cached_out
+            _VDB_QUERY_CACHE.pop(cache_key, None)
 
     ctx_snapshot = dict(getattr(_CHAT_CTX, "__dict__", {}))
 
@@ -1548,6 +1595,12 @@ def _tool_search_knowledge(args: dict) -> str:
     try:
         out = fut.result(timeout=timeout_s) or "(No knowledge results.)"
         _SEARCH_WARMED_UP = True
+        if not out.startswith(("[ERROR", "[TIMEOUT", "[BLOCKED")):
+            with _VDB_QUERY_CACHE_LOCK:
+                _VDB_QUERY_CACHE.pop(cache_key, None)
+                _VDB_QUERY_CACHE[cache_key] = (time.monotonic(), out)
+                while len(_VDB_QUERY_CACHE) > _VDB_QUERY_CACHE_MAX:
+                    _VDB_QUERY_CACHE.pop(next(iter(_VDB_QUERY_CACHE)), None)
         return out
     except FuturesTimeoutError:
         return (
@@ -1658,6 +1711,7 @@ def _tool_save_training_knowledge(args: dict) -> str:
             aosp_version=aosp_version,
             collection_name=CHROMA_COLLECTION_NAME,
         )
+        invalidate_search_knowledge_cache()
         return f"✓ Successfully persisted to VectorDB ({vdb.backend_name}) shard '{s_key}': id={doc_id}, topic={topic}, {len(content)} chars."
     except Exception as exc:
         return f"[ERROR saving to VectorDB] {exc}"

@@ -946,6 +946,11 @@ SCAN_CACHE_TTL_S = 120.0
 def invalidate_skill_scan_cache() -> None:
     with _SCAN_LOCK:
         _SCAN_CACHE.update({"key": None, "ts": 0.0, "items": None})
+    try:
+        from .agent_tools import invalidate_search_knowledge_cache
+        invalidate_search_knowledge_cache()
+    except Exception:
+        pass
 
 
 def _sources_cache_key(sources: List[dict]) -> str:
