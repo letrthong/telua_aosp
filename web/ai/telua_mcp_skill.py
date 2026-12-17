@@ -98,19 +98,29 @@ PRIVATE_SOURCES_FILE_PATH = "config/overlay/ai_agent/mcp_skills_private.json"
 
 
 def get_private_sources() -> List[dict]:
-    """Read private skill sources from git-ignored overlay file."""
+    """Read private skill sources from git-ignored overlay file (auto-backfilling missing UUIDs)."""
     p = _repo_root() / PRIVATE_SOURCES_FILE_PATH
     if p.is_file():
         try:
             data = json.loads(p.read_text(encoding="utf-8"))
             if isinstance(data, dict) and isinstance(data.get("sources"), list):
+                import uuid as _uuid
                 res = []
+                backfilled = False
                 for s in data["sources"]:
                     if isinstance(s, dict):
                         item = dict(s)
+                        if not str(item.get("uuid") or "").strip():
+                            item["uuid"] = str(_uuid.uuid4())
+                            backfilled = True
                         item["visibility"] = "private"
                         item["is_private"] = True
                         res.append(item)
+                if backfilled:
+                    try:
+                        p.write_text(json.dumps({"sources": res}, indent=2, ensure_ascii=False), encoding="utf-8")
+                    except OSError:
+                        pass
                 return res
         except Exception:
             pass
@@ -118,13 +128,15 @@ def get_private_sources() -> List[dict]:
 
 
 def save_private_sources(sources: List[dict]) -> None:
-    """Save private skill sources to git-ignored overlay file."""
+    """Save private skill sources to git-ignored overlay file (ensuring every entry has a UUID)."""
+    import uuid as _uuid
     p = _repo_root() / PRIVATE_SOURCES_FILE_PATH
     p.parent.mkdir(parents=True, exist_ok=True)
     cleaned = []
     for s in sources:
         if isinstance(s, dict):
             item = dict(s)
+            item["uuid"] = str(item.get("uuid") or "").strip() or str(_uuid.uuid4())
             item["visibility"] = "private"
             item["is_private"] = True
             cleaned.append(item)
@@ -248,6 +260,19 @@ def get_mcp_skill_config() -> dict:
         try:
             data = json.loads(path.read_text(encoding="utf-8", errors="replace"))
             if isinstance(data, dict):
+                # Auto-backfill persistent UUIDs for legacy sources stored without one
+                if isinstance(data.get("sources"), list) and data["sources"]:
+                    import uuid as _uuid
+                    backfilled = False
+                    for s in data["sources"]:
+                        if isinstance(s, dict) and not str(s.get("uuid") or "").strip():
+                            s["uuid"] = str(_uuid.uuid4())
+                            backfilled = True
+                    if backfilled:
+                        try:
+                            path.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
+                        except OSError:
+                            pass
                 default_cfg.update(data)
                 # Ensure sources list exists
                 if "sources" not in data or not data.get("sources"):
@@ -733,6 +758,9 @@ def update_mcp_source(source_id: str, updates: dict) -> Tuple[Optional[dict], Li
         )
         if is_match:
             matched = True
+            if not item["uuid"]:
+                import uuid as _uuid
+                item["uuid"] = str(_uuid.uuid4())
             matched_id = item["uuid"] or item["id"]
             if "name" in updates and str(updates["name"]).strip():
                 item["name"] = str(updates["name"]).strip()

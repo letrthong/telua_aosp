@@ -423,6 +423,43 @@
     }
   }
 
+  async function wipeAllAIVectorDb() {
+    const ok = await confirmDialog({
+      title: "Delete ALL VectorDB Data?",
+      message: "Permanently delete all local VectorDB shards, BM25 indices, and incremental sync hash caches?",
+      detail: "This removes every indexed shard under ai_agent/data/shards/ and resets all sync hashes. Your configured Knowledge Sources and source files are NOT affected.",
+      hint: "⚠️ This action cannot be undone. Run '🔄 Sync to ChromaDB' afterward to rebuild the index from scratch.",
+      confirmText: "Yes, Delete All DB",
+      cancelText: "Cancel",
+      icon: "🗑️",
+    });
+    if (!ok) return;
+
+    const btn = $("#btn-ai-vdb-wipe");
+    const out = $("#ai-emb-result");
+    if (btn) { btn.disabled = true; btn.textContent = "⏳ Deleting…"; }
+    if (out) { out.textContent = "Deleting all VectorDB shards & hash caches…"; out.style.color = ""; }
+    try {
+      const res = await api("/api/ai/vectordb/wipe", {
+        method: "POST",
+        body: JSON.stringify({ confirm: true }),
+      });
+      if (out) { out.textContent = `✅ ${res.message || "VectorDB deleted!"}`; out.style.color = "#3fb950"; }
+      toast("VectorDB Deleted 🗑️", res.message || "All VectorDB shards deleted.", "ok", 5500);
+      if (typeof loadAIMcpStatus === "function") {
+        loadAIMcpStatus();
+      }
+      if (typeof loadAIChromaStatus === "function") {
+        loadAIChromaStatus();
+      }
+    } catch (err) {
+      if (out) { out.textContent = `❌ ${err.message}`; out.style.color = "#f85149"; }
+      toast("Delete VectorDB Failed ❌", err.message, "err", 6500);
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = "🗑️ Delete All DB"; }
+    }
+  }
+
   async function loadAIGuardrails() {
     try {
       const res = await api("/api/ai/guardrails");

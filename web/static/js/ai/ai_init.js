@@ -199,6 +199,7 @@ async function initAI() {
     $("#ai-emb-bge-runtime")?.addEventListener("change", _syncAIEmbedModelUI);
     $("#btn-ai-emb-test")?.addEventListener("click", testAIEmbeddingModel);
     $("#btn-ai-emb-save")?.addEventListener("click", saveAIEmbeddingModel);
+    $("#btn-ai-vdb-wipe")?.addEventListener("click", wipeAllAIVectorDb);
     $("#btn-ai-notify-save")?.addEventListener("click", saveAINotifyConfig);
     $("#btn-ai-notify-test")?.addEventListener("click", testAINotifyTelegram);
     $("#btn-ai-notify-read")?.addEventListener("click", readAINotifyMessages);

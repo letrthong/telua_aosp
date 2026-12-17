@@ -2196,6 +2196,35 @@ def api_ai_vectordb_embedding_post():
     return jsonify({"ok": True, "message": msg, "vectordb": pub_cfg})
 
 
+@ai_bp.post("/api/ai/vectordb/wipe")
+def api_ai_vectordb_wipe():
+    """Permanently delete all local VectorDB shards, BM25 sidecars, and incremental sync hash caches.
+
+    Requires explicit `confirm: true`. Gracefully drains any running sync before wiping.
+    """
+    from .db import wipe_vector_db_data
+    from .telua_mcp_skill import drain_sync_on_shutdown, invalidate_skill_scan_cache
+
+    data = request.get_json(silent=True) or {}
+    if not bool(data.get("confirm", False)):
+        return jsonify({"ok": False, "error": "Explicit confirmation ('confirm': true) is required to delete all VectorDB data."}), 400
+
+    drain = drain_sync_on_shutdown(timeout_s=5.0)
+    if drain.get("was_running") and not drain.get("drained"):
+        return jsonify({"ok": False, "error": "A VectorDB sync is still running and could not be stopped in time. Cancel it first and retry."}), 409
+
+    res = wipe_vector_db_data()
+    invalidate_skill_scan_cache()
+    n_shards = res.get("deleted_shards", 0)
+    n_hashes = res.get("deleted_hashes", 0)
+    return jsonify({
+        "ok": True,
+        "deleted_shards": n_shards,
+        "deleted_hashes": n_hashes,
+        "message": f"Deleted {n_shards} VectorDB shard(s) and {n_hashes} hash cache file(s). Run Sync to re-index.",
+    })
+
+
 @ai_bp.post("/api/ai/mcp/config/import")
 def api_ai_mcp_config_import():
     """Import knowledge sources from an uploaded JSON file (export format).

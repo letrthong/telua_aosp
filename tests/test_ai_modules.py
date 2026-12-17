@@ -1020,6 +1020,86 @@ class TestAgentToolsAndProviders(unittest.TestCase):
             self.assertEqual(bm25_called, [], "BM25 warmup must be skipped when sync is cancelled/drained")
             self.assertFalse(telua_mcp_skill._CHROMA_LOCK.locked())
 
+    def test_vectordb_wipe_endpoint_requires_confirm(self):
+        """POST /api/ai/vectordb/wipe rejects unconfirmed calls (400) and wipes cleanly when confirm=True."""
+        import importlib
+        import web.telua_web as telua_web
+        vdb_pkg = importlib.import_module("ai.db")
+        mcp_mod = importlib.import_module("ai.telua_mcp_skill")
+
+        client = telua_web.app.test_client()
+
+        # 1. Missing confirm -> 400
+        r_no = client.post("/api/ai/vectordb/wipe", json={})
+        self.assertEqual(r_no.status_code, 400)
+        self.assertFalse(r_no.get_json().get("ok"))
+
+        # 2. Confirmed -> drains sync, calls wipe_vector_db_data, returns 200
+        with patch.object(mcp_mod, "drain_sync_on_shutdown", return_value={"was_running": False, "drained": True, "elapsed_s": 0.0}) as m_drain, \
+             patch.object(mcp_mod, "invalidate_skill_scan_cache", return_value=None) as m_inv, \
+             patch.object(vdb_pkg, "wipe_vector_db_data", return_value={"deleted_shards": 3, "deleted_hashes": 1}) as m_wipe:
+            r_ok = client.post("/api/ai/vectordb/wipe", json={"confirm": True})
+            self.assertEqual(r_ok.status_code, 200)
+            body = r_ok.get_json()
+            self.assertTrue(body.get("ok"))
+            self.assertEqual(body.get("deleted_shards"), 3)
+            self.assertEqual(body.get("deleted_hashes"), 1)
+            m_drain.assert_called_once()
+            m_wipe.assert_called_once()
+            m_inv.assert_called_once()
+
+    def test_mcp_sources_auto_backfills_missing_uuids(self):
+        """Legacy public/private sources missing 'uuid' are auto-backfilled and persisted on load, and updatable by id or uuid."""
+        from web.ai import telua_mcp_skill
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            pub_cfg = root / "config" / "json" / "ai_agent" / "mcp_skills_config.json"
+            priv_cfg = root / "config" / "overlay" / "ai_agent" / "mcp_skills_private.json"
+            pub_cfg.parent.mkdir(parents=True, exist_ok=True)
+            priv_cfg.parent.mkdir(parents=True, exist_ok=True)
+
+            pub_cfg.write_text(json.dumps({
+                "sources": [{
+                    "id": "legacy_pub",
+                    "name": "Legacy Public Source",
+                    "local_path": "repos/legacy_pub",
+                    "project": "aosp_aaos",
+                    "aosp_version": "a15",
+                    "enabled": True,
+                }]
+            }), encoding="utf-8")
+            priv_cfg.write_text(json.dumps({
+                "sources": [{
+                    "id": "legacy_priv",
+                    "name": "Legacy Private Source",
+                    "local_path": "repos/legacy_priv",
+                    "project": "aosp_aaos",
+                    "aosp_version": "a16",
+                    "enabled": True,
+                }]
+            }), encoding="utf-8")
+
+            with patch.object(telua_mcp_skill, "_repo_root", return_value=root), \
+                 patch.object(telua_mcp_skill, "_config_path", return_value=pub_cfg):
+                first = telua_mcp_skill.get_all_configured_sources()
+                by_id = {s["id"]: s for s in first}
+                self.assertTrue(by_id["legacy_pub"]["uuid"], "Public source must get auto-backfilled uuid")
+                self.assertTrue(by_id["legacy_priv"]["uuid"], "Private source must get auto-backfilled uuid")
+
+                # Verify persisted to disk & stable on second read
+                second = telua_mcp_skill.get_all_configured_sources()
+                by_id2 = {s["id"]: s for s in second}
+                self.assertEqual(by_id["legacy_pub"]["uuid"], by_id2["legacy_pub"]["uuid"])
+                self.assertEqual(by_id["legacy_priv"]["uuid"], by_id2["legacy_priv"]["uuid"])
+
+                # Update by legacy id still works and preserves the uuid
+                updated, _all, err = telua_mcp_skill.update_mcp_source("legacy_pub", {"name": "Renamed Legacy Public"})
+                self.assertEqual(err, "")
+                self.assertIsNotNone(updated)
+                self.assertEqual(updated["name"], "Renamed Legacy Public")
+                self.assertEqual(updated["uuid"], by_id["legacy_pub"]["uuid"])
+
     def test_aosp_project_source_dir_opt_and_qssi_resolution(self):
         web_dir = str(REPO_ROOT / "web")
         if web_dir not in sys.path:
