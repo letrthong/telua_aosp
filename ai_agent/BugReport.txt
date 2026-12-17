@@ -265,6 +265,48 @@ search_knowledge is a different backend, and it timed out on my last attempt. I 
 Next step
 I can read the relevant rules with get_telua_skill now. The plan.md edits are still waiting for your Approve, and I'd continue with tasks.md and spec.md after that. Which do you want first?
 --------------------------------------------------------------------------------
+but i provvide interface for vectordb , but can not connect now ?
+💭 I'll retry the VectorDB call now to see the exact error.
+🔧 search_knowledge query=volume group mute focus loss n_results=1
+[TIMEOUT] search_knowledge exceeded 30s (local embedding model cold-start or VectorDB busy). Proceed using grep_search, read_file, or get_aosp_project_info instead.
+I retried just now and search_knowledge timed out again after 30 seconds. The error text is:
+[TIMEOUT] search_knowledge exceeded 30s (local embedding model cold-start or VectorDB busy)
+What this tells us
+The call reaches the tool. It isn't rejected, and it isn't a "not configured" error.
+It then waits 30 seconds and gives up. The tool wrapper adds the "cold-start or busy" wording. I can't see the real cause from here.
+So I can't say whether your interface is down, hanging, or just slow. I only know it doesn't answer in 30 seconds.
+Likely causes
+The embedding model loads on the first query. If loading takes more than 30 seconds, every call times out, and the model may never finish warming up. Check whether the process is still loading after the timeout.
+The VectorDB service isn't running, or it's on a different port or path than the toolkit expects. The call would then hang instead of failing fast.
+It's busy re-indexing. A heavy index job can block queries.
+The shard is large or locked. The tool says the DB is sharded. One slow or locked shard could stall the whole query.
+What you can check
+Look at the toolkit or server log for the VectorDB process when I make a call. You should see whether the request arrives and where it blocks.
+Query the interface directly from the UI's Knowledge tab, or with a curl call against your endpoint. If that is also slow, the problem is in the service. If it's fast, the problem is in the tool wrapper.
+Raise the 30-second timeout in the toolkit config, if it has one, and run one query to warm the model.
+Confirm the Knowledge source and project settings point at the interface you built.
+If you tell me the endpoint or the command that starts it, I can run read-only checks through run_tel, such as a process or port check. I can't change the interface itself.but i provvide interface for vectordb , but can not connect now ?
+💭 I'll retry the VectorDB call now to see the exact error.
+🔧 search_knowledge query=volume group mute focus loss n_results=1
+[TIMEOUT] search_knowledge exceeded 30s (local embedding model cold-start or VectorDB busy). Proceed using grep_search, read_file, or get_aosp_project_info instead.
+I retried just now and search_knowledge timed out again after 30 seconds. The error text is:
+[TIMEOUT] search_knowledge exceeded 30s (local embedding model cold-start or VectorDB busy)
+What this tells us
+The call reaches the tool. It isn't rejected, and it isn't a "not configured" error.
+It then waits 30 seconds and gives up. The tool wrapper adds the "cold-start or busy" wording. I can't see the real cause from here.
+So I can't say whether your interface is down, hanging, or just slow. I only know it doesn't answer in 30 seconds.
+Likely causes
+The embedding model loads on the first query. If loading takes more than 30 seconds, every call times out, and the model may never finish warming up. Check whether the process is still loading after the timeout.
+The VectorDB service isn't running, or it's on a different port or path than the toolkit expects. The call would then hang instead of failing fast.
+It's busy re-indexing. A heavy index job can block queries.
+The shard is large or locked. The tool says the DB is sharded. One slow or locked shard could stall the whole query.
+What you can check
+Look at the toolkit or server log for the VectorDB process when I make a call. You should see whether the request arrives and where it blocks.
+Query the interface directly from the UI's Knowledge tab, or with a curl call against your endpoint. If that is also slow, the problem is in the service. If it's fast, the problem is in the tool wrapper.
+Raise the 30-second timeout in the toolkit config, if it has one, and run one query to warm the model.
+Confirm the Knowledge source and project settings point at the interface you built.
+If you tell me the endpoint or the command that starts it, I can run read-only checks through run_tel, such as a process or port check. I can't change the interface itself.
+----------------------------------------------------------------------------------------------------
   STILL MISSING:
     - Unit test for the /api/ai/chat agent loop with a mocked LLM.
     - _cmd_is_blocked bypass payloads (rm -fr /, split flags, shell vars,
