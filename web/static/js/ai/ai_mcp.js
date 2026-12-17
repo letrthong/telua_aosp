@@ -42,26 +42,13 @@ function _syncAIMcpNewSourceTypeUI() {
   }
 }
 
-const DEFAULT_AOSP_VERSIONS = [
-  { id: "auto", name: "⚡ Auto-detect (A12-A16+)", is_auto: true },
-  { id: "a16", name: "Android 16 (Baklava)" },
-  { id: "a15", name: "Android 15 (VanillaIceCream)" },
-  { id: "a14", name: "Android 14 (UpsideDownCake)" },
-  { id: "a13", name: "Android 13 (Tiramisu)" },
-  { id: "a12", name: "Android 12 (SnowCone)" },
-  { id: "v1", name: "Version 1 (v1)" },
-  { id: "v2", name: "Version 2 (v2)" },
-  { id: "v3", name: "Version 3 (v3)" },
-  { id: "v4", name: "Version 4 (v4)" },
-  { id: "v5", name: "Version 5 (v5)" },
-];
-const DEFAULT_PROJECTS = [
-  { id: "code_skill", name: "Code Skills (Java / Android / Best Practices)", enabled: true },
-  { id: "aosp_aaos", name: "AOSP AAOS (Android Automotive)", enabled: true },
-];
-let _aiProjects = [...DEFAULT_PROJECTS];
-let _aiAospVersions = [...DEFAULT_AOSP_VERSIONS];
+// Loaded exclusively from backend (/api/ai/mcp/config & /api/ai/mcp/sources) — no frontend hardcoding
+let _aiProjects = [];
+let _aiAospVersions = [];
 let _aiMcpSources = [];
+let _aiMcpSourcesLoaded = false;
+let _aiMcpSourcesError = "";
+let _aiMcpEditingSourceId = "";
 let _aiChromaShards = [];
 
 function renderAIChatContextSelects() {
@@ -757,7 +744,26 @@ async function searchAIMcpConfluence() {
 
 function renderAIMcpSourcesList() {
   const container = $("#ai-mcp-sources-list");
+  const toolbar = $("#ai-mcp-sources-toolbar");
+  const addBox = $("#ai-mcp-add-source-box");
+  if (toolbar) toolbar.classList.toggle("hidden", !_aiMcpSourcesLoaded);
+  if (addBox) addBox.classList.toggle("hidden", !_aiMcpSourcesLoaded);
   if (!container) return;
+
+  if (!_aiMcpSourcesLoaded) {
+    if (_aiMcpSourcesError) {
+      container.innerHTML =
+        `<div style="padding:10px 12px;border:1px solid rgba(248,81,73,0.45);background:rgba(248,81,73,0.08);border-radius:6px;display:flex;align-items:center;justify-content:space-between;gap:10px;flex-wrap:wrap;">` +
+        `<div style="font-size:11px;color:#f85149;">⚠️ <b>Failed to load Configured Knowledge Sources from backend:</b> ${esc(_aiMcpSourcesError)}</div>` +
+        `<button type="button" class="btn btn-xs primary ai-mcp-src-retry" style="white-space:nowrap;">⟳ Refresh</button>` +
+        `</div>`;
+      container.querySelector(".ai-mcp-src-retry")?.addEventListener("click", () => loadAIMcpStatus());
+    } else {
+      container.innerHTML = `<div class="meta" style="padding:8px;text-align:center;">⏳ Loading Configured Knowledge Sources from backend…</div>`;
+    }
+    return;
+  }
+
   if (!_aiMcpSources.length) {
     container.innerHTML = `<div class="meta" style="padding:8px;text-align:center;">(No knowledge sources configured yet. Enter details below and click "➕ Add Source")</div>`;
     return;
@@ -765,8 +771,9 @@ function renderAIMcpSourcesList() {
   container.innerHTML = _aiMcpSources.map((s, idx) => {
     const isOk = s.exists !== false;
     const isPriv = (s.visibility === "private" || s.is_private === true);
+    const isEditing = _aiMcpEditingSourceId && _aiMcpEditingSourceId === s.id;
     const visBadge = `
-      <span class="chip ai-mcp-src-vis-toggle" data-idx="${idx}" style="font-size:10px;padding:1px 6px;cursor:pointer;border:1px solid ${isPriv ? 'rgba(255,165,0,0.3)' : 'rgba(56,139,253,0.3)'};background:${isPriv ? 'rgba(255,165,0,0.12)' : 'rgba(56,139,253,0.12)'};color:${isPriv ? '#f0883e' : '#58a6ff'};" title="Click to toggle between Private (stored in overlay, git-ignored) and Public (shared via git)">
+      <span class="chip ai-mcp-src-vis-toggle" data-idx="${idx}" style="font-size:10px;padding:1px 6px;cursor:pointer;border:1px solid ${isPriv ? 'rgba(255,165,0,0.3)' : 'rgba(56,139,253,0.3)'};background:${isPriv ? 'rgba(255,165,0,0.12)' : 'rgba(56,139,253,0.12)'};color:${isPriv ? '#f0883e' : '#58a6ff'};" title="Click to toggle between Private (stored in overlay, git-ignored) and Public (shared via git) — saves immediately on backend">
         ${isPriv ? '🔒 Private' : '🌐 Public'}
       </span>
     `;
@@ -780,46 +787,136 @@ function renderAIMcpSourcesList() {
       ? `<button type="button" class="btn btn-xs ai-mcp-src-git-sync" data-idx="${idx}" style="padding:2px 7px;font-size:10.5px;white-space:nowrap;" title="${isOk ? 'git pull latest changes from remote (uses saved GitHub PAT for private HTTPS repos)' : 'git clone repo into local_path (uses saved GitHub PAT for private HTTPS repos)'}">${isOk ? '🔄 Pull' : '⬇ Clone'}</button>`
       : '';
 
-    return `
-      <div style="display:flex;align-items:center;gap:8px;padding:6px 8px;background:var(--bg);border:1px solid ${s.enabled ? 'var(--border)' : 'rgba(255,255,255,0.06)'};border-radius:6px;opacity:${s.enabled ? '1' : '0.6'};">
-        <input type="checkbox" class="ai-mcp-src-toggle" data-idx="${idx}" ${s.enabled ? 'checked' : ''} title="${s.enabled ? 'Source enabled' : 'Source disabled'}">
-        <div style="flex:1;min-width:0;">
-          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-            <strong style="font-size:11px;color:var(--text);">${esc(s.name || s.id)}</strong>
-            ${visBadge}
-            ${s.project ? `<span class="chip" style="font-size:10px;padding:1px 6px;background:rgba(255,255,255,0.06);color:var(--accent);" title="Project: ${esc(s.project)}">🏷️ ${esc(s.project)}</span>` : ''}
-            ${s.aosp_version ? `<span class="chip" style="font-size:10px;padding:1px 6px;background:rgba(74,222,128,0.12);color:#4ade80;border:1px solid rgba(74,222,128,0.3);" title="Version / Target: ${esc(s.aosp_version.toUpperCase())}">🏷️ ${esc(s.aosp_version.toUpperCase())}</span>` : ''}
-            ${statusChip}
-            ${gitLink}
-          </div>
-          <div class="mono meta" style="font-size:10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:2px;" title="${esc(s.resolved_path || s.local_path)}">
-            ${esc(s.local_path)}
-          </div>
+    const editForm = isEditing ? `
+      <div class="ai-mcp-src-edit-box" data-id="${esc(s.id)}" style="margin-top:6px;padding:8px;border-top:1px dashed var(--border);display:grid;grid-template-columns:1fr 1fr;gap:6px;">
+        <input type="text" class="term-input ai-mcp-edit-name" value="${esc(s.name || '')}" placeholder="Source name" style="font-size:11px;padding:3px 6px;">
+        <input type="text" class="term-input mono ai-mcp-edit-path" value="${esc(s.local_path || '')}" placeholder="Local folder path" style="font-size:11px;padding:3px 6px;">
+        <input type="text" class="term-input mono ai-mcp-edit-project" value="${esc(s.project || '')}" placeholder="Project ID (e.g. aosp_aaos)" style="font-size:11px;padding:3px 6px;">
+        <input type="text" class="term-input mono ai-mcp-edit-version" value="${esc(s.aosp_version || '')}" placeholder="Version (e.g. a16, leave blank for auto)" style="font-size:11px;padding:3px 6px;">
+        <input type="text" class="term-input mono ai-mcp-edit-url" value="${esc(s.repo_url || '')}" placeholder="Git URL (optional)" style="grid-column:1 / -1;font-size:11px;padding:3px 6px;">
+        <div style="grid-column:1 / -1;display:flex;justify-content:flex-end;gap:6px;">
+          <button type="button" class="btn btn-xs ai-mcp-edit-cancel">Cancel</button>
+          <button type="button" class="btn btn-xs primary ai-mcp-edit-save" data-id="${esc(s.id)}">💾 Save</button>
         </div>
-        ${gitSyncBtn}
-        <button class="btn danger ai-mcp-src-del" data-idx="${idx}" style="padding:2px 7px;font-size:11px;" title="Delete this source">🗑</button>
+      </div>
+    ` : "";
+
+    return `
+      <div style="padding:6px 8px;background:var(--bg);border:1px solid ${s.enabled ? 'var(--border)' : 'rgba(255,255,255,0.06)'};border-radius:6px;opacity:${s.enabled ? '1' : '0.6'};">
+        <div style="display:flex;align-items:center;gap:8px;">
+          <input type="checkbox" class="ai-mcp-src-toggle" data-idx="${idx}" ${s.enabled ? 'checked' : ''} title="${s.enabled ? 'Source enabled (click to disable on backend)' : 'Source disabled (click to enable on backend)'}">
+          <div style="flex:1;min-width:0;">
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+              <strong style="font-size:11px;color:var(--text);">${esc(s.name || s.id)}</strong>
+              ${visBadge}
+              ${s.project ? `<span class="chip" style="font-size:10px;padding:1px 6px;background:rgba(255,255,255,0.06);color:var(--accent);" title="Project: ${esc(s.project)}">🏷️ ${esc(s.project)}</span>` : ''}
+              ${s.aosp_version ? `<span class="chip" style="font-size:10px;padding:1px 6px;background:rgba(74,222,128,0.12);color:#4ade80;border:1px solid rgba(74,222,128,0.3);" title="Version / Target: ${esc(s.aosp_version.toUpperCase())}">🏷️ ${esc(s.aosp_version.toUpperCase())}</span>` : ''}
+              ${statusChip}
+              ${gitLink}
+            </div>
+            <div class="mono meta" style="font-size:10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:2px;" title="${esc(s.resolved_path || s.local_path)}">
+              ${esc(s.local_path)}
+            </div>
+          </div>
+          ${gitSyncBtn}
+          <button type="button" class="btn btn-xs ghost ai-mcp-src-edit" data-id="${esc(s.id)}" style="padding:2px 7px;font-size:11px;" title="Edit this source">✏️</button>
+          <button type="button" class="btn danger ai-mcp-src-del" data-idx="${idx}" style="padding:2px 7px;font-size:11px;" title="Delete this source">🗑</button>
+        </div>
+        ${editForm}
       </div>
     `;
   }).join("");
 
   container.querySelectorAll(".ai-mcp-src-vis-toggle").forEach(btn => {
-    btn.addEventListener("click", (e) => {
-      const idx = parseInt(e.target.dataset.idx, 10);
-      if (_aiMcpSources[idx]) {
-        const wasPriv = (_aiMcpSources[idx].visibility === "private" || _aiMcpSources[idx].is_private === true);
-        _aiMcpSources[idx].visibility = wasPriv ? "public" : "private";
-        _aiMcpSources[idx].is_private = !wasPriv;
+    btn.addEventListener("click", async (e) => {
+      const idx = parseInt(e.currentTarget.dataset.idx, 10);
+      const src = _aiMcpSources[idx];
+      if (!src?.id) return;
+      const wasPriv = (src.visibility === "private" || src.is_private === true);
+      const nextVis = wasPriv ? "public" : "private";
+      try {
+        const res = await api(`/api/ai/mcp/sources/${encodeURIComponent(src.id)}`, {
+          method: "PUT",
+          body: JSON.stringify({ visibility: nextVis, is_private: !wasPriv }),
+        });
+        if (Array.isArray(res?.sources)) _aiMcpSources = res.sources;
         renderAIMcpSourcesList();
+        renderAIChatContextSelects();
+        toast("Source Updated ✅", `"${src.name || src.id}" is now ${!wasPriv ? "🔒 Private" : "🌐 Public"}.`, "ok", 2500);
+      } catch (err) {
+        toast("Update Visibility Failed", err.message, "err");
       }
     });
   });
 
   container.querySelectorAll(".ai-mcp-src-toggle").forEach(cb => {
-    cb.addEventListener("change", (e) => {
-      const idx = parseInt(e.target.dataset.idx, 10);
-      if (_aiMcpSources[idx]) {
-        _aiMcpSources[idx].enabled = e.target.checked;
+    cb.addEventListener("change", async (e) => {
+      const idx = parseInt(e.currentTarget.dataset.idx, 10);
+      const src = _aiMcpSources[idx];
+      if (!src?.id) return;
+      const nextEnabled = Boolean(e.currentTarget.checked);
+      try {
+        const res = await api(`/api/ai/mcp/sources/${encodeURIComponent(src.id)}`, {
+          method: "PUT",
+          body: JSON.stringify({ enabled: nextEnabled }),
+        });
+        if (Array.isArray(res?.sources)) _aiMcpSources = res.sources;
         renderAIMcpSourcesList();
+        renderAIChatContextSelects();
+        toast("Source Updated ✅", `"${src.name || src.id}" ${nextEnabled ? "enabled" : "disabled"}.`, "ok", 2200);
+      } catch (err) {
+        e.currentTarget.checked = !nextEnabled;
+        toast("Update Source Failed", err.message, "err");
+      }
+    });
+  });
+
+  container.querySelectorAll(".ai-mcp-src-edit").forEach(btn => {
+    btn.addEventListener("click", (e) => {
+      const sid = e.currentTarget.dataset.id || "";
+      _aiMcpEditingSourceId = (_aiMcpEditingSourceId === sid) ? "" : sid;
+      renderAIMcpSourcesList();
+    });
+  });
+
+  container.querySelectorAll(".ai-mcp-edit-cancel").forEach(btn => {
+    btn.addEventListener("click", () => {
+      _aiMcpEditingSourceId = "";
+      renderAIMcpSourcesList();
+    });
+  });
+
+  container.querySelectorAll(".ai-mcp-edit-save").forEach(btn => {
+    btn.addEventListener("click", async (e) => {
+      const b = e.currentTarget;
+      const sid = b.dataset.id || "";
+      const box = b.closest(".ai-mcp-src-edit-box");
+      if (!sid || !box) return;
+      const payload = {
+        name: (box.querySelector(".ai-mcp-edit-name")?.value || "").trim(),
+        local_path: (box.querySelector(".ai-mcp-edit-path")?.value || "").trim(),
+        project: (box.querySelector(".ai-mcp-edit-project")?.value || "").trim(),
+        aosp_version: (box.querySelector(".ai-mcp-edit-version")?.value || "").trim(),
+        repo_url: (box.querySelector(".ai-mcp-edit-url")?.value || "").trim(),
+      };
+      if (!payload.local_path) {
+        toast("Missing Path", "Local folder path cannot be empty.", "err");
+        return;
+      }
+      b.disabled = true;
+      b.textContent = "⏳…";
+      try {
+        await api(`/api/ai/mcp/sources/${encodeURIComponent(sid)}`, {
+          method: "PUT",
+          body: JSON.stringify(payload),
+        });
+        _aiMcpEditingSourceId = "";
+        toast("Source Updated 💾", `Saved changes to "${payload.name || sid}".`, "ok", 2800);
+        await loadAIMcpStatus();
+      } catch (err) {
+        toast("Edit Source Failed", err.message, "err");
+        b.disabled = false;
+        b.textContent = "💾 Save";
       }
     });
   });
@@ -858,7 +955,7 @@ function renderAIMcpSourcesList() {
     btn.addEventListener("click", async (e) => {
       const idx = parseInt(e.currentTarget.dataset.idx, 10);
       const src = _aiMcpSources[idx];
-      if (!src) return;
+      if (!src?.id) return;
       const name = src.name || src.id || "this source";
       const ok = await confirmDialog({
         title: "Delete Knowledge Source?",
@@ -871,18 +968,11 @@ function renderAIMcpSourcesList() {
       });
       if (!ok) return;
 
-      const [removed] = _aiMcpSources.splice(idx, 1);
-      renderAIMcpSourcesList();
       try {
-        await api("/api/ai/mcp/config", {
-          method: "POST",
-          body: JSON.stringify({ sources: _aiMcpSources }),
-        });
+        await api(`/api/ai/mcp/sources/${encodeURIComponent(src.id)}`, { method: "DELETE" });
         toast("Source Deleted 🗑", `Removed "${name}" and cleaned its VectorDB data.`, "ok", 4000);
         await loadAIMcpStatus();
       } catch (err) {
-        _aiMcpSources.splice(idx, 0, removed);
-        renderAIMcpSourcesList();
         toast("Delete Source Error", err.message, "err");
       }
     });
@@ -891,10 +981,11 @@ function renderAIMcpSourcesList() {
 
 async function loadAIMcpStatus() {
   try {
-    const [st, cfgRes, skillsRes] = await Promise.all([
-      api("/api/ai/chroma/status"),
-      api("/api/ai/mcp/config"),
-      api("/api/ai/mcp/skills"),
+    const [st, cfgRes, srcRes, skillsRes] = await Promise.all([
+      api("/api/ai/chroma/status", { cache: "no-store" }),
+      api("/api/ai/mcp/config", { cache: "no-store" }),
+      api("/api/ai/mcp/sources", { cache: "no-store" }),
+      api("/api/ai/mcp/skills", { cache: "no-store" }),
     ]);
 
     const pill = $("#ai-mcp-status-pill");
@@ -918,15 +1009,17 @@ async function loadAIMcpStatus() {
       _aiChromaShards = st.shards;
     }
 
-    if (cfgRes.projects || cfgRes.config?.projects) {
-      _aiProjects = cfgRes.projects || cfgRes.config?.projects || DEFAULT_PROJECTS;
-    }
-
-    if (cfgRes.aosp_versions || cfgRes.config?.aosp_versions) {
-      _aiAospVersions = cfgRes.aosp_versions || cfgRes.config?.aosp_versions || DEFAULT_AOSP_VERSIONS;
-    }
-
-    _aiMcpSources = cfgRes.sources || [];
+    _aiProjects = Array.isArray(cfgRes.projects)
+      ? cfgRes.projects
+      : (Array.isArray(cfgRes.config?.projects) ? cfgRes.config.projects : []);
+    _aiAospVersions = Array.isArray(cfgRes.aosp_versions)
+      ? cfgRes.aosp_versions
+      : (Array.isArray(cfgRes.config?.aosp_versions) ? cfgRes.config.aosp_versions : []);
+    _aiMcpSources = Array.isArray(srcRes?.sources)
+      ? srcRes.sources
+      : (Array.isArray(cfgRes.sources) ? cfgRes.sources : []);
+    _aiMcpSourcesLoaded = true;
+    _aiMcpSourcesError = "";
     renderAIProjectsSelect();
     renderAIAospVersionsSelect();
     renderAIMcpSourcesList();
@@ -980,8 +1073,11 @@ async function loadAIMcpStatus() {
       ).join("") + more) || "(no skill files found)";
     }
   } catch (err) {
+    _aiMcpSourcesLoaded = false;
+    _aiMcpSourcesError = err?.message || String(err || "Failed to connect to backend");
+    renderAIMcpSourcesList();
     const info = $("#ai-mcp-sync-info");
-    if (info) info.textContent = `Error reading MCP config: ${err.message}`;
+    if (info) info.textContent = `Error reading MCP config: ${_aiMcpSourcesError}`;
   }
   // If a sync is running (started earlier, by the scheduler, or before a page
   // reload) re-attach the live progress view.

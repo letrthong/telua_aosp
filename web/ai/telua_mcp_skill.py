@@ -612,6 +612,169 @@ def get_all_configured_sources() -> List[dict]:
     return result
 
 
+def serialize_mcp_source(s: dict, count_map: dict = None) -> dict:
+    """Serialize a configured source dict for JSON API responses."""
+    return {
+        "id": s["id"],
+        "name": s["name"],
+        "repo_url": s.get("repo_url", ""),
+        "local_path": s.get("local_path", ""),
+        "project": s.get("project", "aosp_aaos"),
+        "aosp_version": s.get("aosp_version", ""),
+        "api_level": s.get("api_level"),
+        "branch": s.get("branch", ""),
+        "enabled": bool(s.get("enabled", True)),
+        "visibility": s.get("visibility", "public"),
+        "is_private": bool(s.get("visibility") == "private" or s.get("is_private")),
+        "exists": bool(s.get("exists", False)),
+        "resolved_path": s.get("resolved_path", ""),
+        "count": (count_map or {}).get(s["id"], 0),
+    }
+
+
+def _strip_source_runtime_fields(s: dict) -> dict:
+    """Keep only persistent fields when rewriting the sources list."""
+    is_priv = bool(s.get("visibility") == "private" or s.get("is_private"))
+    return {
+        "id": str(s.get("id") or "").strip(),
+        "name": str(s.get("name") or "").strip(),
+        "local_path": str(s.get("local_path") or "").strip(),
+        "repo_url": str(s.get("repo_url") or "").strip(),
+        "project": str(s.get("project") or "aosp_aaos").strip(),
+        "aosp_version": str(s.get("aosp_version") or "").strip(),
+        "api_level": s.get("api_level"),
+        "branch": str(s.get("branch") or "").strip(),
+        "enabled": bool(s.get("enabled", True)),
+        "visibility": "private" if is_priv else "public",
+        "is_private": is_priv,
+    }
+
+
+def add_mcp_source(payload: dict) -> Tuple[Optional[dict], List[dict], str]:
+    """Atomically add a single knowledge source on the backend (never overwrites unrelated sources)."""
+    if not isinstance(payload, dict):
+        return None, [], "Invalid JSON payload."
+    repo_url = str(payload.get("repo_url") or "").strip()
+    local_path = str(payload.get("local_path") or "").strip()
+    if repo_url and not local_path:
+        slug = re.sub(r"[^a-zA-Z0-9._-]", "_", repo_url.rstrip("/").split("/")[-1].removesuffix(".git")) or "git_repo"
+        local_path = f"repos/{slug}"
+    if not local_path:
+        return None, [], "Missing 'local_path' (or 'repo_url') for knowledge source."
+
+    name = str(payload.get("name") or "").strip() or local_path.replace("\\", "/").rstrip("/").split("/")[-1] or "Custom Source"
+    raw_id = str(payload.get("id") or "").strip()
+    if not raw_id:
+        raw_id = re.sub(r"[^a-z0-9_]", "", local_path.replace("\\", "_").replace("/", "_").lower())
+    if not raw_id:
+        raw_id = re.sub(r"[^a-z0-9_]", "_", name.lower()).strip("_") or "source"
+
+    existing = get_all_configured_sources()
+    existing_ids = {str(s.get("id") or "").strip().lower() for s in existing}
+    if raw_id.lower() in existing_ids:
+        return None, [serialize_mcp_source(s) for s in existing], f"Knowledge source with id '{raw_id}' already exists."
+
+    vis_raw = str(payload.get("visibility") or "").strip().lower()
+    is_priv = (vis_raw == "private") if vis_raw in ("private", "public") else bool(payload.get("is_private", True))
+    aosp_ver = str(payload.get("aosp_version") or "").strip()
+    if aosp_ver in ("auto", "__manage__", "custom"):
+        aosp_ver = ""
+    project = str(payload.get("project") or "").strip()
+    if not project or project == "__manage__":
+        project = "aosp_aaos"
+
+    new_entry = {
+        "id": raw_id,
+        "name": name,
+        "local_path": local_path,
+        "repo_url": repo_url,
+        "project": project,
+        "aosp_version": aosp_ver,
+        "api_level": payload.get("api_level"),
+        "branch": str(payload.get("branch") or "").strip(),
+        "enabled": bool(payload.get("enabled", True)),
+        "visibility": "private" if is_priv else "public",
+        "is_private": is_priv,
+    }
+    merged = [_strip_source_runtime_fields(s) for s in existing] + [new_entry]
+    save_mcp_skill_config({"sources": merged})
+    invalidate_skill_scan_cache()
+    fresh = get_all_configured_sources()
+    created = next((s for s in fresh if str(s.get("id") or "").lower() == raw_id.lower()), None)
+    return (serialize_mcp_source(created) if created else new_entry), [serialize_mcp_source(s) for s in fresh], ""
+
+
+def update_mcp_source(source_id: str, updates: dict) -> Tuple[Optional[dict], List[dict], str]:
+    """Atomically update a single knowledge source by ID on the backend."""
+    target_id = str(source_id or "").strip().lower()
+    if not target_id:
+        return None, [], "Missing source_id."
+    if not isinstance(updates, dict):
+        return None, [], "Invalid update payload."
+
+    existing = get_all_configured_sources()
+    merged = []
+    matched = False
+    for s in existing:
+        item = _strip_source_runtime_fields(s)
+        if item["id"].lower() == target_id:
+            matched = True
+            if "name" in updates and str(updates["name"]).strip():
+                item["name"] = str(updates["name"]).strip()
+            if "local_path" in updates and str(updates["local_path"]).strip():
+                item["local_path"] = str(updates["local_path"]).strip()
+            if "repo_url" in updates:
+                item["repo_url"] = str(updates["repo_url"] or "").strip()
+            if "project" in updates and str(updates["project"]).strip():
+                item["project"] = str(updates["project"]).strip()
+            if "aosp_version" in updates:
+                av = str(updates["aosp_version"] or "").strip()
+                item["aosp_version"] = "" if av in ("auto", "__manage__", "custom") else av
+            if "branch" in updates:
+                item["branch"] = str(updates["branch"] or "").strip()
+            if "enabled" in updates:
+                item["enabled"] = bool(updates["enabled"])
+            if "visibility" in updates or "is_private" in updates:
+                vis_raw = str(updates.get("visibility") or "").strip().lower()
+                is_priv = (vis_raw == "private") if vis_raw in ("private", "public") else bool(updates.get("is_private"))
+                item["visibility"] = "private" if is_priv else "public"
+                item["is_private"] = is_priv
+        merged.append(item)
+
+    if not matched:
+        return None, [serialize_mcp_source(s) for s in existing], f"Knowledge source '{source_id}' not found."
+
+    save_mcp_skill_config({"sources": merged})
+    invalidate_skill_scan_cache()
+    fresh = get_all_configured_sources()
+    updated = next((s for s in fresh if str(s.get("id") or "").lower() == target_id), None)
+    return (serialize_mcp_source(updated) if updated else None), [serialize_mcp_source(s) for s in fresh], ""
+
+
+def delete_mcp_source(source_id: str) -> Tuple[Optional[dict], List[dict], str]:
+    """Atomically delete a single knowledge source by ID on the backend (and purge its VectorDB chunks)."""
+    target_id = str(source_id or "").strip().lower()
+    if not target_id:
+        return None, [], "Missing source_id."
+
+    existing = get_all_configured_sources()
+    remaining = []
+    removed = None
+    for s in existing:
+        if str(s.get("id") or "").strip().lower() == target_id:
+            removed = serialize_mcp_source(s)
+        else:
+            remaining.append(_strip_source_runtime_fields(s))
+
+    if removed is None:
+        return None, [serialize_mcp_source(s) for s in existing], f"Knowledge source '{source_id}' not found."
+
+    save_mcp_skill_config({"sources": remaining})
+    invalidate_skill_scan_cache()
+    fresh = get_all_configured_sources()
+    return removed, [serialize_mcp_source(s) for s in fresh], ""
+
+
 def resolve_skill_sources() -> List[dict]:
     """Resolve all configured and enabled skill source repositories."""
     sources = get_all_configured_sources()

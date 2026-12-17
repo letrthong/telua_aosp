@@ -3319,11 +3319,12 @@
               </div>
               <div id="ai-mcp-sources-list"
                 style="display:flex;flex-direction:column;gap:6px;max-height:240px;overflow-y:auto;background:rgba(0,0,0,0.15);padding:6px;border-radius:6px;border:1px solid var(--border);">
+                <div class="meta" style="padding:8px;text-align:center;">⏳ Loading Configured Knowledge Sources from backend…</div>
               </div>
-              <div
+              <div id="ai-mcp-sources-toolbar" class="hidden"
                 style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:6px;flex-wrap:wrap;">
-                <span class="meta" style="font-size:10px;opacity:0.85;">After toggling enable/disable, visibility, or
-                  removing a source above, save changes:</span>
+                <span class="meta" style="font-size:10px;opacity:0.85;">All changes (Add / Edit / Toggle / Delete) are
+                  persisted directly via backend API.</span>
                 <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
                   <button class="btn btn-xs ghost" id="btn-ai-mcp-export-bundle"
                     title="Download one .zip bundle: knowledge sources + AI provider config + sync state">⬇ Export
@@ -3332,14 +3333,14 @@
                     title="Upload a .zip bundle (or .json) to merge knowledge sources, providers & state">⬆ Import
                     ZIP</button>
                   <input type="file" id="ai-mcp-import-bundle-file" accept=".zip,.json" class="hidden">
-                  <button class="btn btn-3d" id="btn-ai-mcp-save-sources" style="font-size:11px;padding:5px 12px;"
-                    title="Save enable/disable or visibility changes to the source list">💾 Save Sources</button>
+                  <button class="btn btn-3d" id="btn-ai-mcp-refresh-sources" style="font-size:11px;padding:5px 12px;"
+                    title="Reload Configured Knowledge Sources from backend">⟳ Refresh</button>
                 </div>
               </div>
             </div>
 
-            <!-- Add Source Form (adds to UI and saves immediately) -->
-            <div
+            <!-- Add Source Form (adds directly via POST /api/ai/mcp/sources; hidden if backend failed to load) -->
+            <div id="ai-mcp-add-source-box" class="hidden"
               style="background:rgba(255,255,255,0.02);border:1px dashed var(--border);border-radius:6px;padding:8px;margin-bottom:12px;">
               <div
                 style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;flex-wrap:wrap;gap:6px;">
@@ -5866,8 +5867,8 @@ RANK,FASKey,BRAND,Vehicle Series,Vehicle Type,Latest Popul.,MY,% of VIO,MVP,Bran
   <script src="/static/js/ai/ai_notify.js"></script>
   <script src="/static/js/ai/ai_email.js"></script>
   <script src="/static/js/ai/ai_schedule.js"></script>
-  <script src="/static/js/ai/ai_mcp.js"></script>
-  <script src="/static/js/ai/ai_init.js"></script>
+  <script src="/static/js/ai/ai_mcp.js?v=20261217_1"></script>
+  <script src="/static/js/ai/ai_init.js?v=20261217_1"></script>
   <script src="/static/js/tab_tasks.js"></script>
   <script src="/static/js/tab_flow.js?v=20261208_10"></script>
   <script src="/static/js/tab_vscode.js"></script>

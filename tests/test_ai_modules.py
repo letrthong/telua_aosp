@@ -649,6 +649,70 @@ class TestAgentToolsAndProviders(unittest.TestCase):
                 r_del = client.delete(f"/api/flow/features/{slug}")
                 self.assertEqual(r_del.status_code, 200)
 
+    def test_mcp_sources_backend_crud_api(self):
+        from flask import Flask
+        from web.ai import telua_mcp_skill
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            src_dir = root / "repos" / "sample_skill"
+            src_dir.mkdir(parents=True)
+            (root / "config" / "ai_agent").mkdir(parents=True)
+            (root / "config" / "overlay" / "ai_agent").mkdir(parents=True)
+
+            with patch.object(telua_mcp_skill, "_repo_root", return_value=root):
+                app = Flask(__name__)
+                app.register_blueprint(telua_web_ai.ai_bp)
+                client = app.test_client()
+
+                # 1. POST add single source
+                r_add = client.post("/api/ai/mcp/sources", json={
+                    "id": "sample_skill",
+                    "name": "Sample Skill",
+                    "local_path": "repos/sample_skill",
+                    "project": "aosp_aaos",
+                    "aosp_version": "a16",
+                    "visibility": "private",
+                })
+                self.assertEqual(r_add.status_code, 200, r_add.get_data(as_text=True))
+                self.assertEqual(r_add.get_json()["source"]["id"], "sample_skill")
+
+                # Duplicate ID rejected cleanly
+                r_dup = client.post("/api/ai/mcp/sources", json={
+                    "id": "sample_skill",
+                    "name": "Duplicate",
+                    "local_path": "repos/sample_skill",
+                })
+                self.assertEqual(r_dup.status_code, 400)
+
+                # 2. GET list sources
+                r_get = client.get("/api/ai/mcp/sources?lite=1")
+                self.assertEqual(r_get.status_code, 200)
+                ids = [s["id"] for s in r_get.get_json()["sources"]]
+                self.assertIn("sample_skill", ids)
+
+                # 3. PUT edit source (rename, disable, switch visibility)
+                r_put = client.put("/api/ai/mcp/sources/sample_skill", json={
+                    "name": "Sample Skill Updated",
+                    "enabled": False,
+                    "visibility": "public",
+                })
+                self.assertEqual(r_put.status_code, 200)
+                upd = r_put.get_json()["source"]
+                self.assertEqual(upd["name"], "Sample Skill Updated")
+                self.assertFalse(upd["enabled"])
+                self.assertEqual(upd["visibility"], "public")
+
+                # 4. DELETE single source
+                r_del = client.delete("/api/ai/mcp/sources/sample_skill")
+                self.assertEqual(r_del.status_code, 200)
+                ids_after = [s["id"] for s in r_del.get_json()["sources"]]
+                self.assertNotIn("sample_skill", ids_after)
+
+                # Deleting non-existent returns 404
+                r_404 = client.delete("/api/ai/mcp/sources/nonexistent_id")
+                self.assertEqual(r_404.status_code, 404)
+
     def test_aosp_project_source_dir_opt_and_qssi_resolution(self):
         web_dir = str(REPO_ROOT / "web")
         if web_dir not in sys.path:

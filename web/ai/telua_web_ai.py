@@ -1777,6 +1777,53 @@ def api_ai_mcp_config_post():
     return jsonify({"ok": True, "config": updated})
 
 
+@ai_bp.get("/api/ai/mcp/sources")
+def api_ai_mcp_sources_list():
+    """List all configured Knowledge Sources directly from backend storage."""
+    from .telua_mcp_skill import get_all_configured_sources, scan_skills, serialize_mcp_source
+    lite = str(request.args.get("lite") or "").strip().lower() in ("1", "true", "yes")
+    skills = [] if lite else scan_skills(with_meta=False)
+    by_src = {}
+    for s in skills:
+        by_src[s["source_id"]] = by_src.get(s["source_id"], 0) + 1
+    sources = [serialize_mcp_source(s, by_src) for s in get_all_configured_sources()]
+    return jsonify({"ok": True, "sources": sources, "count": len(sources)})
+
+
+@ai_bp.post("/api/ai/mcp/sources")
+def api_ai_mcp_sources_add():
+    """Add a single Configured Knowledge Source on the backend."""
+    from .telua_mcp_skill import add_mcp_source
+    data = request.get_json(silent=True) or {}
+    created, sources, err = add_mcp_source(data)
+    if err or not created:
+        return jsonify({"ok": False, "error": err or "Failed to add source."}), 400
+    return jsonify({"ok": True, "source": created, "sources": sources})
+
+
+@ai_bp.route("/api/ai/mcp/sources/<source_id>", methods=["PUT", "PATCH"])
+def api_ai_mcp_sources_update(source_id: str):
+    """Edit / update a single Configured Knowledge Source by ID on the backend."""
+    from .telua_mcp_skill import update_mcp_source
+    data = request.get_json(silent=True) or {}
+    updated, sources, err = update_mcp_source(source_id, data)
+    if err or not updated:
+        status = 404 if "not found" in str(err).lower() else 400
+        return jsonify({"ok": False, "error": err or "Failed to update source."}), status
+    return jsonify({"ok": True, "source": updated, "sources": sources})
+
+
+@ai_bp.delete("/api/ai/mcp/sources/<source_id>")
+def api_ai_mcp_sources_delete(source_id: str):
+    """Delete a single Configured Knowledge Source by ID on the backend (and clean VectorDB chunks)."""
+    from .telua_mcp_skill import delete_mcp_source
+    removed, sources, err = delete_mcp_source(source_id)
+    if err or not removed:
+        status = 404 if "not found" in str(err).lower() else 400
+        return jsonify({"ok": False, "error": err or "Failed to delete source."}), status
+    return jsonify({"ok": True, "deleted": removed, "sources": sources})
+
+
 @ai_bp.get("/api/ai/mcp/github-token")
 def api_ai_mcp_github_token_get():
     """Get GitHub PAT status (masked) for private repository cloning/pulling."""

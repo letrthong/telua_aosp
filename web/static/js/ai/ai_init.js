@@ -72,14 +72,18 @@ async function initAI() {
       api("/api/ai/mcp/config?lite=1").catch(() => null),
       api("/api/aosp/config").catch(() => null),
     ]).then(([cfgRes, aospCfg]) => {
-      if (cfgRes?.projects || cfgRes?.config?.projects) {
-        _aiProjects = cfgRes.projects || cfgRes.config?.projects || DEFAULT_PROJECTS;
-      }
-      if (cfgRes?.aosp_versions || cfgRes?.config?.aosp_versions) {
-        _aiAospVersions = cfgRes.aosp_versions || cfgRes.config?.aosp_versions || DEFAULT_AOSP_VERSIONS;
-      }
-      if (Array.isArray(cfgRes?.sources)) {
-        _aiMcpSources = cfgRes.sources;
+      if (cfgRes) {
+        _aiProjects = Array.isArray(cfgRes.projects)
+          ? cfgRes.projects
+          : (Array.isArray(cfgRes.config?.projects) ? cfgRes.config.projects : []);
+        _aiAospVersions = Array.isArray(cfgRes.aosp_versions)
+          ? cfgRes.aosp_versions
+          : (Array.isArray(cfgRes.config?.aosp_versions) ? cfgRes.config.aosp_versions : []);
+        if (Array.isArray(cfgRes.sources)) {
+          _aiMcpSources = cfgRes.sources;
+          _aiMcpSourcesLoaded = true;
+          _aiMcpSourcesError = "";
+        }
       }
       renderAIChatContextSelects();
 
@@ -313,16 +317,16 @@ async function initAI() {
         toast("Cancel Error", err.message, "err");
       }
     });
-    $("#btn-ai-mcp-save-sources")?.addEventListener("click", async () => {
+    $("#btn-ai-mcp-refresh-sources")?.addEventListener("click", async () => {
+      const btn = $("#btn-ai-mcp-refresh-sources");
+      if (btn) { btn.disabled = true; btn.textContent = "⏳…"; }
       try {
-        await api("/api/ai/mcp/config", {
-          method: "POST",
-          body: JSON.stringify({ sources: _aiMcpSources }),
-        });
-        toast("MCP Sources Saved 💾", "Private sources saved to overlay (git-ignored), public sources saved to global config.", "ok", 4000);
         await loadAIMcpStatus();
-      } catch (err) {
-        toast("Save Sources Error", err.message, "err");
+        if (_aiMcpSourcesLoaded) {
+          toast("Sources Refreshed ⟳", `Loaded ${_aiMcpSources.length} configured knowledge source(s) from backend.`, "ok", 2200);
+        }
+      } finally {
+        if (btn) { btn.disabled = false; btn.textContent = "⟳ Refresh"; }
       }
     });
 
@@ -469,6 +473,11 @@ async function initAI() {
       let aospVer = verInput?.value || "";
       if (aospVer === "auto" || aospVer === "__manage__" || aospVer === "custom") aospVer = "";
 
+      if (!_aiMcpSourcesLoaded) {
+        toast("Sources Not Loaded", "Please click Refresh to load sources from backend first.", "err");
+        return;
+      }
+
       const newSrc = {
         id: cleanId,
         name: name,
@@ -477,38 +486,30 @@ async function initAI() {
         project: project,
         aosp_version: aospVer,
         enabled: true,
-        exists: true,
-        count: 0,
         visibility: visibility,
         is_private: isPrivate,
       };
-      _aiMcpSources.push(newSrc);
-      renderAIMcpSourcesList();
 
       if (addBtn) {
         addBtn.disabled = true;
-        addBtn.textContent = "⏳ Saving...";
+        addBtn.textContent = "⏳ Adding...";
       }
       try {
-        await api("/api/ai/mcp/config", {
+        await api("/api/ai/mcp/sources", {
           method: "POST",
-          body: JSON.stringify({ sources: _aiMcpSources }),
+          body: JSON.stringify(newSrc),
         });
         if (nameInput) nameInput.value = "";
         if (pathInput) pathInput.value = "";
         if (urlInput) urlInput.value = "";
         toast(
-          `Added & Saved ${isPrivate ? '🔒 Private' : '🌐 Public'} source 💾`,
-          `"${name}" saved to ${isPrivate ? 'config/overlay/ai_agent' : 'config/ai_agent'}.`,
+          `Added ${isPrivate ? '🔒 Private' : '🌐 Public'} source 💾`,
+          `"${name}" saved on backend (${isPrivate ? 'config/overlay/ai_agent' : 'config/ai_agent'}).`,
           "ok",
           3500
         );
         await loadAIMcpStatus();
       } catch (err) {
-        // Roll back optimistic push if backend save failed
-        const idx = _aiMcpSources.indexOf(newSrc);
-        if (idx !== -1) _aiMcpSources.splice(idx, 1);
-        renderAIMcpSourcesList();
         toast("Add Source Error", err.message, "err");
       } finally {
         if (addBtn) {
