@@ -224,7 +224,9 @@ TESTING GAPS (cross-cutting)
  Token Shield & Loop Protection (Guardrails)
 🔓 Allow Private/NDA skills in RAG search (enable only for local / internal LLM)
  -------------------------------------------------------------------------
- 
+ BUG-008 — Prompt caching bị vô hiệu hóa: timestamp đến giây trong system prompt làm cache hit = 0% → đốt tiền API mỗi request. Fix ~15 dòng.
+BUG-006 — Không có /api/health + watchdog: hôm nay server chết im lặng (chính là lỗi "Failed to fetch" bạn gặp) mà không có gì tự phát hiện/tự restart. Fix ~30 dòng.
+Cộng thêm BUG-0
 ----------------------------------------------------------------------------------------------------
   STILL MISSING:
     - Unit test for the /api/ai/chat agent loop with a mocked LLM.
