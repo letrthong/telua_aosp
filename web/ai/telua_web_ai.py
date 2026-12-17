@@ -614,7 +614,7 @@ def run_ai_agent_headless(
                 except json.JSONDecodeError:
                     args = {}
                 tool_name = tc["name"]
-                call_key = f"{tool_name}:{json.dumps(args, sort_keys=True)}"
+                call_key = canonical_tool_key(tool_name, args)
                 call_count = seen_calls.get(call_key, 0) + 1
                 seen_calls[call_key] = call_count
                 if loop_breaker and call_count >= 2:
@@ -785,9 +785,6 @@ def api_ai_chat():
                     args = {}
 
                 tool_name = tc["name"]
-                call_key = f"{tool_name}:{json.dumps(args, sort_keys=True)}"
-                call_count = seen_calls.get(call_key, 0) + 1
-                seen_calls[call_key] = call_count
 
                 # Loop Breaker Guardrail + Cross-turn Session Tool Cache
                 session = get_ai_agent_session()

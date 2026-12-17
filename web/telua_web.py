@@ -26,6 +26,7 @@
 # ==============================================================================
 
 import argparse
+import gzip
 import os
 import re
 import shutil
@@ -183,29 +184,8 @@ except Exception:
     pass
 
 
-def _warmup_bm25_snapshots_bg():
-    """Rebuild/verify BM25 sidecar snapshots in the background at boot.
-
-    Guarantees hybrid VectorDB queries serve from a warm persisted snapshot
-    instead of paying a full 100K+ chunk rebuild inside the first AI Agent
-    query (which previously blew the 30s search_knowledge timeout).
-    """
-    def _run():
-        try:
-            from ai.db import get_vector_db
-            from ai.agent_tools import CHROMA_COLLECTION_NAME, CHROMA_DATA_DIR
-            vdb = get_vector_db(base_dir=CHROMA_DATA_DIR)
-            warm = getattr(vdb, "warmup_bm25_snapshots", None)
-            if callable(warm):
-                summary = warm(collection_name=CHROMA_COLLECTION_NAME)
-                print(f"[Telua BM25s] boot warmup done: {summary}", flush=True)
-        except Exception as exc:
-            print(f"[Telua BM25s] boot warmup skipped: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
-
-    threading.Thread(target=_run, name="TeluaBM25Warmup", daemon=True).start()
-
-
-_warmup_bm25_snapshots_bg()
+# BM25 snapshots are built/refreshed right after VectorDB sync completes in telua_mcp_skill.py
+# (avoiding heavy ChromaDB/BM25 disk & GIL overhead during web server boot).
 
 
 @app.errorhandler(HTTPException)
@@ -484,14 +464,76 @@ def api_info():
 
 
 # ------------------------------------------------------------------------------
-# Static frontend & entry point
+# Static frontend & entry point (smart caching + built-in gzip compression)
 # ------------------------------------------------------------------------------
+_GZIP_MIN_BYTES = 1024
+_GZIP_MIME_PREFIXES = ("text/", "application/javascript", "application/json", "image/svg+xml")
+_IMMUTABLE_VENDOR_ASSETS = {"/static/mermaid.min.js", "/static/quill.min.js", "/static/quill.snow.css"}
+_STATIC_GZIP_CACHE = {}  # path -> (size, mtime_ns, gz_bytes)
+
+
 @app.after_request
-def _disable_static_cache(response):
-    """Prevent stale 304 caching of index.html / app.js / style.css during live edits."""
-    response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
-    response.headers["Pragma"] = "no-cache"
-    response.headers["Expires"] = "0"
+def _optimize_response_headers_and_gzip(response):
+    """Apply smart caching (versioned /static/* cached; HTML & /api/* no-store) + gzip compression."""
+    path = request.path or ""
+    if path.startswith("/static/"):
+        if path in _IMMUTABLE_VENDOR_ASSETS:
+            response.headers["Cache-Control"] = "public, max-age=604800, immutable"
+        elif request.args.get("v"):
+            # index() injects ?v=<boot_ver> on every restart, so versioned static assets are safe to cache
+            response.headers["Cache-Control"] = "public, max-age=86400"
+        else:
+            response.headers["Cache-Control"] = "no-cache, must-revalidate"
+    else:
+        response.headers["Cache-Control"] = "no-store, no-cache, must-revalidate, max-age=0"
+        response.headers["Pragma"] = "no-cache"
+        response.headers["Expires"] = "0"
+
+    # Skip gzip for streaming/direct_passthrough without static file, errors, or clients without gzip
+    if (
+        response.status_code != 200
+        or response.headers.get("Content-Encoding")
+        or "gzip" not in (request.headers.get("Accept-Encoding") or "").lower()
+    ):
+        return response
+
+    ctype = (response.mimetype or "").lower()
+    if not any(ctype.startswith(p) for p in _GZIP_MIME_PREFIXES):
+        return response
+
+    # Never buffer SSE / streaming responses
+    if ctype == "text/event-stream" or (response.is_streamed and not path.startswith("/static/")):
+        return response
+
+    try:
+        if path.startswith("/static/"):
+            rel = path[len("/static/"):].lstrip("/")
+            fpath = (STATIC_DIR / rel).resolve()
+            if fpath.is_file() and fpath.is_relative_to(STATIC_DIR.resolve()):
+                st = fpath.stat()
+                if st.st_size >= _GZIP_MIN_BYTES:
+                    cached = _STATIC_GZIP_CACHE.get(path)
+                    if cached and cached[0] == st.st_size and cached[1] == st.st_mtime_ns:
+                        gz_data = cached[2]
+                    else:
+                        gz_data = gzip.compress(fpath.read_bytes(), compresslevel=5)
+                        _STATIC_GZIP_CACHE[path] = (st.st_size, st.st_mtime_ns, gz_data)
+                    response.direct_passthrough = False
+                    response.set_data(gz_data)
+                    response.headers["Content-Encoding"] = "gzip"
+                    response.headers["Content-Length"] = str(len(gz_data))
+                    response.headers["Vary"] = "Accept-Encoding"
+                    return response
+        elif not response.direct_passthrough:
+            raw = response.get_data()
+            if len(raw) >= _GZIP_MIN_BYTES:
+                gz_data = gzip.compress(raw, compresslevel=5)
+                response.set_data(gz_data)
+                response.headers["Content-Encoding"] = "gzip"
+                response.headers["Content-Length"] = str(len(gz_data))
+                response.headers["Vary"] = "Accept-Encoding"
+    except Exception:
+        pass
     return response
 
 

@@ -599,6 +599,15 @@ def _call_llm(messages, provider, model, base_url):
     return _call_anthropic(messages, model, base_url)
 
 
+def _get_llm_http_timeout(model_entry: dict = None) -> int:
+    """Resolve LLM HTTP request timeout (default 90s; overridable via model_entry['timeout'] or TELUA_LLM_TIMEOUT)."""
+    raw = (model_entry or {}).get("timeout") or os.environ.get("TELUA_LLM_TIMEOUT") or 90
+    try:
+        return max(15, min(int(raw), 300))
+    except (TypeError, ValueError):
+        return 90
+
+
 def _call_anthropic_http(messages, provider_entry, model_entry):
     """Direct Anthropic Messages API call via urllib (zero external SDK required).
 
@@ -683,11 +692,12 @@ def _call_anthropic_http(messages, provider_entry, model_entry):
     }
 
     import urllib.request
+    req_timeout = _get_llm_http_timeout(model_entry)
     last_err = None
     for url in urls:
         req = urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"), headers=headers)
         try:
-            with urllib.request.urlopen(req, timeout=180) as resp:
+            with urllib.request.urlopen(req, timeout=req_timeout) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
             break
         except Exception as exc:
@@ -807,11 +817,12 @@ def _call_chat_completions(messages, provider_entry, model_entry):
 
     import urllib.request
     import urllib.error
+    req_timeout = _get_llm_http_timeout(model_entry)
     last_err = None
     for url in urls:
         req = urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"), headers=headers)
         try:
-            with urllib.request.urlopen(req, timeout=180) as resp:
+            with urllib.request.urlopen(req, timeout=req_timeout) as resp:
                 data = json.loads(resp.read().decode("utf-8"))
             break
         except Exception as exc:
