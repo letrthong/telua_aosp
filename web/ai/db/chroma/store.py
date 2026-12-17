@@ -16,11 +16,12 @@
 #   chroma.sqlite3                                    (legacy root fallback, read-only)
 # ==============================================================================
 
+import atexit
 import gc
 import shutil
 import sys
 import threading
-from concurrent.futures import ThreadPoolExecutor
+from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
@@ -56,6 +57,36 @@ def _chroma_where(project: str = "", aosp_version: str = "", source_id: str = ""
     if not conds:
         return None
     return conds[0] if len(conds) == 1 else {"$and": conds}
+
+
+_BM25_POOL_LOCK = threading.Lock()
+_BM25_POOL: Optional[ThreadPoolExecutor] = None
+_BM25_WARMUP_LOCK = threading.Lock()
+_BM25_WARMUP_STATE: Dict[str, bool] = {"running": False}
+
+
+def _get_bm25_pool() -> ThreadPoolExecutor:
+    """Return a dedicated, bounded ThreadPoolExecutor exclusively for BM25 snapshot rebuilds."""
+    global _BM25_POOL
+    with _BM25_POOL_LOCK:
+        if _BM25_POOL is None:
+            _BM25_POOL = ThreadPoolExecutor(max_workers=2, thread_name_prefix="telua-bm25")
+            atexit.register(_shutdown_bm25_pool)
+        return _BM25_POOL
+
+
+def _shutdown_bm25_pool() -> None:
+    global _BM25_POOL
+    with _BM25_POOL_LOCK:
+        pool = _BM25_POOL
+        _BM25_POOL = None
+    if pool is not None:
+        try:
+            pool.shutdown(wait=False, cancel_futures=True)
+        except TypeError:
+            pool.shutdown(wait=False)
+        except Exception:
+            pass
 
 
 class ChromaVectorDB(VectorDB):
@@ -96,30 +127,73 @@ class ChromaVectorDB(VectorDB):
             if bm25_dir.exists():
                 shutil.rmtree(bm25_dir, ignore_errors=True)
 
-    def warmup_bm25_snapshots(self, collection_name: str = DEFAULT_COLLECTION_NAME) -> Dict[str, Any]:
-        """Rebuild/verify the BM25 sidecar snapshot of every existing shard.
+    def _warmup_single_shard(self, key: str, path: Path, collection_name: str) -> Tuple[str, int]:
+        col = self._open_collection(path, collection_name)
+        cnt = int(col.count())
+        if cnt <= 0:
+            return "skipped", 0
+        idx = self._get_bm25_index(path, key)
+        idx.ensure_synced_with_collection(col)
+        return "rebuilt", cnt
 
-        Called after a VectorDB sync and at web-server boot so hybrid queries
-        always serve from a warm, persisted BM25 snapshot instead of paying a
-        full rebuild inside the first AI Agent query (30s timeout protection).
-        Never raises: per-shard failures are reported in the summary dict.
+    def warmup_bm25_snapshots(
+        self,
+        collection_name: str = DEFAULT_COLLECTION_NAME,
+        per_shard_timeout_s: float = 120.0,
+    ) -> Dict[str, Any]:
+        """Rebuild/verify the BM25 sidecar snapshot of every existing shard on a dedicated bounded thread pool.
+
+        Runs each shard with a per-shard timeout so a single huge/stalled shard can never
+        hang the sync job or starve Flask HTTP threads. Never raises.
         """
-        summary: Dict[str, Any] = {"rebuilt": 0, "skipped": 0, "failed": 0, "shards": []}
+        summary: Dict[str, Any] = {"rebuilt": 0, "skipped": 0, "failed": 0, "timed_out": 0, "shards": []}
+        pool = _get_bm25_pool()
         for key, path, _is_legacy in self._iter_existing_shards():
+            fut = pool.submit(self._warmup_single_shard, key, path, collection_name)
             try:
-                col = self._open_collection(path, collection_name)
-                cnt = int(col.count())
-                if cnt <= 0:
+                status, cnt = fut.result(timeout=max(5.0, float(per_shard_timeout_s)))
+                if status == "skipped":
                     summary["skipped"] += 1
-                    continue
-                idx = self._get_bm25_index(path, key)
-                idx.ensure_synced_with_collection(col)
-                summary["rebuilt"] += 1
-                summary["shards"].append({"shard": key, "docs": cnt})
+                else:
+                    summary["rebuilt"] += 1
+                    summary["shards"].append({"shard": key, "docs": cnt})
+            except FutureTimeoutError:
+                summary["failed"] += 1
+                summary["timed_out"] += 1
+                summary.setdefault("errors", []).append(
+                    f"{key}: TimeoutError: exceeded {int(per_shard_timeout_s)}s per-shard BM25 warmup limit"
+                )
             except Exception as exc:
                 summary["failed"] += 1
                 summary.setdefault("errors", []).append(f"{key}: {type(exc).__name__}: {exc}")
         return summary
+
+    def warmup_bm25_snapshots_async(
+        self,
+        collection_name: str = DEFAULT_COLLECTION_NAME,
+        per_shard_timeout_s: float = 120.0,
+    ) -> bool:
+        """Schedule BM25 warmup asynchronously on the dedicated BM25 thread pool (deduplicated)."""
+        with _BM25_WARMUP_LOCK:
+            if _BM25_WARMUP_STATE["running"]:
+                return False
+            _BM25_WARMUP_STATE["running"] = True
+
+        def _bg() -> None:
+            try:
+                res = self.warmup_bm25_snapshots(
+                    collection_name=collection_name,
+                    per_shard_timeout_s=per_shard_timeout_s,
+                )
+                print(f"[Telua BM25s] post-sync warmup done: {res}", flush=True)
+            except Exception as exc:
+                print(f"[Telua BM25s] post-sync warmup error: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
+            finally:
+                with _BM25_WARMUP_LOCK:
+                    _BM25_WARMUP_STATE["running"] = False
+
+        threading.Thread(target=_bg, name="telua-bm25-coord", daemon=True).start()
+        return True
 
     @property
     def shards_dir(self) -> Path:

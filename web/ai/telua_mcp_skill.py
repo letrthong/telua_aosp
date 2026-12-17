@@ -1636,14 +1636,18 @@ def _run_sync_pipeline(collection_name: str, incremental: bool) -> dict:
     except Exception as e:
         _prog_error(f"save hashes: {e}")
 
-    # BM25 warmup: rebuild/verify every shard's BM25 sidecar snapshot right after
-    # sync so hybrid queries always serve from a warm persisted snapshot instead
-    # of paying a full rebuild inside the first AI Agent query (30s timeout).
-    bm25_warmup = {"rebuilt": 0, "skipped": 0, "failed": 0}
+    # BM25 warmup: schedule asynchronously on the dedicated bounded BM25 thread pool
+    # right after VectorDB sync finishes so sync completion is never blocked and
+    # each shard is protected by a per-shard timeout.
+    bm25_warmup = {"scheduled": False}
     try:
-        warm = getattr(vdb, "warmup_bm25_snapshots", None)
-        if callable(warm):
-            bm25_warmup = warm(collection_name=collection_name)
+        warm_async = getattr(vdb, "warmup_bm25_snapshots_async", None)
+        if callable(warm_async):
+            bm25_warmup = {"scheduled": bool(warm_async(collection_name=collection_name))}
+        else:
+            warm = getattr(vdb, "warmup_bm25_snapshots", None)
+            if callable(warm):
+                bm25_warmup = warm(collection_name=collection_name)
     except Exception as e:
         _prog_error(f"bm25 warmup: {e}")
 
