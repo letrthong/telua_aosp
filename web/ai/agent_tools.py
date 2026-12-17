@@ -1520,8 +1520,16 @@ def _filter_rag_records(records: list, allow_private: bool, limit: int, query: s
     return unique[:limit]
 
 
+_SEARCH_WARMED_UP = False
+
+
 def _tool_search_knowledge(args: dict) -> str:
-    """Timeout-guarded wrapper around VectorDB search using bounded ThreadPoolExecutor."""
+    """Timeout-guarded wrapper around VectorDB search using bounded ThreadPoolExecutor.
+
+    Allows a 75s grace window on the first cold-start call (loading local bge-m3/ONNX
+    embedding model over HGFS), then enforces a strict 30s timeout once warm.
+    """
+    global _SEARCH_WARMED_UP
     from concurrent.futures import TimeoutError as FuturesTimeoutError
     from .ai_executors import get_search_pool
 
@@ -1535,13 +1543,16 @@ def _tool_search_knowledge(args: dict) -> str:
         except Exception as exc:
             return f"[ERROR searching knowledge] {exc}"
 
+    timeout_s = 30.0 if _SEARCH_WARMED_UP else 75.0
     fut = get_search_pool().submit(_worker)
     try:
-        return fut.result(timeout=30.0) or "(No knowledge results.)"
+        out = fut.result(timeout=timeout_s) or "(No knowledge results.)"
+        _SEARCH_WARMED_UP = True
+        return out
     except FuturesTimeoutError:
         return (
-            "[TIMEOUT] search_knowledge exceeded 30s (local embedding model cold-start or VectorDB busy). "
-            "Proceed using grep_search, read_file, or get_aosp_project_info instead."
+            f"[TIMEOUT] search_knowledge exceeded {int(timeout_s)}s (local embedding model cold-start or VectorDB busy). "
+            "For coding rules/skills, use list_telua_skills / get_telua_skill (instant); otherwise use grep_search, read_file, or get_aosp_project_info."
         )
 
 

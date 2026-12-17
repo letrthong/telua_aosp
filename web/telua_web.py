@@ -186,6 +186,27 @@ except Exception:
 
 # BM25 snapshots are built/refreshed right after VectorDB sync completes in telua_mcp_skill.py
 # (avoiding heavy ChromaDB/BM25 disk & GIL overhead during web server boot).
+def _warmup_embedding_model_deferred():
+    """Pre-load the local embedding model (e.g. bge-m3) 12s after boot so initial page load
+    stays instant while the first AI Agent search_knowledge call avoids a 30-45s cold-start."""
+    def _run():
+        time.sleep(12.0)
+        try:
+            from ai.db import get_vector_db_config
+            from ai.db.embeddings import get_chroma_embedding_function
+            embed_cfg = (get_vector_db_config() or {}).get("embedding")
+            if isinstance(embed_cfg, dict) and embed_cfg.get("model"):
+                ef = get_chroma_embedding_function(embed_cfg)
+                if callable(ef):
+                    ef(["warmup"])
+                print(f"[Telua Embed] deferred warmup ready: {embed_cfg.get('model')}", flush=True)
+        except Exception:
+            pass
+
+    threading.Thread(target=_run, name="TeluaEmbedWarmup", daemon=True).start()
+
+
+_warmup_embedding_model_deferred()
 
 
 @app.errorhandler(HTTPException)
