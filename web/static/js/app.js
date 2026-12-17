@@ -705,9 +705,9 @@ async function boot() {
   }
   wire();
   applyTabVisibility();
-  await Promise.all([refreshStatus(), refreshFiles(), refreshCryptoStatus()]);
 
-  // Restore the last-used source from draft or localStorage so F5 keeps the active tab/source.
+  // Restore the last-used source/tab FIRST so the GUI paints immediately (<10ms)
+  // without ever blocking on slow status/ADB/ChromaDB APIs.
   const pipeDraft = draftLoadPipelines();
   let savedSource = null;
   let savedTab = null;
@@ -738,12 +738,11 @@ async function boot() {
   document.querySelectorAll("#pl-source-switch .src-btn").forEach(b =>
     b.classList.toggle("active", b.dataset.source === state.plSource));
 
-  await loadPipelines(pipeDraft);
-  updateDraftChip();
-
   if (savedTab && !isTabVisible(savedTab)) {
     savedTab = null; // tab was hidden in Settings → fall back below
   }
+
+  // 1. Immediately switch to & paint the active tab UI (zero network await!)
   if (savedTab === "terminal") {
     switchTab("terminal");
   } else if (savedTab === "aosp") {
@@ -771,17 +770,41 @@ async function boot() {
   } else if (savedTab === "pipelines") {
     switchPipelineSource(state.plSource === "system" ? (_lastNonSystemPlSource || "my") : state.plSource);
   } else if (savedTab === "files") {
-    if (savedFile && state.files.some(f => f.name === savedFile)) {
-      const fileDraft = draftLoadFile();
-      const draftContent = (fileDraft && fileDraft.name === savedFile) ? fileDraft.content : null;
-      await openFile(savedFile, draftContent);
-    } else {
-      switchTab("files");
-    }
+    switchTab("files");
   } else {
     syncTopTabs();
     renderFiles($("#search")?.value || "");
   }
+
+  // 2. Stagger background status/data hydration so slow APIs (ADB / files / crypto / pipelines)
+  //    never saturate the HTTP/1.1 connection pool or freeze initial page render.
+  setTimeout(() => {
+    Promise.resolve(refreshFiles())
+      .then(() => {
+        if (savedTab === "files" && savedFile && state.files.some(f => f.name === savedFile)) {
+          const fileDraft = draftLoadFile();
+          const draftContent = (fileDraft && fileDraft.name === savedFile) ? fileDraft.content : null;
+          openFile(savedFile, draftContent);
+        }
+      })
+      .catch(() => {});
+  }, 120);
+
+  if (savedTab !== "pipelines" && savedTab !== "system") {
+    setTimeout(() => {
+      Promise.resolve(loadPipelines(pipeDraft)).then(() => updateDraftChip()).catch(() => {});
+    }, 320);
+  } else {
+    updateDraftChip();
+  }
+
+  setTimeout(() => {
+    Promise.resolve(refreshCryptoStatus()).catch(() => {});
+  }, 550);
+
+  setTimeout(() => {
+    Promise.resolve(refreshStatus()).catch(() => {});
+  }, 850);
 
   // Auto-resume logcat streaming if it was running before the page refresh.
   // The old adb logcat process died with the page, so start a fresh one.

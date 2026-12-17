@@ -65,53 +65,61 @@ async function initAI() {
     $("#ai-chat-version")?.addEventListener("change", (e) => {
       try { localStorage.setItem(AI_CHAT_VERSION_KEY, e.target.value || ""); } catch { /* ignore */ }
     });
-    // Populate Chat Project / AOSP Version selectors + default Target Path from AOSP tab config.
-    // Use ?lite=1 so initial page load skips recursive disk scanning, and defer heavy chroma/status.
+    // Populate Chat Project / AOSP Version selectors + default Target Path gradually in background
+    // so initial UI paint is 100% instant and never contends with HTTP/1.1 connection slots.
     renderAIChatContextSelects();
-    Promise.all([
-      api("/api/ai/mcp/config?lite=1").catch(() => null),
-      api("/api/aosp/config").catch(() => null),
-    ]).then(([cfgRes, aospCfg]) => {
-      if (cfgRes) {
-        _aiProjects = Array.isArray(cfgRes.projects)
-          ? cfgRes.projects
-          : (Array.isArray(cfgRes.config?.projects) ? cfgRes.config.projects : []);
-        _aiAospVersions = Array.isArray(cfgRes.aosp_versions)
-          ? cfgRes.aosp_versions
-          : (Array.isArray(cfgRes.config?.aosp_versions) ? cfgRes.config.aosp_versions : []);
-        if (Array.isArray(cfgRes.sources)) {
-          _aiMcpSources = cfgRes.sources;
-          _aiMcpSourcesLoaded = true;
-          _aiMcpSourcesError = "";
-        }
-      }
-      renderAIChatContextSelects();
-
-      // Auto-populate Target Path from AOSP tab (source_dir already includes
-      // AOSP_TOP_REL_PATH like android/qssi — never compose root+source_path here)
-      if (aospCfg && aospCfg.ok) {
-        const fullAospSrc = (aospCfg.source_dir || "").trim()
-          || ((aospCfg.aosp_root_dir || "").trim().replace(/[\\/]+$/, "")
-              + "/" + (aospCfg.source_path || "").trim().replace(/^[\\/]+/, ""));
-        const targetEl = $("#ai-target-file");
-        if (targetEl && fullAospSrc) {
-          targetEl.placeholder = fullAospSrc;
-          if (!targetEl.value.trim()) {
-            targetEl.value = fullAospSrc;
+    setTimeout(() => {
+      api("/api/ai/mcp/config?lite=1").then((cfgRes) => {
+        if (cfgRes) {
+          _aiProjects = Array.isArray(cfgRes.projects)
+            ? cfgRes.projects
+            : (Array.isArray(cfgRes.config?.projects) ? cfgRes.config.projects : []);
+          _aiAospVersions = Array.isArray(cfgRes.aosp_versions)
+            ? cfgRes.aosp_versions
+            : (Array.isArray(cfgRes.config?.aosp_versions) ? cfgRes.config.aosp_versions : []);
+          if (Array.isArray(cfgRes.sources)) {
+            _aiMcpSources = cfgRes.sources;
+            _aiMcpSourcesLoaded = true;
+            _aiMcpSourcesError = "";
           }
         }
-      }
-    });
+        renderAIChatContextSelects();
+      }).catch(() => null);
+    }, 200);
 
-    // Defer cold-start VectorDB shard status load so initial UI paint stays instant
     setTimeout(() => {
+      api("/api/aosp/config").then((aospCfg) => {
+        if (aospCfg && aospCfg.ok) {
+          const fullAospSrc = (aospCfg.source_dir || "").trim()
+            || ((aospCfg.aosp_root_dir || "").trim().replace(/[\\/]+$/, "")
+                + "/" + (aospCfg.source_path || "").trim().replace(/^[\\/]+/, ""));
+          const targetEl = $("#ai-target-file");
+          if (targetEl && fullAospSrc) {
+            targetEl.placeholder = fullAospSrc;
+            if (!targetEl.value.trim()) {
+              targetEl.value = fullAospSrc;
+            }
+          }
+        }
+      }).catch(() => null);
+    }, 450);
+
+    // Defer cold-start VectorDB shard status load until the UI is fully idle
+    const loadChromaDeferred = () => {
       api("/api/ai/chroma/status").then((chromaSt) => {
         if (Array.isArray(chromaSt?.shards)) {
           _aiChromaShards = chromaSt.shards;
           renderAIChatContextSelects();
         }
       }).catch(() => null);
-    }, 600);
+    };
+    setTimeout(() => {
+      if (typeof requestIdleCallback === "function") {
+        requestIdleCallback(loadChromaDeferred, { timeout: 3000 });
+      } else {
+        loadChromaDeferred();
+      }
+    }, 2200);
 
     $("#btn-ai-send")?.addEventListener("click", aiSend);
     $("#ai-input")?.addEventListener("keydown", (e) => {

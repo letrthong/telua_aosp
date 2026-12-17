@@ -285,6 +285,20 @@ def api_ping():
     return jsonify({"ok": True, "tool": "telua_web", "time": int(time.time())})
 
 
+@app.get("/api/health")
+def api_health():
+    """Lightweight non-blocking liveness/health probe (zero ADB/Chroma/disk scans)."""
+    return jsonify({
+        "ok": True,
+        "status": "healthy",
+        "tool": "telua_web",
+        "version": parse_version(),
+        "uptime_s": int(time.time() - START_TIME),
+        "threads_active": threading.active_count(),
+        "time": int(time.time()),
+    })
+
+
 @app.get("/api/status")
 def api_status():
     remote_bat = ROOT / "scripts" / "windows" / "adb_remote_pc.bat"
