@@ -231,11 +231,66 @@
       fill: #ffffff !important;
       background-color: #ffffff !important;
     }
+    .dv-paper .mermaid-block {
+      position: relative;
+    }
+    .mmd-zoom-bar {
+      display: flex;
+      align-items: center;
+      justify-content: flex-end;
+      gap: 4px;
+      margin-bottom: 8px;
+      padding-bottom: 6px;
+      border-bottom: 1px dashed #e5e7eb;
+      user-select: none;
+    }
+    .mmd-zoom-btn {
+      border: 1px solid #d0d7de;
+      background: #f6f8fa;
+      color: #1f2328;
+      border-radius: 5px;
+      padding: 2px 7px;
+      font-size: 11px;
+      font-weight: 600;
+      cursor: pointer;
+      line-height: 1.4;
+      transition: background 0.12s, border-color 0.12s;
+    }
+    .mmd-zoom-btn:hover {
+      background: #eef6ff;
+      border-color: #2563eb;
+      color: #1d4ed8;
+    }
+    .mmd-zoom-pct {
+      font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+      font-size: 11px;
+      color: #57606a;
+      min-width: 40px;
+      text-align: center;
+    }
+    .mmd-zoom-viewport {
+      overflow: auto;
+      width: 100%;
+    }
+    @media print {
+      .mmd-zoom-bar {
+        display: none !important;
+      }
+    }
     @page {
       size: A4;
       margin: 15mm 14mm 16mm 14mm;
     }
     @media print {
+      :root, [data-theme] {
+        --bg: #ffffff !important;
+        --panel: #ffffff !important;
+        --panel-2: #f6f8fa !important;
+        --text: #111827 !important;
+        --muted: #4b5563 !important;
+        --border: #d0d7de !important;
+        --accent: #1d4ed8 !important;
+      }
       html, body {
         display: block !important;
         height: auto !important;
@@ -255,6 +310,7 @@
         height: auto !important;
         overflow: visible !important;
         padding: 0 !important;
+        background: #ffffff !important;
       }
       .dv-paper {
         display: block !important;
@@ -273,7 +329,76 @@
         display: block !important;
         height: auto !important;
         overflow: visible !important;
+        background: #ffffff !important;
         color: #111827 !important;
+      }
+      /* Force clean white-paper print colors (no dark-theme black boxes on pre/code/table/blockquote) */
+      .dv-paper h1, .dv-paper h2, .dv-paper h3, .dv-paper h4, .dv-paper h5, .dv-paper h6,
+      .dv-paper p, .dv-paper li, .dv-paper dt, .dv-paper dd, .dv-paper div, .dv-paper span,
+      .dv-paper strong, .dv-paper b, .dv-paper em {
+        color: #111827 !important;
+      }
+      .dv-paper a {
+        color: #1d4ed8 !important;
+      }
+      .dv-paper pre {
+        background: #f6f8fa !important;
+        color: #111827 !important;
+        border: 1px solid #d0d7de !important;
+        white-space: pre-wrap !important;
+        word-break: break-word !important;
+      }
+      .dv-paper code {
+        background: #f3f4f6 !important;
+        color: #111827 !important;
+        border: 1px solid #e5e7eb !important;
+      }
+      .dv-paper pre code {
+        background: transparent !important;
+        border: none !important;
+      }
+      .dv-paper table, .dv-paper tr, .dv-paper td {
+        background: #ffffff !important;
+        color: #111827 !important;
+        border-color: #d0d7de !important;
+      }
+      .dv-paper th {
+        background: #f3f4f6 !important;
+        color: #111827 !important;
+        border-color: #d0d7de !important;
+      }
+      .dv-paper blockquote,
+      .dv-paper .admonition,
+      .dv-paper .rst-admonition,
+      .dv-paper .note,
+      .dv-paper .tip,
+      .dv-paper .warning,
+      .dv-paper .important {
+        background: #f8fafc !important;
+        color: #111827 !important;
+        border-color: #cbd5e1 !important;
+      }
+      .dv-paper .chip,
+      .dv-paper .tag {
+        background: #f3f4f6 !important;
+        color: #111827 !important;
+        border: 1px solid #d0d7de !important;
+      }
+      .dv-paper .mermaid-header,
+      .dv-paper .plantuml-header {
+        background: #f3f4f6 !important;
+        color: #111827 !important;
+        border-bottom: 1px solid #d0d7de !important;
+      }
+      .dv-paper .mmd-zoom-viewport {
+        overflow: visible !important;
+      }
+      .dv-paper .mermaid-block svg,
+      .dv-paper .mermaid svg {
+        width: 100% !important;
+        min-width: 0 !important;
+        max-width: 100% !important;
+        height: auto !important;
       }
       body.print-ai-header .dv-print-header {
         display: flex !important;
@@ -423,6 +548,75 @@
         });
       }
 
+      function attachMermaidZoomControls() {
+        if (!contentEl) return;
+        requestAnimationFrame(() => {
+          contentEl.querySelectorAll(".mermaid-block").forEach((block) => {
+            if (block.querySelector(".mmd-zoom-bar")) return;
+            const svg = block.querySelector("svg");
+            if (!svg) return;
+            const vb = (svg.getAttribute("viewBox") || "").trim().split(/[\s,]+/).map(Number);
+            const natW = (vb.length === 4 && vb[2] > 0) ? Math.ceil(vb[2]) : Math.ceil(svg.getBoundingClientRect().width || 800);
+            const natH = (vb.length === 4 && vb[3] > 0) ? Math.ceil(vb[3]) : Math.ceil(svg.getBoundingClientRect().height || 400);
+
+            // Wrap SVG in a scrollable viewport so zooming stays crisp vector SVG
+            let vp = block.querySelector(".mmd-zoom-viewport");
+            if (!vp) {
+              vp = document.createElement("div");
+              vp.className = "mmd-zoom-viewport";
+              const parent = svg.parentElement;
+              if (parent) {
+                parent.insertBefore(vp, svg);
+                vp.appendChild(svg);
+              }
+            }
+
+            const bar = document.createElement("div");
+            bar.className = "mmd-zoom-bar";
+            bar.innerHTML =
+              `<span style="font-size:10.5px;color:#57606a;margin-right:auto;">📐 Diagram</span>` +
+              `<button type="button" class="mmd-zoom-btn" data-act="out" title="Zoom out (−15%)">🔍−</button>` +
+              `<span class="mmd-zoom-pct">100%</span>` +
+              `<button type="button" class="mmd-zoom-btn" data-act="in" title="Zoom in (+15%)">🔍+</button>` +
+              `<button type="button" class="mmd-zoom-btn" data-act="fit" title="Fit diagram to page width">⤢ Fit</button>` +
+              `<button type="button" class="mmd-zoom-btn" data-act="reset" title="Actual size (100%)">1:1</button>`;
+            block.insertBefore(bar, block.firstChild);
+
+            const pctLabel = bar.querySelector(".mmd-zoom-pct");
+            const availW = Math.max(320, (vp.clientWidth || block.clientWidth || 900) - 8);
+            const fitScale = Math.min(1, availW / Math.max(1, natW));
+            let curScale = fitScale;
+
+            const applyScale = (sc) => {
+              curScale = Math.max(0.25, Math.min(2.5, sc));
+              svg.removeAttribute("width");
+              svg.removeAttribute("height");
+              svg.style.width = `${Math.round(natW * curScale)}px`;
+              svg.style.minWidth = `${Math.round(natW * curScale)}px`;
+              svg.style.height = `${Math.round(natH * curScale)}px`;
+              svg.style.maxWidth = "none";
+              svg.style.display = "block";
+              svg.style.margin = curScale <= fitScale ? "0 auto" : "0";
+              if (pctLabel) pctLabel.textContent = `${Math.round(curScale * 100)}%`;
+            };
+
+            bar.addEventListener("click", (ev) => {
+              const btn = ev.target.closest(".mmd-zoom-btn");
+              if (!btn) return;
+              const act = btn.dataset.act;
+              if (act === "out") applyScale(curScale - 0.15);
+              else if (act === "in") applyScale(curScale + 0.15);
+              else if (act === "fit") {
+                const w = Math.max(320, (vp.clientWidth || block.clientWidth || 900) - 8);
+                applyScale(Math.min(1, w / Math.max(1, natW)));
+              } else if (act === "reset") applyScale(1);
+            });
+
+            applyScale(fitScale);
+          });
+        });
+      }
+
       function applyZoom(pct) {
         zoomPct = Math.max(70, Math.min(160, Math.round(pct)));
         try { localStorage.setItem(ZOOM_KEY, String(zoomPct)); } catch {}
@@ -449,6 +643,7 @@
           const prevScroll = scrollEl ? scrollEl.scrollTop : 0;
           contentEl.innerHTML = data.html || '<div class="dv-empty">(Empty document)</div>';
           fitMermaidNodeHeights();
+          attachMermaidZoomControls();
           if (scrollEl) {
             if (syncScroll && typeof data.scrollRatio === "number" && data.scrollRatio > 0) {
               const maxS = scrollEl.scrollHeight - scrollEl.clientHeight;

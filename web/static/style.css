@@ -3215,14 +3215,41 @@ code,
   margin: 0;
 }
 
+.flow-mmd-white .mermaid svg {
+  max-width: 100% !important;
+  height: auto !important;
+  margin: 0 auto !important;
+}
+
 .mermaid-block svg text,
 .mermaid-block svg .messageText,
-.mermaid-block svg .actor,
+.mermaid-block svg text.actor,
 .mermaid-block svg .labelText,
 .mermaid-block svg .noteText,
-.mermaid-block svg .loopText {
+.mermaid-block svg .loopText,
+.mermaid-block svg .nodeLabel,
+.mermaid-block svg .nodeLabel p,
+.mermaid-block svg .nodeLabel span,
+.mermaid-block svg .nodeLabel div {
   fill: #111827 !important;
   color: #111827 !important;
+}
+
+.mermaid-block svg rect.actor {
+  fill: #eef6ff !important;
+  stroke: #2563eb !important;
+}
+
+.mermaid-block svg rect.note {
+  fill: #fff8c5 !important;
+  stroke: #9a6700 !important;
+}
+
+.mermaid-block svg .labelBox,
+.mermaid-block svg polygon.labelBox,
+.mermaid-block svg rect.labelBox {
+  fill: #dbeafe !important;
+  stroke: #2563eb !important;
 }
 
 .mermaid-header {

@@ -539,13 +539,27 @@ function renderFlowArtifactPreview() {
             if (svg) {
               const vb = (svg.getAttribute("viewBox") || "").trim().split(/[\s,]+/).map(Number);
               if (vb.length === 4 && vb[2] > 0 && vb[3] > 0) {
+                const natW = Math.ceil(vb[2]);
+                const natH = Math.ceil(vb[3]);
                 svg.removeAttribute("width");
                 svg.removeAttribute("height");
-                svg.style.width = `${Math.ceil(vb[2])}px`;
-                svg.style.minWidth = `${Math.ceil(vb[2])}px`;
-                svg.style.height = `${Math.ceil(vb[3])}px`;
-                svg.style.maxWidth = "none";
+                // Fit diagram comfortably inside the Flow preview pane instead of blowing up the layout
+                svg.style.width = "100%";
+                svg.style.maxWidth = `${natW}px`;
+                svg.style.height = "auto";
+                svg.style.maxHeight = "440px";
                 svg.style.display = "block";
+                svg.style.margin = "0 auto";
+                if (natW > 760 || natH > 440) {
+                  const block = el.closest(".mermaid-block");
+                  if (block && !block.querySelector(".flow-mmd-fit-hint")) {
+                    const hint = document.createElement("div");
+                    hint.className = "flow-mmd-fit-hint";
+                    hint.style.cssText = "font-size:10px;color:#57606a;text-align:right;margin-top:6px;";
+                    hint.textContent = "🔍 Diagram auto-fitted — click Full View ↗ to zoom in/out";
+                    block.appendChild(hint);
+                  }
+                }
               }
             }
           } catch (err) {
