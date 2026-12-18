@@ -3312,9 +3312,13 @@
 
             <!-- Dynamic Sources List -->
             <div style="margin-bottom:10px;">
-              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
-                <label class="meta" style="font-weight:600;color:var(--text);font-size:11px;">📂 Configured Knowledge
-                  Sources:</label>
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;gap:8px;flex-wrap:wrap;">
+                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                  <label class="meta" style="font-weight:600;color:var(--text);font-size:11px;">📂 Configured Knowledge
+                    Sources:</label>
+                  <span class="chip" id="ai-mcp-db-size-badge" style="font-size:10px;padding:1px 7px;"
+                    title="Total local disk usage of VectorDB and BM25s shards">💾 Total DB: —</span>
+                </div>
                 <span class="meta" style="font-size:10px;opacity:0.8;">Supports relative or absolute paths</span>
               </div>
               <div id="ai-mcp-sources-list"
@@ -3326,6 +3330,8 @@
                 <span class="meta" style="font-size:10px;opacity:0.85;">All changes (Add / Edit / Toggle / Delete) are
                   persisted directly via backend API.</span>
                 <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+                  <button class="btn btn-xs ghost" id="btn-ai-mcp-prune-db"
+                    title="Delete renamed or unused VectorDB and BM25s shard folders that no longer match any configured source">🧹 Clean Unused DB</button>
                   <button class="btn btn-xs ghost" id="btn-ai-mcp-export-bundle"
                     title="Download one .zip bundle: knowledge sources + AI provider config + sync state">⬇ Export
                     ZIP</button>

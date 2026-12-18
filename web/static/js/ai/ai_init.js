@@ -341,6 +341,9 @@ async function initAI() {
 
     // Export knowledge bundle as a downloadable .zip
     // (knowledge sources + AI provider config + MCP sync state)
+    $("#btn-ai-mcp-prune-db")?.addEventListener("click", () => {
+      if (typeof pruneUnusedAIMcpDb === "function") pruneUnusedAIMcpDb();
+    });
     $("#btn-ai-mcp-export-bundle")?.addEventListener("click", () => {
       const a = document.createElement("a");
       a.href = "/api/ai/mcp/bundle/export";

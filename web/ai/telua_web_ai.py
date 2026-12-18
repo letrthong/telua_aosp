@@ -1726,7 +1726,7 @@ def api_ai_mcp_config_get():
     Pass `?lite=1` during initial page bootstrap to skip recursive directory scanning
     (`scan_skills`), returning config/projects/versions/sources in <5ms even over HGFS.
     """
-    from .telua_mcp_skill import get_mcp_skill_config, scan_skills, get_all_configured_sources, DEFAULT_AOSP_VERSIONS, DEFAULT_PROJECTS
+    from .telua_mcp_skill import get_mcp_skill_config, scan_skills, get_all_configured_sources, serialize_mcp_source, get_vectordb_disk_usage, DEFAULT_AOSP_VERSIONS, DEFAULT_PROJECTS
     cfg = get_mcp_skill_config()
     lite = str(request.args.get("lite") or "").strip().lower() in ("1", "true", "yes")
     skills = [] if lite else scan_skills(with_meta=False)  # cached listing; no file reads
@@ -1735,6 +1735,7 @@ def api_ai_mcp_config_get():
     by_src = {}
     for s in skills:
         by_src[s["source_id"]] = by_src.get(s["source_id"], 0) + 1
+    db_usage = get_vectordb_disk_usage()
     return jsonify({
         "ok": True,
         "config": cfg,
@@ -1742,25 +1743,8 @@ def api_ai_mcp_config_get():
         "categories": categories,
         "aosp_versions": cfg.get("aosp_versions") or [dict(v) for v in DEFAULT_AOSP_VERSIONS],
         "projects": cfg.get("projects") or [dict(p) for p in DEFAULT_PROJECTS],
-        "sources": [
-            {
-                "id": s["id"],
-                "name": s["name"],
-                "repo_url": s["repo_url"],
-                "local_path": s["local_path"],
-                "project": s.get("project", "aosp_aaos"),
-                "aosp_version": s.get("aosp_version", ""),
-                "api_level": s.get("api_level"),
-                "branch": s.get("branch", ""),
-                "enabled": s.get("enabled", True),
-                "visibility": s.get("visibility", "public"),
-                "is_private": bool(s.get("visibility") == "private" or s.get("is_private")),
-                "exists": s.get("exists", False),
-                "resolved_path": s.get("resolved_path", ""),
-                "count": by_src.get(s["id"], 0),
-            }
-            for s in sources
-        ],
+        "db_usage": db_usage,
+        "sources": [serialize_mcp_source(s, by_src, disk_usage=db_usage) for s in sources],
     })
 
 
@@ -1777,14 +1761,15 @@ def api_ai_mcp_config_post():
 @ai_bp.get("/api/ai/mcp/sources")
 def api_ai_mcp_sources_list():
     """List all configured Knowledge Sources directly from backend storage."""
-    from .telua_mcp_skill import get_all_configured_sources, scan_skills, serialize_mcp_source
+    from .telua_mcp_skill import get_all_configured_sources, scan_skills, serialize_mcp_source, get_vectordb_disk_usage
     lite = str(request.args.get("lite") or "").strip().lower() in ("1", "true", "yes")
     skills = [] if lite else scan_skills(with_meta=False)
     by_src = {}
     for s in skills:
         by_src[s["source_id"]] = by_src.get(s["source_id"], 0) + 1
-    sources = [serialize_mcp_source(s, by_src) for s in get_all_configured_sources()]
-    return jsonify({"ok": True, "sources": sources, "count": len(sources)})
+    db_usage = get_vectordb_disk_usage()
+    sources = [serialize_mcp_source(s, by_src, disk_usage=db_usage) for s in get_all_configured_sources()]
+    return jsonify({"ok": True, "sources": sources, "count": len(sources), "db_usage": db_usage})
 
 
 @ai_bp.post("/api/ai/mcp/sources")
@@ -1819,6 +1804,26 @@ def api_ai_mcp_sources_delete(source_id: str):
         status = 404 if "not found" in str(err).lower() else 400
         return jsonify({"ok": False, "error": err or "Failed to delete source."}), status
     return jsonify({"ok": True, "deleted": removed, "sources": sources})
+
+
+@ai_bp.post("/api/ai/mcp/sources/prune-db")
+def api_ai_mcp_sources_prune_db():
+    """Delete renamed or unused VectorDB & BM25s shard folders that no longer match any configured source."""
+    from .telua_mcp_skill import drain_sync_on_shutdown, prune_unused_vectordb_shards
+
+    drain = drain_sync_on_shutdown(timeout_s=5.0)
+    if drain.get("was_running") and not drain.get("drained"):
+        return jsonify({"ok": False, "error": "A VectorDB sync is currently running. Cancel it first and retry."}), 409
+
+    res = prune_unused_vectordb_shards()
+    dropped = res.get("dropped_shards", [])
+    purged = res.get("purged_hashes", 0)
+    msg = (
+        f"Removed {len(dropped)} unused shard(s) ({', '.join(dropped)}) and {purged} orphan hash entry(ies)."
+        if dropped or purged
+        else "All VectorDB & BM25s shards are already in sync with configured sources (nothing unused)."
+    )
+    return jsonify({"ok": True, "message": msg, **res})
 
 
 @ai_bp.get("/api/ai/mcp/github-token")

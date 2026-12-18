@@ -1100,6 +1100,48 @@ class TestAgentToolsAndProviders(unittest.TestCase):
                 self.assertEqual(updated["name"], "Renamed Legacy Public")
                 self.assertEqual(updated["uuid"], by_id["legacy_pub"]["uuid"])
 
+    def test_mcp_sources_prune_unused_db_and_paths(self):
+        """serialize_mcp_source exposes VectorDB/BM25s paths and prune_unused_vectordb_shards deletes renamed/unused shards."""
+        from web.ai import telua_mcp_skill
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            pub_cfg = root / "config" / "json" / "ai_agent" / "mcp_skills_config.json"
+            pub_cfg.parent.mkdir(parents=True, exist_ok=True)
+            pub_cfg.write_text(json.dumps({
+                "sources": [{
+                    "uuid": "11111111-1111-1111-1111-111111111111",
+                    "id": "active_src",
+                    "name": "Active Source",
+                    "local_path": "repos/active_src",
+                    "project": "alpha_proj",
+                    "aosp_version": "a16",
+                    "enabled": True,
+                }]
+            }), encoding="utf-8")
+
+            # Create active shard + orphan/renamed shard (both with chroma.sqlite3 & bm25s/)
+            active_shard = root / "ai_agent" / "data" / "shards" / "alpha_proj__a16"
+            orphan_shard = root / "ai_agent" / "data" / "shards" / "old_renamed_proj__a14"
+            for sh in (active_shard, orphan_shard):
+                (sh / "bm25s").mkdir(parents=True, exist_ok=True)
+                (sh / "chroma.sqlite3").write_bytes(b"sqlite")
+
+            with patch.object(telua_mcp_skill, "_repo_root", return_value=root), \
+                 patch.object(telua_mcp_skill, "_config_path", return_value=pub_cfg):
+                sources = telua_mcp_skill.get_all_configured_sources()
+                ser = telua_mcp_skill.serialize_mcp_source(sources[0])
+                self.assertEqual(ser["shard_key"], "alpha_proj__a16")
+                self.assertEqual(ser["vectordb_rel_path"], "ai_agent/data/shards/alpha_proj__a16")
+                self.assertEqual(ser["bm25_rel_path"], "ai_agent/data/shards/alpha_proj__a16/bm25s")
+                self.assertTrue(ser["vectordb_exists"])
+                self.assertTrue(ser["bm25_exists"])
+
+                res = telua_mcp_skill.prune_unused_vectordb_shards()
+                self.assertIn("old_renamed_proj__a14", res["dropped_shards"])
+                self.assertFalse(orphan_shard.exists(), "Orphan/renamed shard should be deleted")
+                self.assertTrue(active_shard.exists(), "Active shard must be preserved")
+
     def test_aosp_project_source_dir_opt_and_qssi_resolution(self):
         web_dir = str(REPO_ROOT / "web")
         if web_dir not in sys.path:

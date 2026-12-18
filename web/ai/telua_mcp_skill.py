@@ -519,6 +519,89 @@ def purge_removed_sources(removed_sources: List[dict], collection_name: str = "t
     }
 
 
+def prune_unused_vectordb_shards(collection_name: str = "telua_knowledge") -> dict:
+    """Delete renamed or unused VectorDB shard folders (including their bm25s/ sidecars)
+    that no longer correspond to any configured knowledge source, and purge orphan hash entries.
+    """
+    try:
+        from .db import get_vector_db, shard_key as _shard_key, parse_shard_key as _parse_shard_key
+    except ImportError:
+        from db import get_vector_db, shard_key as _shard_key, parse_shard_key as _parse_shard_key
+
+    sources = get_all_configured_sources()
+    active_shards = set()
+    active_source_ids = set()
+    for s in sources:
+        sid = str(s.get("id") or "").strip()
+        if sid:
+            active_source_ids.add(sid)
+        proj = str(s.get("project") or "aosp_aaos").strip()
+        ver = str(s.get("aosp_version") or "").strip()
+        active_shards.add(_shard_key(proj, ver))
+
+    # Built-in AI.md CLI reference indexes into default aosp_aaos shard when present
+    if (_repo_root() / "AI.md").is_file():
+        active_shards.add(_shard_key("aosp_aaos", ""))
+        active_source_ids.add("telua_cli_ref")
+
+    base_dir = _repo_root() / "ai_agent" / "data"
+    vdb = get_vector_db(base_dir=base_dir)
+    backend = vdb.backend_name
+    shards_dir = base_dir / "shards"
+
+    dropped_shards: List[str] = []
+    if shards_dir.is_dir():
+        for child in sorted(shards_dir.iterdir()):
+            if not child.is_dir():
+                continue
+            sk = child.name
+            if sk in active_shards:
+                continue
+            sp, sv = _parse_shard_key(sk)
+            dropped = False
+            try:
+                dropped = bool(vdb.drop_shard(project=sp, aosp_version=sv, collection_name=collection_name))
+            except Exception:
+                dropped = False
+            if child.exists():
+                try:
+                    shutil.rmtree(child, ignore_errors=True)
+                    dropped = not child.exists()
+                except OSError:
+                    pass
+            if dropped or not child.exists():
+                dropped_shards.append(sk)
+
+    # Purge hash cache entries belonging to deleted/renamed source IDs or dropped shards
+    purged_hashes = 0
+    try:
+        hashes = _load_skill_hashes(backend=backend)
+        if hashes:
+            active_prefixes = tuple(f"skill_{sid}_" for sid in active_source_ids)
+            dropped_set = set(dropped_shards)
+            to_del = []
+            for k, val in hashes.items():
+                val_shard = val.get("shard", "") if isinstance(val, dict) else ""
+                if (val_shard and val_shard in dropped_set) or (
+                    k.startswith("skill_") and active_prefixes and not k.startswith(active_prefixes)
+                ):
+                    to_del.append(k)
+            for k in to_del:
+                hashes.pop(k, None)
+            purged_hashes = len(to_del)
+            if purged_hashes:
+                _save_skill_hashes(hashes, backend=backend)
+    except Exception:
+        pass
+
+    invalidate_skill_scan_cache()
+    return {
+        "dropped_shards": dropped_shards,
+        "purged_hashes": purged_hashes,
+        "active_shards": sorted(active_shards),
+    }
+
+
 def resolve_project_docs_dir(project_id: str = "") -> Optional[Path]:
     """Resolve the active Sphinx docs directory for a project (used by AI Agent & tel docs).
 
@@ -641,16 +724,120 @@ def get_all_configured_sources() -> List[dict]:
     return result
 
 
-def serialize_mcp_source(s: dict, count_map: dict = None) -> dict:
-    """Serialize a configured source dict for JSON API responses."""
+def _dir_size_bytes(path: Path, exclude_names: set = None) -> int:
+    """Fast iterative directory size calculation (never follows symlinks)."""
+    if not path.is_dir():
+        return 0
+    total = 0
+    stack = [str(path)]
+    while stack:
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    try:
+                        if exclude_names and entry.name in exclude_names:
+                            continue
+                        if entry.is_dir(follow_symlinks=False):
+                            stack.append(entry.path)
+                        elif entry.is_file(follow_symlinks=False):
+                            total += entry.stat(follow_symlinks=False).st_size
+                    except OSError:
+                        continue
+        except OSError:
+            continue
+    return total
+
+
+def _format_bytes(n: int) -> str:
+    """Format byte count as human-readable B / KB / MB / GB."""
+    val = float(max(0, int(n or 0)))
+    for unit in ("B", "KB", "MB", "GB", "TB"):
+        if val < 1024.0 or unit == "TB":
+            return f"{int(val)} B" if unit == "B" else f"{val:.1f} {unit}"
+        val /= 1024.0
+    return "0 B"
+
+
+def get_vectordb_disk_usage() -> dict:
+    """Compute disk usage (bytes + human-readable) across all local VectorDB shards and BM25s sidecars."""
+    base_dir = _repo_root() / "ai_agent" / "data"
+    shards_dir = base_dir / "shards"
+    per_shard: Dict[str, dict] = {}
+    total_vdb = 0
+    total_bm25 = 0
+
+    if shards_dir.is_dir():
+        for child in sorted(shards_dir.iterdir()):
+            if not child.is_dir():
+                continue
+            sk = child.name
+            bm25_b = _dir_size_bytes(child / "bm25s")
+            vdb_b = _dir_size_bytes(child, exclude_names={"bm25s"})
+            sh_total = vdb_b + bm25_b
+            total_vdb += vdb_b
+            total_bm25 += bm25_b
+            per_shard[sk] = {
+                "vectordb_bytes": vdb_b,
+                "vectordb_human": _format_bytes(vdb_b),
+                "bm25_bytes": bm25_b,
+                "bm25_human": _format_bytes(bm25_b),
+                "total_bytes": sh_total,
+                "total_human": _format_bytes(sh_total),
+            }
+
+    legacy_db = base_dir / "chroma.sqlite3"
+    if legacy_db.is_file():
+        try:
+            total_vdb += legacy_db.stat().st_size
+        except OSError:
+            pass
+
+    grand_total = total_vdb + total_bm25
+    return {
+        "total_bytes": grand_total,
+        "total_human": _format_bytes(grand_total),
+        "vectordb_bytes": total_vdb,
+        "vectordb_human": _format_bytes(total_vdb),
+        "bm25_bytes": total_bm25,
+        "bm25_human": _format_bytes(total_bm25),
+        "shard_count": len(per_shard),
+        "per_shard": per_shard,
+    }
+
+
+def serialize_mcp_source(s: dict, count_map: dict = None, disk_usage: dict = None) -> dict:
+    """Serialize a configured source dict for JSON API responses (including VectorDB & BM25s paths and disk sizes)."""
+    try:
+        from .db import shard_key as _shard_key
+    except ImportError:
+        from db import shard_key as _shard_key
+
+    proj = s.get("project", "aosp_aaos")
+    ver = s.get("aosp_version", "")
+    sk = _shard_key(proj, ver)
+    vdb_dir = (_repo_root() / "ai_agent" / "data" / "shards" / sk).resolve()
+    bm25_dir = vdb_dir / "bm25s"
+    sh_usage = (disk_usage or {}).get("per_shard", {}).get(sk)
+    if sh_usage is None:
+        vdb_b = _dir_size_bytes(vdb_dir, exclude_names={"bm25s"}) if vdb_dir.is_dir() else 0
+        bm25_b = _dir_size_bytes(bm25_dir) if bm25_dir.is_dir() else 0
+        sh_usage = {
+            "vectordb_bytes": vdb_b,
+            "vectordb_human": _format_bytes(vdb_b),
+            "bm25_bytes": bm25_b,
+            "bm25_human": _format_bytes(bm25_b),
+            "total_bytes": vdb_b + bm25_b,
+            "total_human": _format_bytes(vdb_b + bm25_b),
+        }
     return {
         "uuid": str(s.get("uuid") or "").strip(),
         "id": s["id"],
         "name": s["name"],
         "repo_url": s.get("repo_url", ""),
         "local_path": s.get("local_path", ""),
-        "project": s.get("project", "aosp_aaos"),
-        "aosp_version": s.get("aosp_version", ""),
+        "project": proj,
+        "aosp_version": ver,
         "api_level": s.get("api_level"),
         "branch": s.get("branch", ""),
         "enabled": bool(s.get("enabled", True)),
@@ -659,6 +846,18 @@ def serialize_mcp_source(s: dict, count_map: dict = None) -> dict:
         "exists": bool(s.get("exists", False)),
         "resolved_path": s.get("resolved_path", ""),
         "count": (count_map or {}).get(s["id"], 0),
+        "shard_key": sk,
+        "vectordb_path": str(vdb_dir),
+        "vectordb_rel_path": f"ai_agent/data/shards/{sk}",
+        "vectordb_exists": (vdb_dir / "chroma.sqlite3").is_file(),
+        "vectordb_size_bytes": sh_usage["vectordb_bytes"],
+        "vectordb_size_human": sh_usage["vectordb_human"],
+        "bm25_path": str(bm25_dir),
+        "bm25_rel_path": f"ai_agent/data/shards/{sk}/bm25s",
+        "bm25_exists": bm25_dir.is_dir(),
+        "bm25_size_bytes": sh_usage["bm25_bytes"],
+        "bm25_size_human": sh_usage["bm25_human"],
+        "shard_total_size_human": sh_usage["total_human"],
     }
 
 
@@ -750,6 +949,8 @@ def update_mcp_source(source_id: str, updates: dict) -> Tuple[Optional[dict], Li
     merged = []
     matched = False
     matched_id = ""
+    old_snapshot = None
+    new_snapshot = None
     for s in existing:
         item = _strip_source_runtime_fields(s)
         is_match = (
@@ -758,6 +959,7 @@ def update_mcp_source(source_id: str, updates: dict) -> Tuple[Optional[dict], Li
         )
         if is_match:
             matched = True
+            old_snapshot = dict(item)
             if not item["uuid"]:
                 import uuid as _uuid
                 item["uuid"] = str(_uuid.uuid4())
@@ -782,12 +984,35 @@ def update_mcp_source(source_id: str, updates: dict) -> Tuple[Optional[dict], Li
                 is_priv = (vis_raw == "private") if vis_raw in ("private", "public") else bool(updates.get("is_private"))
                 item["visibility"] = "private" if is_priv else "public"
                 item["is_private"] = is_priv
+            new_snapshot = dict(item)
         merged.append(item)
 
     if not matched:
         return None, [serialize_mcp_source(s) for s in existing], f"Knowledge source '{source_id}' not found."
 
     save_mcp_skill_config({"sources": merged})
+
+    # If the source moved to a different shard (project/aosp_version changed) or changed local_path,
+    # purge its old chunks from the previous shard and prune any now-unused shard folder.
+    if old_snapshot and new_snapshot:
+        try:
+            from .db import shard_key as _shard_key
+        except ImportError:
+            from db import shard_key as _shard_key
+        old_sk = _shard_key(old_snapshot.get("project", "aosp_aaos"), old_snapshot.get("aosp_version", ""))
+        new_sk = _shard_key(new_snapshot.get("project", "aosp_aaos"), new_snapshot.get("aosp_version", ""))
+        path_changed = old_snapshot.get("local_path", "") != new_snapshot.get("local_path", "")
+        if old_sk != new_sk or path_changed:
+            try:
+                purge_removed_sources([old_snapshot])
+            except Exception:
+                pass
+            if old_sk != new_sk:
+                try:
+                    prune_unused_vectordb_shards()
+                except Exception:
+                    pass
+
     invalidate_skill_scan_cache()
     fresh = get_all_configured_sources()
     updated = next(

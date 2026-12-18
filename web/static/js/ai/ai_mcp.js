@@ -742,6 +742,31 @@ async function searchAIMcpConfluence() {
   }
 }
 
+async function pruneUnusedAIMcpDb() {
+  const ok = await confirmDialog({
+    title: "Clean Unused / Renamed VectorDB Shards?",
+    message: "Delete any local VectorDB & BM25s shard folders that no longer match any Configured Knowledge Source?",
+    detail: "Active shards belonging to your current sources will NOT be touched. Only orphaned or renamed shard folders under ai_agent/data/shards/ and stale hash entries will be removed.",
+    confirmText: "Yes, Clean Unused DB",
+    cancelText: "Cancel",
+    icon: "🧹",
+  });
+  if (!ok) return;
+
+  const btn = $("#btn-ai-mcp-prune-db");
+  if (btn) { btn.disabled = true; btn.textContent = "⏳ Cleaning…"; }
+  try {
+    const res = await api("/api/ai/mcp/sources/prune-db", { method: "POST" });
+    toast("Unused DB Cleaned 🧹", res.message || "Done!", "ok", 5000);
+    await loadAIMcpStatus();
+    if (typeof loadAIChromaStatus === "function") loadAIChromaStatus();
+  } catch (err) {
+    toast("Clean Unused DB Failed ❌", err.message, "err", 5500);
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = "🧹 Clean Unused DB"; }
+  }
+}
+
 function renderAIMcpSourcesList() {
   const container = $("#ai-mcp-sources-list");
   const toolbar = $("#ai-mcp-sources-toolbar");
@@ -861,6 +886,11 @@ function renderAIMcpSourcesList() {
             <div class="mono meta" style="font-size:10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:2px;" title="${esc(s.resolved_path || s.local_path)}">
               ${esc(s.local_path)}
             </div>
+            ${s.vectordb_rel_path ? `
+            <div class="mono meta" style="font-size:9.5px;display:flex;gap:10px;flex-wrap:wrap;margin-top:2px;opacity:0.85;">
+              <span title="VectorDB shard path: ${esc(s.vectordb_path || s.vectordb_rel_path)}" style="color:${s.vectordb_exists ? '#3fb950' : 'var(--muted)'};">🗄️ VectorDB: ${esc(s.vectordb_rel_path)}${s.vectordb_size_human && s.vectordb_size_bytes > 0 ? ` (${esc(s.vectordb_size_human)})` : ''}</span>
+              <span title="BM25s index path: ${esc(s.bm25_path || s.bm25_rel_path)}" style="color:${s.bm25_exists ? '#58a6ff' : 'var(--muted)'};">⚡ BM25s: ${esc(s.bm25_rel_path)}${s.bm25_size_human && s.bm25_size_bytes > 0 ? ` (${esc(s.bm25_size_human)})` : ''}</span>
+            </div>` : ''}
           </div>
           ${gitSyncBtn}
           <button type="button" class="btn btn-xs ghost ai-mcp-src-edit" data-key="${esc(srcKey)}" style="padding:2px 7px;font-size:11px;" title="Edit this source">✏️</button>
@@ -1067,6 +1097,12 @@ async function loadAIMcpStatus() {
       : (Array.isArray(cfgRes.sources) ? cfgRes.sources : []);
     _aiMcpSourcesLoaded = true;
     _aiMcpSourcesError = "";
+    const dbUsage = srcRes?.db_usage || cfgRes?.db_usage || null;
+    const dbSizeBadge = $("#ai-mcp-db-size-badge");
+    if (dbSizeBadge && dbUsage) {
+      dbSizeBadge.textContent = `💾 Total DB: ${dbUsage.total_human || "0 B"} (VectorDB ${dbUsage.vectordb_human || "0 B"} · BM25s ${dbUsage.bm25_human || "0 B"})`;
+      dbSizeBadge.title = `${dbUsage.shard_count || 0} shard folder(s) under ai_agent/data/shards/`;
+    }
     renderAIProjectsSelect();
     renderAIAospVersionsSelect();
     renderAIMcpSourcesList();
