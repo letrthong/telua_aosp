@@ -124,6 +124,7 @@ function wire() {
   $("#tab-vscode")?.addEventListener("click", () => switchTab("vscode"));
   $("#tab-tasks")?.addEventListener("click", () => switchTab("tasks"));
   $("#tab-flow")?.addEventListener("click", () => switchTab("flow"));
+  $("#tab-bugs")?.addEventListener("click", () => switchTab("bugs"));
   $("#tab-mirror")?.addEventListener("click", () => switchTab("mirror"));
   $("#tab-power")?.addEventListener("click", () => switchTab("power"));
 
@@ -761,6 +762,8 @@ async function boot() {
     switchTab("tasks");
   } else if (savedTab === "flow") {
     switchTab("flow");
+  } else if (savedTab === "bugs") {
+    switchTab("bugs");
   } else if (savedTab === "mirror") {
     switchTab("mirror");
   } else if (savedTab === "power") {

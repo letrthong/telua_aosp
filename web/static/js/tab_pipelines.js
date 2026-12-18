@@ -67,10 +67,11 @@ function syncTopTabs() {
   const isVscode = !$("#view-vscode")?.classList.contains("hidden");
   const isTasks = !$("#view-tasks")?.classList.contains("hidden");
   const isFlow = !$("#view-flow")?.classList.contains("hidden");
+  const isBugs = !$("#view-bugs")?.classList.contains("hidden");
   const isMirror = !$("#view-mirror")?.classList.contains("hidden");
   const isPower = !$("#view-power")?.classList.contains("hidden");
-  const isSystem = !isFiles && !isAosp && !isTerminal && !isLogcat && !isDocs && !isBi && !isAi && !isVscode && !isTasks && !isFlow && !isMirror && !isPower && (state.plSource === "system" || state.plSource === "docker");
-  const isPipelines = !isFiles && !isAosp && !isTerminal && !isLogcat && !isDocs && !isBi && !isAi && !isVscode && !isTasks && !isFlow && !isMirror && !isPower && !isSystem;
+  const isSystem = !isFiles && !isAosp && !isTerminal && !isLogcat && !isDocs && !isBi && !isAi && !isVscode && !isTasks && !isFlow && !isBugs && !isMirror && !isPower && (state.plSource === "system" || state.plSource === "docker");
+  const isPipelines = !isFiles && !isAosp && !isTerminal && !isLogcat && !isDocs && !isBi && !isAi && !isVscode && !isTasks && !isFlow && !isBugs && !isMirror && !isPower && !isSystem;
   $("#tab-files")?.classList.toggle("active", isFiles);
   $("#tab-pipelines")?.classList.toggle("active", isPipelines);
   $("#tab-system")?.classList.toggle("active", isSystem);
@@ -93,8 +94,9 @@ function syncTopTabs() {
   $("#tab-ai")?.classList.toggle("active", isAi);
   $("#tab-tasks")?.classList.toggle("active", isTasks);
   $("#tab-flow")?.classList.toggle("active", isFlow);
+  $("#tab-bugs")?.classList.toggle("active", isBugs);
   try {
-    const activeTabName = isFiles ? "files" : (isAosp ? "aosp" : (isTerminal ? "terminal" : (isLogcat ? "logcat" : (isDocs ? "docs" : (isBi ? "bi" : (isAi ? "ai" : (isVscode ? "vscode" : (isTasks ? "tasks" : (isFlow ? "flow" : (isMirror ? "mirror" : (isPower ? "power" : (isSystem ? "system" : "pipelines"))))))))))));
+    const activeTabName = isFiles ? "files" : (isAosp ? "aosp" : (isTerminal ? "terminal" : (isLogcat ? "logcat" : (isDocs ? "docs" : (isBi ? "bi" : (isAi ? "ai" : (isVscode ? "vscode" : (isTasks ? "tasks" : (isFlow ? "flow" : (isBugs ? "bugs" : (isMirror ? "mirror" : (isPower ? "power" : (isSystem ? "system" : "pipelines")))))))))))));
     localStorage.setItem(LAST_TAB_KEY, activeTabName);
     localStorage.setItem(LAST_SOURCE_KEY, state.plSource);
   } catch { /* ignore */ }

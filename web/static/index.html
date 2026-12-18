@@ -48,6 +48,9 @@
         <button class="tab" id="tab-flow"
           title="Flow · Spec-Kit — Spec-Driven Development Pipeline (Constitution → Specify → Plan → Tasks → Implement → Verify → Docs)">🌊
           Flow</button>
+        <button class="tab" id="tab-bugs"
+          title="Bugs — 5-Stage Bug-Fix &amp; Cross-Team Integration Triage (Evidence → Triage → Root Cause → Fix &amp; Test → Verify &amp; Docs)">🐛
+          Bugs</button>
         <button class="tab" id="tab-ai"
           title="AI Agent — chat với LLM, tự chạy tel/adb/file tools để build &amp; debug">🤖 AI Agent</button>
         <button class="tab" id="tab-vscode"
@@ -1542,6 +1545,121 @@
     </section>
 
     <!-- ============ Flow · Spec-Kit (Spec-Driven Development Engine) ============ -->
+    <!-- Bug-Fix & Cross-Team Integration Triage Tab (modern Flow-aligned 5-stage layout) -->
+    <section class="editor-pane hidden" id="view-bugs">
+      <div class="editor-head">
+        <div class="editor-title" style="flex-wrap:wrap;gap:6px;align-items:center;">
+          <div style="display:inline-flex;flex-direction:column;align-items:flex-start;gap:2px;line-height:1.15;">
+            <span class="mono" style="color:#f85149;font-weight:700;font-size:13px;">🐛 Bugs · Triage</span>
+            <span class="chip" style="font-size:9.5px;padding:0 6px;line-height:1.45;color:#f85149;border-color:rgba(248,81,73,0.4);">5-Stage Root-Cause &amp; Docs</span>
+          </div>
+          <fieldset class="flow-spec-selector-box"
+            style="position:relative;margin:0 0 4px 0;min-width:0;padding:3px 8px 9px;border:1px solid rgba(248,81,73,0.45);border-radius:8px;background:rgba(248,81,73,0.06);"
+            title="Select the active Bug workspace to investigate, fix, verify, and export to Docs">
+            <legend style="padding:0 5px;font-size:10px;font-weight:700;color:#f85149;line-height:1;">Active Bug
+            </legend>
+            <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+              <select id="bugs-select" class="theme-select"
+                style="min-width:300px;width:380px;max-width:44vw;font-size:12px;font-weight:500;"
+                title="Select active Bug workspace">
+                <option value="">— No bugs yet (click ➕ New Bug) —</option>
+              </select>
+              <span class="chip mono" style="font-size:10px;padding:2px 6px;" title="Total bug workspaces">🐛 <span id="bugs-total-count">0</span></span>
+            </div>
+            <span id="bugs-status-badge" class="run-badge"
+              style="position:absolute;left:10px;bottom:-8px;font-size:9.5px;line-height:1.2;padding:1px 6px;background:var(--bg-soft);border:1px solid rgba(248,81,73,0.45);border-radius:999px;white-space:nowrap;z-index:2;">Ready</span>
+          </fieldset>
+        </div>
+        <div class="editor-actions" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
+          <button type="button" class="btn primary" id="btn-bugs-new"
+            title="Create a new Bug-Fix workspace from Logcat, Stacktrace, or Bug/RTC ID">➕ New Bug</button>
+          <button type="button" class="btn" id="btn-bugs-export-rst"
+            title="Export Bug Report &amp; Post-Mortem to Sphinx .rst and open in Docs tab">📚 Sync to Docs (.rst)</button>
+          <button type="button" class="btn ghost" id="btn-bugs-delete" style="color:#f85149;"
+            title="Delete currently selected bug workspace">🗑</button>
+          <button type="button" class="btn ghost" id="btn-bugs-refresh" title="Reload Bug workspaces">⟳</button>
+        </div>
+      </div>
+
+      <div style="padding:12px 16px;overflow-y:auto;flex:1;display:flex;flex-direction:column;gap:12px;min-height:0;">
+        <!-- 5-Stage Bug-Fix Pipeline Stepper (compact pills + hover tooltips + slim progress bar) -->
+        <div class="flow-board" style="padding:6px 10px;">
+          <div id="bugs-canvas" class="flow-canvas"></div>
+          <div class="flow-progress-wrap" title="Overall Bug-Fix stage completion">
+            <div class="flow-progress-track">
+              <div class="flow-progress-fill" id="bugs-progress-fill" style="width:0%;"></div>
+            </div>
+            <span class="flow-progress-label mono" id="bugs-progress-label">0/5 · 0%</span>
+          </div>
+        </div>
+
+        <!-- Reject Reason Banner -->
+        <div id="bugs-reject-banner" class="hidden"
+          style="display:flex;align-items:center;justify-content:space-between;gap:10px;padding:7px 12px;border-radius:8px;background:rgba(248,81,73,0.11);border:1px solid rgba(248,81,73,0.45);font-size:11.5px;flex-wrap:wrap;">
+          <span id="bugs-reject-banner-text"></span>
+        </div>
+
+        <!-- Main Split Workspace (matches Flow layout) -->
+        <div class="flow-speckit-split">
+          <div class="flow-card flow-speckit-left">
+            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+              <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                <span id="bugs-stage-title" style="font-size:13.5px;font-weight:700;color:var(--text);">📋 Step 01: Evidence</span>
+                <span id="bugs-stage-file-chip" class="chip mono" style="font-size:10.5px;">evidence.md</span>
+                <span id="bugs-stage-state-chip" class="chip" style="font-size:10.5px;">IDLE</span>
+              </div>
+              <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
+                <button type="button" class="btn btn-xs active" id="btn-bugs-view-edit" title="Edit Markdown source">✏️ Edit</button>
+                <button type="button" class="btn btn-xs" id="btn-bugs-view-preview" title="Rendered Markdown + Mermaid + clickable file links">👁 Preview</button>
+                <button type="button" class="btn btn-xs" id="btn-bugs-full-view" title="Open Full View in a new window (Mermaid Zoom + Print / PDF)">🖥 Full View</button>
+                <button type="button" class="btn btn-xs primary" id="btn-bugs-save-artifact" title="Save current artifact (Ctrl+S)">💾 Save</button>
+                <button type="button" class="btn btn-xs hidden" id="btn-bugs-reopen"
+                  style="background:rgba(227,179,65,0.16);border-color:rgba(227,179,65,0.5);color:#e3b341;"
+                  title="Re-open completed Step 05 (Verify &amp; Docs) for revision">🔓 Re-open</button>
+                <button type="button" class="btn btn-xs hidden" id="btn-bugs-reject-prev"
+                  style="background:rgba(248,81,73,0.14);border-color:rgba(248,81,73,0.45);color:#f85149;"
+                  title="Reject current stage and return to previous stage">↩ Reject ← Prev</button>
+                <button type="button" class="btn btn-xs" id="btn-bugs-approve-next"
+                  style="background:rgba(63,185,80,0.16);border-color:rgba(63,185,80,0.45);color:#3fb950;"
+                  title="Approve this stage and unlock the next stage">✅ Approve &amp; Next</button>
+              </div>
+            </div>
+            <textarea id="bugs-artifact-editor" class="editor mono" spellcheck="false"
+              style="flex:1;min-height:280px;width:100%;box-sizing:border-box;font-size:12px;line-height:1.55;resize:none;"
+              placeholder="Select or create a Bug workspace above to begin…"></textarea>
+            <div id="bugs-artifact-preview" class="flow-artifact-preview hidden"></div>
+          </div>
+
+          <div class="flow-card flow-speckit-right">
+            <div style="font-size:12px;font-weight:700;color:#f85149;margin-bottom:6px;">🩺 Bug Triage Actions &amp; Integrations</div>
+            <div id="bugs-meta-summary" class="meta" style="font-size:11px;margin-bottom:8px;line-height:1.5;">
+              Create or select a bug workspace to start 5-stage cross-team triage, root cause analysis, regression testing, and Docs export.
+            </div>
+
+            <div id="bugs-stage-actions" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;"></div>
+
+            <div style="border-top:1px solid var(--border);padding-top:8px;margin-bottom:10px;">
+              <label class="meta" style="font-size:10.5px;display:block;margin-bottom:4px;">🤖 Custom instruction for AI Agent (with active Bug context):</label>
+              <div style="display:flex;gap:6px;">
+                <input type="text" id="bugs-ai-note" class="term-input" style="flex:1;font-size:11.5px;padding:5px 8px;"
+                  placeholder="e.g. Trace Binder timeout between Team A and HAL…">
+                <button type="button" class="btn btn-xs primary" id="btn-bugs-send-ai-note">Send → AI</button>
+              </div>
+            </div>
+
+            <div id="bugs-linked-files-wrap" class="hidden" style="margin-bottom:10px;">
+              <div class="meta" style="font-size:10.5px;font-weight:600;margin-bottom:4px;">🧩 Referenced Source Files (click to open in Visual Code):</div>
+              <div id="bugs-linked-files" style="display:flex;gap:5px;flex-wrap:wrap;"></div>
+            </div>
+
+            <div class="meta" style="margin-top:auto;padding-top:8px;border-top:1px dashed var(--border);font-size:10.5px;line-height:1.45;">
+              <b>Standard 5-Stage Bug-Fix Flow:</b> 01 Evidence (Logcat/Dumpsys) → 02 Cross-Team Trace (VectorDB) → 03 Root Cause &amp; Options → 04 Fix + Regression Test → 05 Verify, Docs (.rst) &amp; VectorDB Lesson.
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
     <section class="editor-pane hidden" id="view-flow">
       <div class="editor-head">
         <div class="editor-title" style="flex-wrap:wrap;gap:6px;align-items:center;">
@@ -5177,6 +5295,61 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
   </div>
 
   <!-- ============ Projects Manager Modal ============ -->
+  <!-- Modal: Create New Bug Workspace -->
+  <div class="modal hidden" id="modal-bugs-new" style="z-index:1115;">
+    <div class="modal-card" style="width:min(620px, 94vw);max-height:88vh;display:flex;flex-direction:column;">
+      <div class="modal-head">
+        <h3 style="margin:0;">🐛 New Bug-Fix Workspace</h3>
+        <button type="button" class="btn btn-xs ghost" id="btn-bugs-new-close">✕</button>
+      </div>
+      <div class="modal-body" style="overflow-y:auto;padding:12px 14px;display:flex;flex-direction:column;gap:8px;">
+        <div>
+          <label class="meta" style="font-size:11px;display:block;margin-bottom:3px;">Bug Title *</label>
+          <input type="text" id="bugs-new-title" class="term-input" style="width:100%;box-sizing:border-box;"
+            placeholder="e.g. Binder timeout when Team A calls HAL after suspend/resume">
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 110px 1fr;gap:8px;">
+          <div>
+            <label class="meta" style="font-size:11px;display:block;margin-bottom:3px;">Bug / RTC / Jira ID</label>
+            <input type="text" id="bugs-new-id" class="term-input mono" style="width:100%;box-sizing:border-box;" placeholder="e.g. BUG-1042">
+          </div>
+          <div>
+            <label class="meta" style="font-size:11px;display:block;margin-bottom:3px;">Severity</label>
+            <select id="bugs-new-severity" class="theme-select" style="width:100%;">
+              <option value="P0">P0 Blocker</option>
+              <option value="P1" selected>P1 Critical</option>
+              <option value="P2">P2 Major</option>
+              <option value="P3">P3 Minor</option>
+            </select>
+          </div>
+          <div>
+            <label class="meta" style="font-size:11px;display:block;margin-bottom:3px;">Project (VectorDB shard)</label>
+            <select id="bugs-new-project" class="theme-select" style="width:100%;"></select>
+          </div>
+        </div>
+        <div>
+          <label class="meta" style="font-size:11px;display:block;margin-bottom:3px;">Affected Teams / Modules</label>
+          <input type="text" id="bugs-new-teams" class="term-input" style="width:100%;box-sizing:border-box;"
+            placeholder="e.g. CarService (Team A), VHAL (Team B)">
+        </div>
+        <div>
+          <label class="meta" style="font-size:11px;display:block;margin-bottom:3px;">Symptoms &amp; Repro Summary</label>
+          <textarea id="bugs-new-symptoms" class="term-input" rows="2" style="width:100%;box-sizing:border-box;resize:vertical;"
+            placeholder="What fails, expected vs actual behavior, frequency…"></textarea>
+        </div>
+        <div>
+          <label class="meta" style="font-size:11px;display:block;margin-bottom:3px;">Initial Logcat / Stacktrace / Dumpsys (optional)</label>
+          <textarea id="bugs-new-logcat" class="term-input mono" rows="4" style="width:100%;box-sizing:border-box;resize:vertical;font-size:11px;"
+            placeholder="Paste relevant adb logcat / stacktrace / avc: denied lines here…"></textarea>
+        </div>
+      </div>
+      <div class="modal-foot" style="display:flex;justify-content:flex-end;gap:8px;padding:10px 14px;border-top:1px solid var(--border);">
+        <button type="button" class="btn ghost" id="btn-bugs-new-cancel">Cancel</button>
+        <button type="button" class="btn primary" id="btn-bugs-new-submit">🐛 Create Bug Workspace</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Modal: Split Large Android / AOSP Folder into Isolated Knowledge Sources -->
   <div class="modal hidden" id="modal-ai-split-aosp" style="z-index:1110;">
     <div class="modal-card" style="width:min(680px, 94vw);max-height:85vh;display:flex;flex-direction:column;">
@@ -5918,6 +6091,7 @@ RANK,FASKey,BRAND,Vehicle Series,Vehicle Type,Latest Popul.,MY,% of VIO,MVP,Bran
   <script src="/static/js/ai/ai_init.js?v=20261217_2"></script>
   <script src="/static/js/tab_tasks.js"></script>
   <script src="/static/js/tab_flow.js?v=20261208_10"></script>
+  <script src="/static/js/tab_bugs.js"></script>
   <script src="/static/js/tab_vscode.js"></script>
   <script src="/static/js/app.js?v=20261217_2"></script>
 </body>

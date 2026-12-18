@@ -48,6 +48,10 @@ from .telua_web_flow import (
     _tool_speckit_read_context,
     _tool_speckit_write_artifact,
 )
+from .telua_web_bugs import (
+    _tool_bug_read_context,
+    _tool_bug_write_artifact,
+)
 from .ai_trello import (
     _tool_trello_create_card,
     _tool_trello_list_cards,
@@ -2198,6 +2202,8 @@ TOOL_EXECUTORS = {
     "speckit_read_context": lambda args: _tool_speckit_read_context(args),
     "speckit_write_artifact": lambda args: _tool_speckit_write_artifact(args),
     "speckit_check_task": lambda args: _tool_speckit_check_task(args),
+    "bug_read_context": lambda args: _tool_bug_read_context(args),
+    "bug_write_artifact": lambda args: _tool_bug_write_artifact(args),
     "trello_list_cards": lambda args: _tool_trello_list_cards(args),
     "trello_create_card": lambda args: _tool_trello_create_card(args),
     "search_confluence": lambda args: _tool_search_confluence(args),
@@ -3215,6 +3221,36 @@ TOOL_SCHEMAS = [
                     "comment": {"type": "string", "description": "Comment text to post on the IBM RTC work item"}
                 },
                 "required": ["work_item_id", "comment"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "bug_read_context",
+            "description": "Read a Bug-Fix & Integration Triage workspace (evidence.md, triage.md, root_cause.md, fix.md, verify.md, stage states, reject note) plus its stage template from the 🐛 Bugs tab.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "slug": {"type": "string", "description": "Bug workspace slug (omit to list all bug workspaces)"},
+                    "stage": {"type": "string", "enum": ["evidence", "triage", "root_cause", "fix", "verify"], "description": "Optional target stage to include its standard template"}
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "bug_write_artifact",
+            "description": "Write or update a Bug-Fix Markdown artifact ('evidence', 'triage', 'root_cause', 'fix', or 'verify') in the 🐛 Bugs tab workspace.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "slug": {"type": "string", "description": "Bug workspace slug"},
+                    "stage": {"type": "string", "enum": ["evidence", "triage", "root_cause", "fix", "verify"], "description": "Target bug stage artifact"},
+                    "content": {"type": "string", "description": "Full Markdown content to save"}
+                },
+                "required": ["slug", "stage", "content"],
             },
         },
     },

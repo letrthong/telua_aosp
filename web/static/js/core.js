@@ -710,12 +710,13 @@ function switchTab(tab) {
   const isVscode = tab === "vscode";
   const isTasks = tab === "tasks";
   const isFlow = tab === "flow";
+  const isBugs = tab === "bugs";
   const isMirror = tab === "mirror";
   const isPower = tab === "power";
-  const isPipelinesView = !isFiles && !isAosp && !isTerminal && !isLogcat && !isDocs && !isBi && !isAi && !isVscode && !isTasks && !isFlow && !isMirror && !isPower;
+  const isPipelinesView = !isFiles && !isAosp && !isTerminal && !isLogcat && !isDocs && !isBi && !isAi && !isVscode && !isTasks && !isFlow && !isBugs && !isMirror && !isPower;
 
-  // Collapse Config Files sidebar in Docs, AOSP, Terminal, Logcat, BI, Visual Code, Mirror, Power, Tasks & Flow views to give maximum full-width canvas
-  $(".layout")?.classList.toggle("no-sidebar", isDocs || isAosp || isTerminal || isLogcat || isBi || isAi || isVscode || isTasks || isFlow || isMirror || isPower);
+  // Collapse Config Files sidebar in Docs, AOSP, Terminal, Logcat, BI, Visual Code, Mirror, Power, Tasks, Flow & Bugs views to give maximum full-width canvas
+  $(".layout")?.classList.toggle("no-sidebar", isDocs || isAosp || isTerminal || isLogcat || isBi || isAi || isVscode || isTasks || isFlow || isBugs || isMirror || isPower);
 
   $("#view-files")?.classList.toggle("hidden", !isFiles);
   $("#view-aosp")?.classList.toggle("hidden", !isAosp);
@@ -728,6 +729,7 @@ function switchTab(tab) {
   $("#view-vscode")?.classList.toggle("hidden", !isVscode);
   $("#view-tasks")?.classList.toggle("hidden", !isTasks);
   $("#view-flow")?.classList.toggle("hidden", !isFlow);
+  $("#view-bugs")?.classList.toggle("hidden", !isBugs);
   $("#view-mirror")?.classList.toggle("hidden", !isMirror);
   $("#view-power")?.classList.toggle("hidden", !isPower);
   if (!isMirror && typeof _mirrorKeepInBackground !== "undefined" && !_mirrorKeepInBackground) {
@@ -767,6 +769,10 @@ function switchTab(tab) {
   }
   if (isFlow) {
     if (typeof initFlowTab === "function") initFlowTab();
+    return;
+  }
+  if (isBugs) {
+    if (typeof initBugsTab === "function") initBugsTab();
     return;
   }
   if (isLogcat) {
