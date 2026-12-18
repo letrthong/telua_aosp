@@ -20,16 +20,19 @@
 # ==============================================================================
 
 import base64
+import hashlib
 import json
+import os
 import re
 import ssl
 import threading
+import time
 import urllib.error
 import urllib.parse
 import urllib.request
 from datetime import datetime
 from pathlib import Path
-from typing import Dict, List, Optional, Tuple
+from typing import Any, Dict, List, Optional, Tuple
 
 from .ai_config_paths import overlay_file as _ai_overlay_file
 from .ai_notify import _mask_secret
@@ -528,12 +531,72 @@ def _format_gerrit_diff_hunks(diff_obj: dict, max_lines: int = 240) -> str:
     return "\n".join(out) if out else "(empty diff)"
 
 
+_GERRIT_CACHE_TTL_DETAIL_S = 300.0   # 5 min for CL detail/comments
+_GERRIT_CACHE_TTL_CONTENT_S = 900.0  # 15 min for diff & full file contents
+
+
+def _gerrit_cache_dir() -> Path:
+    d = Path(__file__).resolve().parent.parent.parent / "ai_agent" / "data" / "gerrit_cache"
+    d.mkdir(parents=True, exist_ok=True)
+    return d
+
+
+def _gerrit_cache_key(kind: str, *parts: Any) -> str:
+    raw = "|".join(str(p or "") for p in parts)
+    digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:24]
+    safe_kind = re.sub(r"[^a-z0-9_]", "_", str(kind).lower())
+    return f"{safe_kind}_{digest}.json"
+
+
+def _gerrit_cache_get(kind: str, ttl_s: float, *parts: Any) -> Optional[Any]:
+    try:
+        fp = _gerrit_cache_dir() / _gerrit_cache_key(kind, *parts)
+        if not fp.is_file():
+            return None
+        if (time.time() - fp.stat().st_mtime) > ttl_s:
+            return None
+        data = json.loads(fp.read_text(encoding="utf-8", errors="replace"))
+        return data.get("payload") if isinstance(data, dict) else None
+    except Exception:
+        return None
+
+
+def _gerrit_cache_set(kind: str, payload: Any, *parts: Any) -> None:
+    try:
+        fp = _gerrit_cache_dir() / _gerrit_cache_key(kind, *parts)
+        tmp = fp.with_suffix(".tmp")
+        tmp.write_text(
+            json.dumps({"ts": time.time(), "kind": kind, "payload": payload}, ensure_ascii=False),
+            encoding="utf-8",
+        )
+        os.replace(tmp, fp)
+    except Exception:
+        pass
+
+
+def clear_gerrit_cache() -> int:
+    """Delete all cached Gerrit CL diffs/files under ai_agent/data/gerrit_cache/."""
+    removed = 0
+    try:
+        d = _gerrit_cache_dir()
+        for f in d.glob("*.json"):
+            try:
+                f.unlink()
+                removed += 1
+            except OSError:
+                pass
+    except Exception:
+        pass
+    return removed
+
+
 def fetch_gerrit_change_diff(
     change_id: str,
     file_path: str = "",
     context_lines: int = 8,
+    use_cache: bool = True,
 ) -> Tuple[bool, str, str]:
-    """Fetch unified diff for one file (or top changed files) of a Gerrit CL directly over HTTPS."""
+    """Fetch unified diff for one file (or top changed files) of a Gerrit CL directly over HTTPS (cached under ai_agent/data/gerrit_cache/)."""
     creds, err = _resolve_gerrit_creds()
     if err:
         return False, "", err
@@ -544,6 +607,11 @@ def fetch_gerrit_change_diff(
     ctx_n = max(0, min(int(context_lines or 8), 30))
 
     fp = str(file_path or "").strip()
+    if use_cache:
+        cached = _gerrit_cache_get("diff", _GERRIT_CACHE_TTL_CONTENT_S, creds.get("base_url", ""), cid, fp, ctx_n)
+        if isinstance(cached, str) and cached:
+            return True, cached, ""
+
     target_files: List[str] = [fp] if fp else []
     if not target_files:
         ok_d, detail, err_d = fetch_gerrit_change_detail(cid)
@@ -567,7 +635,10 @@ def fetch_gerrit_change_diff(
         ch_type = data.get("change_type") or "MODIFIED"
         body = _format_gerrit_diff_hunks(data, max_lines=per_file_cap)
         sections.append(f"=== {fpath} ({ch_type}) ===\n{body}")
-    return True, "\n\n".join(sections), ""
+    result_txt = "\n\n".join(sections)
+    if use_cache and result_txt:
+        _gerrit_cache_set("diff", result_txt, creds.get("base_url", ""), cid, fp, ctx_n)
+    return True, result_txt, ""
 
 
 def fetch_gerrit_file_content(
@@ -578,8 +649,9 @@ def fetch_gerrit_file_content(
     parent: bool = False,
     start_line: int = 1,
     end_line: int = 200,
+    use_cache: bool = True,
 ) -> Tuple[bool, dict, str]:
-    """Fetch full file content directly from Gerrit (CL patchset or project/branch) — no local checkout needed."""
+    """Fetch full file content directly from Gerrit (CL patchset or project/branch) — cached under ai_agent/data/gerrit_cache/ so multi-slice reads hit disk cache."""
     creds, err = _resolve_gerrit_creds()
     if err:
         return False, {}, err
@@ -604,13 +676,23 @@ def fetch_gerrit_file_content(
     else:
         return False, {}, "Provide either change_id OR (project + branch)."
 
-    ok, raw_b64, rerr = _gerrit_request_raw(endpoint, creds)
-    if not ok:
-        return False, {}, rerr
-    try:
-        decoded = base64.b64decode(raw_b64.strip()).decode("utf-8", errors="replace")
-    except Exception as exc:
-        return False, {}, f"Failed to decode Gerrit base64 content: {exc}"
+    decoded: Optional[str] = None
+    if use_cache:
+        cached = _gerrit_cache_get("file", _GERRIT_CACHE_TTL_CONTENT_S, creds.get("base_url", ""), endpoint)
+        if isinstance(cached, str):
+            decoded = cached
+            source_label += " · cached"
+
+    if decoded is None:
+        ok, raw_b64, rerr = _gerrit_request_raw(endpoint, creds)
+        if not ok:
+            return False, {}, rerr
+        try:
+            decoded = base64.b64decode(raw_b64.strip()).decode("utf-8", errors="replace")
+        except Exception as exc:
+            return False, {}, f"Failed to decode Gerrit base64 content: {exc}"
+        if use_cache:
+            _gerrit_cache_set("file", decoded, creds.get("base_url", ""), endpoint)
 
     all_lines = decoded.splitlines()
     total = len(all_lines)

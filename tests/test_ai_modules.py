@@ -1341,6 +1341,27 @@ class TestAgentToolsAndProviders(unittest.TestCase):
             self.assertTrue(res.get("ok"), res)
             self.assertIn(doc_id, upserted, "Source missing from SQLite must be re-indexed despite stale hash cache")
 
+    def test_gerrit_disk_cache_under_ai_agent(self):
+        """fetch_gerrit_file_content caches decoded files under ai_agent/data/gerrit_cache so multi-slice reads avoid redundant HTTPS calls."""
+        import base64
+        from web.ai import ai_gerrit
+
+        with tempfile.TemporaryDirectory() as td:
+            cache_dir = Path(td) / "gerrit_cache"
+            cache_dir.mkdir(parents=True, exist_ok=True)
+            fake_b64 = base64.b64encode(b"\n".join(f"line_{i}".encode() for i in range(1, 501))).decode("ascii")
+            fake_creds = {"base_url": "https://gerrit.example.local", "username": "u", "password": "p"}
+
+            with patch.object(ai_gerrit, "_gerrit_cache_dir", return_value=cache_dir), \
+                 patch.object(ai_gerrit, "_resolve_gerrit_creds", return_value=(fake_creds, "")), \
+                 patch.object(ai_gerrit, "_gerrit_request_raw", return_value=(True, fake_b64, "")) as m_req:
+                ok1, r1, _ = ai_gerrit.fetch_gerrit_file_content("src/Foo.java", change_id="12345", start_line=1, end_line=100)
+                ok2, r2, _ = ai_gerrit.fetch_gerrit_file_content("src/Foo.java", change_id="12345", start_line=201, end_line=300)
+                self.assertTrue(ok1 and ok2)
+                self.assertEqual(m_req.call_count, 1, "Second slice read must hit disk cache without another HTTPS request")
+                self.assertIn("cached", r2["source"])
+                self.assertIn("line_201", r2["content"])
+
     def test_aosp_project_source_dir_opt_and_qssi_resolution(self):
         web_dir = str(REPO_ROOT / "web")
         if web_dir not in sys.path:
