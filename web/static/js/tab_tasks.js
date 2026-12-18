@@ -865,13 +865,13 @@ function renderDailyDigest() {
       const it = visible[parseInt(btn.dataset.idx || "-1", 10)];
       if (!it) return;
       askAIAboutTasks(
-        `Hãy tóm tắt nội dung sau và đề xuất cách phản hồi / việc cần làm (tiếng Việt):\n` +
-        `- Nguồn: ${it.source === "email" ? "Email" : "MS Teams"}\n` +
-        `- Người gửi: ${it.sender}\n` +
-        (it.group ? `- Nhóm/Chat: ${it.group}\n` : "") +
-        `- Chủ đề: ${it.subject}\n` +
-        `- Thời gian: ${it.date}\n` +
-        `- Nội dung:\n${it.preview}`
+        `Summarize the following message and suggest a clear response or action items:\n` +
+        `- Source: ${it.source === "email" ? "Email" : "MS Teams"}\n` +
+        `- Sender: ${it.sender}\n` +
+        (it.group ? `- Group/Chat: ${it.group}\n` : "") +
+        `- Subject: ${it.subject}\n` +
+        `- Date: ${it.date}\n` +
+        `- Content:\n${it.preview}`
       );
     });
   });
@@ -1010,14 +1010,14 @@ function summarizeDailyDigestWithAI() {
     return;
   }
   const instruction = (_digestFilterConfig?.ai_instruction || "").trim()
-    || "Tóm tắt ngắn gọn theo chủ đề/người gửi, nêu rõ các việc cần làm / câu hỏi cần trả lời / deadline quan trọng.";
+    || "Summarize concisely by topic and sender, highlighting action items, questions requiring a reply, and important deadlines.";
   const lines = visible.slice(0, 20).map((it, idx) =>
     `${idx + 1}. [${it.source === "email" ? "Email" : "Teams"}${it.group ? ` | ${it.group}` : ""}] ` +
     `From: ${it.sender} | ${it.date}\n   Subject: ${it.subject}\n   Snippet: ${it.preview.slice(0, 260)}`
   ).join("\n");
   askAIAboutTasks(
-    `Hãy lọc và tóm tắt danh sách Email & MS Teams sau đây bằng tiếng Việt theo chỉ dẫn:\n` +
-    `📌 Chỉ dẫn lọc & tóm tắt: ${instruction}\n\n` +
+    `Filter and summarize the following Email & MS Teams messages according to the instruction below:\n` +
+    `Instruction: ${instruction}\n\n` +
     `${lines}`
   );
 }
@@ -1636,9 +1636,9 @@ function initTasksTab() {
       const el = $("#digest-cfg-ai-instruction");
       if (el) {
         el.value =
-          "Tóm tắt ngắn gọn theo nhóm chủ đề và người gửi. " +
-          "Ưu tiên các email/tin nhắn có yêu cầu hành động, bug, review code, hoặc deadline; " +
-          "bỏ qua thông báo tự động/quảng cáo không liên quan.";
+          "Summarize concisely by topic and sender. " +
+          "Prioritize emails/messages with action items, bugs, code reviews, or deadlines; " +
+          "skip automated notifications and irrelevant announcements.";
       }
     });
     $("#btn-digest-cfg-reset")?.addEventListener("click", () => {
@@ -1689,8 +1689,8 @@ function initTasksTab() {
     $("#btn-tasks-ai-scan-reviews")?.addEventListener("click", () => {
       const q = ($("#tasks-gerrit-query")?.value || "").trim() || "reviewer:self status:open";
       askAIAboutTasks(
-        `Dùng tool gerrit_list_changes(query="${q}") để kiểm tra các Gerrit CL đang mở của team cần review. ` +
-        `Với mỗi CL quan trọng, hãy gọi create_task(category="review", title="CL <num>: <subject>", gerrit_change_id="<num>", gerrit_url="<url>", project="<project>", gerrit_branch="<branch>", review_owner="<owner>", priority="high/medium") để tạo Review Ticket vào tab Review Tasks cho mình dễ tracking.`
+        `Use \`gerrit_list_changes(query="${q}")\` to inspect open team Gerrit CLs that need review. ` +
+        `For each important CL, call \`create_task(category="review", title="CL <num>: <subject>", gerrit_change_id="<num>", gerrit_url="<url>", project="<project>", gerrit_branch="<branch>", review_owner="<owner>", priority="high/medium")\` to create a Review Ticket in the Review Tasks tab for tracking.`
       );
     });
     $("#btn-tasks-new-review")?.addEventListener("click", () => openTaskEditModal(null, "review"));
@@ -1784,12 +1784,12 @@ function initTasksTab() {
     });
     $("#btn-tasks-ai-today")?.addEventListener("click", () => {
       askAIAboutTasks(
-        "Dùng tool list_tasks(horizon='current') xem các task hiện tại (Today & 1-2 tuần), sau đó đề xuất kế hoạch hôm nay (Today) nên làm những việc nào trước theo thứ tự ưu tiên và giúp pin các task quan trọng vào Today nếu cần."
+        "Use `list_tasks(horizon='current')` to inspect current tasks (Today & 1-2 week sprint), then propose a prioritized plan for Today and pin the most important tasks to Today if needed."
       );
     });
     $("#btn-tasks-ai-report")?.addEventListener("click", () => {
       askAIAboutTasks(
-        "Dùng tool list_tasks(horizon='all') tổng hợp tiến độ hiện tại: Today xong bao nhiêu %, Sprint 1-2 tuần tới đâu, Roadmap 3 tháng còn gì, có task nào bị blocked không và bước tiếp theo nên làm gì."
+        "Use `list_tasks(horizon='all')` to summarize current progress: Today completion %, 1-2 week Sprint status, 3-month Roadmap remaining items, any blocked tasks, and recommended next steps."
       );
     });
 
@@ -1832,8 +1832,8 @@ function initTasksTab() {
       closeDetail();
       if (t) {
         askAIAboutTasks(
-          `Hãy hỗ trợ mình thực hiện task [${t.id}] "${t.title}" (status: ${t.status}, progress: ${t.progress}%). ` +
-          (t.notes ? `Ghi chú: ${t.notes}` : "Đề xuất các bước cụ thể tiếp theo.")
+          `Help me work on task [${t.id}] "${t.title}" (status: ${t.status}, progress: ${t.progress}%). ` +
+          (t.notes ? `Notes: ${t.notes}` : "Propose concrete next steps.")
         );
       }
     });
