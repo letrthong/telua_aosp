@@ -972,16 +972,30 @@ def api_bugs_compare_logcat(slug: str):
         min_level = str(data.get("min_level") or "I")
         append_ev = bool(data.get("append_to_evidence", True))
 
-    if not ok_text.strip() or not fail_text.strip():
-        return jsonify({"ok": False, "error": "Please provide both OK logcat and FAIL logcat files."}), 400
+    if not fail_text.strip():
+        return jsonify({"ok": False, "error": "Please select at least the FAIL / Buggy logcat file."}), 400
 
-    diff_res = analyze_logcat_diff(
-        ok_text=ok_text,
-        fail_text=fail_text,
-        tags=tags,
-        keywords=keywords,
-        min_level=min_level,
-    )
+    # Support BOTH: 2-file differential mode (OK vs FAIL) AND 1-file filtered import mode (FAIL only)
+    if ok_text.strip():
+        diff_res = analyze_logcat_diff(
+            ok_text=ok_text,
+            fail_text=fail_text,
+            tags=tags,
+            keywords=keywords,
+            min_level=min_level,
+        )
+    else:
+        diff_res = analyze_logcat_diff(
+            ok_text="",
+            fail_text=fail_text,
+            tags=tags,
+            keywords=keywords,
+            min_level=min_level,
+        )
+        diff_res["markdown"] = diff_res["markdown"].replace(
+            "### ⚖️ Differential Logcat Summary (OK vs FAIL)",
+            "### 📂 Filtered Logcat Evidence (Single File)",
+        )
     updated_bug = bug
     if append_ev:
         cur_ev = (bug.get("artifacts", {}).get("evidence") or "").rstrip()

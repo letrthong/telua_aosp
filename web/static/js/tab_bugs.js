@@ -59,12 +59,41 @@ function _wireBugsEvents() {
     if (slug) await selectBugWorkspace(slug);
   });
   $("#btn-bugs-new")?.addEventListener("click", openBugsNewModal);
+  $("#btn-bugs-import-logcat-top")?.addEventListener("click", () => {
+    if (!_bugsCurrent?.meta?.slug) {
+      toast("Add Logcat", "Create or select a Bug workspace first (click ➕ New Bug).", "warn", 3000);
+      return;
+    }
+    openBugsCompareLogcatModal();
+  });
   $("#btn-bugs-new-close")?.addEventListener("click", () => $("#modal-bugs-new")?.classList.add("hidden"));
   $("#btn-bugs-new-cancel")?.addEventListener("click", () => $("#modal-bugs-new")?.classList.add("hidden"));
   $("#btn-bugs-new-submit")?.addEventListener("click", submitNewBugModal);
   $("#btn-bugs-cmp-close")?.addEventListener("click", () => $("#modal-bugs-compare-logcat")?.classList.add("hidden"));
   $("#btn-bugs-cmp-cancel")?.addEventListener("click", () => $("#modal-bugs-compare-logcat")?.classList.add("hidden"));
-  $("#btn-bugs-cmp-submit")?.addEventListener("click", submitBugsCompareLogcat);
+  $("#btn-bugs-cmp-preview")?.addEventListener("click", () => submitBugsCompareLogcat(false));
+  $("#btn-bugs-cmp-submit")?.addEventListener("click", () => submitBugsCompareLogcat(true));
+  $("#bugs-new-logcat-file")?.addEventListener("change", async (e) => {
+    const f = e.target.files?.[0];
+    if (!f) return;
+    try {
+      const txt = await f.text();
+      const lines = txt.split(/\r?\n/);
+      // Keep up to 150 lines (preferring error/warn lines if huge file)
+      let picked = lines;
+      if (lines.length > 150) {
+        const errs = lines.filter(l => /\s[EWF]\s|\s[EWF]\/|Exception|FATAL|avc:\s*denied|timeout/i.test(l));
+        picked = errs.length >= 10 ? errs.slice(-150) : lines.slice(-150);
+      }
+      const ta = $("#bugs-new-logcat");
+      if (ta) ta.value = picked.join("\n");
+      toast("Logcat Loaded 📂", `Loaded ${picked.length} line(s) from ${f.name}.`, "ok", 2800);
+    } catch (err) {
+      toast("Read Log File Failed", err.message, "err");
+    } finally {
+      e.target.value = "";
+    }
+  });
   $("#btn-bugs-refresh")?.addEventListener("click", () => loadBugsWorkspace(_bugsCurrent?.meta?.slug));
   $("#btn-bugs-delete")?.addEventListener("click", deleteCurrentBugWorkspace);
   $("#btn-bugs-export-rst")?.addEventListener("click", () => exportCurrentBugToDocs(true));
@@ -464,7 +493,7 @@ function renderBugsRightPane() {
     const btns = [];
     if (_bugsSelectedStage === "evidence") {
       btns.push(`<button type="button" class="btn btn-xs" id="btn-bugs-pull-logcat" title="Capture recent ADB logcat from connected device">📱 Pull ADB Logcat</button>`);
-      btns.push(`<button type="button" class="btn btn-xs" id="btn-bugs-compare-logcat" title="Compare OK vs FAIL logcat files in memory with tag/level filters (raw files discarded)">⚖️ Compare Logcat (OK vs FAIL)</button>`);
+      btns.push(`<button type="button" class="btn btn-xs" id="btn-bugs-compare-logcat" title="Upload 1 FAIL logcat (filtered extract) or 2 files (OK vs FAIL diff) in memory — raw files discarded">📂 Import / Compare Logcat</button>`);
       btns.push(`<button type="button" class="btn btn-xs primary" data-bug-ai="evidence">🤖 Organize Evidence with AI</button>`);
     } else if (_bugsSelectedStage === "triage") {
       btns.push(`<button type="button" class="btn btn-xs primary" data-bug-ai="triage">🤖 AI Cross-Team Triage (VectorDB + Logcat)</button>`);
@@ -653,35 +682,50 @@ async function openBugsCompareLogcatModal() {
   $("#modal-bugs-compare-logcat")?.classList.remove("hidden");
 }
 
-async function submitBugsCompareLogcat() {
+async function submitBugsCompareLogcat(appendToEvidence = true) {
   if (!_bugsCurrent?.meta?.slug) return;
   const okFile = $("#bugs-cmp-ok-file")?.files?.[0];
   const failFile = $("#bugs-cmp-fail-file")?.files?.[0];
-  if (!okFile || !failFile) {
-    toast("Compare Logcat", "Please select both an OK logcat file and a FAIL logcat file.", "warn", 3500);
+  if (!failFile) {
+    toast("Import / Compare Logcat", "Please select at least the FAIL / Buggy logcat file.", "warn", 3500);
     return;
   }
-  const btn = $("#btn-bugs-cmp-submit");
+  const btn = appendToEvidence ? $("#btn-bugs-cmp-submit") : $("#btn-bugs-cmp-preview");
+  const prevEl = $("#bugs-cmp-preview");
   if (btn) { btn.disabled = true; btn.textContent = "⏳ Analyzing…"; }
+  if (prevEl) prevEl.textContent = "⏳ Filtering & analyzing logcat in memory…";
   try {
     const fd = new FormData();
-    fd.append("ok_file", okFile);
+    if (okFile) fd.append("ok_file", okFile);
     fd.append("fail_file", failFile);
     fd.append("tags", ($("#bugs-cmp-tags")?.value || "").trim());
     fd.append("keywords", ($("#bugs-cmp-keywords")?.value || "").trim());
     fd.append("min_level", $("#bugs-cmp-level")?.value || "I");
-    fd.append("append_to_evidence", "1");
+    fd.append("append_to_evidence", appendToEvidence ? "1" : "0");
 
     const resp = await fetch(`/api/bugs/${encodeURIComponent(_bugsCurrent.meta.slug)}/compare-logcat`, {
       method: "POST",
       body: fd,
     });
-    const res = await resp.json();
+    const rawTxt = await resp.text();
+    let res = {};
+    try { res = JSON.parse(rawTxt); } catch {
+      if (resp.status === 404) {
+        throw new Error("Backend endpoint /compare-logcat not loaded yet (HTTP 404) — please restart 'telua web' and try again.");
+      }
+      throw new Error(`HTTP ${resp.status}: ${rawTxt.slice(0, 140)}`);
+    }
     if (!resp.ok || !res.ok) throw new Error(res.error || `HTTP ${resp.status}`);
+    const d = res.diff || {};
+    if (prevEl) prevEl.textContent = d.markdown || "(Empty diff)";
+    if (!appendToEvidence) {
+      toast("Diff Preview Ready 🔍", `${d.new_error_count || 0} error(s) · ${d.missing_event_count || 0} missing event(s).`, "info", 3500);
+      return;
+    }
     if (res.bug) _bugsCurrent = res.bug;
+    _bugsSelectedStage = "evidence";
     $("#modal-bugs-compare-logcat")?.classList.add("hidden");
     renderBugsAll();
-    const d = res.diff || {};
     toast(
       "Logcat Diff Ready ⚖️",
       `Found ${d.new_error_count || 0} new error(s) & ${d.missing_event_count || 0} missing event(s) — saved compactly to evidence.md (raw files discarded).`,
@@ -689,9 +733,13 @@ async function submitBugsCompareLogcat() {
       5500,
     );
   } catch (err) {
+    if (prevEl) prevEl.textContent = `❌ ${err.message}`;
     toast("Compare Logcat Failed ❌", err.message, "err", 5500);
   } finally {
-    if (btn) { btn.disabled = false; btn.textContent = "⚖️ Analyze & Append to Evidence"; }
+    if (btn) {
+      btn.disabled = false;
+      btn.textContent = appendToEvidence ? "⚖️ Analyze & Append to Evidence" : "🔍 Preview Diff";
+    }
   }
 }
 

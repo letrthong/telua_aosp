@@ -1573,6 +1573,8 @@
         <div class="editor-actions" style="display:flex;gap:6px;flex-wrap:wrap;align-items:center;">
           <button type="button" class="btn primary" id="btn-bugs-new"
             title="Create a new Bug-Fix workspace from Logcat, Stacktrace, or Bug/RTC ID">➕ New Bug</button>
+          <button type="button" class="btn" id="btn-bugs-import-logcat-top"
+            title="Upload 1 FAIL logcat (filtered extract) or 2 files (OK vs FAIL diff) into evidence.md">📂 Add Logcat</button>
           <button type="button" class="btn" id="btn-bugs-export-rst"
             title="Export Bug Report &amp; Post-Mortem to Sphinx .rst and open in Docs tab">📚 Sync to Docs (.rst)</button>
           <button type="button" class="btn ghost" id="btn-bugs-delete" style="color:#f85149;"
@@ -5297,39 +5299,39 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
   <!-- ============ Projects Manager Modal ============ -->
   <!-- Modal: Compare OK vs FAIL Logcat (In-Memory Diff -> Compact Evidence) -->
   <div class="modal hidden" id="modal-bugs-compare-logcat" style="z-index:1120;">
-    <div class="modal-card" style="width:min(580px, 94vw);display:flex;flex-direction:column;">
-      <div class="modal-head">
-        <h3 style="margin:0;">⚖️ Compare Logcat (OK vs FAIL)</h3>
+    <div class="modal-box" style="width:94vw;max-width:1280px;height:88vh;max-height:92vh;padding:0;display:flex;flex-direction:column;overflow:hidden;">
+      <div class="modal-head" style="display:flex;align-items:center;justify-content:space-between;padding:12px 16px;border-bottom:1px solid var(--border);">
+        <h3 style="margin:0;">📂 Import / Compare Logcat (1 File or OK vs FAIL)</h3>
         <button type="button" class="btn btn-xs ghost" id="btn-bugs-cmp-close">✕</button>
       </div>
-      <div class="modal-body" style="padding:12px 14px;display:flex;flex-direction:column;gap:9px;">
+      <div class="modal-body" style="flex:1;min-height:0;overflow-y:auto;padding:14px 16px;display:flex;flex-direction:column;gap:10px;">
         <div class="meta" style="font-size:11px;line-height:1.45;background:rgba(56,139,253,0.08);border:1px solid rgba(56,139,253,0.3);border-radius:6px;padding:7px 9px;">
-          🧹 <b>Zero disk bloat:</b> Raw logcat files are filtered &amp; diffed in memory and discarded immediately — only the compact diff summary (~2–4 KB) is appended to <code>evidence.md</code>.
+          🧹 <b>Zero disk bloat:</b> Select <b>FAIL logcat only</b> (filtered extract) OR <b>both OK &amp; FAIL</b> (differential diff). Raw files are processed in memory and discarded immediately — only the compact summary (~2–4 KB) is appended to <code>evidence.md</code>.
         </div>
-        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
-          <div>
-            <label class="meta" style="font-size:11px;display:block;margin-bottom:3px;">✅ Working / OK Logcat *</label>
-            <input type="file" id="bugs-cmp-ok-file" accept=".log,.txt,text/plain" style="width:100%;font-size:11px;">
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+          <div style="padding:8px 10px;border:1px solid var(--border);border-radius:6px;background:var(--bg);">
+            <label class="meta" style="font-size:11px;font-weight:600;display:block;margin-bottom:4px;color:#f85149;">🔴 Buggy / FAIL Logcat *</label>
+            <input type="file" id="bugs-cmp-fail-file" style="width:100%;font-size:11.5px;">
           </div>
-          <div>
-            <label class="meta" style="font-size:11px;display:block;margin-bottom:3px;">🔴 Buggy / FAIL Logcat *</label>
-            <input type="file" id="bugs-cmp-fail-file" accept=".log,.txt,text/plain" style="width:100%;font-size:11px;">
+          <div style="padding:8px 10px;border:1px solid var(--border);border-radius:6px;background:var(--bg);">
+            <label class="meta" style="font-size:11px;font-weight:600;display:block;margin-bottom:4px;color:#3fb950;">✅ Working / OK Logcat (optional)</label>
+            <input type="file" id="bugs-cmp-ok-file" style="width:100%;font-size:11.5px;">
           </div>
         </div>
-        <div style="display:grid;grid-template-columns:1fr 1fr 125px;gap:8px;">
+        <div style="display:grid;grid-template-columns:1fr 1fr 150px;gap:10px;">
           <div>
             <label class="meta" style="font-size:11px;display:block;margin-bottom:3px;">Filter Tags (optional)</label>
-            <input type="text" id="bugs-cmp-tags" class="term-input mono" style="width:100%;box-sizing:border-box;font-size:11px;"
+            <input type="text" id="bugs-cmp-tags" class="term-input mono" style="width:100%;box-sizing:border-box;font-size:11.5px;"
               placeholder="e.g. CarService, VHAL, Binder">
           </div>
           <div>
             <label class="meta" style="font-size:11px;display:block;margin-bottom:3px;">Filter Keywords (optional)</label>
-            <input type="text" id="bugs-cmp-keywords" class="term-input mono" style="width:100%;box-sizing:border-box;font-size:11px;"
+            <input type="text" id="bugs-cmp-keywords" class="term-input mono" style="width:100%;box-sizing:border-box;font-size:11.5px;"
               placeholder="e.g. timeout, reqId, ACK">
           </div>
           <div>
             <label class="meta" style="font-size:11px;display:block;margin-bottom:3px;">Min Level</label>
-            <select id="bugs-cmp-level" class="theme-select" style="width:100%;font-size:11px;">
+            <select id="bugs-cmp-level" class="theme-select" style="width:100%;font-size:11.5px;">
               <option value="E">E (Error+)</option>
               <option value="W">W (Warn+)</option>
               <option value="I" selected>I (Info+)</option>
@@ -5338,9 +5340,15 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
             </select>
           </div>
         </div>
+        <div style="flex:1;min-height:220px;display:flex;flex-direction:column;">
+          <div class="meta" style="font-size:11px;font-weight:600;margin-bottom:4px;">📋 Diff / Filtered Preview (adjust filters &amp; click Preview before appending):</div>
+          <pre id="bugs-cmp-preview" class="mono"
+            style="flex:1;min-height:200px;margin:0;padding:10px 12px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:var(--text);font-size:11.5px;line-height:1.5;overflow:auto;white-space:pre-wrap;">(Select logcat file(s) above, then click "🔍 Preview Diff" or "⚖️ Analyze &amp; Append to Evidence")</pre>
+        </div>
       </div>
-      <div class="modal-foot" style="display:flex;justify-content:flex-end;gap:8px;padding:10px 14px;border-top:1px solid var(--border);">
+      <div class="modal-foot" style="display:flex;justify-content:flex-end;gap:8px;padding:10px 16px;border-top:1px solid var(--border);">
         <button type="button" class="btn ghost" id="btn-bugs-cmp-cancel">Cancel</button>
+        <button type="button" class="btn" id="btn-bugs-cmp-preview">🔍 Preview Diff</button>
         <button type="button" class="btn primary" id="btn-bugs-cmp-submit">⚖️ Analyze &amp; Append to Evidence</button>
       </div>
     </div>
@@ -5348,12 +5356,12 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
 
   <!-- Modal: Create New Bug Workspace -->
   <div class="modal hidden" id="modal-bugs-new" style="z-index:1115;">
-    <div class="modal-card" style="width:min(620px, 94vw);max-height:88vh;display:flex;flex-direction:column;">
-      <div class="modal-head">
+    <div class="modal-box" style="width:min(680px, 94vw);max-width:680px;max-height:88vh;padding:0;display:flex;flex-direction:column;overflow:hidden;">
+      <div class="modal-head" style="display:flex;align-items:center;justify-content:space-between;padding:12px 16px;border-bottom:1px solid var(--border);">
         <h3 style="margin:0;">🐛 New Bug-Fix Workspace</h3>
         <button type="button" class="btn btn-xs ghost" id="btn-bugs-new-close">✕</button>
       </div>
-      <div class="modal-body" style="overflow-y:auto;padding:12px 14px;display:flex;flex-direction:column;gap:8px;">
+      <div class="modal-body" style="overflow-y:auto;padding:14px 16px;display:flex;flex-direction:column;gap:9px;">
         <div>
           <label class="meta" style="font-size:11px;display:block;margin-bottom:3px;">Bug Title *</label>
           <input type="text" id="bugs-new-title" class="term-input" style="width:100%;box-sizing:border-box;"
@@ -5389,9 +5397,15 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
             placeholder="What fails, expected vs actual behavior, frequency…"></textarea>
         </div>
         <div>
-          <label class="meta" style="font-size:11px;display:block;margin-bottom:3px;">Initial Logcat / Stacktrace / Dumpsys (optional)</label>
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:3px;">
+            <label class="meta" style="font-size:11px;">Initial Logcat / Stacktrace / Dumpsys (optional)</label>
+            <label class="btn btn-xs" style="font-size:10.5px;padding:2px 8px;cursor:pointer;border-color:rgba(88,166,255,0.5);color:var(--accent);" title="Load log lines from a local .log / .txt file">
+              📂 Add .log File
+              <input type="file" id="bugs-new-logcat-file" class="hidden">
+            </label>
+          </div>
           <textarea id="bugs-new-logcat" class="term-input mono" rows="4" style="width:100%;box-sizing:border-box;resize:vertical;font-size:11px;"
-            placeholder="Paste relevant adb logcat / stacktrace / avc: denied lines here…"></textarea>
+            placeholder="Paste relevant adb logcat / stacktrace / avc: denied lines here, or click '📂 Load .log file'…"></textarea>
         </div>
       </div>
       <div class="modal-foot" style="display:flex;justify-content:flex-end;gap:8px;padding:10px 14px;border-top:1px solid var(--border);">
@@ -5403,15 +5417,15 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
 
   <!-- Modal: Split Large Android / AOSP Folder into Isolated Knowledge Sources -->
   <div class="modal hidden" id="modal-ai-split-aosp" style="z-index:1110;">
-    <div class="modal-card" style="width:min(680px, 94vw);max-height:85vh;display:flex;flex-direction:column;">
-      <div class="modal-head">
+    <div class="modal-box" style="width:min(700px, 94vw);max-width:700px;max-height:88vh;padding:0;display:flex;flex-direction:column;overflow:hidden;">
+      <div class="modal-head" style="display:flex;align-items:center;justify-content:space-between;padding:12px 16px;border-bottom:1px solid var(--border);">
         <div>
           <h3 style="margin:0;">🌳 Split Large Folder (AOSP 100–200 GB)</h3>
           <div class="meta mono" id="ai-split-aosp-subtitle" style="font-size:10.5px;margin-top:2px;"></div>
         </div>
         <button type="button" class="btn btn-xs ghost" id="btn-ai-split-aosp-close">✕</button>
       </div>
-      <div class="modal-body" style="overflow-y:auto;padding:12px 14px;display:flex;flex-direction:column;gap:10px;">
+      <div class="modal-body" style="overflow-y:auto;padding:14px 16px;display:flex;flex-direction:column;gap:10px;">
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;background:rgba(255,255,255,0.03);padding:8px 10px;border-radius:6px;border:1px solid var(--border);">
           <label style="display:flex;align-items:center;gap:6px;font-size:11px;cursor:pointer;">
             <input type="checkbox" id="ai-split-aosp-isolate" checked>
