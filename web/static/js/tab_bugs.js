@@ -62,6 +62,9 @@ function _wireBugsEvents() {
   $("#btn-bugs-new-close")?.addEventListener("click", () => $("#modal-bugs-new")?.classList.add("hidden"));
   $("#btn-bugs-new-cancel")?.addEventListener("click", () => $("#modal-bugs-new")?.classList.add("hidden"));
   $("#btn-bugs-new-submit")?.addEventListener("click", submitNewBugModal);
+  $("#btn-bugs-cmp-close")?.addEventListener("click", () => $("#modal-bugs-compare-logcat")?.classList.add("hidden"));
+  $("#btn-bugs-cmp-cancel")?.addEventListener("click", () => $("#modal-bugs-compare-logcat")?.classList.add("hidden"));
+  $("#btn-bugs-cmp-submit")?.addEventListener("click", submitBugsCompareLogcat);
   $("#btn-bugs-refresh")?.addEventListener("click", () => loadBugsWorkspace(_bugsCurrent?.meta?.slug));
   $("#btn-bugs-delete")?.addEventListener("click", deleteCurrentBugWorkspace);
   $("#btn-bugs-export-rst")?.addEventListener("click", () => exportCurrentBugToDocs(true));
@@ -460,7 +463,8 @@ function renderBugsRightPane() {
   if (actEl) {
     const btns = [];
     if (_bugsSelectedStage === "evidence") {
-      btns.push(`<button type="button" class="btn btn-xs" id="btn-bugs-pull-logcat">📱 Pull ADB Logcat</button>`);
+      btns.push(`<button type="button" class="btn btn-xs" id="btn-bugs-pull-logcat" title="Capture recent ADB logcat from connected device">📱 Pull ADB Logcat</button>`);
+      btns.push(`<button type="button" class="btn btn-xs" id="btn-bugs-compare-logcat" title="Compare OK vs FAIL logcat files in memory with tag/level filters (raw files discarded)">⚖️ Compare Logcat (OK vs FAIL)</button>`);
       btns.push(`<button type="button" class="btn btn-xs primary" data-bug-ai="evidence">🤖 Organize Evidence with AI</button>`);
     } else if (_bugsSelectedStage === "triage") {
       btns.push(`<button type="button" class="btn btn-xs primary" data-bug-ai="triage">🤖 AI Cross-Team Triage (VectorDB + Logcat)</button>`);
@@ -479,6 +483,7 @@ function renderBugsRightPane() {
       b.addEventListener("click", () => launchBugAIAgent(b.dataset.bugAi));
     });
     $("#btn-bugs-pull-logcat")?.addEventListener("click", pullAdbLogcatIntoEvidence);
+    $("#btn-bugs-compare-logcat")?.addEventListener("click", openBugsCompareLogcatModal);
     $("#btn-bugs-open-vscode")?.addEventListener("click", () => switchTab("vscode"));
     $("#btn-bugs-stage-export")?.addEventListener("click", () => exportCurrentBugToDocs(true));
   }
@@ -639,6 +644,57 @@ async function deleteCurrentBugWorkspace() {
   }
 }
 
+async function openBugsCompareLogcatModal() {
+  if (!_bugsCurrent?.meta?.slug) return;
+  const okInp = $("#bugs-cmp-ok-file");
+  const failInp = $("#bugs-cmp-fail-file");
+  if (okInp) okInp.value = "";
+  if (failInp) failInp.value = "";
+  $("#modal-bugs-compare-logcat")?.classList.remove("hidden");
+}
+
+async function submitBugsCompareLogcat() {
+  if (!_bugsCurrent?.meta?.slug) return;
+  const okFile = $("#bugs-cmp-ok-file")?.files?.[0];
+  const failFile = $("#bugs-cmp-fail-file")?.files?.[0];
+  if (!okFile || !failFile) {
+    toast("Compare Logcat", "Please select both an OK logcat file and a FAIL logcat file.", "warn", 3500);
+    return;
+  }
+  const btn = $("#btn-bugs-cmp-submit");
+  if (btn) { btn.disabled = true; btn.textContent = "⏳ Analyzing…"; }
+  try {
+    const fd = new FormData();
+    fd.append("ok_file", okFile);
+    fd.append("fail_file", failFile);
+    fd.append("tags", ($("#bugs-cmp-tags")?.value || "").trim());
+    fd.append("keywords", ($("#bugs-cmp-keywords")?.value || "").trim());
+    fd.append("min_level", $("#bugs-cmp-level")?.value || "I");
+    fd.append("append_to_evidence", "1");
+
+    const resp = await fetch(`/api/bugs/${encodeURIComponent(_bugsCurrent.meta.slug)}/compare-logcat`, {
+      method: "POST",
+      body: fd,
+    });
+    const res = await resp.json();
+    if (!resp.ok || !res.ok) throw new Error(res.error || `HTTP ${resp.status}`);
+    if (res.bug) _bugsCurrent = res.bug;
+    $("#modal-bugs-compare-logcat")?.classList.add("hidden");
+    renderBugsAll();
+    const d = res.diff || {};
+    toast(
+      "Logcat Diff Ready ⚖️",
+      `Found ${d.new_error_count || 0} new error(s) & ${d.missing_event_count || 0} missing event(s) — saved compactly to evidence.md (raw files discarded).`,
+      "ok",
+      5500,
+    );
+  } catch (err) {
+    toast("Compare Logcat Failed ❌", err.message, "err", 5500);
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = "⚖️ Analyze & Append to Evidence"; }
+  }
+}
+
 async function pullAdbLogcatIntoEvidence() {
   if (!_bugsCurrent?.meta?.slug) return;
   const btn = $("#btn-bugs-pull-logcat");
@@ -725,13 +781,14 @@ function launchBugAIAgent(mode, customNote = "") {
     prompt =
       `[Bug-Fix Step 01: Evidence] for bug \`${slug}\` ("${m.title}"):\n` +
       `1. Call \`bug_read_context(slug="${slug}", stage="evidence")\`.\n` +
-      `2. Organize the symptoms, repro steps, and highlight key error lines/stacktraces/SELinux denials/timestamps from the logcat.\n` +
-      `3. If critical evidence (logcat, repro steps, or target module) is missing, STOP and ask me ONE concise question with (A)/(B)/(C) options instead of guessing.\n` +
-      `4. Save the structured evidence via \`bug_write_artifact(slug="${slug}", stage="evidence", content=...)\`.`;
+      `2. If \`evidence.md\` lacks logcat/dumpsys and an ADB device is connected, you may directly capture compact diagnostics via \`run_tel\` — prefer Telua CLI commands (\`telua dump <target>\`, \`telua car status\`, \`telua sec avc\`, \`telua sec privapp\`) or filtered \`adb logcat -d -v time -t 200 *:W\` / \`adb logcat -d -t 200 -s <RelevantTag>\` (ALWAYS use \`-d -t\` so it returns immediately and stays compact).\n` +
+      `3. Organize the symptoms, repro steps, and highlight key error lines/stacktraces/SELinux denials/timestamps from the logcat.\n` +
+      `4. If no device is connected and critical evidence (logcat, repro steps, or target module) is still missing, STOP and ask me ONE concise question with (A)/(B)/(C) options instead of guessing.\n` +
+      `5. Save the structured evidence via \`bug_write_artifact(slug="${slug}", stage="evidence", content=...)\`.`;
   } else if (mode === "triage") {
     prompt =
       `[Bug-Fix Step 02: Cross-Team Integration Triage] for bug \`${slug}\` ("${m.title}"):${rejectNote}\n` +
-      `1. Call \`bug_read_context(slug="${slug}", stage="triage")\` to read \`evidence.md\` and the Triage template.\n` +
+      `1. Call \`bug_read_context(slug="${slug}", stage="triage")\` to read \`evidence.md\` and the Triage template. If more runtime proof is needed and an ADB device is connected, you may run targeted \`adb logcat -d -t 200 -s <Tag>\` or \`adb shell dumpsys <service>\` via \`run_tel\`.\n` +
       `2. Query VectorDB (\`search_knowledge\`) with exact log tags, error messages, class/method names from \`evidence.md\` to trace the full cross-team call chain (Sender Team A -> IPC/AIDL/HAL Contract -> Receiver Team B). Check \`get_file_git_history\` if relevant.\n` +
       `3. NO GUESSING: If VectorDB is unavailable/empty or target files cannot be found, STOP and ask me for the exact path/module.\n` +
       `4. Write \`triage.md\` with Event Timeline, Cross-Team Failure Sequence (Mermaid \`sequenceDiagram\` — quote labels containing \`()\` or \`&\`), and verified backticked file paths & symbols, then save via \`bug_write_artifact(slug="${slug}", stage="triage", content=...)\`.`;

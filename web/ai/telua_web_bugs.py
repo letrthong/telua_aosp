@@ -639,6 +639,162 @@ def pull_adb_logcat_snippet(lines_limit: int = 120) -> Tuple[str, str]:
         return "", str(exc)
 
 
+_LOG_LEVEL_RANK = {"V": 0, "D": 1, "I": 2, "W": 3, "E": 4, "F": 5, "A": 5}
+_LOGCAT_THREADTIME_RE = re.compile(
+    r"^\s*(?:\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\.\d+\s+)?"
+    r"(?:\d+\s+\d+\s+)?"
+    r"([VDIWEFA])(?:/|\s+)([^\s:(]+)(?:\(\s*\d+\))?\s*:?\s*(.*)$"
+)
+_ERROR_HINT_RE = re.compile(
+    r"\b(?:exception|fatal|crash|anr|deadobject|timeout|timed out|avc:\s*denied|failed|failure|nullpointer|segfault|sigsegv|errno)\b",
+    re.IGNORECASE,
+)
+
+
+def _normalize_log_signature(tag: str, msg: str) -> str:
+    s = str(msg or "").strip()
+    # Strip volatile tokens: hex addresses, object hashes, UUIDs, timestamps, raw numbers
+    s = re.sub(r"0x[0-9a-fA-F]+", "<HEX>", s)
+    s = re.sub(r"@[0-9a-fA-F]{4,}", "@<OBJ>", s)
+    s = re.sub(r"\b[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}\b", "<UUID>", s)
+    s = re.sub(r"\b\d{2}:\d{2}:\d{2}(?:\.\d+)?\b", "<TIME>", s)
+    s = re.sub(r"\b\d+\b", "<N>", s)
+    s = re.sub(r"\s+", " ", s).strip()
+    if len(s) > 160:
+        s = s[:160] + "…"
+    return f"{tag}: {s}" if tag else s
+
+
+def analyze_logcat_diff(
+    ok_text: str,
+    fail_text: str,
+    tags: str = "",
+    keywords: str = "",
+    min_level: str = "I",
+    max_items: int = 30,
+) -> dict:
+    """In-memory Differential Logcat Analysis (OK vs FAIL) with tag/keyword/level filtering.
+
+    Produces a compact Markdown summary (~1-4 KB) of:
+      1) New errors/warnings appearing ONLY in FAIL
+      2) Expected events present in OK but MISSING in FAIL (break-point clues)
+      3) Other new events appearing ONLY in FAIL
+    """
+    tag_list = [t.strip().lower() for t in re.split(r"[,;\s]+", str(tags or "")) if t.strip()]
+    kw_list = [k.strip().lower() for k in re.split(r"[,;]+", str(keywords or "")) if k.strip()]
+    min_lv = str(min_level or "I").strip().upper()[:1]
+    min_rank = _LOG_LEVEL_RANK.get(min_lv, 2)
+    cap = max(5, min(80, int(max_items or 30)))
+
+    def _parse(text: str):
+        total = 0
+        kept = 0
+        ordered_sigs: List[str] = []
+        sig_info: Dict[str, dict] = {}
+        for raw_ln in str(text or "").splitlines():
+            ln = raw_ln.strip()
+            if not ln:
+                continue
+            total += 1
+            m = _LOGCAT_THREADTIME_RE.match(ln)
+            if m:
+                lv, tag, msg = m.group(1), m.group(2).strip(), m.group(3).strip()
+            else:
+                lv, tag, msg = "I", "", ln
+
+            is_err = (lv in ("E", "F", "A")) or bool(_ERROR_HINT_RE.search(ln))
+            rank = _LOG_LEVEL_RANK.get(lv, 2)
+            if rank < min_rank and not is_err:
+                continue
+            if tag_list:
+                t_low = tag.lower()
+                if not any(t in t_low for t in tag_list):
+                    continue
+            if kw_list:
+                ln_low = ln.lower()
+                if not any(k in ln_low for k in kw_list):
+                    continue
+
+            kept += 1
+            sig = _normalize_log_signature(tag, msg)
+            if sig not in sig_info:
+                ordered_sigs.append(sig)
+                sig_info[sig] = {"count": 1, "level": lv, "is_err": is_err, "sample": ln[:220]}
+            else:
+                sig_info[sig]["count"] += 1
+                if is_err:
+                    sig_info[sig]["is_err"] = True
+        return total, kept, ordered_sigs, sig_info
+
+    ok_total, ok_kept, ok_order, ok_map = _parse(ok_text)
+    fail_total, fail_kept, fail_order, fail_map = _parse(fail_text)
+
+    only_fail_errors = []
+    only_fail_other = []
+    for sig in fail_order:
+        if sig in ok_map:
+            continue
+        info = fail_map[sig]
+        entry = {"sig": sig, "count": info["count"], "level": info["level"], "sample": info["sample"]}
+        if info["is_err"] or info["level"] in ("W", "E", "F", "A"):
+            only_fail_errors.append(entry)
+        else:
+            only_fail_other.append(entry)
+
+    missing_in_fail = []
+    for sig in ok_order:
+        if sig in fail_map:
+            continue
+        info = ok_map[sig]
+        missing_in_fail.append({"sig": sig, "count": info["count"], "level": info["level"], "sample": info["sample"]})
+
+    filter_desc = f"min_level={min_lv}"
+    if tag_list:
+        filter_desc += f", tags={','.join(tag_list)}"
+    if kw_list:
+        filter_desc += f", keywords={','.join(kw_list)}"
+
+    md = [
+        "### ⚖️ Differential Logcat Summary (OK vs FAIL)",
+        f"- **Filter:** `{filter_desc}`",
+        f"- **Lines scanned:** OK `{ok_kept}/{ok_total}` kept · FAIL `{fail_kept}/{fail_total}` kept",
+        f"- **Findings:** `{len(only_fail_errors)}` error/warn-only in FAIL · `{len(missing_in_fail)}` expected events missing in FAIL",
+        "",
+        "#### 🔴 1. New Errors / Warnings (Only in FAIL)",
+    ]
+    if only_fail_errors:
+        for e in only_fail_errors[:cap]:
+            md.append(f"- `[{e['level']}]` (×{e['count']}) `{e['sample']}`")
+    else:
+        md.append("- _(None detected under current filter)_")
+
+    md.append("")
+    md.append("#### 🟡 2. Missing Events (Present in OK, Disappeared in FAIL)")
+    if missing_in_fail:
+        for e in missing_in_fail[:cap]:
+            md.append(f"- `[{e['level']}]` (×{e['count']}) `{e['sample']}`")
+    else:
+        md.append("- _(None detected under current filter)_")
+
+    if only_fail_other:
+        md.append("")
+        md.append("#### 🔵 3. Other New Events (Only in FAIL)")
+        for e in only_fail_other[: max(5, cap // 2)]:
+            md.append(f"- `[{e['level']}]` (×{e['count']}) `{e['sample']}`")
+
+    return {
+        "ok_lines_total": ok_total,
+        "ok_lines_kept": ok_kept,
+        "fail_lines_total": fail_total,
+        "fail_lines_kept": fail_kept,
+        "new_error_count": len(only_fail_errors),
+        "missing_event_count": len(missing_in_fail),
+        "only_fail_errors": only_fail_errors[:cap],
+        "missing_in_fail": missing_in_fail[:cap],
+        "markdown": "\n".join(md) + "\n",
+    }
+
+
 # ==============================================================================
 # AI Agent Tools (bug_read_context / bug_write_artifact)
 # ==============================================================================
@@ -787,3 +943,51 @@ def api_bugs_pull_logcat(slug: str):
     if err:
         return jsonify({"ok": False, "error": err}), 400
     return jsonify({"ok": True, "logcat": snippet})
+
+
+@bugs_bp.post("/api/bugs/<slug>/compare-logcat")
+def api_bugs_compare_logcat(slug: str):
+    """Compare an OK logcat vs FAIL logcat in-memory (raw files are NEVER saved to disk)
+    and optionally append the compact diff report to evidence.md.
+    """
+    bug = read_bug(slug)
+    if not bug:
+        return jsonify({"ok": False, "error": f"Bug '{slug}' not found."}), 404
+
+    if request.files:
+        ok_f = request.files.get("ok_file")
+        fail_f = request.files.get("fail_file")
+        ok_text = ok_f.read().decode("utf-8", errors="replace") if ok_f else ""
+        fail_text = fail_f.read().decode("utf-8", errors="replace") if fail_f else ""
+        tags = str(request.form.get("tags") or "")
+        keywords = str(request.form.get("keywords") or "")
+        min_level = str(request.form.get("min_level") or "I")
+        append_ev = str(request.form.get("append_to_evidence", "1")).lower() not in ("0", "false", "no")
+    else:
+        data = request.get_json(silent=True) or {}
+        ok_text = str(data.get("ok_text") or "")
+        fail_text = str(data.get("fail_text") or "")
+        tags = str(data.get("tags") or "")
+        keywords = str(data.get("keywords") or "")
+        min_level = str(data.get("min_level") or "I")
+        append_ev = bool(data.get("append_to_evidence", True))
+
+    if not ok_text.strip() or not fail_text.strip():
+        return jsonify({"ok": False, "error": "Please provide both OK logcat and FAIL logcat files."}), 400
+
+    diff_res = analyze_logcat_diff(
+        ok_text=ok_text,
+        fail_text=fail_text,
+        tags=tags,
+        keywords=keywords,
+        min_level=min_level,
+    )
+    updated_bug = bug
+    if append_ev:
+        cur_ev = (bug.get("artifacts", {}).get("evidence") or "").rstrip()
+        new_ev = f"{cur_ev}\n\n{diff_res['markdown']}" if cur_ev else diff_res["markdown"]
+        updated_bug, err = update_bug_artifact(slug, "evidence", content=new_ev)
+        if err:
+            return jsonify({"ok": False, "error": err}), 400
+
+    return jsonify({"ok": True, "diff": diff_res, "bug": updated_bug})

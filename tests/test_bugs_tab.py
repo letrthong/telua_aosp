@@ -148,6 +148,53 @@ class TestBugsTab(unittest.TestCase):
                 bugs_idx = (docs_dir / "bugs" / "index.rst").read_text(encoding="utf-8")
                 self.assertIn(f"bug_{slug}", bugs_idx)
 
+    def test_bugs_compare_logcat_ok_vs_fail_with_filters(self):
+        import io
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            with patch.object(self.bugs_mod, "_repo_root", return_value=root):
+                r_new = self.client.post("/api/bugs", json={"title": "HAL ACK missing", "bug_id": "BUG-3001"})
+                slug = r_new.get_json()["bug"]["meta"]["slug"]
+
+                ok_log = (
+                    "12-18 22:00:01.100  1000  1001 D NoiseTag: noisy debug line 1\n"
+                    "12-18 22:00:01.110  1000  1001 I CarService: TX sendRequest reqId=41\n"
+                    "12-18 22:00:01.125  1000  1002 I VHAL: RX onRequest reqId=41 applied\n"
+                    "12-18 22:00:01.130  1000  1001 I CarService: ACK received reqId=41 status=OK\n"
+                ).encode("utf-8")
+                fail_log = (
+                    "12-18 22:05:01.200  2000  2001 D NoiseTag: noisy debug line 99\n"
+                    "12-18 22:05:01.210  2000  2001 I CarService: TX sendRequest reqId=88\n"
+                    "12-18 22:05:06.215  2000  2001 E CarService: DeadObjectException timeout waiting for VHAL reqId=88\n"
+                ).encode("utf-8")
+
+                resp = self.client.post(
+                    f"/api/bugs/{slug}/compare-logcat",
+                    data={
+                        "ok_file": (io.BytesIO(ok_log), "ok.log"),
+                        "fail_file": (io.BytesIO(fail_log), "fail.log"),
+                        "tags": "CarService, VHAL",
+                        "min_level": "I",
+                        "append_to_evidence": "1",
+                    },
+                    content_type="multipart/form-data",
+                )
+                self.assertEqual(resp.status_code, 200, resp.get_data(as_text=True))
+                body = resp.get_json()
+                self.assertTrue(body["ok"])
+                diff = body["diff"]
+                self.assertEqual(diff["new_error_count"], 1)
+                self.assertEqual(diff["missing_event_count"], 2)  # VHAL RX + CarService ACK
+                ev_md = body["bug"]["artifacts"]["evidence"]
+                self.assertIn("DeadObjectException", ev_md)
+                self.assertIn("ACK received", ev_md)
+                self.assertNotIn("NoiseTag", ev_md)
+
+                # Verify zero raw log files persisted on disk (Option 1)
+                bug_folder = root / "config" / "overlay" / "bugs" / slug
+                raw_logs = list(bug_folder.rglob("*.log"))
+                self.assertEqual(raw_logs, [], "Raw logcat files must NOT be persisted to disk")
+
 
 if __name__ == "__main__":
     unittest.main()

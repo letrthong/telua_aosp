@@ -5295,6 +5295,57 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
   </div>
 
   <!-- ============ Projects Manager Modal ============ -->
+  <!-- Modal: Compare OK vs FAIL Logcat (In-Memory Diff -> Compact Evidence) -->
+  <div class="modal hidden" id="modal-bugs-compare-logcat" style="z-index:1120;">
+    <div class="modal-card" style="width:min(580px, 94vw);display:flex;flex-direction:column;">
+      <div class="modal-head">
+        <h3 style="margin:0;">⚖️ Compare Logcat (OK vs FAIL)</h3>
+        <button type="button" class="btn btn-xs ghost" id="btn-bugs-cmp-close">✕</button>
+      </div>
+      <div class="modal-body" style="padding:12px 14px;display:flex;flex-direction:column;gap:9px;">
+        <div class="meta" style="font-size:11px;line-height:1.45;background:rgba(56,139,253,0.08);border:1px solid rgba(56,139,253,0.3);border-radius:6px;padding:7px 9px;">
+          🧹 <b>Zero disk bloat:</b> Raw logcat files are filtered &amp; diffed in memory and discarded immediately — only the compact diff summary (~2–4 KB) is appended to <code>evidence.md</code>.
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
+          <div>
+            <label class="meta" style="font-size:11px;display:block;margin-bottom:3px;">✅ Working / OK Logcat *</label>
+            <input type="file" id="bugs-cmp-ok-file" accept=".log,.txt,text/plain" style="width:100%;font-size:11px;">
+          </div>
+          <div>
+            <label class="meta" style="font-size:11px;display:block;margin-bottom:3px;">🔴 Buggy / FAIL Logcat *</label>
+            <input type="file" id="bugs-cmp-fail-file" accept=".log,.txt,text/plain" style="width:100%;font-size:11px;">
+          </div>
+        </div>
+        <div style="display:grid;grid-template-columns:1fr 1fr 125px;gap:8px;">
+          <div>
+            <label class="meta" style="font-size:11px;display:block;margin-bottom:3px;">Filter Tags (optional)</label>
+            <input type="text" id="bugs-cmp-tags" class="term-input mono" style="width:100%;box-sizing:border-box;font-size:11px;"
+              placeholder="e.g. CarService, VHAL, Binder">
+          </div>
+          <div>
+            <label class="meta" style="font-size:11px;display:block;margin-bottom:3px;">Filter Keywords (optional)</label>
+            <input type="text" id="bugs-cmp-keywords" class="term-input mono" style="width:100%;box-sizing:border-box;font-size:11px;"
+              placeholder="e.g. timeout, reqId, ACK">
+          </div>
+          <div>
+            <label class="meta" style="font-size:11px;display:block;margin-bottom:3px;">Min Level</label>
+            <select id="bugs-cmp-level" class="theme-select" style="width:100%;font-size:11px;">
+              <option value="E">E (Error+)</option>
+              <option value="W">W (Warn+)</option>
+              <option value="I" selected>I (Info+)</option>
+              <option value="D">D (Debug+)</option>
+              <option value="V">V (All)</option>
+            </select>
+          </div>
+        </div>
+      </div>
+      <div class="modal-foot" style="display:flex;justify-content:flex-end;gap:8px;padding:10px 14px;border-top:1px solid var(--border);">
+        <button type="button" class="btn ghost" id="btn-bugs-cmp-cancel">Cancel</button>
+        <button type="button" class="btn primary" id="btn-bugs-cmp-submit">⚖️ Analyze &amp; Append to Evidence</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Modal: Create New Bug Workspace -->
   <div class="modal hidden" id="modal-bugs-new" style="z-index:1115;">
     <div class="modal-card" style="width:min(620px, 94vw);max-height:88vh;display:flex;flex-direction:column;">
