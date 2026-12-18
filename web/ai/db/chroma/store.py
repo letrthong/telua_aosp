@@ -17,12 +17,14 @@
 # ==============================================================================
 
 import atexit
+import contextlib
 import gc
 import os
 import shutil
 import sqlite3
 import sys
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -136,6 +138,68 @@ def _sqlite_collection_count(db_path: Path, collection_name: str) -> Optional[in
                 pass
 
 
+def _with_sqlite_retry(fn, retries: int = 4, base_delay: float = 0.15):
+    """Retry transient SQLite 'database is locked' / 'busy' errors during concurrent VectorDB sync."""
+    for attempt in range(retries + 1):
+        try:
+            return fn()
+        except Exception as exc:
+            msg = str(exc).lower()
+            is_busy = any(tok in msg for tok in ("database is locked", "sqlite_busy", "locked", "busy"))
+            if not is_busy or attempt >= retries:
+                raise
+            time.sleep(base_delay * (2 ** attempt))
+
+
+def _is_vectordb_sync_running() -> bool:
+    try:
+        from ...telua_mcp_skill import get_sync_progress
+        return bool(get_sync_progress().get("running"))
+    except Exception:
+        return False
+
+
+_QUERY_ACTIVE_COND = threading.Condition()
+_QUERY_ACTIVE_COUNT = 0
+
+
+@contextlib.contextmanager
+def _active_query_guard():
+    """Mark a VectorDB query as active so background sync yields between batches (reader-priority)."""
+    global _QUERY_ACTIVE_COUNT
+    with _QUERY_ACTIVE_COND:
+        _QUERY_ACTIVE_COUNT += 1
+    try:
+        yield
+    finally:
+        with _QUERY_ACTIVE_COND:
+            _QUERY_ACTIVE_COUNT = max(0, _QUERY_ACTIVE_COUNT - 1)
+            if _QUERY_ACTIVE_COUNT == 0:
+                _QUERY_ACTIVE_COND.notify_all()
+
+
+def active_query_count() -> int:
+    with _QUERY_ACTIVE_COND:
+        return _QUERY_ACTIVE_COUNT
+
+
+def wait_for_active_queries(timeout_s: float = 5.0, should_stop=None) -> bool:
+    """Pause a background sync writer while any VectorDB query() is in flight.
+
+    Returns True once no queries are active, or False if timed out / cancelled.
+    """
+    deadline = time.monotonic() + max(0.05, float(timeout_s))
+    with _QUERY_ACTIVE_COND:
+        while _QUERY_ACTIVE_COUNT > 0:
+            if should_stop is not None and should_stop():
+                return False
+            rem = deadline - time.monotonic()
+            if rem <= 0:
+                return False
+            _QUERY_ACTIVE_COND.wait(timeout=min(0.1, rem))
+        return True
+
+
 def _chroma_where(project: str = "", aosp_version: str = "", source_id: str = "") -> Optional[dict]:
     """Translate neutral filter arguments into ChromaDB's `$and` where-dict syntax."""
     conds = []
@@ -193,6 +257,16 @@ class ChromaVectorDB(VectorDB):
         self._lock = threading.Lock()
         self._clients: Dict[str, object] = {}
         self._bm25_indices: Dict[str, ShardBM25Index] = {}
+        self._shard_locks: Dict[str, threading.RLock] = {}
+
+    def _get_shard_lock(self, key: str) -> threading.RLock:
+        k = str(key or "default")
+        with self._lock:
+            lk = self._shard_locks.get(k)
+            if lk is None:
+                lk = threading.RLock()
+                self._shard_locks[k] = lk
+            return lk
 
     def _open_collection(self, db_path: Path, collection_name: str):
         client = self._get_client(db_path)
@@ -386,12 +460,14 @@ class ChromaVectorDB(VectorDB):
     ) -> None:
         if not ids:
             return
-        col = self._get_collection(project, aosp_version, collection_name)
+        sk = shard_key(project, aosp_version)
         kwargs: Dict[str, Any] = {"ids": ids, "documents": documents, "metadatas": metadatas}
         if embeddings is not None:
             kwargs["embeddings"] = embeddings
-        col.upsert(**kwargs)
-        self._invalidate_bm25(self.shards_dir / shard_key(project, aosp_version))
+        with self._get_shard_lock(sk):
+            col = self._get_collection(project, aosp_version, collection_name)
+            _with_sqlite_retry(lambda: col.upsert(**kwargs))
+            self._invalidate_bm25(self.shards_dir / sk)
 
     def add(
         self,
@@ -403,13 +479,14 @@ class ChromaVectorDB(VectorDB):
         collection_name: str = DEFAULT_COLLECTION_NAME,
         embedding: Optional[List[float]] = None,
     ) -> str:
-        col = self._get_collection(project, aosp_version, collection_name)
+        sk = shard_key(project, aosp_version)
         kwargs: Dict[str, Any] = {"ids": [doc_id], "documents": [document], "metadatas": [metadata]}
         if embedding is not None:
             kwargs["embeddings"] = [embedding]
-        col.add(**kwargs)
-        sk = shard_key(project, aosp_version)
-        self._invalidate_bm25(self.shards_dir / sk)
+        with self._get_shard_lock(sk):
+            col = self._get_collection(project, aosp_version, collection_name)
+            _with_sqlite_retry(lambda: col.add(**kwargs))
+            self._invalidate_bm25(self.shards_dir / sk)
         return sk
 
     def query(
@@ -425,6 +502,31 @@ class ChromaVectorDB(VectorDB):
         query_embedding: Optional[List[float]] = None,
     ) -> Tuple[List[dict], List[str]]:
         """Query matching ChromaDB shard(s) using Hybrid (parallel Vector + BM25s RRF), Vector, or Keyword mode."""
+        with _active_query_guard():
+            return self._query_impl(
+                query_text=query_text,
+                n_results=n_results,
+                project=project,
+                aosp_version=aosp_version,
+                source_id=source_id,
+                collection_name=collection_name,
+                search_mode=search_mode,
+                alpha=alpha,
+                query_embedding=query_embedding,
+            )
+
+    def _query_impl(
+        self,
+        query_text: str,
+        n_results: int = 4,
+        project: str = "",
+        aosp_version: str = "",
+        source_id: str = "",
+        collection_name: str = DEFAULT_COLLECTION_NAME,
+        search_mode: str = "hybrid",
+        alpha: float = 0.5,
+        query_embedding: Optional[List[float]] = None,
+    ) -> Tuple[List[dict], List[str]]:
         dbs = self._matching_shards(project=project, aosp_version=aosp_version)
         if not dbs:
             return [], []
@@ -436,8 +538,9 @@ class ChromaVectorDB(VectorDB):
         shard_cols: List[Tuple[str, Path, bool, Any, int]] = []
         for key, path, is_legacy in dbs:
             try:
-                col = self._open_collection(path, collection_name)
-                cnt = col.count()
+                with self._get_shard_lock(key):
+                    col = self._open_collection(path, collection_name)
+                    cnt = int(_with_sqlite_retry(lambda: col.count()))
                 if cnt <= 0:
                     continue
                 queried.append(key)
@@ -448,6 +551,8 @@ class ChromaVectorDB(VectorDB):
 
         if not shard_cols:
             return [], []
+
+        sync_active = _is_vectordb_sync_running()
 
         def _run_vector_search() -> List[dict]:
             v_hits: List[dict] = []
@@ -465,7 +570,8 @@ class ChromaVectorDB(VectorDB):
                         q_kwargs["query_texts"] = [query_text]
                     if where:
                         q_kwargs["where"] = where
-                    res = col.query(**q_kwargs)
+                    with self._get_shard_lock(key):
+                        res = _with_sqlite_retry(lambda: col.query(**q_kwargs))
                     ids_out = (res.get("ids") or [[]])[0]
                     docs = (res.get("documents") or [[]])[0]
                     metas = (res.get("metadatas") or [[]])[0]
@@ -490,8 +596,13 @@ class ChromaVectorDB(VectorDB):
             b_hits: List[dict] = []
             for key, path, is_legacy, col, _cnt in shard_cols:
                 try:
+                    # Avoid triggering a heavy BM25s rebuild mid-sync while upsert() is writing batches
+                    if sync_active and not (path / "bm25s").is_dir():
+                        continue
                     bm25_idx = self._get_bm25_index(path, key)
-                    bm25_idx.ensure_synced_with_collection(col)
+                    if not sync_active:
+                        with self._get_shard_lock(key):
+                            bm25_idx.ensure_synced_with_collection(col)
                     b_hits.extend(
                         bm25_idx.query(
                             query_text=query_text,
@@ -538,15 +649,18 @@ class ChromaVectorDB(VectorDB):
         if not (db_path / "chroma.sqlite3").is_file():
             return 0
         try:
-            col = self._get_collection(project, aosp_version, collection_name)
-            before = col.count()
-            unique_ids = list(dict.fromkeys(ids))
-            # Chunked delete (shared VDB_SQL_BATCH_SIZE define): huge id lists
-            # overflow SQLite's bind-variable limit just like giant get() calls.
-            for i in range(0, len(unique_ids), VDB_SQL_BATCH_SIZE):
-                col.delete(ids=unique_ids[i:i + VDB_SQL_BATCH_SIZE])
-            self._invalidate_bm25(db_path)
-            return max(0, before - col.count())
+            with self._get_shard_lock(sk):
+                col = self._get_collection(project, aosp_version, collection_name)
+                before = int(_with_sqlite_retry(lambda: col.count()))
+                unique_ids = list(dict.fromkeys(ids))
+                # Chunked delete (shared VDB_SQL_BATCH_SIZE define): huge id lists
+                # overflow SQLite's bind-variable limit just like giant get() calls.
+                for i in range(0, len(unique_ids), VDB_SQL_BATCH_SIZE):
+                    batch = unique_ids[i:i + VDB_SQL_BATCH_SIZE]
+                    _with_sqlite_retry(lambda b=batch: col.delete(ids=b))
+                self._invalidate_bm25(db_path)
+                after = int(_with_sqlite_retry(lambda: col.count()))
+                return max(0, before - after)
         except Exception:
             return 0
 

@@ -1362,6 +1362,22 @@ class TestAgentToolsAndProviders(unittest.TestCase):
                 self.assertIn("cached", r2["source"])
                 self.assertIn("line_201", r2["content"])
 
+    def test_chroma_sqlite_busy_retry_during_concurrent_sync(self):
+        """_with_sqlite_retry recovers cleanly from transient SQLite 'database is locked' / 'busy' errors."""
+        from web.ai.db.chroma import store as chroma_store
+
+        attempts = {"n": 0}
+
+        def _flaky():
+            attempts["n"] += 1
+            if attempts["n"] < 3:
+                raise RuntimeError("sqlite3.OperationalError: database is locked")
+            return "ok_after_retry"
+
+        res = chroma_store._with_sqlite_retry(_flaky, retries=4, base_delay=0.01)
+        self.assertEqual(res, "ok_after_retry")
+        self.assertEqual(attempts["n"], 3)
+
     def test_aosp_project_source_dir_opt_and_qssi_resolution(self):
         web_dir = str(REPO_ROOT / "web")
         if web_dir not in sys.path:
@@ -2238,6 +2254,81 @@ esac
                     if "\\" in seg:
                         bad.append(f"{py_file.relative_to(REPO_ROOT).as_posix()}:{node.lineno}: {seg}")
         self.assertEqual(bad, [], f"Python 3.10 incompatible f-string backslashes found: {bad}")
+
+    def test_reader_priority_pauses_sync_for_active_query_and_resumes(self):
+        """Verify active VectorDB query pauses background sync between 50-item batches and resumes cleanly."""
+        import threading
+        import time
+        from web.ai import telua_mcp_skill
+        from web.ai.db.chroma import store as chroma_store
+
+        # 1. Direct primitive check: wait_for_active_queries blocks while _active_query_guard is held
+        unblocked = threading.Event()
+        wait_result = []
+
+        with chroma_store._active_query_guard():
+            self.assertEqual(chroma_store.active_query_count(), 1)
+
+            def _waiter():
+                wait_result.append(chroma_store.wait_for_active_queries(timeout_s=3.0))
+                unblocked.set()
+
+            t = threading.Thread(target=_waiter, daemon=True)
+            t.start()
+            time.sleep(0.08)
+            self.assertFalse(unblocked.is_set(), "Sync writer should stay paused while query is active")
+
+        self.assertTrue(unblocked.wait(timeout=2.0), "Sync writer should resume immediately after query finishes")
+        self.assertEqual(wait_result, [True])
+        self.assertEqual(chroma_store.active_query_count(), 0)
+
+        # 2. End-to-end sync batching check: 120 docs -> default batch_size=50 -> batches <= 50, all 120 written
+        batch_sizes_seen = []
+
+        class _FakeVdb:
+            backend_name = "chroma"
+
+            def is_available(self):
+                return True, ""
+
+            def upsert(self, ids, documents, metadatas, project="", aosp_version="", collection_name=""):
+                batch_sizes_seen.append(len(ids))
+
+            def delete_ids(self, ids, project="", aosp_version="", collection_name=""):
+                return 0
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+            root = Path(td)
+            src_dir = root / "skills_120"
+            src_dir.mkdir(parents=True, exist_ok=True)
+            for i in range(120):
+                (src_dir / f"doc_{i:03d}.md").write_text(f"# Doc {i}\nContent for item {i}\n", encoding="utf-8")
+
+            fake_vdb = _FakeVdb()
+            fake_sources = [{
+                "id": "batch_src",
+                "name": "Batch Source",
+                "project": "aosp_aaos",
+                "aosp_version": "",
+                "api_level": None,
+                "branch": "",
+                "visibility": "public",
+                "is_private": False,
+                "dir": src_dir,
+            }]
+            with patch.object(telua_mcp_skill, "_repo_root", return_value=root), \
+                 patch.object(telua_mcp_skill, "_pre_sync_git_sources", return_value={}), \
+                 patch.object(telua_mcp_skill, "_resolve_sources_with_fallback", return_value=fake_sources), \
+                 patch.object(telua_mcp_skill, "get_mcp_skill_config", return_value={"auto_git_pull": False}), \
+                 patch.object(telua_mcp_skill, "_load_skill_hashes", return_value={}), \
+                 patch.object(telua_mcp_skill, "_save_skill_hashes", return_value=None), \
+                 patch("web.ai.db.get_vector_db", return_value=fake_vdb):
+                res = telua_mcp_skill.sync_skills_to_chroma(incremental=False)
+
+            self.assertTrue(res.get("ok"), f"Sync pipeline failed: {res}")
+            self.assertEqual(sum(batch_sizes_seen), 120)
+            self.assertTrue(all(1 <= n <= 50 for n in batch_sizes_seen), f"Unexpected batch sizes: {batch_sizes_seen}")
+            self.assertGreaterEqual(len(batch_sizes_seen), 3)
 
 
 if __name__ == "__main__":

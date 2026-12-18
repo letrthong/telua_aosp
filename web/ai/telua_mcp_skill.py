@@ -1926,7 +1926,7 @@ def _run_sync_pipeline(collection_name: str, incremental: bool) -> dict:
         from db import get_vector_db, shard_key as _shard_key
 
     n_readers = _cfg_int(cfg, "sync_reader_threads", min(8, max(2, os.cpu_count() or 4)), 1, 32)
-    batch_size = _cfg_int(cfg, "sync_batch_size", 64, 8, 1000)
+    batch_size = _cfg_int(cfg, "sync_batch_size", 50, 10, 1000)
     max_file_bytes = _cfg_int(cfg, "sync_max_file_kb", 2048, 16, 102400) * 1024
 
     chroma_base = _repo_root() / "ai_agent" / "data"
@@ -2207,6 +2207,15 @@ def _run_sync_pipeline(collection_name: str, incremental: bool) -> dict:
     except ImportError:
         from db import parse_shard_key as _parse_shard_key
 
+    try:
+        from .db.chroma.store import wait_for_active_queries as _wait_for_active_queries
+    except ImportError:
+        try:
+            from db.chroma.store import wait_for_active_queries as _wait_for_active_queries
+        except ImportError:
+            def _wait_for_active_queries(timeout_s: float = 5.0, should_stop=None) -> bool:
+                return True
+
     def make_writer(s_key: str):
         s_proj, s_ver = shard_specs[s_key]
         doc_q = shard_queues[s_key]
@@ -2223,6 +2232,11 @@ def _run_sync_pipeline(collection_name: str, incremental: bool) -> dict:
             def flush():
                 nonlocal ids, docs, metas, seen, stale_ids, stale_other_map, pending
                 ok = True
+                if stale_ids or stale_other_map or ids:
+                    # Reader-priority: pause cleanly between batches while any VectorDB query() is active
+                    _wait_for_active_queries(timeout_s=5.0, should_stop=stopped)
+                    if stopped():
+                        return
                 if stale_ids:
                     try:
                         vdb.delete_ids(stale_ids, project=s_proj, aosp_version=s_ver, collection_name=collection_name)
@@ -2244,15 +2258,26 @@ def _run_sync_pipeline(collection_name: str, incremental: bool) -> dict:
                             current_source=f"{active_src_lbl} [{s_key}]",
                             current_file=f"[{s_key}] {active_file_lbl}" if active_file_lbl else f"[{s_key}] ({len(ids)} chunks)",
                         )
-                        vdb.upsert(
-                            ids=ids,
-                            documents=docs,
-                            metadatas=metas,
-                            project=s_proj,
-                            aosp_version=s_ver,
-                            collection_name=collection_name,
-                        )
-                        _prog_inc(chunks_written=len(ids), batches_written=1)
+                        for off in range(0, len(ids), batch_size):
+                            if stopped():
+                                ok = False
+                                break
+                            _wait_for_active_queries(timeout_s=5.0, should_stop=stopped)
+                            if stopped():
+                                ok = False
+                                break
+                            b_ids = ids[off:off + batch_size]
+                            b_docs = docs[off:off + batch_size]
+                            b_metas = metas[off:off + batch_size]
+                            vdb.upsert(
+                                ids=b_ids,
+                                documents=b_docs,
+                                metadatas=b_metas,
+                                project=s_proj,
+                                aosp_version=s_ver,
+                                collection_name=collection_name,
+                            )
+                            _prog_inc(chunks_written=len(b_ids), batches_written=1)
                     except Exception as e:
                         ok = False
                         _prog_error(f"upsert[{s_key}]: {e}")
