@@ -207,6 +207,11 @@ _SLOW_SHELL_SEARCH_RE = re.compile(
     r"|ack\s+"
     r"|fd(?:find)?\s+"
     r"|find\s+"
+    r"|ls\s+(?:[^\n|;&]*\s)?(?:-[a-zA-Z]*R[a-zA-Z]*|--recursive)\b"
+    r"|tree(?:\s+|$)"
+    r"|locate\s+"
+    r"|dir\s+(?:[^\n|;&]*\s)?/s\b"
+    r"|(?:Get-ChildItem|gci)\s+[^\n|;&]*-Recurse\b"
     r")",
     re.IGNORECASE,
 )
