@@ -27,6 +27,15 @@ Note:        Bug numbers stay stable (no renumbering) for traceability with
 BUG-004 [P2][Maintainability] [OPEN]
 26+ silent "except Exception: pass" swallow errors; NO logging framework
 --------------------------------------------------------------------------------
+
+ailed to load resource: net::ERR_EMPTY_RESPONSE
+:8788/api/ai/mcp/skills:1  Failed to load resource: net::ERR_EMPTY_RESPONSE
+:8788/api/ai/chroma/status:1  Failed to load resource: net::ERR_EMPTY_RESPONSE
+:8788/api/ai/token_usage:1  Failed to load resource: net::ERR_EMPTY_RESPONSE
+:8788/api/ai/notify:1  Failed to load resource: net::ERR_EMPTY_RESPONSE
+:8788/api/ai/chroma/status:1  Failed to load resource: net::ERR_EMPTY_RESPONSE
+-------------------------------------------------------------
+
 Module:   web/ai/*.py
 Location: Multiple `except Exception: pass` blocks across telua_mcp_skill.py,
           agent_tools.py, ai_teams.py, ai_notify.py, ai_email.py, llm_providers.py.
