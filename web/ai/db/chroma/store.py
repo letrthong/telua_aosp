@@ -18,12 +18,15 @@
 
 import atexit
 import gc
+import os
 import shutil
+import sqlite3
 import sys
 import threading
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
+from urllib.parse import quote as _url_quote
 
 from ..base import (
     DEFAULT_COLLECTION_NAME,
@@ -40,6 +43,97 @@ from ..utils import (
     VDB_SQL_BATCH_SIZE,
     resolve_search_params,
 )
+
+
+_HNSW_BIN_NAMES = ("link_lists.bin", "data_level0.bin", "header.bin", "length.bin")
+_HNSW_CORRUPT_LOGICAL_BYTES = 32 * 1024 * 1024 * 1024  # 32 GB logical size guard (catches sparse TB corruption)
+
+
+def _inspect_shard_health(db_path: Path) -> Tuple[bool, str]:
+    """Fast non-invasive check for bloated/corrupted HNSW binary files before opening hnswlib.
+
+    Never opens or mmaps the files — only inspects stat() metadata so a corrupted 425 GB / 8.4 TB
+    sparse `link_lists.bin` can never OOM-kill or hang the Flask server.
+    Returns (is_healthy, warning_message).
+    """
+    if not db_path.is_dir():
+        return True, ""
+    try:
+        with os.scandir(str(db_path)) as it:
+            for entry in it:
+                if not entry.is_dir(follow_symlinks=False) or entry.name == "bm25s":
+                    continue
+                try:
+                    with os.scandir(entry.path) as sub_it:
+                        for f in sub_it:
+                            if f.name not in _HNSW_BIN_NAMES or not f.is_file(follow_symlinks=False):
+                                continue
+                            st = f.stat(follow_symlinks=False)
+                            logical = st.st_size
+                            blocks_b = getattr(st, "st_blocks", 0) * 512
+                            is_huge_logical = logical > _HNSW_CORRUPT_LOGICAL_BYTES
+                            is_insane_sparse = (
+                                logical > (1024 ** 3)
+                                and blocks_b > 0
+                                and logical > blocks_b * 8
+                            )
+                            if is_huge_logical or is_insane_sparse:
+                                gb_log = logical / (1024 ** 3)
+                                gb_disk = (blocks_b / (1024 ** 3)) if blocks_b > 0 else gb_log
+                                return (
+                                    False,
+                                    f"Corrupted/bloated HNSW segment '{f.name}' "
+                                    f"(logical {gb_log:.1f} GB, disk {gb_disk:.1f} GB) — drop & re-sync this shard.",
+                                )
+                except OSError:
+                    continue
+    except OSError:
+        pass
+    return True, ""
+
+
+def _sqlite_collection_count(db_path: Path, collection_name: str) -> Optional[int]:
+    """Read document count directly from chroma.sqlite3 in read-only mode (<1ms, never loads HNSW)."""
+    sqlite_file = db_path / "chroma.sqlite3"
+    if not sqlite_file.is_file():
+        return 0
+    conn = None
+    try:
+        uri = f"file:{_url_quote(str(sqlite_file.resolve()))}?mode=ro"
+        conn = sqlite3.connect(uri, uri=True, timeout=2.0)
+        cur = conn.cursor()
+        # Chroma >= 0.4 schema: collections -> segments -> embeddings
+        try:
+            row = cur.execute(
+                """
+                SELECT COUNT(e.id)
+                FROM embeddings e
+                JOIN segments s ON e.segment_id = s.id
+                JOIN collections c ON s.collection = c.id
+                WHERE c.name = ?
+                """,
+                (collection_name,),
+            ).fetchone()
+            if row is not None and row[0] is not None:
+                return int(row[0])
+        except sqlite3.OperationalError:
+            pass
+        # Fallback for older/minimal Chroma schemas
+        try:
+            row = cur.execute("SELECT COUNT(*) FROM embeddings").fetchone()
+            if row is not None and row[0] is not None:
+                return int(row[0])
+        except sqlite3.OperationalError:
+            pass
+        return 0
+    except Exception:
+        return None
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
 
 
 def _chroma_where(project: str = "", aosp_version: str = "", source_id: str = "") -> Optional[dict]:
@@ -186,6 +280,11 @@ class ChromaVectorDB(VectorDB):
                     per_shard_timeout_s=per_shard_timeout_s,
                 )
                 print(f"[Telua BM25s] post-sync warmup done: {res}", flush=True)
+                try:
+                    from ...telua_mcp_skill import get_vectordb_disk_usage
+                    get_vectordb_disk_usage(refresh=True)
+                except Exception:
+                    pass
             except Exception as exc:
                 print(f"[Telua BM25s] post-sync warmup error: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
             finally:
@@ -212,6 +311,9 @@ class ChromaVectorDB(VectorDB):
             client = self._clients.get(key)
             if client is not None:
                 return client
+            healthy, warn = _inspect_shard_health(db_path)
+            if not healthy:
+                raise RuntimeError(f"Refusing to open corrupted ChromaDB shard '{db_path.name}': {warn}")
             import chromadb
             db_path.mkdir(parents=True, exist_ok=True)
             client = chromadb.PersistentClient(path=str(db_path))
@@ -512,17 +614,26 @@ class ChromaVectorDB(VectorDB):
             }
 
         shards_info = []
+        corrupted_shards = []
         total_docs = 0
         for key, path, is_legacy in self._iter_existing_shards():
-            try:
-                client = self._get_client(path)
-                ef = self._get_embedding_fn()
-                col = client.get_or_create_collection(name=collection_name, embedding_function=ef) if ef is not None else client.get_or_create_collection(name=collection_name)
-                cnt = int(col.count())
-            except Exception:
+            healthy, warn = _inspect_shard_health(path)
+            # Fast, non-blocking count directly via read-only SQLite (never mmaps HNSW link_lists.bin)
+            cnt = _sqlite_collection_count(path, collection_name)
+            if cnt is None:
                 cnt = 0
+                if healthy:
+                    try:
+                        client = self._get_client(path)
+                        ef = self._get_embedding_fn()
+                        col = client.get_or_create_collection(name=collection_name, embedding_function=ef) if ef is not None else client.get_or_create_collection(name=collection_name)
+                        cnt = int(col.count())
+                    except Exception:
+                        cnt = 0
             sp, sv = ("legacy", "") if is_legacy else parse_shard_key(key)
             total_docs += cnt
+            if not healthy:
+                corrupted_shards.append({"key": key, "warning": warn})
             shards_info.append({
                 "key": key,
                 "project": sp,
@@ -530,6 +641,8 @@ class ChromaVectorDB(VectorDB):
                 "doc_count": cnt,
                 "path": str(path),
                 "is_legacy": is_legacy,
+                "corrupted": not healthy,
+                "warning": warn,
             })
 
         return {
@@ -541,6 +654,7 @@ class ChromaVectorDB(VectorDB):
             "doc_count": total_docs,
             "shards": shards_info,
             "shard_count": len(shards_info),
+            "corrupted_shards": corrupted_shards,
             "path": str(self.shards_dir),
         }
 

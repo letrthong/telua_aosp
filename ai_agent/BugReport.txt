@@ -5,7 +5,7 @@ Date:        2026-11-27 (cleaned: 2026-12-17)
 Component:   Telua Web AI Agent (web/ai/*)
 Repo:        /home/xxx/telua_aosp
 Reporter:    Code review session (Copilot agent)
-Severity:    P1 = Critical | P2 = Major | P3 = Minor
+Severity:    P1 = Critical | P2 = Major | P3 = Minor 
 Status:      FIXED & REMOVED:
              - BUG-001, BUG-002, BUG-003 (2026-11-29)
              - Prompt Caching (Claude cache_control + Gemini/DeepSeek/OpenAI)
@@ -26,44 +26,7 @@ Note:        Bug numbers stay stable (no renumbering) for traceability with
 --------------------------------------------------------------------------------
 BUG-004 [P2][Maintainability] [OPEN]
 26+ silent "except Exception: pass" swallow errors; NO logging framework
---------------------------------------------------------------------------------
-
-ailed to load resource: net::ERR_EMPTY_RESPONSE
-:8788/api/ai/mcp/skills:1  Failed to load resource: net::ERR_EMPTY_RESPONSE
-:8788/api/ai/chroma/status:1  Failed to load resource: net::ERR_EMPTY_RESPONSE
-:8788/api/ai/token_usage:1  Failed to load resource: net::ERR_EMPTY_RESPONSE
-:8788/api/ai/notify:1  Failed to load resource: net::ERR_EMPTY_RESPONSE
-:8788/api/ai/chroma/status:1  Failed to load resource: net::ERR_EMPTY_RESPONSE
-
-⚠️ **Failed to load Configured Knowledge Sources from backend:** Failed to fetch
--------------------------------------------------------------
-Backend is NOT crashed — it's running fine on port 8788, and /api/ping, /api/ai/mcp/config, /api/ai/mcp/sources, /api/ai/mcp/skills all return 200 quickly.
-
-The hang: /api/ai/chroma/status hangs indefinitely. The frontend calls all 4 endpoints via Promise.all() in loadAIMcpStatus(). One hanging request → the whole Promise.all never resolves → after the browser's fetch eventually fails (or the user navigates), the catch sets _aiMcpSourcesError = "Failed to fetch" → UI shows "⚠️ Failed to load Configured Knowledge Sources from backend: Failed to fetch".
-
-Root cause of the hang: The ad3__a12 shard has a 425GB link_lists.bin HNSW segment file (corrupted/insane growth — likely from a bad embedding dimension or repeated appends). When status() iterates shards and calls client.get_or_create_collection(), chromadb tries to load the HNSW index for that segment — mmap'ing/reading a 425GB file → the request hangs (effectively reading forever / thrashing).
-
-Also note the file link_lists.bin is 8,461,196,794,792 bytes per ls (8.4TB logical size!) but du shows 425G actual blocks — sparse file. Chroma's hnswlib mmap's it. The count() on that collection may also be slow.
-
-So the fix options:
-
-Immediate: The ad3__a12 shard is corrupted/bloated — it can be dropped/rebuilt (it's a training DB for da3_a12 project). But that's user data — I shouldn't delete without asking.
-Code fix: Make /api/ai/chroma/status resilient — add a per-shard timeout or lazy loading, and make the frontend not let one hanging endpoint kill the whole panel (use Promise.allSettled or per-call timeouts).
-Let me propose:
-
-Frontend: change Promise.all to Promise.allSettled so a single failing/hanging endpoint doesn't kill the Knowledge Sources panel. Also add a fetch timeout (AbortSignal.timeout) to api() calls in loadAIMcpStatus.
-Backend: add a timeout/guard in the chroma status handler — e.g., per-shard collection count with a time budget, skip shards that take too long.
-Actually the cleanest minimal fix for the user's immediate problem ("kiểm sao backend có thể bị crash" = "check why the backend might have crashed"):
-
-Answer: backend didn't crash. The chroma status endpoint hangs because of the 425GB corrupted HNSW segment in ai_agent/data/shards/ad3__a12/.
-
-Let me verify the hang is really in loading that shard by testing with a quick python script with a timeout. Let me test how long get_or_create_collection takes on that shard. Actually I can test quickly with av
-
-
-The ad3__a12 shard (431 GB, of which 425 GB is one corrupt link_lists.bin) should be deleted and re-ingested — it's unrecoverable as-is and will keep slowing down/crashing the status endpoint. The other 6 shards are healthy (13 MB – 2.4 GB).
-
-Want me to drop just the ad3__a12 shard (via the VectorDB drop_shard API so it's clean) so you can re-sync that knowledge source later? I won't touch it without your confirmation since it's 431 GB of training data.
---------------------------------------------------------------------------------
+ 
 
 Module:   web/ai/*.py
 Location: Multiple `except Exception: pass` blocks across telua_mcp_skill.py,

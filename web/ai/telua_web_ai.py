@@ -1763,11 +1763,12 @@ def api_ai_mcp_sources_list():
     """List all configured Knowledge Sources directly from backend storage."""
     from .telua_mcp_skill import get_all_configured_sources, scan_skills, serialize_mcp_source, get_vectordb_disk_usage
     lite = str(request.args.get("lite") or "").strip().lower() in ("1", "true", "yes")
+    refresh_usage = str(request.args.get("refresh") or "").strip().lower() in ("1", "true", "yes")
     skills = [] if lite else scan_skills(with_meta=False)
     by_src = {}
     for s in skills:
         by_src[s["source_id"]] = by_src.get(s["source_id"], 0) + 1
-    db_usage = get_vectordb_disk_usage()
+    db_usage = get_vectordb_disk_usage(refresh=refresh_usage)
     sources = [serialize_mcp_source(s, by_src, disk_usage=db_usage) for s in get_all_configured_sources()]
     return jsonify({"ok": True, "sources": sources, "count": len(sources), "db_usage": db_usage})
 
@@ -2208,7 +2209,7 @@ def api_ai_vectordb_wipe():
     Requires explicit `confirm: true`. Gracefully drains any running sync before wiping.
     """
     from .db import wipe_vector_db_data
-    from .telua_mcp_skill import drain_sync_on_shutdown, invalidate_skill_scan_cache
+    from .telua_mcp_skill import drain_sync_on_shutdown, invalidate_skill_scan_cache, get_vectordb_disk_usage
 
     data = request.get_json(silent=True) or {}
     if not bool(data.get("confirm", False)):
@@ -2220,6 +2221,10 @@ def api_ai_vectordb_wipe():
 
     res = wipe_vector_db_data()
     invalidate_skill_scan_cache()
+    try:
+        get_vectordb_disk_usage(refresh=True)
+    except Exception:
+        pass
     n_shards = res.get("deleted_shards", 0)
     n_hashes = res.get("deleted_hashes", 0)
     return jsonify({

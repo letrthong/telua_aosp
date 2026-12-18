@@ -742,6 +742,38 @@ async function searchAIMcpConfluence() {
   }
 }
 
+function _getDbSizeSeverity(bytes, isCorrupted = false) {
+  const GB = 1024 * 1024 * 1024;
+  const b = Number(bytes || 0);
+  if (isCorrupted) {
+    return {
+      level: "corrupted",
+      icon: "🚨",
+      label: "CORRUPTED",
+      color: "#ff6b6b",
+      bg: "rgba(248,81,73,0.22)",
+      border: "rgba(248,81,73,0.75)",
+      bold: true,
+    };
+  }
+  if (b >= 200 * GB) {
+    return { level: "extreme", icon: "🚨", label: ">200 GB", color: "#ff6b6b", bg: "rgba(248,81,73,0.22)", border: "rgba(248,81,73,0.75)", bold: true };
+  }
+  if (b >= 100 * GB) {
+    return { level: "critical", icon: "🔴", label: ">100 GB", color: "#f85149", bg: "rgba(248,81,73,0.16)", border: "rgba(248,81,73,0.55)", bold: true };
+  }
+  if (b >= 50 * GB) {
+    return { level: "high", icon: "🟠", label: ">50 GB", color: "#f97316", bg: "rgba(249,115,22,0.16)", border: "rgba(249,115,22,0.5)", bold: true };
+  }
+  if (b >= 10 * GB) {
+    return { level: "warn", icon: "⚠️", label: ">10 GB", color: "#f59e0b", bg: "rgba(245,158,11,0.14)", border: "rgba(245,158,11,0.45)", bold: false };
+  }
+  if (b >= 5 * GB) {
+    return { level: "caution", icon: "⚠️", label: ">5 GB", color: "#eab308", bg: "rgba(234,179,8,0.12)", border: "rgba(234,179,8,0.4)", bold: false };
+  }
+  return { level: "ok", icon: "💾", label: "", color: "", bg: "", border: "", bold: false };
+}
+
 async function pruneUnusedAIMcpDb() {
   const ok = await confirmDialog({
     title: "Clean Unused / Renamed VectorDB Shards?",
@@ -886,11 +918,28 @@ function renderAIMcpSourcesList() {
             <div class="mono meta" style="font-size:10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:2px;" title="${esc(s.resolved_path || s.local_path)}">
               ${esc(s.local_path)}
             </div>
-            ${s.vectordb_rel_path ? `
-            <div class="mono meta" style="font-size:9.5px;display:flex;gap:10px;flex-wrap:wrap;margin-top:2px;opacity:0.85;">
-              <span title="VectorDB shard path: ${esc(s.vectordb_path || s.vectordb_rel_path)}" style="color:${s.vectordb_exists ? '#3fb950' : 'var(--muted)'};">🗄️ VectorDB: ${esc(s.vectordb_rel_path)}${s.vectordb_size_human && s.vectordb_size_bytes > 0 ? ` (${esc(s.vectordb_size_human)})` : ''}</span>
-              <span title="BM25s index path: ${esc(s.bm25_path || s.bm25_rel_path)}" style="color:${s.bm25_exists ? '#58a6ff' : 'var(--muted)'};">⚡ BM25s: ${esc(s.bm25_rel_path)}${s.bm25_size_human && s.bm25_size_bytes > 0 ? ` (${esc(s.bm25_size_human)})` : ''}</span>
-            </div>` : ''}
+            ${s.vectordb_rel_path ? (() => {
+        const shardMeta = (_aiChromaShards || []).find(sh => sh.key === s.shard_key);
+        const isCorrupt = Boolean(shardMeta?.corrupted);
+        const shardBytes = Number(s.vectordb_size_bytes || 0) + Number(s.bm25_size_bytes || 0);
+        const sev = _getDbSizeSeverity(shardBytes, isCorrupt);
+        const vdbColor = sev.level !== "ok" ? sev.color : (s.vectordb_exists ? "#3fb950" : "var(--muted)");
+        const tilde = s.is_shared_shard ? "~" : "";
+        const vdbSizeTxt = s.vectordb_size_human && s.vectordb_size_bytes > 0 ? ` (${tilde}${esc(s.vectordb_size_human)})` : (s.vectordb_exists ? " (0 B)" : "");
+        const bm25SizeTxt = s.bm25_size_human && s.bm25_size_bytes > 0 ? ` (${tilde}${esc(s.bm25_size_human)})` : (s.bm25_exists ? " (0 B)" : "");
+        const shareNote = s.is_shared_shard && s.shard_total_size_human
+          ? ` · ${s.indexed_chunks || 0} chunks (shared shard total: ${s.shard_total_size_human})`
+          : (s.indexed_chunks ? ` · ${s.indexed_chunks} chunks` : "");
+        const warnPill = sev.level !== "ok"
+          ? `<span class="chip" style="font-size:9px;padding:0px 5px;color:${sev.color};background:${sev.bg};border:1px solid ${sev.border};font-weight:${sev.bold ? 700 : 600};" title="${esc(shardMeta?.warning || `Shard size threshold: ${sev.label}`)}">${sev.icon} ${esc(sev.label)}</span>`
+          : "";
+        return `
+            <div class="mono meta" style="font-size:9.5px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:2px;opacity:0.9;">
+              <span title="VectorDB shard path: ${esc(s.vectordb_path || s.vectordb_rel_path)}${esc(shareNote)}${shardMeta?.warning ? ` — ${esc(shardMeta.warning)}` : ''}" style="color:${vdbColor};font-weight:${sev.bold ? 700 : 400};">🗄️ VectorDB: ${esc(s.vectordb_rel_path)}${vdbSizeTxt}</span>
+              <span title="BM25s index path: ${esc(s.bm25_path || s.bm25_rel_path)}${esc(shareNote)}" style="color:${s.bm25_exists ? '#58a6ff' : 'var(--muted)'};">⚡ BM25s: ${esc(s.bm25_rel_path)}${bm25SizeTxt}</span>
+              ${warnPill}
+            </div>`;
+      })() : ''}
           </div>
           ${gitSyncBtn}
           <button type="button" class="btn btn-xs ghost ai-mcp-src-edit" data-key="${esc(srcKey)}" style="padding:2px 7px;font-size:11px;" title="Edit this source">✏️</button>
@@ -1057,51 +1106,89 @@ function renderAIMcpSourcesList() {
 }
 
 async function loadAIMcpStatus() {
+  const _withTimeout = (ms) => (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function")
+    ? { cache: "no-store", signal: AbortSignal.timeout(ms) }
+    : { cache: "no-store" };
+
   try {
-    const [st, cfgRes, srcRes, skillsRes] = await Promise.all([
-      api("/api/ai/chroma/status", { cache: "no-store" }),
-      api("/api/ai/mcp/config", { cache: "no-store" }),
-      api("/api/ai/mcp/sources", { cache: "no-store" }),
-      api("/api/ai/mcp/skills", { cache: "no-store" }),
+    const [stSettled, cfgSettled, srcSettled, skillsSettled] = await Promise.allSettled([
+      api("/api/ai/chroma/status", _withTimeout(15000)),
+      api("/api/ai/mcp/config", _withTimeout(20000)),
+      api("/api/ai/mcp/sources", _withTimeout(20000)),
+      api("/api/ai/mcp/skills", _withTimeout(25000)),
     ]);
+
+    const st = stSettled.status === "fulfilled" ? (stSettled.value || {}) : null;
+    const cfgRes = cfgSettled.status === "fulfilled" ? (cfgSettled.value || {}) : null;
+    const srcRes = srcSettled.status === "fulfilled" ? (srcSettled.value || {}) : null;
+    const skillsRes = skillsSettled.status === "fulfilled" ? (skillsSettled.value || {}) : null;
 
     const pill = $("#ai-mcp-status-pill");
     if (pill) {
-      if (st.installed) {
+      if (!st) {
+        const errMsg = stSettled.reason?.message || "timeout";
+        pill.textContent = "ChromaDB: status unavailable";
+        pill.title = `Failed to load /api/ai/chroma/status: ${errMsg}`;
+        pill.className = "chip warn";
+      } else if (st.installed) {
         const sc = st.shard_count || (st.shards ? st.shards.length : 0);
-        pill.textContent = sc > 0
+        const bad = Array.isArray(st.corrupted_shards) ? st.corrupted_shards : [];
+        const baseTxt = sc > 0
           ? `ChromaDB: ${Number(st.doc_count || 0).toLocaleString()} docs (${sc} shard${sc > 1 ? "s" : ""})`
           : `ChromaDB: ${Number(st.doc_count || 0).toLocaleString()} docs`;
+        pill.textContent = bad.length
+          ? `${baseTxt} · ⚠️ ${bad.length} corrupted`
+          : baseTxt;
         if (Array.isArray(st.shards) && st.shards.length) {
-          pill.title = st.shards.map(sh => `${sh.key}: ${sh.doc_count} docs`).join("\n");
+          pill.title = st.shards.map(sh =>
+            sh.corrupted
+              ? `⚠️ ${sh.key}: ${sh.warning || "corrupted HNSW"}`
+              : `${sh.key}: ${sh.doc_count} docs`
+          ).join("\n");
         }
-        pill.className = "chip ok";
+        pill.className = bad.length ? "chip warn" : "chip ok";
       } else {
         pill.textContent = "ChromaDB: uninitialized";
         pill.className = "chip";
       }
     }
 
-    if (Array.isArray(st.shards)) {
+    if (st && Array.isArray(st.shards)) {
       _aiChromaShards = st.shards;
     }
 
-    _aiProjects = Array.isArray(cfgRes.projects)
+    if (!srcRes && !cfgRes) {
+      const errReason = srcSettled.reason?.message || cfgSettled.reason?.message || "Failed to fetch";
+      throw new Error(errReason);
+    }
+
+    _aiProjects = Array.isArray(cfgRes?.projects)
       ? cfgRes.projects
-      : (Array.isArray(cfgRes.config?.projects) ? cfgRes.config.projects : []);
-    _aiAospVersions = Array.isArray(cfgRes.aosp_versions)
+      : (Array.isArray(cfgRes?.config?.projects) ? cfgRes.config.projects : []);
+    _aiAospVersions = Array.isArray(cfgRes?.aosp_versions)
       ? cfgRes.aosp_versions
-      : (Array.isArray(cfgRes.config?.aosp_versions) ? cfgRes.config.aosp_versions : []);
+      : (Array.isArray(cfgRes?.config?.aosp_versions) ? cfgRes.config.aosp_versions : []);
     _aiMcpSources = Array.isArray(srcRes?.sources)
       ? srcRes.sources
-      : (Array.isArray(cfgRes.sources) ? cfgRes.sources : []);
+      : (Array.isArray(cfgRes?.sources) ? cfgRes.sources : []);
     _aiMcpSourcesLoaded = true;
     _aiMcpSourcesError = "";
     const dbUsage = srcRes?.db_usage || cfgRes?.db_usage || null;
     const dbSizeBadge = $("#ai-mcp-db-size-badge");
     if (dbSizeBadge && dbUsage) {
-      dbSizeBadge.textContent = `💾 Total DB: ${dbUsage.total_human || "0 B"} (VectorDB ${dbUsage.vectordb_human || "0 B"} · BM25s ${dbUsage.bm25_human || "0 B"})`;
-      dbSizeBadge.title = `${dbUsage.shard_count || 0} shard folder(s) under ai_agent/data/shards/`;
+      const corruptedList = Array.isArray(st?.corrupted_shards) ? st.corrupted_shards : [];
+      const hasCorrupted = corruptedList.length > 0;
+      const sev = _getDbSizeSeverity(dbUsage.total_bytes || 0, hasCorrupted);
+      const tagSuffix = sev.label ? ` · ${sev.label}` : "";
+      dbSizeBadge.textContent = `${sev.icon} Total DB: ${dbUsage.total_human || "0 B"} (VectorDB ${dbUsage.vectordb_human || "0 B"} · BM25s ${dbUsage.bm25_human || "0 B"})${tagSuffix}`;
+      dbSizeBadge.style.color = sev.color || "";
+      dbSizeBadge.style.background = sev.bg || "";
+      dbSizeBadge.style.border = sev.border ? `1px solid ${sev.border}` : "";
+      dbSizeBadge.style.fontWeight = sev.bold ? "700" : "";
+      const corruptTip = hasCorrupted
+        ? "\n⚠️ Corrupted shards:\n" + corruptedList.map(c => `- ${c.key}: ${c.warning}`).join("\n")
+        : "";
+      dbSizeBadge.title = `${dbUsage.shard_count || 0} shard folder(s) under ai_agent/data/shards/${corruptTip}`;
     }
     renderAIProjectsSelect();
     renderAIAospVersionsSelect();
@@ -1109,7 +1196,7 @@ async function loadAIMcpStatus() {
     loadAIMcpConfluenceConfig();
 
     const schedSel = $("#ai-mcp-schedule-select");
-    if (schedSel && cfgRes.config) {
+    if (schedSel && cfgRes?.config) {
       const delayH = Number(cfgRes.config.startup_delay_hours ?? 1);
       const intH = Number(cfgRes.config.sync_interval_hours ?? 3);
       if (!cfgRes.config.auto_sync_enabled) {
@@ -1125,11 +1212,11 @@ async function loadAIMcpStatus() {
 
     const info = $("#ai-mcp-sync-info");
     if (info) {
-      const syncTime = cfgRes.config?.last_sync || "never synced";
-      const total = cfgRes.skills_count || (skillsRes.skills && skillsRes.skills.length) || 0;
-      const delayH = Number(cfgRes.config?.startup_delay_hours ?? 1);
-      const intH = Number(cfgRes.config?.sync_interval_hours ?? 3);
-      const sched = !cfgRes.config?.auto_sync_enabled
+      const syncTime = cfgRes?.config?.last_sync || "never synced";
+      const total = cfgRes?.skills_count || (skillsRes?.skills && skillsRes.skills.length) || 0;
+      const delayH = Number(cfgRes?.config?.startup_delay_hours ?? 1);
+      const intH = Number(cfgRes?.config?.sync_interval_hours ?? 3);
+      const sched = !cfgRes?.config?.auto_sync_enabled
         ? "manual"
         : (!intH ? "startup only" : (delayH > 0 ? `After ${delayH}h + Every ${intH}h` : `Every ${intH}h`));
       const activeCount = (_aiMcpSources || []).filter(s => s.enabled).length;
@@ -1137,10 +1224,10 @@ async function loadAIMcpStatus() {
     }
 
     const countEl = $("#ai-mcp-count");
-    if (countEl) countEl.textContent = String(skillsRes.count ?? (skillsRes.skills || []).length);
+    if (countEl && skillsRes) countEl.textContent = String(skillsRes.count ?? (skillsRes.skills || []).length);
 
     const listEl = $("#ai-mcp-skills-list");
-    if (listEl && Array.isArray(skillsRes.skills)) {
+    if (listEl && skillsRes && Array.isArray(skillsRes.skills)) {
       const more = skillsRes.truncated
         ? `<div class="meta" style="padding:4px 0;">… showing first ${skillsRes.skills.length} of ${skillsRes.count} files</div>`
         : "";

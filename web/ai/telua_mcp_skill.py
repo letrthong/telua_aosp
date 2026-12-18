@@ -512,6 +512,11 @@ def purge_removed_sources(removed_sources: List[dict], collection_name: str = "t
         if purged_hashes:
             _save_skill_hashes(hashes, backend=backend)
 
+    try:
+        get_vectordb_disk_usage(refresh=True)
+    except Exception:
+        pass
+
     return {
         "deleted_docs": deleted_docs,
         "dropped_shards": dropped_shards,
@@ -595,10 +600,16 @@ def prune_unused_vectordb_shards(collection_name: str = "telua_knowledge") -> di
         pass
 
     invalidate_skill_scan_cache()
+    db_usage = {}
+    try:
+        db_usage = get_vectordb_disk_usage(refresh=True)
+    except Exception:
+        pass
     return {
         "dropped_shards": dropped_shards,
         "purged_hashes": purged_hashes,
         "active_shards": sorted(active_shards),
+        "db_usage": db_usage,
     }
 
 
@@ -741,7 +752,11 @@ def _dir_size_bytes(path: Path, exclude_names: set = None) -> int:
                         if entry.is_dir(follow_symlinks=False):
                             stack.append(entry.path)
                         elif entry.is_file(follow_symlinks=False):
-                            total += entry.stat(follow_symlinks=False).st_size
+                            st = entry.stat(follow_symlinks=False)
+                            # On POSIX, sparse files (e.g. corrupted HNSW link_lists.bin) can report TB st_size;
+                            # prefer actual allocated disk blocks when available.
+                            blocks_b = getattr(st, "st_blocks", 0) * 512
+                            total += min(st.st_size, blocks_b) if blocks_b > 0 else st.st_size
                     except OSError:
                         continue
         except OSError:
@@ -759,11 +774,61 @@ def _format_bytes(n: int) -> str:
     return "0 B"
 
 
-def get_vectordb_disk_usage() -> dict:
-    """Compute disk usage (bytes + human-readable) across all local VectorDB shards and BM25s sidecars."""
+def _sqlite_shard_source_chunks(shard_dir: Path) -> Dict[str, int]:
+    """Read exact chunk counts grouped by `source_id` directly from chroma.sqlite3 (read-only, <2ms)."""
+    sqlite_file = shard_dir / "chroma.sqlite3"
+    if not sqlite_file.is_file():
+        return {}
+    import sqlite3
+    from urllib.parse import quote as _url_quote
+    conn = None
+    try:
+        uri = f"file:{_url_quote(str(sqlite_file.resolve()))}?mode=ro"
+        conn = sqlite3.connect(uri, uri=True, timeout=2.0)
+        rows = conn.execute(
+            """
+            SELECT string_value, COUNT(*)
+            FROM embedding_metadata
+            WHERE key = 'source_id' AND string_value IS NOT NULL AND string_value != ''
+            GROUP BY string_value
+            """
+        ).fetchall()
+        return {str(r[0]): int(r[1]) for r in rows if r and r[0] and int(r[1] or 0) > 0}
+    except Exception:
+        return {}
+    finally:
+        if conn is not None:
+            try:
+                conn.close()
+            except Exception:
+                pass
+
+
+def get_vectordb_disk_usage(refresh: bool = False) -> dict:
+    """Return disk usage of local VectorDB shards, BM25s sidecars, and per-source proportional share.
+
+    - Fast path (refresh=False): reads cached `db_usage` directly from
+      `config/overlay/ai_agent/mcp_skills_state.json` without scanning disk.
+    - Refresh path (refresh=True, or first run before state exists): computes sizes
+      via iterative os.scandir + read-only SQLite chunk counts and persists into `mcp_skills_state.json`.
+    """
+    if not refresh:
+        try:
+            cached = get_mcp_skill_state().get("db_usage")
+            if (
+                isinstance(cached, dict)
+                and "total_bytes" in cached
+                and isinstance(cached.get("per_shard"), dict)
+                and isinstance(cached.get("per_source"), dict)
+            ):
+                return cached
+        except Exception:
+            pass
+
     base_dir = _repo_root() / "ai_agent" / "data"
     shards_dir = base_dir / "shards"
     per_shard: Dict[str, dict] = {}
+    per_source: Dict[str, dict] = {}
     total_vdb = 0
     total_bm25 = 0
 
@@ -777,6 +842,26 @@ def get_vectordb_disk_usage() -> dict:
             sh_total = vdb_b + bm25_b
             total_vdb += vdb_b
             total_bm25 += bm25_b
+
+            src_chunks = _sqlite_shard_source_chunks(child)
+            total_chunks = sum(src_chunks.values())
+            shared_count = len(src_chunks)
+            if total_chunks > 0:
+                for sid, cnt in src_chunks.items():
+                    ratio = cnt / float(total_chunks)
+                    sv_b = int(round(vdb_b * ratio))
+                    sb_b = int(round(bm25_b * ratio))
+                    per_source[f"{sk}::{sid}"] = {
+                        "vectordb_bytes": sv_b,
+                        "vectordb_human": _format_bytes(sv_b),
+                        "bm25_bytes": sb_b,
+                        "bm25_human": _format_bytes(sb_b),
+                        "total_bytes": sv_b + sb_b,
+                        "total_human": _format_bytes(sv_b + sb_b),
+                        "chunks": cnt,
+                        "shared_with": shared_count,
+                    }
+
             per_shard[sk] = {
                 "vectordb_bytes": vdb_b,
                 "vectordb_human": _format_bytes(vdb_b),
@@ -784,6 +869,8 @@ def get_vectordb_disk_usage() -> dict:
                 "bm25_human": _format_bytes(bm25_b),
                 "total_bytes": sh_total,
                 "total_human": _format_bytes(sh_total),
+                "source_count": shared_count,
+                "total_chunks": total_chunks,
             }
 
     legacy_db = base_dir / "chroma.sqlite3"
@@ -794,7 +881,7 @@ def get_vectordb_disk_usage() -> dict:
             pass
 
     grand_total = total_vdb + total_bm25
-    return {
+    usage = {
         "total_bytes": grand_total,
         "total_human": _format_bytes(grand_total),
         "vectordb_bytes": total_vdb,
@@ -803,11 +890,18 @@ def get_vectordb_disk_usage() -> dict:
         "bm25_human": _format_bytes(total_bm25),
         "shard_count": len(per_shard),
         "per_shard": per_shard,
+        "per_source": per_source,
+        "updated_at": datetime.now().strftime("%Y-%m-%d %H:%M:%S"),
     }
+    try:
+        save_mcp_skill_state({"db_usage": usage})
+    except Exception:
+        pass
+    return usage
 
 
 def serialize_mcp_source(s: dict, count_map: dict = None, disk_usage: dict = None) -> dict:
-    """Serialize a configured source dict for JSON API responses (including VectorDB & BM25s paths and disk sizes)."""
+    """Serialize a configured source dict for JSON API responses (including VectorDB & BM25s paths and per-source disk sizes)."""
     try:
         from .db import shard_key as _shard_key
     except ImportError:
@@ -819,6 +913,7 @@ def serialize_mcp_source(s: dict, count_map: dict = None, disk_usage: dict = Non
     vdb_dir = (_repo_root() / "ai_agent" / "data" / "shards" / sk).resolve()
     bm25_dir = vdb_dir / "bm25s"
     sh_usage = (disk_usage or {}).get("per_shard", {}).get(sk)
+    src_usage = (disk_usage or {}).get("per_source", {}).get(f"{sk}::{s['id']}")
     if sh_usage is None:
         vdb_b = _dir_size_bytes(vdb_dir, exclude_names={"bm25s"}) if vdb_dir.is_dir() else 0
         bm25_b = _dir_size_bytes(bm25_dir) if bm25_dir.is_dir() else 0
@@ -829,7 +924,32 @@ def serialize_mcp_source(s: dict, count_map: dict = None, disk_usage: dict = Non
             "bm25_human": _format_bytes(bm25_b),
             "total_bytes": vdb_b + bm25_b,
             "total_human": _format_bytes(vdb_b + bm25_b),
+            "source_count": 0,
+            "total_chunks": 0,
         }
+
+    # Prefer per-source proportional share when SQLite metadata has chunk counts;
+    # if this shard has other sources indexed but 0 chunks for this source, report 0 B.
+    if src_usage is not None:
+        eff_vdb_b = src_usage["vectordb_bytes"]
+        eff_vdb_h = src_usage["vectordb_human"]
+        eff_bm25_b = src_usage["bm25_bytes"]
+        eff_bm25_h = src_usage["bm25_human"]
+        indexed_chunks = src_usage.get("chunks", 0)
+        is_shared = int(src_usage.get("shared_with", 1)) > 1
+    elif int(sh_usage.get("total_chunks", 0)) > 0:
+        eff_vdb_b, eff_vdb_h = 0, "0 B"
+        eff_bm25_b, eff_bm25_h = 0, "0 B"
+        indexed_chunks = 0
+        is_shared = int(sh_usage.get("source_count", 0)) > 1
+    else:
+        eff_vdb_b = sh_usage["vectordb_bytes"]
+        eff_vdb_h = sh_usage["vectordb_human"]
+        eff_bm25_b = sh_usage["bm25_bytes"]
+        eff_bm25_h = sh_usage["bm25_human"]
+        indexed_chunks = 0
+        is_shared = False
+
     return {
         "uuid": str(s.get("uuid") or "").strip(),
         "id": s["id"],
@@ -850,13 +970,15 @@ def serialize_mcp_source(s: dict, count_map: dict = None, disk_usage: dict = Non
         "vectordb_path": str(vdb_dir),
         "vectordb_rel_path": f"ai_agent/data/shards/{sk}",
         "vectordb_exists": (vdb_dir / "chroma.sqlite3").is_file(),
-        "vectordb_size_bytes": sh_usage["vectordb_bytes"],
-        "vectordb_size_human": sh_usage["vectordb_human"],
+        "vectordb_size_bytes": eff_vdb_b,
+        "vectordb_size_human": eff_vdb_h,
         "bm25_path": str(bm25_dir),
         "bm25_rel_path": f"ai_agent/data/shards/{sk}/bm25s",
         "bm25_exists": bm25_dir.is_dir(),
-        "bm25_size_bytes": sh_usage["bm25_bytes"],
-        "bm25_size_human": sh_usage["bm25_human"],
+        "bm25_size_bytes": eff_bm25_b,
+        "bm25_size_human": eff_bm25_h,
+        "indexed_chunks": indexed_chunks,
+        "is_shared_shard": is_shared,
         "shard_total_size_human": sh_usage["total_human"],
     }
 
@@ -1951,8 +2073,13 @@ def _run_sync_pipeline(collection_name: str, incremental: bool) -> dict:
 
     p = get_sync_progress()
     timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+    db_usage = {}
+    try:
+        db_usage = get_vectordb_disk_usage(refresh=True)
+    except Exception:
+        pass
     if not cancelled and not abort.is_set():
-        save_mcp_skill_state({"last_sync": timestamp, "indexed_count": p["files_discovered"]})
+        save_mcp_skill_state({"last_sync": timestamp, "indexed_count": p["files_discovered"], "db_usage": db_usage})
     invalidate_skill_scan_cache()
 
     return {

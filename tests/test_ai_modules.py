@@ -1125,22 +1125,121 @@ class TestAgentToolsAndProviders(unittest.TestCase):
             orphan_shard = root / "ai_agent" / "data" / "shards" / "old_renamed_proj__a14"
             for sh in (active_shard, orphan_shard):
                 (sh / "bm25s").mkdir(parents=True, exist_ok=True)
-                (sh / "chroma.sqlite3").write_bytes(b"sqlite")
+                (sh / "chroma.sqlite3").write_bytes(b"x" * 2048)
+                (sh / "bm25s" / "idx.bin").write_bytes(b"y" * 1024)
 
             with patch.object(telua_mcp_skill, "_repo_root", return_value=root), \
                  patch.object(telua_mcp_skill, "_config_path", return_value=pub_cfg):
+                usage = telua_mcp_skill.get_vectordb_disk_usage()
+                self.assertEqual(usage["vectordb_bytes"], 4096)
+                self.assertEqual(usage["bm25_bytes"], 2048)
+                self.assertEqual(usage["total_bytes"], 6144)
+                self.assertEqual(usage["total_human"], "6.0 KB")
+
                 sources = telua_mcp_skill.get_all_configured_sources()
-                ser = telua_mcp_skill.serialize_mcp_source(sources[0])
+                ser = telua_mcp_skill.serialize_mcp_source(sources[0], disk_usage=usage)
                 self.assertEqual(ser["shard_key"], "alpha_proj__a16")
                 self.assertEqual(ser["vectordb_rel_path"], "ai_agent/data/shards/alpha_proj__a16")
                 self.assertEqual(ser["bm25_rel_path"], "ai_agent/data/shards/alpha_proj__a16/bm25s")
                 self.assertTrue(ser["vectordb_exists"])
                 self.assertTrue(ser["bm25_exists"])
+                self.assertEqual(ser["vectordb_size_bytes"], 2048)
+                self.assertEqual(ser["bm25_size_bytes"], 1024)
+                self.assertEqual(ser["vectordb_size_human"], "2.0 KB")
+                self.assertEqual(ser["bm25_size_human"], "1.0 KB")
 
                 res = telua_mcp_skill.prune_unused_vectordb_shards()
                 self.assertIn("old_renamed_proj__a14", res["dropped_shards"])
                 self.assertFalse(orphan_shard.exists(), "Orphan/renamed shard should be deleted")
                 self.assertTrue(active_shard.exists(), "Active shard must be preserved")
+                usage_after = telua_mcp_skill.get_vectordb_disk_usage()
+                self.assertEqual(usage_after["total_bytes"], 3072)
+
+    def test_chroma_status_uses_readonly_sqlite_and_guards_corrupted_hnsw(self):
+        """ChromaVectorDB.status() reads counts via read-only SQLite (never loading HNSW) and flags bloated link_lists.bin."""
+        import sqlite3
+        from types import SimpleNamespace
+        from web.ai.db.chroma import store as chroma_store
+
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            shard = base / "shards" / "demo_proj__a12"
+            seg_dir = shard / "seg-uuid-1234"
+            seg_dir.mkdir(parents=True, exist_ok=True)
+
+            # Minimal Chroma-like sqlite3 schema with 3 embeddings
+            db_file = shard / "chroma.sqlite3"
+            conn = sqlite3.connect(str(db_file))
+            conn.execute("CREATE TABLE collections (id TEXT PRIMARY KEY, name TEXT)")
+            conn.execute("CREATE TABLE segments (id TEXT PRIMARY KEY, collection TEXT)")
+            conn.execute("CREATE TABLE embeddings (id INTEGER PRIMARY KEY, segment_id TEXT)")
+            conn.execute("INSERT INTO collections VALUES ('c1', 'telua_knowledge')")
+            conn.execute("INSERT INTO segments VALUES ('s1', 'c1')")
+            conn.executemany("INSERT INTO embeddings VALUES (?, 's1')", [(1,), (2,), (3,)])
+            conn.commit()
+            conn.close()
+
+            # Create a dummy link_lists.bin and simulate 425GB/8.4TB corrupted sparse file via _inspect_shard_health
+            (seg_dir / "link_lists.bin").write_bytes(b"corrupt")
+
+            vdb = chroma_store.ChromaVectorDB(base_dir=base)
+            with patch.object(vdb, "is_available", return_value=(True, "")), \
+                 patch.object(chroma_store, "_HNSW_CORRUPT_LOGICAL_BYTES", 4), \
+                 patch.object(vdb, "_get_client", side_effect=AssertionError("status() must not open PersistentClient")):
+                st = vdb.status(collection_name="telua_knowledge")
+
+            self.assertEqual(st["doc_count"], 3)
+            self.assertEqual(st["shard_count"], 1)
+            self.assertEqual(len(st["corrupted_shards"]), 1)
+            self.assertTrue(st["shards"][0]["corrupted"])
+            self.assertIn("link_lists.bin", st["shards"][0]["warning"])
+
+            # Opening a corrupted shard via _get_client must raise RuntimeError cleanly instead of invoking hnswlib
+            with patch.object(chroma_store, "_HNSW_CORRUPT_LOGICAL_BYTES", 4):
+                with self.assertRaises(RuntimeError):
+                    vdb._get_client(shard)
+
+    def test_shared_shard_per_source_proportional_disk_usage(self):
+        """Sources sharing one shard get distinct proportional VectorDB/BM25s sizes from SQLite metadata while Total DB stays exact."""
+        import sqlite3
+        from web.ai import telua_mcp_skill
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            shard = root / "ai_agent" / "data" / "shards" / "aosp_aaos__shared"
+            (shard / "bm25s").mkdir(parents=True, exist_ok=True)
+            (shard / "bm25s" / "idx.bin").write_bytes(b"b" * 1000)
+
+            db_file = shard / "chroma.sqlite3"
+            conn = sqlite3.connect(str(db_file))
+            conn.execute("CREATE TABLE embedding_metadata (id INTEGER, key TEXT, string_value TEXT)")
+            # src_big has 3 chunks (75%), src_small has 1 chunk (25%)
+            conn.executemany(
+                "INSERT INTO embedding_metadata VALUES (?, 'source_id', ?)",
+                [(1, "src_big"), (2, "src_big"), (3, "src_big"), (4, "src_small")],
+            )
+            conn.commit()
+            conn.close()
+
+            with patch.object(telua_mcp_skill, "_repo_root", return_value=root):
+                usage = telua_mcp_skill.get_vectordb_disk_usage(refresh=True)
+                s_big = telua_mcp_skill.serialize_mcp_source(
+                    {"id": "src_big", "name": "Big", "project": "aosp_aaos", "aosp_version": ""},
+                    disk_usage=usage,
+                )
+                s_small = telua_mcp_skill.serialize_mcp_source(
+                    {"id": "src_small", "name": "Small", "project": "aosp_aaos", "aosp_version": ""},
+                    disk_usage=usage,
+                )
+                self.assertTrue(s_big["is_shared_shard"])
+                self.assertTrue(s_small["is_shared_shard"])
+                self.assertEqual(s_big["bm25_size_bytes"], 750)
+                self.assertEqual(s_small["bm25_size_bytes"], 250)
+                self.assertGreater(s_big["vectordb_size_bytes"], s_small["vectordb_size_bytes"])
+                self.assertEqual(
+                    s_big["vectordb_size_bytes"] + s_small["vectordb_size_bytes"],
+                    usage["vectordb_bytes"],
+                )
 
     def test_aosp_project_source_dir_opt_and_qssi_resolution(self):
         web_dir = str(REPO_ROOT / "web")
