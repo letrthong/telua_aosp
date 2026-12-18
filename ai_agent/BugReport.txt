@@ -34,6 +34,8 @@ ailed to load resource: net::ERR_EMPTY_RESPONSE
 :8788/api/ai/token_usage:1  Failed to load resource: net::ERR_EMPTY_RESPONSE
 :8788/api/ai/notify:1  Failed to load resource: net::ERR_EMPTY_RESPONSE
 :8788/api/ai/chroma/status:1  Failed to load resource: net::ERR_EMPTY_RESPONSE
+
+⚠️ **Failed to load Configured Knowledge Sources from backend:** Failed to fetch
 -------------------------------------------------------------
 
 Module:   web/ai/*.py
