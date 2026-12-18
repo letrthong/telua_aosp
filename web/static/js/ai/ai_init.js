@@ -446,6 +446,35 @@ async function initAI() {
     $("#ai-mcp-new-type")?.addEventListener("change", _syncAIMcpNewSourceTypeUI);
     _syncAIMcpNewSourceTypeUI();
 
+    $("#btn-ai-mcp-split-aosp")?.addEventListener("click", () => {
+      if (typeof openAISplitAospModal === "function") openAISplitAospModal();
+    });
+    $("#btn-ai-split-aosp-close")?.addEventListener("click", () => $("#modal-ai-split-aosp")?.classList.add("hidden"));
+    $("#btn-ai-split-aosp-cancel")?.addEventListener("click", () => $("#modal-ai-split-aosp")?.classList.add("hidden"));
+    $("#ai-split-aosp-isolate")?.addEventListener("change", () => {
+      if (typeof _renderAISplitAospList === "function") _renderAISplitAospList();
+    });
+    $("#btn-ai-split-sel-rec")?.addEventListener("click", () => {
+      if (_aiSplitAospScan?.subfolders) {
+        _aiSplitAospScan.subfolders.forEach(c => { c._checked = Boolean(c.recommended && !c.already_added); });
+        _renderAISplitAospList();
+      }
+    });
+    $("#btn-ai-split-sel-all")?.addEventListener("click", () => {
+      if (_aiSplitAospScan?.subfolders) {
+        _aiSplitAospScan.subfolders.forEach(c => { c._checked = !c.already_added; });
+        _renderAISplitAospList();
+      }
+    });
+    $("#btn-ai-split-sel-none")?.addEventListener("click", () => {
+      if (_aiSplitAospScan?.subfolders) {
+        _aiSplitAospScan.subfolders.forEach(c => { c._checked = false; });
+        _renderAISplitAospList();
+      }
+    });
+    $("#btn-ai-split-aosp-submit")?.addEventListener("click", () => {
+      if (typeof submitAISplitAospSelected === "function") submitAISplitAospSelected();
+    });
     $("#btn-ai-mcp-add-source")?.addEventListener("click", async () => {
       const addBtn = $("#btn-ai-mcp-add-source");
       const typeSel = $("#ai-mcp-new-type");

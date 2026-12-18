@@ -1827,6 +1827,54 @@ def api_ai_mcp_sources_prune_db():
     return jsonify({"ok": True, "message": msg, **res})
 
 
+@ai_bp.post("/api/ai/mcp/sources/scan-subfolders")
+def api_ai_mcp_sources_scan_subfolders():
+    """Scan a large local folder (e.g. 100-200 GB AOSP tree) into recommended subfolder candidates."""
+    from .telua_mcp_skill import discover_aosp_subfolders
+    data = request.get_json(silent=True) or {}
+    res, err = discover_aosp_subfolders(
+        root_path=str(data.get("root_path") or ""),
+        base_project=str(data.get("project") or "aosp_aaos"),
+        base_version=str(data.get("aosp_version") or ""),
+    )
+    if err or not res:
+        return jsonify({"ok": False, "error": err or "Failed to scan subfolders."}), 400
+    return jsonify({"ok": True, **res})
+
+
+@ai_bp.post("/api/ai/mcp/sources/bulk-add")
+def api_ai_mcp_sources_bulk_add():
+    """Add multiple subfolder Knowledge Sources at once (skipping duplicates) on the backend."""
+    from .telua_mcp_skill import add_mcp_source, get_all_configured_sources, serialize_mcp_source, get_vectordb_disk_usage
+    data = request.get_json(silent=True) or {}
+    items = data.get("sources")
+    if not isinstance(items, list) or not items:
+        return jsonify({"ok": False, "error": "Provide a non-empty 'sources' list."}), 400
+
+    added = []
+    skipped = []
+    for item in items:
+        if not isinstance(item, dict):
+            continue
+        created, _all, err = add_mcp_source(item)
+        if created and not err:
+            added.append(created)
+        else:
+            skipped.append({"name": item.get("name") or item.get("local_path"), "reason": err or "skipped"})
+
+    db_usage = get_vectordb_disk_usage()
+    sources = [serialize_mcp_source(s, disk_usage=db_usage) for s in get_all_configured_sources()]
+    return jsonify({
+        "ok": True,
+        "added_count": len(added),
+        "skipped_count": len(skipped),
+        "added": added,
+        "skipped": skipped,
+        "sources": sources,
+        "db_usage": db_usage,
+    })
+
+
 @ai_bp.get("/api/ai/mcp/github-token")
 def api_ai_mcp_github_token_get():
     """Get GitHub PAT status (masked) for private repository cloning/pulling."""

@@ -64,6 +64,7 @@ DEFAULT_SOURCES = [
         "visibility": "public",
     },
 ]
+_DEFAULT_PROJECT_BY_SOURCE_ID = {s["id"]: s["project"] for s in DEFAULT_SOURCES if s.get("id") and s.get("project")}
 
 DEFAULT_AOSP_VERSIONS = [
     {"id": "auto", "name": "⚡ Auto-detect (A12-A16+)", "is_auto": True},
@@ -613,6 +614,166 @@ def prune_unused_vectordb_shards(collection_name: str = "telua_knowledge") -> di
     }
 
 
+_AOSP_MARKER_DIRS = {"frameworks", "packages", "hardware", "vendor", "system", "build", "device", "prebuilts", "external"}
+_AOSP_HEAVY_SKIP_DIRS = {
+    "out", "prebuilts", "external", "cts", "sdk", "art", "dalvik", "bionic",
+    "kernel", "ndk", "toolchain", "developers", "development", "test", "tools",
+    "bootable", "pdk", "libcore", "compatibility", "gts", "vts", "sts",
+}
+_AOSP_RECOMMENDED_RELPATHS = [
+    ("packages/services/Car", "CarService, CarManager, AAOS core"),
+    ("packages/apps", "System & OEM apps"),
+    ("packages/modules", "Mainline modules"),
+    ("frameworks/opt", "Optional framework libraries"),
+    ("frameworks/base/services", "SystemServer & core framework services"),
+    ("frameworks/av", "Media / AV framework"),
+    ("frameworks/native", "Native Binder / SurfaceFlinger"),
+    ("hardware/interfaces", "AIDL / HIDL HAL interfaces"),
+    ("system/core", "Core system daemons & init"),
+    ("system/sepolicy", "SELinux policies"),
+    ("device", "Device configs & overlays"),
+]
+
+
+def discover_aosp_subfolders(
+    root_path: str,
+    base_project: str = "aosp_aaos",
+    base_version: str = "",
+) -> Tuple[Optional[dict], str]:
+    """Fast non-recursive subfolder discovery for splitting a large 100-200 GB AOSP/code tree
+    into clean, isolated Knowledge Sources and VectorDB shards.
+    """
+    raw = str(root_path or "").strip()
+    if not raw:
+        return None, "Please enter a local folder path first (e.g. /home/dev/aosp_a16)."
+
+    p = Path(raw)
+    if not p.is_dir():
+        p = (_repo_root() / raw).resolve()
+    if not p.is_dir():
+        return None, f"Directory not found on disk: {raw}"
+
+    p = p.resolve()
+    detected = detect_aosp_version_from_path(p)
+    clean_proj = re.sub(r"[^a-z0-9_\-]", "_", str(base_project or "aosp_aaos").strip().lower()).strip("_") or "aosp_aaos"
+    if clean_proj == "__manage__":
+        clean_proj = "aosp_aaos"
+    eff_ver = str(base_version or "").strip().lower()
+    if eff_ver in ("", "auto", "__manage__", "custom"):
+        eff_ver = str(detected.get("aosp_version") or "").strip().lower()
+
+    existing_paths = set()
+    for s in get_all_configured_sources():
+        rp = str(s.get("resolved_path") or "").strip()
+        if rp:
+            try:
+                existing_paths.add(str(Path(rp).resolve()).lower())
+            except Exception:
+                existing_paths.add(rp.lower())
+
+    top_dirs = []
+    try:
+        with os.scandir(str(p)) as it:
+            for entry in it:
+                if entry.name.startswith(".") or not entry.is_dir(follow_symlinks=False):
+                    continue
+                top_dirs.append(entry.name)
+    except OSError as exc:
+        return None, f"Cannot list directory '{p}': {exc}"
+
+    top_set = set(top_dirs)
+    is_aosp = len(top_set & _AOSP_MARKER_DIRS) >= 2
+    root_label = p.name or "source"
+    candidates: List[dict] = []
+    seen_rel = set()
+
+    def _add_candidate(rel: str, recommended: bool, heavy: bool, reason: str):
+        rel_norm = rel.replace("\\", "/").strip("/")
+        if not rel_norm or rel_norm in seen_rel:
+            return
+        full = (p / rel_norm).resolve()
+        if not full.is_dir():
+            return
+        seen_rel.add(rel_norm)
+        slug = re.sub(r"[^a-z0-9_]+", "_", rel_norm.lower()).strip("_")
+        short_slug = slug[:24].strip("_") or "sub"
+        shard_proj = f"{clean_proj}_{short_slug}"
+        try:
+            from .db import shard_key as _shard_key
+        except ImportError:
+            from db import shard_key as _shard_key
+        candidates.append({
+            "rel_path": rel_norm,
+            "full_path": str(full),
+            "suggested_name": f"{root_label} · {rel_norm}",
+            "suggested_id": re.sub(r"[^a-z0-9_]+", "_", f"{root_label}_{rel_norm}".lower()).strip("_")[:64],
+            "suggested_shard_project": shard_proj,
+            "isolated_shard_key": _shard_key(shard_proj, eff_ver),
+            "shared_shard_key": _shard_key(clean_proj, eff_ver),
+            "recommended": recommended,
+            "heavy": heavy,
+            "reason": reason,
+            "already_added": str(full).lower() in existing_paths,
+        })
+
+    if is_aosp:
+        # 1. Curated AOSP engineering domain subfolders
+        covered_tops = set()
+        for rel, desc in _AOSP_RECOMMENDED_RELPATHS:
+            if (p / rel).is_dir():
+                _add_candidate(rel, recommended=True, heavy=False, reason=desc)
+                covered_tops.add(rel.split("/")[0])
+
+        # 2. Expand vendor/<oem> subfolders if present (often where OEM custom code lives)
+        vendor_dir = p / "vendor"
+        if vendor_dir.is_dir():
+            covered_tops.add("vendor")
+            v_subs = []
+            try:
+                with os.scandir(str(vendor_dir)) as vit:
+                    for ve in vit:
+                        if not ve.name.startswith(".") and ve.is_dir(follow_symlinks=False):
+                            v_subs.append(ve.name)
+            except OSError:
+                pass
+            if v_subs and len(v_subs) <= 12:
+                for vn in sorted(v_subs):
+                    _add_candidate(f"vendor/{vn}", recommended=True, heavy=False, reason="Vendor / OEM layer")
+            else:
+                _add_candidate("vendor", recommended=True, heavy=False, reason="Vendor / OEM layer")
+
+        # 3. Remaining top-level directories (mark heavy/noisy AOSP dirs clearly)
+        for td_name in sorted(top_dirs):
+            if td_name in covered_tops:
+                continue
+            low = td_name.lower()
+            if low in _AOSP_HEAVY_SKIP_DIRS:
+                _add_candidate(td_name, recommended=False, heavy=True, reason="Heavy / noisy AOSP dir — skip unless needed")
+            else:
+                _add_candidate(td_name, recommended=False, heavy=False, reason="Optional AOSP top-level folder")
+    else:
+        ignore_non_aosp = {"node_modules", "__pycache__", "out", "dist", "build", "target", "venv"}
+        for td_name in sorted(top_dirs):
+            low = td_name.lower()
+            is_heavy = low in ignore_non_aosp or low in _AOSP_HEAVY_SKIP_DIRS
+            _add_candidate(
+                td_name,
+                recommended=not is_heavy,
+                heavy=is_heavy,
+                reason="Build/vendor folder — usually skip" if is_heavy else "Subfolder",
+            )
+
+    return {
+        "root_path": str(p),
+        "root_name": root_label,
+        "is_aosp": is_aosp,
+        "base_project": clean_proj,
+        "detected_version": eff_ver,
+        "subfolders": candidates,
+        "recommended_count": sum(1 for c in candidates if c["recommended"] and not c["already_added"]),
+    }, ""
+
+
 def resolve_project_docs_dir(project_id: str = "") -> Optional[Path]:
     """Resolve the active Sphinx docs directory for a project (used by AI Agent & tel docs).
 
@@ -710,7 +871,8 @@ def get_all_configured_sources() -> List[dict]:
         exists = p.is_dir()
         s_id = s.get("id") or (p.name if exists else (rel.replace("\\", "/").rstrip("/").split("/")[-1] or "source"))
         detected = detect_aosp_version_from_path(p if exists else None)
-        final_proj = str(s.get("project", "")).strip() or detected.get("project") or "aosp_aaos"
+        default_proj = _DEFAULT_PROJECT_BY_SOURCE_ID.get(s_id, "aosp_aaos")
+        final_proj = str(s.get("project", "")).strip() or detected.get("project") or default_proj
         final_ver = str(s.get("aosp_version", "")).strip() or detected.get("aosp_version") or ""
         final_api = s.get("api_level") or detected.get("api_level")
         final_br = str(s.get("branch", "")).strip() or detected.get("branch") or ""
@@ -915,8 +1077,13 @@ def serialize_mcp_source(s: dict, count_map: dict = None, disk_usage: dict = Non
     sh_usage = (disk_usage or {}).get("per_shard", {}).get(sk)
     src_usage = (disk_usage or {}).get("per_source", {}).get(f"{sk}::{s['id']}")
     if sh_usage is None:
-        vdb_b = _dir_size_bytes(vdb_dir, exclude_names={"bm25s"}) if vdb_dir.is_dir() else 0
-        bm25_b = _dir_size_bytes(bm25_dir) if bm25_dir.is_dir() else 0
+        # When disk_usage snapshot is already provided (cached in mcp_skills_state.json),
+        # avoid scanning disk on every page load for shards not yet in the snapshot.
+        if disk_usage is not None:
+            vdb_b, bm25_b = 0, 0
+        else:
+            vdb_b = _dir_size_bytes(vdb_dir, exclude_names={"bm25s"}) if vdb_dir.is_dir() else 0
+            bm25_b = _dir_size_bytes(bm25_dir) if bm25_dir.is_dir() else 0
         sh_usage = {
             "vectordb_bytes": vdb_b,
             "vectordb_human": _format_bytes(vdb_b),
@@ -1729,6 +1896,31 @@ def _run_sync_pipeline(collection_name: str, incremental: bool) -> dict:
 
     db_backend = vdb.backend_name
     previous_hashes = _load_skill_hashes(backend=db_backend)  # isolated per VectorDB backend
+
+    # Self-healing incremental sync: if a source has stale "ghost" hashes in mcp_skills_hashes_*.json
+    # but actually has 0 chunks in its target ChromaDB shard on disk (e.g. after shard wipe/move/recovery),
+    # evict those stale hashes so incremental sync automatically re-indexes the missing source.
+    if incremental and db_backend == "chroma" and previous_hashes:
+        try:
+            shard_actual_sources: Dict[str, Dict[str, int]] = {}
+            for sk in shard_specs:
+                shard_actual_sources[sk] = _sqlite_shard_source_chunks(chroma_base / "shards" / sk)
+            all_sync_sources = list(sources) + ([ai_md_src] if ai_md_src is not None else [])
+            missing_prefixes = []
+            for src in all_sync_sources:
+                sid = str(src.get("id") or "").strip()
+                if not sid:
+                    continue
+                sk = _shard_key(src.get("project"), src.get("aosp_version"))
+                if shard_actual_sources.get(sk, {}).get(sid, 0) <= 0:
+                    missing_prefixes.append(f"skill_{sid}_")
+            if missing_prefixes:
+                pfx_t = tuple(missing_prefixes)
+                for k in [hk for hk in previous_hashes if hk.startswith(pfx_t)]:
+                    previous_hashes.pop(k, None)
+        except Exception:
+            pass
+
     current_hashes = dict(previous_hashes)                    # guarded by hash_lock across shard writers
     hash_lock = threading.Lock()
     last_hash_save = [time.time()]

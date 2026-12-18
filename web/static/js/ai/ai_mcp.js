@@ -774,6 +774,141 @@ function _getDbSizeSeverity(bytes, isCorrupted = false) {
   return { level: "ok", icon: "💾", label: "", color: "", bg: "", border: "", bold: false };
 }
 
+let _aiSplitAospScan = null;
+
+function _renderAISplitAospList() {
+  const listEl = $("#ai-split-aosp-list");
+  const sumEl = $("#ai-split-aosp-summary");
+  if (!listEl || !_aiSplitAospScan) return;
+  const isolate = Boolean($("#ai-split-aosp-isolate")?.checked);
+  const subs = _aiSplitAospScan.subfolders || [];
+  if (!subs.length) {
+    listEl.innerHTML = `<div class="meta" style="padding:12px;text-align:center;">No subfolders found inside this directory.</div>`;
+    if (sumEl) sumEl.textContent = "0 subfolders";
+    return;
+  }
+
+  listEl.innerHTML = subs.map((c, idx) => {
+    const disabled = Boolean(c.already_added);
+    const checked = !disabled && Boolean(c._checked);
+    const shardKey = isolate ? c.isolated_shard_key : c.shared_shard_key;
+    const badge = disabled
+      ? `<span class="chip ok" style="font-size:9.5px;padding:0px 5px;">✓ Added</span>`
+      : (c.heavy
+        ? `<span class="chip warn" style="font-size:9.5px;padding:0px 5px;">⚠️ Heavy — skip</span>`
+        : (c.recommended
+          ? `<span class="chip ok" style="font-size:9.5px;padding:0px 5px;">⭐ Recommended</span>`
+          : `<span class="chip" style="font-size:9.5px;padding:0px 5px;">Optional</span>`));
+    return `
+      <label style="display:flex;align-items:flex-start;gap:8px;padding:6px 8px;border:1px solid var(--border);border-radius:6px;background:var(--bg);opacity:${disabled ? 0.55 : 1};cursor:${disabled ? 'default' : 'pointer'};">
+        <input type="checkbox" class="ai-split-cb" data-idx="${idx}" ${checked ? "checked" : ""} ${disabled ? "disabled" : ""} style="margin-top:2px;">
+        <div style="flex:1;min-width:0;">
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+            <strong class="mono" style="font-size:11px;">${esc(c.rel_path)}</strong>
+            ${badge}
+            <span class="meta mono" style="font-size:9.5px;margin-left:auto;">🗄️ ${esc(shardKey)}</span>
+          </div>
+          <div class="meta" style="font-size:10px;margin-top:1px;">${esc(c.reason || "")}</div>
+        </div>
+      </label>
+    `;
+  }).join("");
+
+  const updateSummary = () => {
+    const selected = subs.filter(c => !c.already_added && c._checked).length;
+    if (sumEl) sumEl.textContent = `${selected} selected of ${subs.length} subfolder(s)`;
+    const submitBtn = $("#btn-ai-split-aosp-submit");
+    if (submitBtn) {
+      submitBtn.disabled = selected === 0;
+      submitBtn.textContent = `➕ Add Selected Sources (${selected})`;
+    }
+  };
+  listEl.querySelectorAll(".ai-split-cb").forEach(cb => {
+    cb.addEventListener("change", () => {
+      const i = parseInt(cb.dataset.idx, 10);
+      if (subs[i]) subs[i]._checked = cb.checked;
+      updateSummary();
+    });
+  });
+  updateSummary();
+}
+
+async function openAISplitAospModal() {
+  const pathVal = ($("#ai-mcp-new-path")?.value || "").trim();
+  if (!pathVal) {
+    toast("Split Large Folder", "Paste your AOSP / large folder path into 'Local folder path' first.", "warn", 4000);
+    $("#ai-mcp-new-path")?.focus();
+    return;
+  }
+  const projVal = $("#ai-mcp-new-project")?.value || "aosp_aaos";
+  const verVal = $("#ai-mcp-new-version")?.value || "auto";
+  const btn = $("#btn-ai-mcp-split-aosp");
+  if (btn) { btn.disabled = true; btn.textContent = "⏳ Scanning…"; }
+  try {
+    const res = await api("/api/ai/mcp/sources/scan-subfolders", {
+      method: "POST",
+      body: JSON.stringify({ root_path: pathVal, project: projVal, aosp_version: verVal }),
+    });
+    _aiSplitAospScan = res;
+    (_aiSplitAospScan.subfolders || []).forEach(c => {
+      c._checked = Boolean(c.recommended && !c.already_added);
+    });
+    const sub = $("#ai-split-aosp-subtitle");
+    if (sub) {
+      const verTxt = res.detected_version ? ` · Detected ${res.detected_version.toUpperCase()}` : "";
+      sub.textContent = `${res.root_path} (${res.is_aosp ? "AOSP Tree" : "Multi-folder"}${verTxt})`;
+    }
+    _renderAISplitAospList();
+    $("#modal-ai-split-aosp")?.classList.remove("hidden");
+  } catch (err) {
+    toast("Scan Folder Failed ❌", err.message, "err", 5000);
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = "🌳 Split Large Folder (AOSP)"; }
+  }
+}
+
+async function submitAISplitAospSelected() {
+  if (!_aiSplitAospScan) return;
+  const isolate = Boolean($("#ai-split-aosp-isolate")?.checked);
+  const vis = $("#ai-mcp-new-visibility")?.value || "private";
+  const baseProj = _aiSplitAospScan.base_project || "aosp_aaos";
+  const effVer = _aiSplitAospScan.detected_version || "";
+  const chosen = (_aiSplitAospScan.subfolders || []).filter(c => !c.already_added && c._checked);
+  if (!chosen.length) return;
+
+  const payload = chosen.map(c => ({
+    id: c.suggested_id,
+    name: c.suggested_name,
+    local_path: c.full_path,
+    project: isolate ? c.suggested_shard_project : baseProj,
+    aosp_version: effVer,
+    visibility: vis,
+    is_private: vis === "private",
+    enabled: true,
+  }));
+
+  const btn = $("#btn-ai-split-aosp-submit");
+  if (btn) { btn.disabled = true; btn.textContent = "⏳ Adding…"; }
+  try {
+    const res = await api("/api/ai/mcp/sources/bulk-add", {
+      method: "POST",
+      body: JSON.stringify({ sources: payload }),
+    });
+    $("#modal-ai-split-aosp")?.classList.add("hidden");
+    toast(
+      "Subfolders Added 🌳",
+      `Added ${res.added_count || 0} isolated source(s)${res.skipped_count ? ` (${res.skipped_count} skipped)` : ""}. Click '🔄 Sync to ChromaDB' to index.`,
+      "ok",
+      5500,
+    );
+    await loadAIMcpStatus();
+  } catch (err) {
+    toast("Bulk Add Failed ❌", err.message, "err", 5500);
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = "➕ Add Selected Sources"; }
+  }
+}
+
 async function pruneUnusedAIMcpDb() {
   const ok = await confirmDialog({
     title: "Clean Unused / Renamed VectorDB Shards?",
@@ -1296,8 +1431,36 @@ function renderAIMcpSyncProgress(p) {
     cancelled: "⏹ Sync cancelled",
     error: "❌ Sync failed",
   };
+  const _fmtClock = (ts) => {
+    if (!ts) return "";
+    try {
+      const d = new Date(Number(ts) * 1000);
+      if (isNaN(d.getTime())) return "";
+      const pad = (x) => String(x).padStart(2, "0");
+      return `${pad(d.getHours())}:${pad(d.getMinutes())}:${pad(d.getSeconds())}`;
+    } catch { return ""; }
+  };
+
   const title = $("#ai-mcp-sync-progress-title");
-  if (title) title.textContent = `${titles[p.phase] || p.phase}${p.current_source && p.running ? ` — ${p.current_source}` : ""}`;
+  if (title) {
+    const startClock = _fmtClock(p.started_at);
+    const totalDur = p.elapsed_s != null ? _fmtDuration(p.elapsed_s) : "";
+    if (p.running) {
+      const srcPart = p.current_source ? ` — ${p.current_source}` : "";
+      const startPart = startClock ? ` · 🕒 Start: ${startClock}` : "";
+      title.textContent = `${titles[p.phase] || p.phase}${srcPart}${startPart}`;
+    } else {
+      const timeParts = [];
+      if (startClock) timeParts.push(`🕒 Start: ${startClock}`);
+      if (totalDur) timeParts.push(`⏱ Total: ${totalDur}`);
+      title.textContent = `${titles[p.phase] || p.phase}${timeParts.length ? ` · ${timeParts.join(" · ")}` : ""}`;
+    }
+    if (p.started_at) {
+      const fullStart = new Date(Number(p.started_at) * 1000).toLocaleString();
+      const fullEnd = p.finished_at ? new Date(Number(p.finished_at) * 1000).toLocaleString() : "running";
+      title.title = `Started: ${fullStart} | Finished: ${fullEnd}${totalDur ? ` | Duration: ${totalDur}` : ""}`;
+    }
+  }
 
   const bar = $("#ai-mcp-sync-progress-bar");
   const pctEl = $("#ai-mcp-sync-progress-pct");

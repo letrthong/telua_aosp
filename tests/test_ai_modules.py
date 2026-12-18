@@ -1241,6 +1241,106 @@ class TestAgentToolsAndProviders(unittest.TestCase):
                     usage["vectordb_bytes"],
                 )
 
+    def test_discover_aosp_subfolders_splits_large_tree(self):
+        """discover_aosp_subfolders identifies AOSP domain subfolders, flags heavy dirs, and assigns isolated shard keys."""
+        from web.ai import telua_mcp_skill
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            aosp = root / "aosp_a16"
+            for rel in (
+                "packages/services/Car",
+                "frameworks/opt",
+                "hardware/interfaces",
+                "vendor/oem_car",
+                "prebuilts",
+                "external",
+                "out",
+            ):
+                (aosp / rel).mkdir(parents=True, exist_ok=True)
+
+            with patch.object(telua_mcp_skill, "_repo_root", return_value=root), \
+                 patch.object(telua_mcp_skill, "get_all_configured_sources", return_value=[]):
+                res, err = telua_mcp_skill.discover_aosp_subfolders(str(aosp), base_project="my_car", base_version="auto")
+                self.assertEqual(err, "")
+                self.assertTrue(res["is_aosp"])
+                self.assertEqual(res["detected_version"], "a16")
+                by_rel = {c["rel_path"]: c for c in res["subfolders"]}
+                self.assertTrue(by_rel["packages/services/Car"]["recommended"])
+                self.assertFalse(by_rel["packages/services/Car"]["heavy"])
+                self.assertTrue(by_rel["vendor/oem_car"]["recommended"])
+                self.assertEqual(by_rel["packages/services/Car"]["isolated_shard_key"], "my_car_packages_services_car__a16")
+                self.assertFalse(by_rel["prebuilts"]["recommended"])
+                self.assertTrue(by_rel["prebuilts"]["heavy"])
+                self.assertTrue(by_rel["external"]["heavy"])
+                self.assertTrue(by_rel["out"]["heavy"])
+
+    def test_incremental_sync_self_heals_ghost_hashes_when_source_missing_from_sqlite(self):
+        """Incremental sync evicts stale ghost hashes for any source that has 0 chunks in its ChromaDB shard."""
+        from web.ai import telua_mcp_skill
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            src_dir = root / "repos" / "ghost_src"
+            src_dir.mkdir(parents=True, exist_ok=True)
+            doc_file = src_dir / "rule.md"
+            doc_file.write_text("# Ghost Rule\nMust be re-indexed when missing from SQLite.\n", encoding="utf-8")
+            st = doc_file.stat()
+
+            # Pre-populate a matching hash entry claiming rule.md is already in aosp_aaos__shared
+            doc_id = telua_mcp_skill._skill_doc_id("ghost_src", "rule.md")
+            stale_hashes = {
+                doc_id: {
+                    "h": "dummy",
+                    "m": round(st.st_mtime, 3),
+                    "s": st.st_size,
+                    "k": "aosp_aaos__shared",
+                    "ids": [doc_id],
+                }
+            }
+            upserted = []
+
+            class _FakeVdb:
+                backend_name = "chroma"
+
+                def is_available(self):
+                    return True, ""
+
+                def upsert(self, ids, documents, metadatas, project, aosp_version, collection_name):
+                    upserted.extend(ids)
+
+                def delete_ids(self, *a, **kw):
+                    pass
+
+                def warmup_bm25_snapshots_async(self, collection_name="telua_knowledge"):
+                    return True
+
+            fake_sources = [{
+                "id": "ghost_src",
+                "name": "Ghost Source",
+                "local_path": "repos/ghost_src",
+                "project": "aosp_aaos",
+                "aosp_version": "",
+                "enabled": True,
+                "exists": True,
+                "dir": src_dir,
+                "visibility": "public",
+                "is_private": False,
+            }]
+
+            with patch.object(telua_mcp_skill, "_repo_root", return_value=root), \
+                 patch.object(telua_mcp_skill, "resolve_skill_sources", return_value=fake_sources), \
+                 patch.object(telua_mcp_skill, "save_mcp_skill_state", return_value=None), \
+                 patch.object(telua_mcp_skill, "_load_skill_hashes", return_value=stale_hashes), \
+                 patch.object(telua_mcp_skill, "_save_skill_hashes", return_value=None), \
+                 patch.object(telua_mcp_skill, "_pre_sync_git_sources", return_value={"enabled": False, "synced": [], "warnings": []}), \
+                 patch.object(telua_mcp_skill, "get_mcp_skill_config", return_value={"auto_git_pull": False}), \
+                 patch("web.ai.db.get_vector_db", return_value=_FakeVdb()):
+                res = telua_mcp_skill.sync_skills_to_chroma(incremental=True)
+
+            self.assertTrue(res.get("ok"), res)
+            self.assertIn(doc_id, upserted, "Source missing from SQLite must be re-indexed despite stale hash cache")
+
     def test_aosp_project_source_dir_opt_and_qssi_resolution(self):
         web_dir = str(REPO_ROOT / "web")
         if web_dir not in sys.path:
