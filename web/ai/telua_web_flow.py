@@ -1415,19 +1415,26 @@ DEFAULT_STAGE_TEMPLATES = {
         "## 9. Error Handling, Backward Compatibility & Risks\n"
         "- Fallback behavior, logging/metrics, migration notes, and rollback plan.\n\n"
         "## 10. Verification & Test Strategy\n"
-        "- Unit tests (new/updated test files & cases)\n"
-        "- Build/deploy/integration test commands (`tel b`, `tel t`, etc.)\n"
+        "### 10.1 Automated Tests (Unit / Integration / Instrumented)\n"
+        "- Target test files & cases covering Happy Path, boundary/error, timeout, and concurrency scenarios.\n"
+        "- Payload & delivery assertions: how automated tests verify data sent to the receiver (e.g., mock/spy verification, `ArgumentCaptor` payload checks, fake callback ACK).\n"
+        "- Exact build & test commands (`tel b`, `tel t`, `atest <TestClass>`).\n\n"
+        "### 10.2 Manual E2E Verification & Delivery Proof (Sender -> Receiver)\n"
+        "- **Trigger:** exact steps or CLI/ADB command to initiate the action or send data.\n"
+        "- **Correlated TX/RX Log Verification:** exact log tags and expected log patterns (e.g., `adb logcat -s <SenderTag> <ReceiverTag>` with matching request/correlation ID on both sender TX and receiver RX).\n"
+        "- **State / ACK / Dumpsys Verification:** how to confirm the receiver actually applied the data beyond logs (e.g., `adb shell dumpsys <service>`, ACK callback return value, persisted state/property/UI counter).\n"
+        "- **Failure / Negative Case:** how to simulate receiver unavailable/timeout/invalid payload and verify expected error handling.\n"
     ),
     "tasks": (
         "# Implementation Tasks: <Feature Title>\n\n"
         "## Phase 1 — Core Interfaces & Data Model\n"
         "- [ ] **T1**: Update interface/model in `path/to/InterfaceFile` (depends on: none)\n\n"
         "## Phase 2 — Business Logic & Integration\n"
-        "- [ ] **T2**: Implement core logic & locking in `path/to/ServiceFile` (depends on: T1)\n"
+        "- [ ] **T2**: Implement core logic, locking & structured TX/RX logs/dumpsys observability in `path/to/ServiceFile` (depends on: T1)\n"
         "- [ ] **T3**: Wire caller/handler updates in `path/to/CallerFile` (depends on: T2)\n\n"
         "## Phase 3 — Unit Tests & Verification\n"
-        "- [ ] **T4**: Add/update unit tests in `path/to/ServiceFileTest` covering all ACs & edge cases (depends on: T2, T3)\n"
-        "- [ ] **T5**: Run build & test verification (`tel b`, `tel t`) and confirm zero regressions (depends on: T4)\n"
+        "- [ ] **T4**: Add/update automated unit/integration tests in `path/to/ServiceFileTest` verifying payload delivery, ACK, edge cases & errors (depends on: T2, T3)\n"
+        "- [ ] **T5**: Run automated build/test (`tel b`, `tel t`) and manual E2E verification (`logcat` TX/RX + `dumpsys`/state check) confirming zero regressions (depends on: T4)\n"
     ),
 }
 
