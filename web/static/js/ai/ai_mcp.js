@@ -1050,8 +1050,9 @@ function renderAIMcpSourcesList() {
               ${statusChip}
               ${gitLink}
             </div>
-            <div class="mono meta" style="font-size:10px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;margin-top:2px;" title="${esc(s.resolved_path || s.local_path)}">
-              ${esc(s.local_path)}
+            <div class="mono meta" style="font-size:10px;display:flex;align-items:center;gap:6px;margin-top:2px;min-width:0;" title="${esc(s.resolved_path || s.local_path)}${s.source_size_human ? ` (${esc(s.source_size_human)})` : ''}">
+              <span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">${esc(s.local_path)}</span>
+              ${s.source_size_human ? `<span style="flex-shrink:0;opacity:0.85;color:var(--text);">(${esc(s.source_size_human)})</span>` : ''}
             </div>
             ${s.vectordb_rel_path ? (() => {
         const shardMeta = (_aiChromaShards || []).find(sh => sh.key === s.shard_key);
@@ -1246,17 +1247,16 @@ async function loadAIMcpStatus() {
     : { cache: "no-store" };
 
   try {
-    const [stSettled, cfgSettled, srcSettled, skillsSettled] = await Promise.allSettled([
+    // Phase 1 (instant, <20ms): load metadata + sources + Chroma status using ?lite=1 (zero disk walk!)
+    const [stSettled, cfgSettled, srcSettled] = await Promise.allSettled([
       api("/api/ai/chroma/status", _withTimeout(15000)),
-      api("/api/ai/mcp/config", _withTimeout(20000)),
-      api("/api/ai/mcp/sources", _withTimeout(20000)),
-      api("/api/ai/mcp/skills", _withTimeout(25000)),
+      api("/api/ai/mcp/config?lite=1", _withTimeout(15000)),
+      api("/api/ai/mcp/sources?lite=1", _withTimeout(15000)),
     ]);
 
     const st = stSettled.status === "fulfilled" ? (stSettled.value || {}) : null;
     const cfgRes = cfgSettled.status === "fulfilled" ? (cfgSettled.value || {}) : null;
     const srcRes = srcSettled.status === "fulfilled" ? (srcSettled.value || {}) : null;
-    const skillsRes = skillsSettled.status === "fulfilled" ? (skillsSettled.value || {}) : null;
 
     const pill = $("#ai-mcp-status-pill");
     if (pill) {
@@ -1325,6 +1325,20 @@ async function loadAIMcpStatus() {
         : "";
       dbSizeBadge.title = `${dbUsage.shard_count || 0} shard folder(s) under ai_agent/data/shards/${corruptTip}`;
     }
+    const extsEl = $("#ai-mcp-sync-exts");
+    if (extsEl && Array.isArray(cfgRes?.supported_exts) && cfgRes.supported_exts.length) {
+      const codeSet = new Set(Array.isArray(cfgRes.code_exts) ? cfgRes.code_exts : []);
+      extsEl.innerHTML =
+        `<span style="opacity:0.8;margin-right:2px;">📄 Indexed formats (${cfgRes.supported_exts.length}):</span>` +
+        cfgRes.supported_exts.map(ext => {
+          const isCode = codeSet.has(ext);
+          const style = isCode
+            ? "font-size:9px;padding:0px 4px;border-radius:3px;background:rgba(56,139,253,0.14);color:#58a6ff;border:1px solid rgba(56,139,253,0.3);"
+            : "font-size:9px;padding:0px 4px;border-radius:3px;background:rgba(255,255,255,0.06);color:var(--muted);border:1px solid var(--border);";
+          const tip = isCode ? "Code file (AST/structure-aware chunking)" : "Doc / config / template file";
+          return `<span style="${style}" title="${tip}">${esc(ext)}</span>`;
+        }).join("");
+    }
     renderAIProjectsSelect();
     renderAIAospVersionsSelect();
     renderAIMcpSourcesList();
@@ -1348,7 +1362,7 @@ async function loadAIMcpStatus() {
     const info = $("#ai-mcp-sync-info");
     if (info) {
       const syncTime = cfgRes?.config?.last_sync || "never synced";
-      const total = cfgRes?.skills_count || (skillsRes?.skills && skillsRes.skills.length) || 0;
+      const total = cfgRes?.skills_count || 0;
       const delayH = Number(cfgRes?.config?.startup_delay_hours ?? 1);
       const intH = Number(cfgRes?.config?.sync_interval_hours ?? 3);
       const sched = !cfgRes?.config?.auto_sync_enabled
@@ -1359,23 +1373,28 @@ async function loadAIMcpStatus() {
     }
 
     const countEl = $("#ai-mcp-count");
-    if (countEl && skillsRes) countEl.textContent = String(skillsRes.count ?? (skillsRes.skills || []).length);
+    if (countEl && cfgRes?.skills_count != null) countEl.textContent = String(cfgRes.skills_count);
 
+    // Phase 2 (non-blocking background): load skill file preview list without ever delaying Configured Knowledge Sources
     const listEl = $("#ai-mcp-skills-list");
-    if (listEl && skillsRes && Array.isArray(skillsRes.skills)) {
-      const more = skillsRes.truncated
-        ? `<div class="meta" style="padding:4px 0;">… showing first ${skillsRes.skills.length} of ${skillsRes.count} files</div>`
-        : "";
-      listEl.innerHTML = (skillsRes.skills.map(s =>
-        `<div style="padding:4px 0;border-bottom:1px solid rgba(255,255,255,0.06);display:flex;justify-content:space-between;align-items:baseline;gap:8px;">
-          <div>
-            <span style="color:var(--accent);font-weight:600;">[${esc(s.source_id || 'skill')}:${esc(s.category)}]</span>
-            <span class="mono">${esc(s.name)}</span>
-            ${s.title && s.title !== s.name ? `<span style="color:var(--text);opacity:0.85;margin-left:4px;">— ${esc(s.title)}</span>` : ''}
-          </div>
-          <span style="color:#8b949e;font-size:10px;flex-shrink:0;">${Math.round(s.size_bytes / 1024 * 10) / 10}KB</span>
-        </div>`
-      ).join("") + more) || "(no skill files found)";
+    if (listEl) {
+      api("/api/ai/mcp/skills?limit=150", _withTimeout(25000)).then((skillsRes) => {
+        if (!skillsRes || !Array.isArray(skillsRes.skills)) return;
+        if (countEl) countEl.textContent = String(skillsRes.count ?? skillsRes.skills.length);
+        const more = skillsRes.truncated
+          ? `<div class="meta" style="padding:4px 0;">… showing first ${skillsRes.skills.length} of ${skillsRes.count} files</div>`
+          : "";
+        listEl.innerHTML = (skillsRes.skills.map(s =>
+          `<div style="padding:4px 0;border-bottom:1px solid rgba(255,255,255,0.06);display:flex;justify-content:space-between;align-items:baseline;gap:8px;">
+            <div>
+              <span style="color:var(--accent);font-weight:600;">[${esc(s.source_id || 'skill')}:${esc(s.category)}]</span>
+              <span class="mono">${esc(s.name)}</span>
+              ${s.title && s.title !== s.name ? `<span style="color:var(--text);opacity:0.85;margin-left:4px;">— ${esc(s.title)}</span>` : ''}
+            </div>
+            <span style="color:#8b949e;font-size:10px;flex-shrink:0;">${Math.round(s.size_bytes / 1024 * 10) / 10}KB</span>
+          </div>`
+        ).join("") + more) || "(no skill files found)";
+      }).catch(() => { /* non-blocking preview */ });
     }
   } catch (err) {
     _aiMcpSourcesLoaded = false;
@@ -1532,9 +1551,11 @@ async function resumeAIMcpSyncProgress() {
   if (_aiMcpSyncTimer) return;
   try {
     const res = await api("/api/ai/mcp/sync/status");
-    if (res.progress && res.progress.running) {
+    if (res.progress && res.progress.phase && res.progress.phase !== "idle") {
       renderAIMcpSyncProgress(res.progress);
-      startAIMcpSyncPolling();
+      if (res.progress.running) {
+        startAIMcpSyncPolling();
+      }
     }
   } catch (_) { /* ignore */ }
 }

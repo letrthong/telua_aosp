@@ -1726,23 +1726,34 @@ def api_ai_mcp_config_get():
     Pass `?lite=1` during initial page bootstrap to skip recursive directory scanning
     (`scan_skills`), returning config/projects/versions/sources in <5ms even over HGFS.
     """
-    from .telua_mcp_skill import get_mcp_skill_config, scan_skills, get_all_configured_sources, serialize_mcp_source, get_vectordb_disk_usage, DEFAULT_AOSP_VERSIONS, DEFAULT_PROJECTS
+    from .telua_mcp_skill import (
+        get_mcp_skill_config, scan_skills, get_all_configured_sources,
+        serialize_mcp_source, get_vectordb_disk_usage, get_cached_skill_counts_by_source,
+        DEFAULT_AOSP_VERSIONS, DEFAULT_PROJECTS, SKILL_VALID_EXTS, SKILL_CODE_EXTS,
+    )
     cfg = get_mcp_skill_config()
     lite = str(request.args.get("lite") or "").strip().lower() in ("1", "true", "yes")
     skills = [] if lite else scan_skills(with_meta=False)  # cached listing; no file reads
     categories = sorted(set(s["category"] for s in skills)) if skills else []
     sources = get_all_configured_sources()
-    by_src = {}
-    for s in skills:
-        by_src[s["source_id"]] = by_src.get(s["source_id"], 0) + 1
+    if lite:
+        by_src = get_cached_skill_counts_by_source()
+        skills_count = sum(by_src.values()) or int(cfg.get("indexed_count") or 0)
+    else:
+        by_src = {}
+        for s in skills:
+            by_src[s["source_id"]] = by_src.get(s["source_id"], 0) + 1
+        skills_count = len(skills)
     db_usage = get_vectordb_disk_usage()
     return jsonify({
         "ok": True,
         "config": cfg,
-        "skills_count": len(skills),
+        "skills_count": skills_count,
         "categories": categories,
         "aosp_versions": cfg.get("aosp_versions") or [dict(v) for v in DEFAULT_AOSP_VERSIONS],
         "projects": cfg.get("projects") or [dict(p) for p in DEFAULT_PROJECTS],
+        "supported_exts": sorted(SKILL_VALID_EXTS),
+        "code_exts": sorted(SKILL_CODE_EXTS & SKILL_VALID_EXTS),
         "db_usage": db_usage,
         "sources": [serialize_mcp_source(s, by_src, disk_usage=db_usage) for s in sources],
     })
@@ -1761,13 +1772,19 @@ def api_ai_mcp_config_post():
 @ai_bp.get("/api/ai/mcp/sources")
 def api_ai_mcp_sources_list():
     """List all configured Knowledge Sources directly from backend storage."""
-    from .telua_mcp_skill import get_all_configured_sources, scan_skills, serialize_mcp_source, get_vectordb_disk_usage
+    from .telua_mcp_skill import (
+        get_all_configured_sources, scan_skills, serialize_mcp_source,
+        get_vectordb_disk_usage, get_cached_skill_counts_by_source,
+    )
     lite = str(request.args.get("lite") or "").strip().lower() in ("1", "true", "yes")
     refresh_usage = str(request.args.get("refresh") or "").strip().lower() in ("1", "true", "yes")
-    skills = [] if lite else scan_skills(with_meta=False)
-    by_src = {}
-    for s in skills:
-        by_src[s["source_id"]] = by_src.get(s["source_id"], 0) + 1
+    if lite:
+        by_src = get_cached_skill_counts_by_source()
+    else:
+        skills = scan_skills(with_meta=False)
+        by_src = {}
+        for s in skills:
+            by_src[s["source_id"]] = by_src.get(s["source_id"], 0) + 1
     db_usage = get_vectordb_disk_usage(refresh=refresh_usage)
     sources = [serialize_mcp_source(s, by_src, disk_usage=db_usage) for s in get_all_configured_sources()]
     return jsonify({"ok": True, "sources": sources, "count": len(sources), "db_usage": db_usage})

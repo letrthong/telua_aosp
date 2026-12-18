@@ -870,12 +870,20 @@ def get_all_configured_sources() -> List[dict]:
 
         exists = p.is_dir()
         s_id = s.get("id") or (p.name if exists else (rel.replace("\\", "/").rstrip("/").split("/")[-1] or "source"))
-        detected = detect_aosp_version_from_path(p if exists else None)
+        raw_proj = str(s.get("project", "")).strip()
+        raw_ver = str(s.get("aosp_version", "")).strip()
+        raw_api = s.get("api_level")
+        raw_br = str(s.get("branch", "")).strip()
+        # Only inspect parent version_defaults.mk / .git/HEAD when metadata is missing
+        if exists and (not raw_proj or not raw_ver):
+            detected = detect_aosp_version_from_path(p)
+        else:
+            detected = {}
         default_proj = _DEFAULT_PROJECT_BY_SOURCE_ID.get(s_id, "aosp_aaos")
-        final_proj = str(s.get("project", "")).strip() or detected.get("project") or default_proj
-        final_ver = str(s.get("aosp_version", "")).strip() or detected.get("aosp_version") or ""
-        final_api = s.get("api_level") or detected.get("api_level")
-        final_br = str(s.get("branch", "")).strip() or detected.get("branch") or ""
+        final_proj = raw_proj or detected.get("project") or default_proj
+        final_ver = raw_ver or detected.get("aosp_version") or ""
+        final_api = raw_api or detected.get("api_level")
+        final_br = raw_br or detected.get("branch") or ""
 
         result.append({
             "uuid": str(s.get("uuid") or "").strip(),
@@ -1117,6 +1125,13 @@ def serialize_mcp_source(s: dict, count_map: dict = None, disk_usage: dict = Non
         indexed_chunks = 0
         is_shared = False
 
+    # Source folder size & file count (cached from last sync or in-memory scan — zero disk scan on page load)
+    cached_src_sizes = get_cached_source_sizes()
+    src_sz = cached_src_sizes.get(s["id"]) or {}
+    src_size_b = int(src_sz.get("bytes") or 0)
+    src_size_h = _format_bytes(src_size_b) if src_size_b > 0 else ""
+    eff_count = (count_map or {}).get(s["id"], 0) or int(src_sz.get("files") or 0)
+
     return {
         "uuid": str(s.get("uuid") or "").strip(),
         "id": s["id"],
@@ -1132,7 +1147,9 @@ def serialize_mcp_source(s: dict, count_map: dict = None, disk_usage: dict = Non
         "is_private": bool(s.get("visibility") == "private" or s.get("is_private")),
         "exists": bool(s.get("exists", False)),
         "resolved_path": s.get("resolved_path", ""),
-        "count": (count_map or {}).get(s["id"], 0),
+        "count": eff_count,
+        "source_size_bytes": src_size_b,
+        "source_size_human": src_size_h,
         "shard_key": sk,
         "vectordb_path": str(vdb_dir),
         "vectordb_rel_path": f"ai_agent/data/shards/{sk}",
@@ -1519,6 +1536,52 @@ def invalidate_skill_scan_cache() -> None:
         pass
 
 
+def get_cached_skill_counts_by_source() -> Dict[str, int]:
+    """Non-blocking O(1) lookup of per-source skill file counts from the in-memory scan cache (never walks disk)."""
+    with _SCAN_LOCK:
+        items = _SCAN_CACHE.get("items")
+    if not items:
+        return {}
+    by_src: Dict[str, int] = {}
+    for s in items:
+        sid = s.get("source_id")
+        if sid:
+            by_src[sid] = by_src.get(sid, 0) + 1
+    return by_src
+
+
+def get_cached_source_sizes() -> Dict[str, dict]:
+    """Return cached per-source folder sizes & file counts (from mcp_skills_state.json + in-memory _SCAN_CACHE).
+
+    Zero disk scanning — safe to call on every page load even for 100-200 GB AOSP sources.
+    """
+    out: Dict[str, dict] = {}
+    try:
+        saved = get_mcp_skill_state().get("source_sizes")
+        if isinstance(saved, dict):
+            for sid, info in saved.items():
+                if isinstance(info, dict):
+                    out[str(sid)] = {
+                        "bytes": int(info.get("bytes") or 0),
+                        "files": int(info.get("files") or 0),
+                    }
+    except Exception:
+        pass
+    with _SCAN_LOCK:
+        items = _SCAN_CACHE.get("items")
+    if items:
+        live: Dict[str, dict] = {}
+        for s in items:
+            sid = s.get("source_id")
+            if not sid:
+                continue
+            entry = live.setdefault(sid, {"bytes": 0, "files": 0})
+            entry["bytes"] += int(s.get("size_bytes") or 0)
+            entry["files"] += 1
+        out.update(live)
+    return out
+
+
 def _sources_cache_key(sources: List[dict]) -> str:
     return json.dumps([{k: (str(v) if isinstance(v, Path) else v) for k, v in s.items()} for s in sources],
                       sort_keys=True, default=str)
@@ -1767,10 +1830,22 @@ def _prog_error(msg: str) -> None:
 
 
 def get_sync_progress() -> dict:
-    """Thread-safe snapshot of the current / last sync job (cheap; safe to poll)."""
+    """Thread-safe snapshot of the current / last sync job (cheap; safe to poll).
+
+    Falls back to the last persisted sync summary in `mcp_skills_state.json`
+    so the UI still displays the last sync time, duration, and stats after a server restart.
+    """
     with _SYNC_STATE_LOCK:
         p = dict(_SYNC_PROGRESS)
     if not p:
+        try:
+            saved = get_mcp_skill_state().get("last_sync_progress")
+            if isinstance(saved, dict) and saved.get("phase") not in (None, "", "idle"):
+                out = dict(saved)
+                out["running"] = False
+                return out
+        except Exception:
+            pass
         return {"running": False, "phase": "idle"}
     end = p.get("finished_at") or time.time()
     elapsed = max(0.001, end - p["started_at"])
@@ -1958,6 +2033,8 @@ def _run_sync_pipeline(collection_name: str, incremental: bool) -> dict:
                 last_hash_save[0] = now
 
     # ---------------- walker ----------------
+    source_size_acc: Dict[str, dict] = {}
+
     def walker():
         try:
             if ai_md_src is not None and not stopped():
@@ -1970,11 +2047,18 @@ def _run_sync_pipeline(collection_name: str, incremental: bool) -> dict:
             for src in sources:
                 if stopped():
                     break
-                _prog_set(current_source=src.get("name") or src["id"])
+                sid = str(src.get("id") or "")
+                s_bytes = 0
+                s_files = 0
+                _prog_set(current_source=src.get("name") or sid)
                 for full, rel, ext, size, mtime in _iter_source_files(src["dir"], stopped):
                     if not put(file_q, (src, full, rel, ext, size, mtime)):
                         return
+                    s_bytes += size
+                    s_files += 1
                     _prog_inc(files_discovered=1, bytes_discovered=size)
+                if sid:
+                    source_size_acc[sid] = {"bytes": s_bytes, "files": s_files}
         except Exception as e:
             _prog_error(f"scan: {e}")
         finally:
@@ -2271,7 +2355,10 @@ def _run_sync_pipeline(collection_name: str, incremental: bool) -> dict:
     except Exception:
         pass
     if not cancelled and not abort.is_set():
-        save_mcp_skill_state({"last_sync": timestamp, "indexed_count": p["files_discovered"], "db_usage": db_usage})
+        state_payload = {"last_sync": timestamp, "indexed_count": p["files_discovered"], "db_usage": db_usage}
+        if source_size_acc:
+            state_payload["source_sizes"] = source_size_acc
+        save_mcp_skill_state(state_payload)
     invalidate_skill_scan_cache()
 
     return {
@@ -2304,6 +2391,14 @@ def _run_sync_job(collection_name: str, incremental: bool) -> dict:
         res = {"ok": False, "error": str(e), "indexed": 0}
     phase = "cancelled" if res.get("cancelled") else ("done" if res.get("ok") else "error")
     _prog_set(running=False, phase=phase, finished_at=time.time(), result=res, current_file="")
+    try:
+        snap = get_sync_progress()
+        # Keep a lightweight persisted summary in mcp_skills_state.json so restart preserves last sync info
+        persisted = {k: v for k, v in snap.items() if k != "result"}
+        persisted["running"] = False
+        save_mcp_skill_state({"last_sync_progress": persisted})
+    except Exception:
+        pass
     return res
 
 
