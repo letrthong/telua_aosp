@@ -284,8 +284,13 @@
     @media print {
       :root, [data-theme] {
         --bg: #ffffff !important;
+        --bg-soft: #f6f8fa !important;
+        --bg-elevated: #ffffff !important;
+        --surface: #ffffff !important;
+        --card: #ffffff !important;
         --panel: #ffffff !important;
         --panel-2: #f6f8fa !important;
+        --input-bg: #ffffff !important;
         --text: #111827 !important;
         --muted: #4b5563 !important;
         --border: #d0d7de !important;
@@ -385,10 +390,43 @@
         border: 1px solid #d0d7de !important;
       }
       .dv-paper .mermaid-header,
-      .dv-paper .plantuml-header {
+      .dv-paper .plantuml-header,
+      .dv-paper .doc-table-header {
         background: #f3f4f6 !important;
         color: #111827 !important;
         border-bottom: 1px solid #d0d7de !important;
+      }
+      .dv-paper .doc-table-block,
+      .dv-paper .plantuml-block,
+      .dv-paper .mermaid-block {
+        background: #ffffff !important;
+        color: #111827 !important;
+        border-color: #d0d7de !important;
+      }
+      .dv-paper .docs-preview-body .doc-table-grid th,
+      .dv-paper .docs-preview-body th {
+        background: #f3f4f6 !important;
+        color: #111827 !important;
+        border-color: #d0d7de !important;
+      }
+      .dv-paper .docs-preview-body .doc-table-grid td,
+      .dv-paper .docs-preview-body td {
+        background: #ffffff !important;
+        color: #111827 !important;
+        border-color: #d0d7de !important;
+      }
+      .dv-paper .docs-preview-body .mermaid-block pre,
+      .dv-paper .docs-preview-body .plantuml-block pre,
+      .dv-paper .docs-preview-body .mermaid-block textarea,
+      .dv-paper .docs-preview-body .plantuml-block textarea {
+        background: #f6f8fa !important;
+        background-color: #f6f8fa !important;
+        color: #111827 !important;
+      }
+      .dv-paper .doc-table-actions,
+      .dv-paper .mermaid-actions,
+      .dv-paper .plantuml-actions {
+        display: none !important;
       }
       .dv-paper .mmd-zoom-viewport {
         overflow: visible !important;
