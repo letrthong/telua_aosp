@@ -1507,12 +1507,13 @@ function renderAIMcpSyncProgress(p) {
     const pills = [];
     if (rCnt || eCnt || wCnt) {
       pills.push(
-        `<span style="padding:1px 7px;border-radius:999px;background:rgba(88,166,255,0.12);border:1px solid rgba(88,166,255,0.35);color:#79c0ff;" ` +
-        `title="1 Walker + ${rCnt} Readers + ${eCnt} Parallel Embedders + ${wCnt} Shard Writers">` +
+        `<span style="padding:1px 7px;border-radius:999px;background:rgba(88,166,255,0.12);border:1px solid rgba(88,166,255,0.35);color:#79c0ff;cursor:help;" ` +
+        `title="Auto-scaled sync threads: 1 Walker + ${rCnt} Readers (file scan/AST chunking) + ${eCnt} Parallel Embedders (vector compute) + ${wCnt} Shard Writer(s) (SQLite/HNSW commit)">` +
         `🧵 Threads: <b>${totalThreads}</b> (${rCnt}R · ${eCnt}E · ${wCnt}W)</span>`
       );
       pills.push(
-        `<span style="padding:1px 7px;border-radius:999px;background:rgba(163,113,247,0.12);border:1px solid rgba(163,113,247,0.35);color:#d2a8ff;">` +
+        `<span style="padding:1px 7px;border-radius:999px;background:rgba(163,113,247,0.12);border:1px solid rgba(163,113,247,0.35);color:#d2a8ff;cursor:help;" ` +
+        `title="Chunks per VectorDB upsert() batch: groups ${bSz} code/doc chunks per write for fast commits while yielding cleanly to AI Agent queries between batches">` +
         `📦 Batch: <b>${bSz}</b></span>`
       );
     }
@@ -1521,7 +1522,8 @@ function renderAIMcpSyncProgress(p) {
       const ramBg = ramFree >= 12 ? "rgba(63,185,80,0.12)" : (ramFree >= 6 ? "rgba(210,153,34,0.12)" : "rgba(248,81,73,0.12)");
       const ramText = ramTot > 0 ? `${ramFree.toFixed(1)} / ${ramTot.toFixed(1)} GB free` : `${ramFree.toFixed(1)} GB free`;
       pills.push(
-        `<span style="padding:1px 7px;border-radius:999px;background:${ramBg};border:1px solid ${ramColor}55;color:${ramColor};">` +
+        `<span style="padding:1px 7px;border-radius:999px;background:${ramBg};border:1px solid ${ramColor}55;color:${ramColor};cursor:help;" ` +
+        `title="Live available system RAM used to auto-scale Readers & Parallel Embedders (<6G: 1E, 8G: 2E, 16G: 4E, 32G+: 8E)">` +
         `💾 RAM: <b>${ramText}</b></span>`
       );
     }

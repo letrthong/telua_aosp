@@ -1849,13 +1849,18 @@ def get_sync_progress() -> dict:
             if isinstance(saved, dict) and saved.get("phase") not in (None, "", "idle"):
                 out = dict(saved)
                 out["running"] = False
+                if not out.get("ram_total_gb"):
+                    try:
+                        out["ram_avail_gb"], out["ram_total_gb"] = _detect_available_ram_gb()
+                    except Exception:
+                        pass
                 return out
         except Exception:
             pass
         return {"running": False, "phase": "idle"}
     end = p.get("finished_at") or time.time()
     elapsed = max(0.001, end - p["started_at"])
-    if p.get("running"):
+    if p.get("running") or not p.get("ram_total_gb"):
         try:
             avail_gb, total_gb = _detect_available_ram_gb()
             p["ram_avail_gb"] = avail_gb
