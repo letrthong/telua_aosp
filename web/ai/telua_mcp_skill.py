@@ -1378,6 +1378,9 @@ SKILL_IGNORE_DIRS = {
 }
 SKILL_CODE_EXTS = {".java", ".kt", ".kts", ".c", ".cpp", ".cc", ".cxx", ".h", ".hpp",
                    ".py", ".js", ".ts", ".rs", ".go", ".aidl"}
+# Bump whenever CodeStructureEngine chunking logic improves so incremental sync
+# automatically re-chunks existing code files and replaces stale/mislabelled chunks.
+CHUNKER_VERSION = 2
 
 
 def _parse_skill_metadata_text(default_title: str, head_text: str) -> Tuple[str, str]:
@@ -2285,11 +2288,13 @@ def _run_sync_pipeline(collection_name: str, incremental: bool) -> dict:
                         continue
                     prev = previous_hashes.get(doc_id) if incremental else None
                     mtime_r = round(mtime, 3)
-                    # Fast path: unchanged size + mtime + shard key -> skip without reading the file
+                    need_cv = CHUNKER_VERSION if ext in SKILL_CODE_EXTS else 0
+                    # Fast path: unchanged size + mtime + shard key + chunker version -> skip without reading the file
                     if (isinstance(prev, dict)
                             and prev.get("s") == size
                             and prev.get("m") == mtime_r
-                            and prev.get("k") == s_key):
+                            and prev.get("k") == s_key
+                            and (not need_cv or prev.get("cv") == need_cv)):
                         _prog_inc(files_processed=1, files_skipped=1, bytes_processed=size)
                         continue
                     with open(full, "r", encoding="utf-8", errors="replace") as fh:
@@ -2300,10 +2305,13 @@ def _run_sync_pipeline(collection_name: str, incremental: bool) -> dict:
                     file_hash = hashlib.md5(content.encode("utf-8")).hexdigest()
                     prev_h = prev.get("h") if isinstance(prev, dict) else prev
                     prev_k = prev.get("k") if isinstance(prev, dict) else None
+                    prev_cv = prev.get("cv") if isinstance(prev, dict) else 0
                     prev_ids = list(prev.get("ids") or []) if isinstance(prev, dict) else []
-                    if incremental and prev_h == file_hash and prev_k == s_key:
-                        # Content & shard unchanged (only touched) -> refresh mtime entry only
+                    if incremental and prev_h == file_hash and prev_k == s_key and (not need_cv or prev_cv == need_cv):
+                        # Content, shard & chunker version unchanged (only touched) -> refresh mtime entry only
                         hash_entry = {"h": file_hash, "m": mtime_r, "s": size, "k": s_key, "ids": prev_ids}
+                        if need_cv:
+                            hash_entry["cv"] = need_cv
                         put(target_q, ("hash", doc_id, hash_entry, None, None, None))
                         _prog_inc(files_processed=1, files_skipped=1, bytes_processed=size)
                         continue
@@ -2311,6 +2319,8 @@ def _run_sync_pipeline(collection_name: str, incremental: bool) -> dict:
                     new_ids = [r[0] for r in records]
                     new_id_set = set(new_ids)
                     hash_entry = {"h": file_hash, "m": mtime_r, "s": size, "k": s_key, "ids": new_ids}
+                    if need_cv:
+                        hash_entry["cv"] = need_cv
                     # Identify stale chunk IDs (e.g. deleted/renamed/shifted methods or moved shard)
                     stale_same = [oid for oid in prev_ids if oid not in new_id_set] if prev_k == s_key else []
                     stale_other = (prev_k, prev_ids) if (prev_k and prev_k != s_key and prev_ids) else None

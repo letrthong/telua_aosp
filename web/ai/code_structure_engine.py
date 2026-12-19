@@ -466,11 +466,18 @@ class CodeStructureEngine:
                 idx += 1
                 continue
 
-            # Quick reject statements, assignments, annotations-only, control flow
-            if cline.startswith(("@", "//", "/*", "*", "}", "{", ".", "return ", "throw ", "new ", "case ", "else")):
+            # Strip leading inline annotations (e.g. `@Override public void dump(...)`, `@GuardedBy("mLock") private void foo(...)`)
+            # Standalone annotation lines (nothing left after stripping) are skipped here and attached as doc_lines below.
+            cline_no_ann = re.sub(r"^(?:@[\w.]+(?:\([^)]*\))?\s*)+", "", cline).strip()
+            if not cline_no_ann or "(" not in cline_no_ann:
                 idx += 1
                 continue
-            if cline.startswith(("if ", "if(", "for ", "for(", "while ", "while(", "switch ", "switch(", "catch ", "catch(", "synchronized(", "synchronized ")):
+
+            # Quick reject statements, assignments, control flow
+            if cline_no_ann.startswith(("//", "/*", "*", "}", "{", ".", "return ", "throw ", "new ", "case ", "else")):
+                idx += 1
+                continue
+            if cline_no_ann.startswith(("if ", "if(", "for ", "for(", "while ", "while(", "switch ", "switch(", "catch ", "catch(", "synchronized(", "synchronized ")):
                 idx += 1
                 continue
 
@@ -507,12 +514,13 @@ class CodeStructureEngine:
                 idx += 1
                 continue
 
-            # Reject if '=' appears before '(' (field / lambda assignment like `Runnable r = () -> {`)
-            paren_pos = header_text.find("(")
+            # Strip leading inline annotations before checking '(' / '=' / '->'
+            header_no_ann = re.sub(r"^(?:@[\w.]+(?:\([^)]*\))?\s*)+", "", header_text).strip()
+            paren_pos = header_no_ann.find("(")
             if paren_pos <= 0:
                 idx += 1
                 continue
-            prefix_before_paren = header_text[:paren_pos].strip()
+            prefix_before_paren = header_no_ann[:paren_pos].strip()
             if "=" in prefix_before_paren or "->" in prefix_before_paren:
                 idx += 1
                 continue
@@ -521,7 +529,7 @@ class CodeStructureEngine:
                 idx += 1
                 continue
 
-            m = cls._METHOD_DECL_RE.match(header_text)
+            m = cls._METHOD_DECL_RE.match(header_no_ann)
             if not m:
                 idx += 1
                 continue
