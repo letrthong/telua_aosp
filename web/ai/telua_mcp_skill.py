@@ -2458,10 +2458,13 @@ def _run_sync_pipeline(collection_name: str, incremental: bool) -> dict:
 
     from concurrent.futures import ThreadPoolExecutor as _SyncEmbedPool, as_completed as _sync_as_completed
 
+    # ONE shared embed pool across ALL shards (prevents N_shards x 16 = 80 ONNX sessions -> OOM kill!)
+    can_parallel_embed = n_embed_workers > 1 and callable(getattr(vdb, "_compute_embeddings_off_lock", None))
+    shared_embed_pool = _SyncEmbedPool(max_workers=n_embed_workers, thread_name_prefix="SyncEmbed") if can_parallel_embed else None
+
     def make_writer(s_key: str):
         s_proj, s_ver = shard_specs[s_key]
         doc_q = shard_queues[s_key]
-        can_parallel_embed = n_embed_workers > 1 and callable(getattr(vdb, "_compute_embeddings_off_lock", None))
         flush_trigger = batch_size * n_embed_workers if can_parallel_embed else batch_size
 
         def writer():
@@ -2472,7 +2475,7 @@ def _run_sync_pipeline(collection_name: str, incremental: bool) -> dict:
             stale_ids: list = []       # old chunk IDs in this shard to delete
             stale_other_map: Dict[str, list] = {}  # old_shard_key -> [ids] if source changed shard
             pending: list = []         # (doc_id, hash_entry, is_indexed_file)
-            embed_pool = _SyncEmbedPool(max_workers=n_embed_workers, thread_name_prefix=f"SyncEmbed-{s_key[:8]}") if can_parallel_embed else None
+            embed_pool = shared_embed_pool
 
             def flush():
                 nonlocal ids, docs, metas, seen, stale_ids, stale_other_map, pending
@@ -2620,13 +2623,6 @@ def _run_sync_pipeline(collection_name: str, incremental: bool) -> dict:
             except Exception as e:
                 _prog_error(f"writer[{s_key}]: {e}")
                 abort.set()
-            finally:
-                if embed_pool is not None:
-                    # Wait for all SyncEmbed-* worker threads to exit so Python releases
-                    # their thread-local ONNX InferenceSessions (~20-40 GB RAM on 320G servers).
-                    embed_pool.shutdown(wait=True)
-                    import gc
-                    gc.collect()
 
         return writer
 
@@ -2636,10 +2632,23 @@ def _run_sync_pipeline(collection_name: str, incremental: bool) -> dict:
         threading.Thread(target=make_writer(sk), name=f"ChromaSyncWriter-{sk}", daemon=True)
         for sk in shard_specs
     ]
-    for t in threads:
-        t.start()
-    for t in threads:
-        t.join()
+    try:
+        for t in threads:
+            t.start()
+        for t in threads:
+            t.join()
+    finally:
+        if shared_embed_pool is not None:
+            shared_embed_pool.shutdown(wait=True)
+        # Release all pooled sync ONNX sessions and return freed glibc heap arenas to Linux OS
+        try:
+            from .db.embeddings import release_sync_bge_sessions
+            freed_s = release_sync_bge_sessions()
+            if freed_s > 0:
+                _prog_event(f"🧹 Released {freed_s} ONNX session(s) & trimmed RAM")
+        except Exception:
+            import gc
+            gc.collect()
 
     try:
         checkpoint_hashes(force=True)

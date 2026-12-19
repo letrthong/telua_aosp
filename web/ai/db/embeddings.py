@@ -17,8 +17,10 @@
 #       * runtime="ollama_docker": calls Ollama HTTP API (/api/embed)
 # ==============================================================================
 
+import gc
 import json
 import os
+import queue
 import threading
 import urllib.error
 import urllib.request
@@ -75,7 +77,11 @@ def find_bge_m3_onnx_files() -> Tuple[Optional[Path], Optional[Path]]:
     return None, tok
 
 
-_BGE_TLS = threading.local()
+_BGE_POOL_LOCK = threading.Lock()
+_BGE_POOL_KEY: str = ""
+_BGE_POOL_MAX: int = 1
+_BGE_POOL_CREATED: int = 0
+_BGE_POOL_Q: "queue.LifoQueue" = queue.LifoQueue()
 _SYNC_RAM_BUDGET_GB: Optional[float] = None
 
 
@@ -90,6 +96,48 @@ def _effective_bge_ram_gb() -> float:
     if _SYNC_RAM_BUDGET_GB is not None and _SYNC_RAM_BUDGET_GB > 0:
         return min(free_gb, _SYNC_RAM_BUDGET_GB)
     return free_gb
+
+
+def _linux_malloc_trim() -> None:
+    """Ask glibc on Linux to return freed ONNX/Python heap arenas back to the OS immediately."""
+    if os.name != "posix":
+        return
+    try:
+        import ctypes
+        libc = ctypes.CDLL("libc.so.6")
+        libc.malloc_trim(0)
+    except Exception:
+        pass
+
+
+def release_sync_bge_sessions() -> int:
+    """Destroy all pooled sync bge-m3 ONNX sessions after sync completes and trim OS heap."""
+    global _BGE_POOL_CREATED, _BGE_POOL_KEY
+    freed = 0
+    with _BGE_POOL_LOCK:
+        while True:
+            try:
+                _BGE_POOL_Q.get_nowait()
+                freed += 1
+            except queue.Empty:
+                break
+        _BGE_POOL_CREATED = 0
+        _BGE_POOL_KEY = ""
+    gc.collect()
+    _linux_malloc_trim()
+    return freed
+
+
+def _max_sync_bge_sessions() -> int:
+    """Compute a safe upper bound on simultaneous bge-m3 ONNX sessions (~2.5 GB each).
+
+    Uses at most ~35% of effective RAM budget (capped at 8 sessions = ~20 GB max) so
+    multi-shard sync NEVER approaches an 80 GB Linux process/user OOM kill threshold.
+    """
+    eff_gb = _effective_bge_ram_gb()
+    if eff_gb < 24.0:
+        return 1
+    return max(1, min(8, int((eff_gb * 0.35) // 2.5)))
 
 
 def _detect_free_ram_gb_fast() -> float:
@@ -155,12 +203,16 @@ def _create_bge_m3_session(model_p: Path, tok_p: Path, dedicated_worker: bool = 
     return (sess, tok, input_names)
 
 
-def _load_local_bge_m3():
-    """Lazily load local ONNX bge-m3 InferenceSession + HuggingFace Tokenizer.
+def _acquire_bge_m3_session():
+    """Borrow a bge-m3 ONNX session.
 
-    On high-RAM servers (>= 32 GB free), each `SyncEmbed-*` worker thread gets its own
-    dedicated thread-local InferenceSession to eliminate ONNX arena/mutex contention.
+    - Regular queries use the single shared cached session (~2 GB).
+    - Background `SyncEmbed-*` workers borrow from a strictly RAM-bounded pool (max 1..8
+      sessions, <=35% of configured RAM cap, ~20 GB ceiling) so multi-shard sync never
+      triggers Linux OOM kills.
+    Returns (pair, pooled_bool).
     """
+    global _BGE_POOL_KEY, _BGE_POOL_MAX, _BGE_POOL_CREATED
     model_p, tok_p = find_bge_m3_onnx_files()
     if not model_p or not tok_p:
         raise FileNotFoundError(
@@ -169,25 +221,50 @@ def _load_local_bge_m3():
         )
     cache_key = str(model_p.resolve())
     is_sync_worker = threading.current_thread().name.startswith("SyncEmbed-")
-    if is_sync_worker:
-        tls_map = getattr(_BGE_TLS, "sessions", None)
-        if isinstance(tls_map, dict) and cache_key in tls_map:
-            return tls_map[cache_key]
-        if _effective_bge_ram_gb() >= 32.0:
-            pair = _create_bge_m3_session(model_p, tok_p, dedicated_worker=True)
-            if not isinstance(tls_map, dict):
-                tls_map = {}
-                _BGE_TLS.sessions = tls_map
-            tls_map[cache_key] = pair
-            return pair
+    max_sess = _max_sync_bge_sessions() if is_sync_worker else 1
+
+    if is_sync_worker and max_sess > 1:
+        # Try borrowing an idle pooled session first (non-blocking)
+        try:
+            pair = _BGE_POOL_Q.get_nowait()
+            return pair, True
+        except queue.Empty:
+            pass
+        # Create a new pooled session only if under the strict RAM cap
+        create_new = False
+        with _BGE_POOL_LOCK:
+            if _BGE_POOL_KEY != cache_key:
+                _BGE_POOL_KEY = cache_key
+                _BGE_POOL_CREATED = 0
+                _BGE_POOL_MAX = max_sess
+            if _BGE_POOL_CREATED < max_sess:
+                _BGE_POOL_CREATED += 1
+                create_new = True
+        if create_new:
+            try:
+                pair = _create_bge_m3_session(model_p, tok_p, dedicated_worker=True)
+                return pair, True
+            except Exception:
+                with _BGE_POOL_LOCK:
+                    _BGE_POOL_CREATED = max(0, _BGE_POOL_CREATED - 1)
+                raise
+        # Pool at cap: wait cleanly for the next free session (blocks briefly, zero extra RAM!)
+        pair = _BGE_POOL_Q.get()
+        return pair, True
 
     with _EMBED_LOCK:
         cached = _ONNX_BGE_CACHE.get(cache_key)
         if cached is not None:
-            return cached
+            return cached, False
         pair = _create_bge_m3_session(model_p, tok_p, dedicated_worker=False)
         _ONNX_BGE_CACHE[cache_key] = pair
-        return pair
+        return pair, False
+
+
+def _load_local_bge_m3():
+    """Backward-compatible helper returning a shared bge-m3 ONNX session."""
+    pair, _pooled = _acquire_bge_m3_session()
+    return pair
 
 
 def embed_texts_local_bge_m3(texts: List[str]) -> List[List[float]]:
@@ -200,46 +277,51 @@ def embed_texts_local_bge_m3(texts: List[str]) -> List[List[float]]:
 
     if not texts:
         return []
-    sess, tok, input_names = _load_local_bge_m3()
-    n = len(texts)
-    high_ram = _effective_bge_ram_gb() >= 32.0
-    # Sort indices by text length to minimize padding waste per batch, then restore original order
-    indexed = sorted(((len(str(t or "")), idx, str(t or "")) for idx, t in enumerate(texts)), key=lambda x: x[0])
-    out_vecs: List[Optional[List[float]]] = [None] * n
-    pos = 0
-    while pos < n:
-        # Larger AVX/GEMM sub-batches on high-RAM servers (>=32GB: 32 short / 16 long; <32GB: 16 short / 8 long)
-        max_len_peek = indexed[min(n - 1, pos + 7)][0]
-        if high_ram:
-            batch_size = 32 if max_len_peek < 1200 else 16
-        else:
-            batch_size = 16 if max_len_peek < 1200 else 8
-        slice_items = indexed[pos : pos + batch_size]
-        pos += len(slice_items)
-        batch = [item[2] for item in slice_items]
-        encs = tok.encode_batch(batch)
-        input_ids = np.array([e.ids for e in encs], dtype=np.int64)
-        attn_mask = np.array([e.attention_mask for e in encs], dtype=np.int64)
-        feeds = {}
-        if "input_ids" in input_names:
-            feeds["input_ids"] = input_ids
-        if "attention_mask" in input_names:
-            feeds["attention_mask"] = attn_mask
-        if "token_type_ids" in input_names:
-            feeds["token_type_ids"] = np.zeros_like(input_ids, dtype=np.int64)
-        outputs = sess.run(None, feeds)
-        hidden = outputs[0]
-        # CLS pooling (standard for BGE-M3 dense embeddings)
-        if hidden.ndim == 3:
-            vecs = hidden[:, 0, :]
-        else:
-            vecs = hidden
-        norms = np.linalg.norm(vecs, axis=1, keepdims=True)
-        norms = np.where(norms == 0, 1.0, norms)
-        vecs = vecs / norms
-        for item, row in zip(slice_items, vecs):
-            out_vecs[item[1]] = row.astype(float).tolist()
-    return [v if v is not None else [] for v in out_vecs]
+    pair, is_pooled = _acquire_bge_m3_session()
+    sess, tok, input_names = pair
+    try:
+        n = len(texts)
+        high_ram = _effective_bge_ram_gb() >= 32.0
+        # Sort indices by text length to minimize padding waste per batch, then restore original order
+        indexed = sorted(((len(str(t or "")), idx, str(t or "")) for idx, t in enumerate(texts)), key=lambda x: x[0])
+        out_vecs: List[Optional[List[float]]] = [None] * n
+        pos = 0
+        while pos < n:
+            # Larger AVX/GEMM sub-batches on high-RAM servers (>=32GB: 32 short / 16 long; <32GB: 16 short / 8 long)
+            max_len_peek = indexed[min(n - 1, pos + 7)][0]
+            if high_ram:
+                batch_size = 32 if max_len_peek < 1200 else 16
+            else:
+                batch_size = 16 if max_len_peek < 1200 else 8
+            slice_items = indexed[pos : pos + batch_size]
+            pos += len(slice_items)
+            batch = [item[2] for item in slice_items]
+            encs = tok.encode_batch(batch)
+            input_ids = np.array([e.ids for e in encs], dtype=np.int64)
+            attn_mask = np.array([e.attention_mask for e in encs], dtype=np.int64)
+            feeds = {}
+            if "input_ids" in input_names:
+                feeds["input_ids"] = input_ids
+            if "attention_mask" in input_names:
+                feeds["attention_mask"] = attn_mask
+            if "token_type_ids" in input_names:
+                feeds["token_type_ids"] = np.zeros_like(input_ids, dtype=np.int64)
+            outputs = sess.run(None, feeds)
+            hidden = outputs[0]
+            # CLS pooling (standard for BGE-M3 dense embeddings)
+            if hidden.ndim == 3:
+                vecs = hidden[:, 0, :]
+            else:
+                vecs = hidden
+            norms = np.linalg.norm(vecs, axis=1, keepdims=True)
+            norms = np.where(norms == 0, 1.0, norms)
+            vecs = vecs / norms
+            for item, row in zip(slice_items, vecs):
+                out_vecs[item[1]] = row.astype(float).tolist()
+        return [v if v is not None else [] for v in out_vecs]
+    finally:
+        if is_pooled:
+            _BGE_POOL_Q.put(pair)
 
 
 def embed_texts_ollama(
