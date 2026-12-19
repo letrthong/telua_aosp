@@ -2425,7 +2425,7 @@ def _run_sync_pipeline(collection_name: str, incremental: bool) -> dict:
             def _wait_for_active_queries(timeout_s: float = 5.0, should_stop=None) -> bool:
                 return True
 
-    from concurrent.futures import ThreadPoolExecutor as _SyncEmbedPool
+    from concurrent.futures import ThreadPoolExecutor as _SyncEmbedPool, as_completed as _sync_as_completed
 
     def make_writer(s_key: str):
         s_proj, s_ver = shard_specs[s_key]
@@ -2476,28 +2476,20 @@ def _run_sync_pipeline(collection_name: str, incremental: bool) -> dict:
                             (ids[off:off + batch_size], docs[off:off + batch_size], metas[off:off + batch_size])
                             for off in range(0, len(ids), batch_size)
                         ]
-                        # Parallel pre-embedding across `embed_workers` threads when >= 2 sub-batches
-                        # (ONNX releases GIL during inference; API embeddings run concurrently -> 2x-6x faster)
-                        pre_embs_list: List[Optional[List[List[float]]]] = [None] * len(sub_batches)
-                        if embed_pool is not None and len(sub_batches) >= 2 and not stopped():
-                            try:
-                                col_handle = vdb._get_collection(s_proj, s_ver, collection_name) if callable(getattr(vdb, "_get_collection", None)) else None
-                                futs = [
-                                    embed_pool.submit(vdb._compute_embeddings_off_lock, b_docs, col_handle)
-                                    for (_b_ids, b_docs, _b_metas) in sub_batches
-                                ]
-                                pre_embs_list = [f.result() for f in futs]
-                            except Exception:
-                                pre_embs_list = [None] * len(sub_batches)
 
-                        for (b_ids, b_docs, b_metas), b_embs in zip(sub_batches, pre_embs_list):
+                        def _commit_one_batch(b_ids, b_docs, b_metas, b_embs):
+                            nonlocal ok
                             if stopped():
                                 ok = False
-                                break
+                                return False
                             _wait_for_active_queries(timeout_s=5.0, should_stop=stopped)
                             if stopped():
                                 ok = False
-                                break
+                                return False
+                            bm = b_metas[-1] if b_metas else {}
+                            b_file = str(bm.get("rel_path") or bm.get("file") or "").strip()
+                            if b_file:
+                                _prog_set(current_file=f"[{s_key}] {b_file}")
                             up_kwargs: Dict[str, Any] = {
                                 "ids": b_ids,
                                 "documents": b_docs,
@@ -2510,6 +2502,31 @@ def _run_sync_pipeline(collection_name: str, incremental: bool) -> dict:
                                 up_kwargs["embeddings"] = b_embs
                             vdb.upsert(**up_kwargs)
                             _prog_inc(chunks_written=len(b_ids), batches_written=1)
+                            return True
+
+                        # Stream-commit each 50-item batch via as_completed() as soon as ANY embedder finishes
+                        # (overlaps SQLite upsert with remaining embedders & keeps UI progress updating every ~2-4s).
+                        if embed_pool is not None and len(sub_batches) >= 2 and not stopped():
+                            _prog_set(
+                                current_file=f"[{s_key}] Embedding {len(ids)} chunks ({len(sub_batches)} batches × {n_embed_workers} workers)…"
+                            )
+                            col_handle = vdb._get_collection(s_proj, s_ver, collection_name) if callable(getattr(vdb, "_get_collection", None)) else None
+                            fut_map = {
+                                embed_pool.submit(vdb._compute_embeddings_off_lock, b_docs, col_handle): (b_ids, b_docs, b_metas)
+                                for (b_ids, b_docs, b_metas) in sub_batches
+                            }
+                            for fut in _sync_as_completed(fut_map):
+                                b_ids, b_docs, b_metas = fut_map[fut]
+                                try:
+                                    b_embs = fut.result()
+                                except Exception:
+                                    b_embs = None
+                                if not _commit_one_batch(b_ids, b_docs, b_metas, b_embs):
+                                    break
+                        else:
+                            for b_ids, b_docs, b_metas in sub_batches:
+                                if not _commit_one_batch(b_ids, b_docs, b_metas, None):
+                                    break
                     except Exception as e:
                         ok = False
                         _prog_error(f"upsert[{s_key}]: {e}")
