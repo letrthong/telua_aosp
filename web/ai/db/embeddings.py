@@ -103,7 +103,10 @@ def _load_local_bge_m3():
         sess_opts.inter_op_num_threads = 1
         avail_providers = set(ort.get_available_providers() or [])
         providers = ["CUDAExecutionProvider", "CPUExecutionProvider"] if "CUDAExecutionProvider" in avail_providers else ["CPUExecutionProvider"]
-        sess = ort.InferenceSession(str(model_p), sess_options=sess_opts, providers=providers)
+        try:
+            sess = ort.InferenceSession(str(model_p), sess_options=sess_opts, providers=providers)
+        except Exception:
+            sess = ort.InferenceSession(str(model_p), sess_options=sess_opts, providers=["CPUExecutionProvider"])
         input_names = [inp.name for inp in sess.get_inputs()]
         pair = (sess, tok, input_names)
         _ONNX_BGE_CACHE[cache_key] = pair
