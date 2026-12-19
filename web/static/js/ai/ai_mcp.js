@@ -1505,7 +1505,10 @@ function renderAIMcpSyncProgress(p) {
       (p.files_too_large ? ` · too large ${n(p.files_too_large)}` : "") +
       (p.files_failed ? ` · failed ${n(p.files_failed)}` : "") +
       ` · ${p.files_per_s || 0} files/s, ${p.mb_per_s || 0} MB/s` +
-      ` · ${p.reader_threads || 0} readers + ${p.writer_threads || 1} shard writer${(p.writer_threads || 1) > 1 ? "s" : ""}` +
+      ` · ${p.reader_threads || 0} readers` +
+      (p.embed_workers ? ` + ${p.embed_workers} embedder${p.embed_workers > 1 ? "s" : ""}` : "") +
+      ` + ${p.writer_threads || 1} shard writer${(p.writer_threads || 1) > 1 ? "s" : ""}` +
+      (p.ram_avail_gb ? ` (RAM ${p.ram_avail_gb} GB free)` : "") +
       ` · elapsed ${_fmtDuration(p.elapsed_s)}`;
   }
   const fileEl = $("#ai-mcp-sync-progress-file");

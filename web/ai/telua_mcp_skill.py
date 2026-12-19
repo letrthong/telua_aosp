@@ -1908,6 +1908,93 @@ def _pre_sync_git_sources(cfg: dict, timeout_s: int = 20) -> dict:
     return summary
 
 
+def _detect_available_ram_gb() -> Tuple[float, float]:
+    """Return (available_gb, total_gb) without requiring psutil (works on Linux /proc/meminfo & Windows)."""
+    # 1. Linux /proc/meminfo (fast, zero deps)
+    try:
+        meminfo = Path("/proc/meminfo")
+        if meminfo.is_file():
+            vals: Dict[str, int] = {}
+            for line in meminfo.read_text(encoding="utf-8", errors="ignore").splitlines():
+                parts = line.split()
+                if len(parts) >= 2 and parts[0].rstrip(":") in ("MemTotal", "MemAvailable", "MemFree"):
+                    vals[parts[0].rstrip(":")] = int(parts[1])  # kB
+            tot_kb = vals.get("MemTotal", 0)
+            avail_kb = vals.get("MemAvailable") or vals.get("MemFree", 0)
+            if tot_kb > 0:
+                return round(avail_kb / (1024.0 * 1024.0), 1), round(tot_kb / (1024.0 * 1024.0), 1)
+    except Exception:
+        pass
+    # 2. Windows GlobalMemoryStatusEx
+    if os.name == "nt":
+        try:
+            import ctypes
+
+            class _MEMORYSTATUSEX(ctypes.Structure):
+                _fields_ = [
+                    ("dwLength", ctypes.c_ulong),
+                    ("dwMemoryLoad", ctypes.c_ulong),
+                    ("ullTotalPhys", ctypes.c_ulonglong),
+                    ("ullAvailPhys", ctypes.c_ulonglong),
+                    ("ullTotalPageFile", ctypes.c_ulonglong),
+                    ("ullAvailPageFile", ctypes.c_ulonglong),
+                    ("ullTotalVirtual", ctypes.c_ulonglong),
+                    ("ullAvailVirtual", ctypes.c_ulonglong),
+                    ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
+                ]
+
+            ms = _MEMORYSTATUSEX()
+            ms.dwLength = ctypes.sizeof(_MEMORYSTATUSEX)
+            if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(ms)):
+                gb = 1024.0 ** 3
+                return round(ms.ullAvailPhys / gb, 1), round(ms.ullTotalPhys / gb, 1)
+        except Exception:
+            pass
+    # 3. Optional psutil fallback
+    try:
+        import psutil
+        vm = psutil.virtual_memory()
+        gb = 1024.0 ** 3
+        return round(vm.available / gb, 1), round(vm.total / gb, 1)
+    except Exception:
+        pass
+    return 8.0, 8.0
+
+
+def _auto_sync_concurrency(avail_gb: Optional[float] = None, cpu_count: Optional[int] = None) -> Dict[str, int]:
+    """Auto-scale reader threads, parallel embed workers, and batch size based on free RAM (8/16/32GB+) & CPU."""
+    if avail_gb is None:
+        avail_gb, _tot = _detect_available_ram_gb()
+    cpus = max(2, int(cpu_count or os.cpu_count() or 4))
+    if avail_gb >= 24.0:
+        # 32 GB+ class machine
+        return {
+            "readers": min(16, max(6, cpus)),
+            "embed_workers": min(8, max(4, cpus // 2)),
+            "batch_size": 50,
+        }
+    if avail_gb >= 12.0:
+        # 16 GB class machine
+        return {
+            "readers": min(12, max(4, cpus)),
+            "embed_workers": min(4, max(2, cpus // 2)),
+            "batch_size": 50,
+        }
+    if avail_gb >= 6.0:
+        # 8 GB class machine
+        return {
+            "readers": min(8, max(2, cpus)),
+            "embed_workers": min(2, max(1, cpus // 2)),
+            "batch_size": 50,
+        }
+    # < 6 GB free RAM: conservative to avoid OOM
+    return {
+        "readers": min(4, max(2, cpus)),
+        "embed_workers": 1,
+        "batch_size": 32,
+    }
+
+
 def _run_sync_pipeline(collection_name: str, incremental: bool) -> dict:
     """Run the walker/readers/writer pipeline. Caller must hold _CHROMA_LOCK."""
     import queue
@@ -1925,8 +2012,11 @@ def _run_sync_pipeline(collection_name: str, incremental: bool) -> dict:
     except ImportError:
         from db import get_vector_db, shard_key as _shard_key
 
-    n_readers = _cfg_int(cfg, "sync_reader_threads", min(8, max(2, os.cpu_count() or 4)), 1, 32)
-    batch_size = _cfg_int(cfg, "sync_batch_size", 50, 10, 1000)
+    avail_ram_gb, total_ram_gb = _detect_available_ram_gb()
+    auto_conc = _auto_sync_concurrency(avail_gb=avail_ram_gb)
+    n_readers = _cfg_int(cfg, "sync_reader_threads", auto_conc["readers"], 1, 32)
+    n_embed_workers = _cfg_int(cfg, "sync_embed_workers", auto_conc["embed_workers"], 1, 16)
+    batch_size = _cfg_int(cfg, "sync_batch_size", auto_conc["batch_size"], 10, 1000)
     max_file_bytes = _cfg_int(cfg, "sync_max_file_kb", 2048, 16, 102400) * 1024
 
     chroma_base = _repo_root() / "ai_agent" / "data"
@@ -2005,7 +2095,10 @@ def _run_sync_pipeline(collection_name: str, incremental: bool) -> dict:
         backend=db_backend,
         sources_total=len(sources),
         reader_threads=n_readers,
+        embed_workers=n_embed_workers,
         writer_threads=len(shard_specs),
+        ram_avail_gb=avail_ram_gb,
+        ram_total_gb=total_ram_gb,
         shards=sorted(shard_specs.keys()),
     )
 
@@ -2216,9 +2309,13 @@ def _run_sync_pipeline(collection_name: str, incremental: bool) -> dict:
             def _wait_for_active_queries(timeout_s: float = 5.0, should_stop=None) -> bool:
                 return True
 
+    from concurrent.futures import ThreadPoolExecutor as _SyncEmbedPool
+
     def make_writer(s_key: str):
         s_proj, s_ver = shard_specs[s_key]
         doc_q = shard_queues[s_key]
+        can_parallel_embed = n_embed_workers > 1 and callable(getattr(vdb, "_compute_embeddings_off_lock", None))
+        flush_trigger = batch_size * n_embed_workers if can_parallel_embed else batch_size
 
         def writer():
             ids: list = []
@@ -2228,6 +2325,7 @@ def _run_sync_pipeline(collection_name: str, incremental: bool) -> dict:
             stale_ids: list = []       # old chunk IDs in this shard to delete
             stale_other_map: Dict[str, list] = {}  # old_shard_key -> [ids] if source changed shard
             pending: list = []         # (doc_id, hash_entry, is_indexed_file)
+            embed_pool = _SyncEmbedPool(max_workers=n_embed_workers, thread_name_prefix=f"SyncEmbed-{s_key[:8]}") if can_parallel_embed else None
 
             def flush():
                 nonlocal ids, docs, metas, seen, stale_ids, stale_other_map, pending
@@ -2258,7 +2356,25 @@ def _run_sync_pipeline(collection_name: str, incremental: bool) -> dict:
                             current_source=f"{active_src_lbl} [{s_key}]",
                             current_file=f"[{s_key}] {active_file_lbl}" if active_file_lbl else f"[{s_key}] ({len(ids)} chunks)",
                         )
-                        for off in range(0, len(ids), batch_size):
+                        sub_batches = [
+                            (ids[off:off + batch_size], docs[off:off + batch_size], metas[off:off + batch_size])
+                            for off in range(0, len(ids), batch_size)
+                        ]
+                        # Parallel pre-embedding across `embed_workers` threads when >= 2 sub-batches
+                        # (ONNX releases GIL during inference; API embeddings run concurrently -> 2x-6x faster)
+                        pre_embs_list: List[Optional[List[List[float]]]] = [None] * len(sub_batches)
+                        if embed_pool is not None and len(sub_batches) >= 2 and not stopped():
+                            try:
+                                col_handle = vdb._get_collection(s_proj, s_ver, collection_name) if callable(getattr(vdb, "_get_collection", None)) else None
+                                futs = [
+                                    embed_pool.submit(vdb._compute_embeddings_off_lock, b_docs, col_handle)
+                                    for (_b_ids, b_docs, _b_metas) in sub_batches
+                                ]
+                                pre_embs_list = [f.result() for f in futs]
+                            except Exception:
+                                pre_embs_list = [None] * len(sub_batches)
+
+                        for (b_ids, b_docs, b_metas), b_embs in zip(sub_batches, pre_embs_list):
                             if stopped():
                                 ok = False
                                 break
@@ -2266,17 +2382,17 @@ def _run_sync_pipeline(collection_name: str, incremental: bool) -> dict:
                             if stopped():
                                 ok = False
                                 break
-                            b_ids = ids[off:off + batch_size]
-                            b_docs = docs[off:off + batch_size]
-                            b_metas = metas[off:off + batch_size]
-                            vdb.upsert(
-                                ids=b_ids,
-                                documents=b_docs,
-                                metadatas=b_metas,
-                                project=s_proj,
-                                aosp_version=s_ver,
-                                collection_name=collection_name,
-                            )
+                            up_kwargs: Dict[str, Any] = {
+                                "ids": b_ids,
+                                "documents": b_docs,
+                                "metadatas": b_metas,
+                                "project": s_proj,
+                                "aosp_version": s_ver,
+                                "collection_name": collection_name,
+                            }
+                            if b_embs is not None:
+                                up_kwargs["embeddings"] = b_embs
+                            vdb.upsert(**up_kwargs)
                             _prog_inc(chunks_written=len(b_ids), batches_written=1)
                     except Exception as e:
                         ok = False
@@ -2324,7 +2440,7 @@ def _run_sync_pipeline(collection_name: str, incremental: bool) -> dict:
                         pending.append((did, he, True))
                     else:
                         pending.append((did, he, False))
-                    if len(ids) >= batch_size or len(pending) >= 2000:
+                    if len(ids) >= flush_trigger or len(pending) >= 2000:
                         flush()
                         # Cooperative GIL/IO yield between batches so 100GB+ syncs never starve
                         # Flask HTTP handlers, Visual Code BM25s, or AI Agent SSE streaming.
@@ -2335,6 +2451,9 @@ def _run_sync_pipeline(collection_name: str, incremental: bool) -> dict:
             except Exception as e:
                 _prog_error(f"writer[{s_key}]: {e}")
                 abort.set()
+            finally:
+                if embed_pool is not None:
+                    embed_pool.shutdown(wait=False)
 
         return writer
 
