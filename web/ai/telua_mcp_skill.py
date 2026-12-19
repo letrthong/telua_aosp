@@ -2089,8 +2089,9 @@ def _run_sync_pipeline(collection_name: str, incremental: bool) -> dict:
         if sk_cli not in shard_specs:
             shard_specs[sk_cli] = ("aosp_aaos", "")
 
+    q_mult = 64 if avail_ram_gb >= 24.0 else 16
     shard_queues: Dict[str, "queue.Queue"] = {
-        sk: queue.Queue(maxsize=max(64, n_readers * 16))
+        sk: queue.Queue(maxsize=max(64, n_readers * q_mult))
         for sk in shard_specs
     }
 

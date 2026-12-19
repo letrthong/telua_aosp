@@ -75,8 +75,78 @@ def find_bge_m3_onnx_files() -> Tuple[Optional[Path], Optional[Path]]:
     return None, tok
 
 
+_BGE_TLS = threading.local()
+
+
+def _detect_free_ram_gb_fast() -> float:
+    """Quick best-effort free RAM check (GB) for choosing shared vs per-worker ONNX sessions."""
+    try:
+        meminfo = Path("/proc/meminfo")
+        if meminfo.is_file():
+            for line in meminfo.read_text(encoding="utf-8", errors="ignore").splitlines():
+                if line.startswith("MemAvailable:"):
+                    return int(line.split()[1]) / (1024.0 * 1024.0)
+    except Exception:
+        pass
+    if os.name == "nt":
+        try:
+            import ctypes
+
+            class _MS(ctypes.Structure):
+                _fields_ = [
+                    ("dwLength", ctypes.c_ulong),
+                    ("dwMemoryLoad", ctypes.c_ulong),
+                    ("ullTotalPhys", ctypes.c_ulonglong),
+                    ("ullAvailPhys", ctypes.c_ulonglong),
+                    ("ullTotalPageFile", ctypes.c_ulonglong),
+                    ("ullAvailPageFile", ctypes.c_ulonglong),
+                    ("ullTotalVirtual", ctypes.c_ulonglong),
+                    ("ullAvailVirtual", ctypes.c_ulonglong),
+                    ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
+                ]
+
+            ms = _MS()
+            ms.dwLength = ctypes.sizeof(_MS)
+            if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(ms)):
+                return ms.ullAvailPhys / (1024.0 ** 3)
+        except Exception:
+            pass
+    return 8.0
+
+
+def _create_bge_m3_session(model_p: Path, tok_p: Path, dedicated_worker: bool = False):
+    import onnxruntime as ort
+    from tokenizers import Tokenizer
+
+    tok = Tokenizer.from_file(str(tok_p))
+    tok.enable_truncation(max_length=1024)
+    tok.enable_padding(pad_id=1, pad_token="<pad>")
+    sess_opts = ort.SessionOptions()
+    sess_opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
+    sess_opts.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
+    cpus = max(2, os.cpu_count() or 4)
+    if dedicated_worker:
+        # Per-worker dedicated ONNX session: keep intra_op small so 8-16 workers scale linearly across cores
+        sess_opts.intra_op_num_threads = max(1, min(4, cpus // 8 if cpus >= 16 else 2))
+    else:
+        sess_opts.intra_op_num_threads = max(2, min(8, cpus // 4 if cpus >= 12 else cpus // 2))
+    sess_opts.inter_op_num_threads = 1
+    avail_providers = set(ort.get_available_providers() or [])
+    providers = ["CUDAExecutionProvider", "CPUExecutionProvider"] if "CUDAExecutionProvider" in avail_providers else ["CPUExecutionProvider"]
+    try:
+        sess = ort.InferenceSession(str(model_p), sess_options=sess_opts, providers=providers)
+    except Exception:
+        sess = ort.InferenceSession(str(model_p), sess_options=sess_opts, providers=["CPUExecutionProvider"])
+    input_names = [inp.name for inp in sess.get_inputs()]
+    return (sess, tok, input_names)
+
+
 def _load_local_bge_m3():
-    """Lazily load local ONNX bge-m3 InferenceSession + HuggingFace Tokenizer."""
+    """Lazily load local ONNX bge-m3 InferenceSession + HuggingFace Tokenizer.
+
+    On high-RAM servers (>= 32 GB free), each `SyncEmbed-*` worker thread gets its own
+    dedicated thread-local InferenceSession to eliminate ONNX arena/mutex contention.
+    """
     model_p, tok_p = find_bge_m3_onnx_files()
     if not model_p or not tok_p:
         raise FileNotFoundError(
@@ -84,31 +154,24 @@ def _load_local_bge_m3():
             f"Run: ./ai_agent/models/install_bge_m3.sh"
         )
     cache_key = str(model_p.resolve())
+    is_sync_worker = threading.current_thread().name.startswith("SyncEmbed-")
+    if is_sync_worker:
+        tls_map = getattr(_BGE_TLS, "sessions", None)
+        if isinstance(tls_map, dict) and cache_key in tls_map:
+            return tls_map[cache_key]
+        if _detect_free_ram_gb_fast() >= 32.0:
+            pair = _create_bge_m3_session(model_p, tok_p, dedicated_worker=True)
+            if not isinstance(tls_map, dict):
+                tls_map = {}
+                _BGE_TLS.sessions = tls_map
+            tls_map[cache_key] = pair
+            return pair
+
     with _EMBED_LOCK:
         cached = _ONNX_BGE_CACHE.get(cache_key)
         if cached is not None:
             return cached
-        import onnxruntime as ort
-        from tokenizers import Tokenizer
-
-        tok = Tokenizer.from_file(str(tok_p))
-        tok.enable_truncation(max_length=1024)
-        tok.enable_padding(pad_id=1, pad_token="<pad>")
-        # Tune ONNX Runtime threads so parallel sync embed_workers do not oversubscribe CPU cores
-        sess_opts = ort.SessionOptions()
-        sess_opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
-        sess_opts.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
-        cpus = max(2, os.cpu_count() or 4)
-        sess_opts.intra_op_num_threads = max(2, min(8, cpus // 4 if cpus >= 12 else cpus // 2))
-        sess_opts.inter_op_num_threads = 1
-        avail_providers = set(ort.get_available_providers() or [])
-        providers = ["CUDAExecutionProvider", "CPUExecutionProvider"] if "CUDAExecutionProvider" in avail_providers else ["CPUExecutionProvider"]
-        try:
-            sess = ort.InferenceSession(str(model_p), sess_options=sess_opts, providers=providers)
-        except Exception:
-            sess = ort.InferenceSession(str(model_p), sess_options=sess_opts, providers=["CPUExecutionProvider"])
-        input_names = [inp.name for inp in sess.get_inputs()]
-        pair = (sess, tok, input_names)
+        pair = _create_bge_m3_session(model_p, tok_p, dedicated_worker=False)
         _ONNX_BGE_CACHE[cache_key] = pair
         return pair
 
@@ -125,14 +188,18 @@ def embed_texts_local_bge_m3(texts: List[str]) -> List[List[float]]:
         return []
     sess, tok, input_names = _load_local_bge_m3()
     n = len(texts)
+    high_ram = _detect_free_ram_gb_fast() >= 32.0
     # Sort indices by text length to minimize padding waste per batch, then restore original order
     indexed = sorted(((len(str(t or "")), idx, str(t or "")) for idx, t in enumerate(texts)), key=lambda x: x[0])
     out_vecs: List[Optional[List[float]]] = [None] * n
     pos = 0
     while pos < n:
-        # Larger sub-batch (16) for short chunks (<1200 chars), 8 for longer chunks
+        # Larger AVX/GEMM sub-batches on high-RAM servers (>=32GB: 32 short / 16 long; <32GB: 16 short / 8 long)
         max_len_peek = indexed[min(n - 1, pos + 7)][0]
-        batch_size = 16 if max_len_peek < 1200 else 8
+        if high_ram:
+            batch_size = 32 if max_len_peek < 1200 else 16
+        else:
+            batch_size = 16 if max_len_peek < 1200 else 8
         slice_items = indexed[pos : pos + batch_size]
         pos += len(slice_items)
         batch = [item[2] for item in slice_items]
