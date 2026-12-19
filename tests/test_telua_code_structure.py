@@ -256,6 +256,20 @@ int AudioRouter::setRestrictionModeForVolume(int zoneId, int mode) {
         self.assertEqual(set(cpp_methods.keys()), {"applyFocus", "setRestrictionModeForVolume"})
         self.assertNotIn("setRestrictionModeForFocus", cpp_methods["setRestrictionModeForVolume"])
 
+        # Inline Java annotations on the same line as method declaration must NOT be dropped
+        ann_code = '''public class AnnotatedService {
+    @Nullable public void alpha(@NonNull String a, @IntRange(from = 0) int b) {
+        int x = b;
+    }
+
+    @GuardedBy("mLock") private static String gamma(int x) {
+        return String.valueOf(x);
+    }
+}
+'''
+        ann_struct = CodeStructureEngine.parse_text(ann_code, "AnnotatedService.java")
+        self.assertEqual([m.name for m in ann_struct.methods], ["alpha", "gamma"])
+
 
 if __name__ == "__main__":
     unittest.main()

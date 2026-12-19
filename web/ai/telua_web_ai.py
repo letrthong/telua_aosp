@@ -712,54 +712,58 @@ def api_ai_chat():
         content = str(h.get("content", ""))[:4000]
         if role in ("user", "assistant") and content:
             messages.append({"role": role, "content": content})
-    ctx_parts = [f"Current_DateTime={datetime.now().strftime('%Y-%m-%d %H:%M:%S (%A)')}"]
-    if chat_project:
-        ctx_parts.append(f"Project={chat_project}")
-    if chat_version:
-        ctx_parts.append(f"AOSP_Version={chat_version}")
-    if active_docs_dir:
-        ctx_parts.append(f"Active_Docs_Dir={active_docs_dir}")
-    aosp_info = _get_aosp_build_info()
-    if aosp_info and aosp_info.get("active_project"):
-        ap = aosp_info["active_project"]
-        mod = aosp_info.get("module_name") or ""
-        prod = aosp_info.get("target_product") or ""
-        var = aosp_info.get("target_variant") or ""
-        lunch = f"{prod}-{var}" if prod and var else prod
-        src_p = aosp_info.get("source_path") or ""
-        dep_p = aosp_info.get("deploy_path") or ""
-        details = ", ".join(x for x in [
-            f"module={mod}" if mod else "",
-            f"target={lunch}" if lunch else "",
-            f"src={src_p}" if src_p else "",
-            f"deploy={dep_p}" if dep_p else "",
-        ] if x)
-        ctx_parts.append(f"AOSP_Tab_Profile={ap}({details})" if details else f"AOSP_Tab_Profile={ap}")
-    try:
-        from telua_web_bi import get_bi_ai_context
-        bi_ctx = get_bi_ai_context()
-        if bi_ctx.get("enabled") and bi_ctx.get("source_name"):
-            ctx_parts.append(
-                f"BI_Studio_AI_Analyze=ON({bi_ctx['source_name']}/{bi_ctx.get('active_sheet') or 'Sheet1'}, "
-                f"{bi_ctx.get('filtered_rows', 0)} rows, {len(bi_ctx.get('columns') or [])} cols)"
-            )
-    except Exception:
-        pass
-    try:
-        from telua_web_code import get_code_ai_context
-        code_ctx = get_code_ai_context()
-        af = code_ctx.get("active_file")
-        if isinstance(af, dict) and af.get("path"):
-            sel_hint = f", selected={len(af.get('selected_text') or '')} chars" if af.get("selected_text") else ""
-            ctx_parts.append(
-                f"Visual_Code_Active_File={af['path']} (lang={af.get('language')}, "
-                f"line={af.get('line', 1)}/{af.get('total_lines', 0)}, root={af.get('root')}{sel_hint}; "
-                f"call vscode_get_active_file to inspect buffer/selection)"
-            )
-    except Exception:
-        pass
-    effective_msg = f"[Active Context: {' | '.join(ctx_parts)}]\n{user_msg}" if ctx_parts else user_msg
-    messages.append({"role": "user", "content": effective_msg})
+    # Turn 2+ (non-empty history) and trivial greetings: send user_msg 100% verbatim (zero context injection)
+    if len(history) > 0 or is_trivial_greeting(user_msg):
+        messages.append({"role": "user", "content": user_msg})
+    else:
+        ctx_parts = [f"Current_DateTime={datetime.now().strftime('%Y-%m-%d %H:%M:%S (%A)')}"]
+        if chat_project:
+            ctx_parts.append(f"Project={chat_project}")
+        if chat_version:
+            ctx_parts.append(f"AOSP_Version={chat_version}")
+        if active_docs_dir:
+            ctx_parts.append(f"Active_Docs_Dir={active_docs_dir}")
+        aosp_info = _get_aosp_build_info()
+        if aosp_info and aosp_info.get("active_project"):
+            ap = aosp_info["active_project"]
+            mod = aosp_info.get("module_name") or ""
+            prod = aosp_info.get("target_product") or ""
+            var = aosp_info.get("target_variant") or ""
+            lunch = f"{prod}-{var}" if prod and var else prod
+            src_p = aosp_info.get("source_path") or ""
+            dep_p = aosp_info.get("deploy_path") or ""
+            details = ", ".join(x for x in [
+                f"module={mod}" if mod else "",
+                f"target={lunch}" if lunch else "",
+                f"src={src_p}" if src_p else "",
+                f"deploy={dep_p}" if dep_p else "",
+            ] if x)
+            ctx_parts.append(f"AOSP_Tab_Profile={ap}({details})" if details else f"AOSP_Tab_Profile={ap}")
+        try:
+            from telua_web_bi import get_bi_ai_context
+            bi_ctx = get_bi_ai_context()
+            if bi_ctx.get("enabled") and bi_ctx.get("source_name"):
+                ctx_parts.append(
+                    f"BI_Studio_AI_Analyze=ON({bi_ctx['source_name']}/{bi_ctx.get('active_sheet') or 'Sheet1'}, "
+                    f"{bi_ctx.get('filtered_rows', 0)} rows, {len(bi_ctx.get('columns') or [])} cols)"
+                )
+        except Exception:
+            pass
+        try:
+            from telua_web_code import get_code_ai_context
+            code_ctx = get_code_ai_context()
+            af = code_ctx.get("active_file")
+            if isinstance(af, dict) and af.get("path"):
+                sel_hint = f", selected={len(af.get('selected_text') or '')} chars" if af.get("selected_text") else ""
+                ctx_parts.append(
+                    f"Visual_Code_Active_File={af['path']} (lang={af.get('language')}, "
+                    f"line={af.get('line', 1)}/{af.get('total_lines', 0)}, root={af.get('root')}{sel_hint}; "
+                    f"call vscode_get_active_file to inspect buffer/selection)"
+                )
+        except Exception:
+            pass
+        effective_msg = f"[Active Context: {' | '.join(ctx_parts)}]\n{user_msg}" if ctx_parts else user_msg
+        messages.append({"role": "user", "content": effective_msg})
 
     trace = []
     turn_prompt_tokens = 0
@@ -952,9 +956,9 @@ def _build_ai_chat_messages(data: dict):
         if role in ("user", "assistant") and content:
             messages.append({"role": role, "content": content})
 
-    # Fast-path for simple greetings ("hi", "hello", "ok", "thanks") — do NOT inject workspace
-    # metadata so the LLM replies immediately without running list_files / grep_search.
-    if is_trivial_greeting(user_msg):
+    # Turn 2+ (non-empty history) and trivial greetings ("hi", "hello", "ok", "thanks"):
+    # send user_msg 100% verbatim with ZERO context wrapper injected.
+    if len(history) > 0 or is_trivial_greeting(user_msg):
         messages.append({"role": "user", "content": user_msg})
         return user_msg, messages
 

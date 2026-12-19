@@ -2658,6 +2658,93 @@ esac
             self.assertTrue(all(has_e for _, has_e in upserted_with_embs), "All sub-batches should receive precomputed embeddings")
             self.assertGreaterEqual(len(embed_batches), 3)
 
+    def test_sync_ignores_assets_prebuilts_and_auto_rechunks_on_chunker_version_bump(self):
+        """Verify SKILL_IGNORE_DIRS prunes assets/prebuilts/out/testdata and CHUNKER_VERSION triggers re-chunk."""
+        from web.ai import telua_mcp_skill
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+            root = Path(td)
+            for d in ("src", "assets", "prebuilts", "out", "testdata", "Assets"):
+                (root / d).mkdir(parents=True, exist_ok=True)
+                (root / d / "Sample.java").write_text("public class Sample { void ok() {} }\n", encoding="utf-8")
+
+            found = [rel for _, rel, _, _, _ in telua_mcp_skill._iter_source_files(root)]
+            self.assertEqual(found, ["src/Sample.java"])
+
+            # Verify old hash entry without `cv: CHUNKER_VERSION` is NOT skipped on incremental sync
+            upserted_ids = []
+
+            class _FakeVdb:
+                backend_name = "chroma"
+
+                def is_available(self):
+                    return True, ""
+
+                def upsert(self, ids, documents, metadatas, project="", aosp_version="", collection_name="", embeddings=None):
+                    upserted_ids.extend(ids)
+
+                def delete_ids(self, ids, project="", aosp_version="", collection_name=""):
+                    return 0
+
+            java_f = root / "src" / "Sample.java"
+            st = java_f.stat()
+            old_hashes = {
+                telua_mcp_skill._skill_doc_id("cv_src", "src/Sample.java"): {
+                    "h": "dummy_old",
+                    "m": round(st.st_mtime, 3),
+                    "s": st.st_size,
+                    "k": "aosp_aaos__shared",
+                    "ids": ["old_bad_chunk"],
+                    # missing "cv": CHUNKER_VERSION
+                }
+            }
+            fake_sources = [{
+                "id": "cv_src",
+                "name": "CV Source",
+                "project": "aosp_aaos",
+                "aosp_version": "",
+                "api_level": None,
+                "branch": "",
+                "visibility": "public",
+                "is_private": False,
+                "dir": root,
+            }]
+            with patch.object(telua_mcp_skill, "_repo_root", return_value=root), \
+                 patch.object(telua_mcp_skill, "_pre_sync_git_sources", return_value={}), \
+                 patch.object(telua_mcp_skill, "_resolve_sources_with_fallback", return_value=fake_sources), \
+                 patch.object(telua_mcp_skill, "get_mcp_skill_config", return_value={"auto_git_pull": False}), \
+                 patch.object(telua_mcp_skill, "_load_skill_hashes", return_value=old_hashes), \
+                 patch.object(telua_mcp_skill, "_save_skill_hashes", return_value=None), \
+                 patch("web.ai.db.get_vector_db", return_value=_FakeVdb()):
+                res = telua_mcp_skill.sync_skills_to_chroma(incremental=True)
+
+            self.assertTrue(res.get("ok"), f"Sync failed: {res}")
+            self.assertGreaterEqual(len(upserted_ids), 1, "Outdated CHUNKER_VERSION code file must be re-chunked automatically")
+
+    def test_chat_stream_auto_retries_empty_llm_response_once(self):
+        """Verify _iter_ai_chat_stream_events auto-retries once when LLM returns an empty response."""
+        web_dir = str(REPO_ROOT / "web")
+        if web_dir not in sys.path:
+            sys.path.insert(0, web_dir)
+        import importlib
+        telua_web_ai = importlib.import_module("ai.telua_web_ai")
+
+        calls = {"n": 0}
+
+        def _fake_llm(messages, provider, model, base_url):
+            calls["n"] += 1
+            if calls["n"] == 1:
+                return {"text": "", "tool_calls": [], "usage": {"prompt_tokens": 50, "completion_tokens": 0}, "model": "m1", "provider": "p1"}
+            return {"text": "Recovered final answer.", "tool_calls": [], "usage": {"prompt_tokens": 60, "completion_tokens": 12}, "model": "m1", "provider": "p1"}
+
+        with patch.object(telua_web_ai, "_call_llm", side_effect=_fake_llm):
+            evts = list(telua_web_ai._iter_ai_chat_stream_events({"message": "review summary"}))
+
+        done_evts = [e for e in evts if e.get("type") == "done"]
+        self.assertEqual(len(done_evts), 1)
+        self.assertEqual(calls["n"], 2)
+        self.assertEqual(done_evts[0]["answer"], "Recovered final answer.")
+
 
 if __name__ == "__main__":
     unittest.main()
