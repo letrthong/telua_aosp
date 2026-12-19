@@ -332,37 +332,89 @@ web_cmd_start() {
     return 0
 }
 
-# Action: stop (terminate the background server)
-web_cmd_stop() {
-    local pid port
-    pid="$(_web_server_pid)"
-    port="$(_web_server_port)"
-    if [ -z "$pid" ]; then
-        if command -v pkill >/dev/null 2>&1 && pkill -f "telua_web\.py" 2>/dev/null; then
-            sleep 1
-            log_success "Stopped orphan Telua Web UI process."
-            return 0
-        fi
-        log_info "Web UI server is not running."
-        return 0
+# Helper: returns 0 if TCP port is currently in use (listening), 1 if free.
+_web_port_in_use() {
+    local p="$1"
+    if command -v ss >/dev/null 2>&1; then
+        ss -ltn 2>/dev/null | grep -qE ":${p}[[:space:]]"
+        return $?
+    elif command -v lsof >/dev/null 2>&1; then
+        lsof -iTCP:"$p" -sTCP:LISTEN -t >/dev/null 2>&1
+        return $?
+    elif command -v fuser >/dev/null 2>&1; then
+        fuser "${p}/tcp" >/dev/null 2>&1
+        return $?
     fi
-    log_info "Stopping Telua Web UI (PID: $pid)..."
-    kill "$pid" 2>/dev/null || true
+    return 1
+}
+
+# Action: stop (terminate the background server gracefully, then ensure port is freed)
+web_cmd_stop() {
+    local pid port arg_port=""
+    for a in "$@"; do
+        case "$a" in
+            *[!0-9]*|"") ;;
+            *) arg_port="$a" ;;
+        esac
+    done
+    pid="$(_web_server_pid)"
+    port="${arg_port:-$(_web_server_port)}"
+
+    if [ -n "$pid" ]; then
+        log_info "Stopping Telua Web UI (PID: $pid, port: $port)..."
+        kill "$pid" 2>/dev/null || true
+    fi
     if command -v pkill >/dev/null 2>&1; then
         pkill -f "telua_web\.py" 2>/dev/null || true
     fi
-    sleep 1
-    if kill -0 "$pid" 2>/dev/null; then
+
+    # Wait up to 9s for graceful shutdown (allows ChromaDB sync drain to finish cleanly)
+    local waited=0
+    while [ "$waited" -lt 18 ]; do
+        local still_alive=0
+        if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+            still_alive=1
+        elif command -v pgrep >/dev/null 2>&1 && pgrep -f "telua_web\.py" >/dev/null 2>&1; then
+            still_alive=1
+        fi
+        if [ "$still_alive" -eq 0 ]; then
+            break
+        fi
+        sleep 0.5
+        waited=$((waited + 1))
+    done
+
+    # Escalate to SIGKILL only if still alive after graceful drain window
+    if [ -n "$pid" ] && kill -0 "$pid" 2>/dev/null; then
+        log_warn "Telua Web UI (PID: $pid) did not exit after graceful drain — forcing SIGKILL..."
         kill -9 "$pid" 2>/dev/null || true
     fi
-    if command -v pkill >/dev/null 2>&1; then
+    if command -v pkill >/dev/null 2>&1 && pgrep -f "telua_web\.py" >/dev/null 2>&1; then
         pkill -9 -f "telua_web\.py" 2>/dev/null || true
     fi
-    if command -v fuser >/dev/null 2>&1; then
-        fuser -k "${port}/tcp" >/dev/null 2>&1 || true
-    fi
+
+    # Wait for TCP port to be released; if still held by a stray child process, free it cleanly
+    local pwait=0
+    while _web_port_in_use "$port" && [ "$pwait" -lt 10 ]; do
+        if [ "$pwait" -eq 2 ] || [ "$pwait" -eq 6 ]; then
+            if command -v fuser >/dev/null 2>&1; then
+                fuser -k -9 "${port}/tcp" >/dev/null 2>&1 || true
+            elif command -v lsof >/dev/null 2>&1; then
+                local lpid
+                lpid="$(lsof -iTCP:"$port" -sTCP:LISTEN -t 2>/dev/null | head -n1)"
+                [ -n "$lpid" ] && kill -9 "$lpid" 2>/dev/null || true
+            fi
+        fi
+        sleep 0.5
+        pwait=$((pwait + 1))
+    done
+
     rm -f "$(_web_toolkit_root)/$WEB_PID_FILE" 2>/dev/null || true
-    log_success "Web UI server stopped."
+    if [ -z "$pid" ] && [ "$waited" -eq 0 ] && [ "$pwait" -eq 0 ]; then
+        log_info "Web UI server is not running."
+    else
+        log_success "Web UI server stopped (port $port freed)."
+    fi
     return 0
 }
 
@@ -407,9 +459,9 @@ web_cmd_status() {
     return 0
 }
 
-# Action: restart (stop + start)
+# Action: restart (stop + start, forwarding port/args to stop so target port is freed cleanly)
 web_cmd_restart() {
-    web_cmd_stop
+    web_cmd_stop "$@"
     sleep 1
     web_cmd_start "$@"
 }
