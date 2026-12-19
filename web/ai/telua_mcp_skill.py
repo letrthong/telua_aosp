@@ -2612,7 +2612,11 @@ def _run_sync_pipeline(collection_name: str, incremental: bool) -> dict:
                 abort.set()
             finally:
                 if embed_pool is not None:
-                    embed_pool.shutdown(wait=False)
+                    # Wait for all SyncEmbed-* worker threads to exit so Python releases
+                    # their thread-local ONNX InferenceSessions (~20-40 GB RAM on 320G servers).
+                    embed_pool.shutdown(wait=True)
+                    import gc
+                    gc.collect()
 
         return writer
 

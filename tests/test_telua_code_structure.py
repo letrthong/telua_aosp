@@ -270,6 +270,25 @@ int AudioRouter::setRestrictionModeForVolume(int zoneId, int mode) {
         ann_struct = CodeStructureEngine.parse_text(ann_code, "AnnotatedService.java")
         self.assertEqual([m.name for m in ann_struct.methods], ["alpha", "gamma"])
 
+    def test_coalesce_tiny_methods_in_large_class_preserves_all_names_and_big_methods(self):
+        """Large classes (>=8 methods) coalesce consecutive tiny getters/setters (<350 chars) while keeping big methods standalone."""
+        getters = "\n".join(
+            f"    public int getField{i}() {{ return mField{i}; }}\n" for i in range(1, 10)
+        )
+        big_body_lines = "\n".join(f"        total += step{j}(input);" for j in range(1, 18))
+        big_method = f"    public int computeComplexRouting(int input) {{\n        int total = 0;\n{big_body_lines}\n        return total;\n    }}\n"
+        java_src = f"package com.example;\npublic class BigService {{\n{getters}\n{big_method}}}\n"
+        meta = {"source_id": "s1", "source_name": "Demo", "rel_path": "BigService.java"}
+        chunks = CodeStructureEngine.chunk_code_for_vector_db(java_src, "BigService.java", meta)
+        m_chunks = [c for c in chunks if c["metadata"]["chunk_type"] == "method_symbol"]
+        # 9 tiny getters coalesced into 1 chunk + 1 standalone big method = 2 chunks (instead of 10!)
+        self.assertLessEqual(len(m_chunks), 3)
+        all_docs = "\n".join(c["document"] for c in m_chunks)
+        for i in range(1, 10):
+            self.assertIn(f"getField{i}", all_docs)
+        big_chunks = [c for c in m_chunks if c["metadata"]["symbol_name"] == "computeComplexRouting"]
+        self.assertEqual(len(big_chunks), 1)
+
 
 if __name__ == "__main__":
     unittest.main()
