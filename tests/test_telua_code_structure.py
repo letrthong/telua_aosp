@@ -195,6 +195,67 @@ class TestCodeStructureEngine(unittest.TestCase):
             # init() ends at line 70, so end_line should snap to 70
             self.assertIn("70 |     }", snap_out)
 
+    def test_method_calls_never_mislabel_adjacent_method_chunks(self):
+        """P0 regression: method calls near end of a method must NEVER steal the next method's brace/body."""
+        java_code = '''package com.example.service;
+
+public class StateController {
+    private int mState = 0;
+
+    public String getCurrentSystemState() {
+        int state = mState;
+        return systemStateToString(state);
+    }
+
+    private void handleLcmStateChangedEvents(int event) {
+        mState = event;
+    }
+
+    public void applyRestriction(int mode) {
+        setRestrictionModeForFocus(mode);
+    }
+
+    private void setRestrictionModeForVolume(
+            int zoneId,
+            int mode) {
+        mState = zoneId + mode;
+    }
+}
+'''
+        meta = {"source_id": "s1", "source_name": "Demo", "rel_path": "StateController.java"}
+        chunks = CodeStructureEngine.chunk_code_for_vector_db(java_code, "StateController.java", meta)
+        method_chunks = {c["metadata"]["symbol_name"]: c["document"] for c in chunks if c["metadata"]["chunk_type"] == "method_symbol"}
+
+        # Exact 4 real methods only — calls `systemStateToString` and `setRestrictionModeForFocus` must NOT appear as methods!
+        self.assertEqual(
+            set(method_chunks.keys()),
+            {"getCurrentSystemState", "handleLcmStateChangedEvents", "applyRestriction", "setRestrictionModeForVolume"},
+        )
+        # Each chunk's body and SIGNATURE must belong strictly to its own declaration
+        self.assertIn("// METHOD: handleLcmStateChangedEvents", method_chunks["handleLcmStateChangedEvents"])
+        self.assertNotIn("systemStateToString", method_chunks["handleLcmStateChangedEvents"])
+        self.assertIn(
+            "// SIGNATURE: private void setRestrictionModeForVolume(int zoneId, int mode)",
+            method_chunks["setRestrictionModeForVolume"],
+        )
+        self.assertNotIn("setRestrictionModeForFocus", method_chunks["setRestrictionModeForVolume"])
+
+        # C++ out-of-line method + helper call regression check
+        cpp_code = '''namespace audio {
+void AudioRouter::applyFocus(int mode) {
+    setRestrictionModeForFocus(mode);
+}
+
+int AudioRouter::setRestrictionModeForVolume(int zoneId, int mode) {
+    return zoneId + mode;
+}
+}
+'''
+        cpp_chunks = CodeStructureEngine.chunk_code_for_vector_db(cpp_code, "AudioRouter.cpp", meta)
+        cpp_methods = {c["metadata"]["symbol_name"]: c["document"] for c in cpp_chunks if c["metadata"]["chunk_type"] == "method_symbol"}
+        self.assertEqual(set(cpp_methods.keys()), {"applyFocus", "setRestrictionModeForVolume"})
+        self.assertNotIn("setRestrictionModeForFocus", cpp_methods["setRestrictionModeForVolume"])
+
 
 if __name__ == "__main__":
     unittest.main()

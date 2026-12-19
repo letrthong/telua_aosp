@@ -78,17 +78,30 @@ class ParsedCodeStructure:
 class CodeStructureEngine:
     """Unified AST and structure-aware code analysis engine for Telua AOSP."""
 
-    # Regex patterns for Java, C++, Kotlin, C#
-    _METHOD_RE = re.compile(
-        r"^\s*(?:(?:public|private|protected|static|final|synchronized|abstract|default|native|override|suspend|inline|virtual|inline|constexpr)\s+)*"
-        r"(?:([\w<>\[\],\s\?\*&]+)\s+)?([a-zA-Z0-9_]+)\s*\(([^)]*)\)\s*"
-        r"(?:throws\s+[\w,\s]+)?\s*(?:const)?\s*(?:override)?\s*\{?",
-        re.MULTILINE,
+    # Strict declaration matcher applied to the cleaned header text BEFORE the opening '{'
+    _METHOD_DECL_RE = re.compile(
+        r"^(?:@[\w.]+(?:\([^)]*\))?\s+)*"
+        r"(?:(?:public|private|protected|static|final|synchronized|abstract|default|native|"
+        r"override|suspend|inline|virtual|constexpr|explicit|extern|friend|async|export|"
+        r"fun|func|fn|pub|unsafe|internal|open|operator|infix|tailrec)\s+)*"
+        r"(?:<[^<>]+>\s+)?"
+        r"(?:(?:[\w.<>\[\],\?\*&:~]+)\s+)*"
+        r"((?:[a-zA-Z_][\w]*::)?~?[a-zA-Z_][\w]*)\s*\(([^;{}]*)\)\s*"
+        r"(?:throws\s+[\w.,\s]+)?\s*"
+        r"(?:const|noexcept(?:\([^)]*\))?|override|final|mutable|\->\s*[\w.<>\[\],\?\*&:\s]+|:\s*[\w.<>\[\],\?\s]+)*\s*$",
+        re.DOTALL,
     )
 
+    _NON_METHOD_KEYWORDS = frozenset({
+        "if", "else", "for", "while", "switch", "catch", "synchronized",
+        "try", "finally", "do", "return", "throw", "new", "sizeof", "typeof",
+        "delete", "case", "default", "assert", "super", "this", "class",
+        "interface", "enum", "record", "struct", "namespace", "package", "import",
+    })
+
     _CLASS_RE = re.compile(
-        r"^\s*(?:(?:public|private|protected|static|final|abstract|sealed|open|data)\s+)*"
-        r"(class|interface|enum|record|struct)\s+([a-zA-Z0-9_]+)",
+        r"^\s*(?:(?:public|private|protected|static|final|abstract|sealed|open|data|internal|export|default)\s+)*"
+        r"(class|interface|enum|record|struct|object|namespace)\s+([a-zA-Z_][\w]*)",
         re.MULTILINE,
     )
 
@@ -250,10 +263,148 @@ class CodeStructureEngine:
         return structure
 
     @classmethod
+    def _strip_comments_and_strings(cls, lines: List[str]) -> Tuple[List[str], List[Tuple[int, str]], List[int]]:
+        """Strip line/block comments and string/char literals per line in O(N).
+
+        Returns:
+            cleaned_lines: 0-indexed list of code-only line strings (same length as `lines`)
+            brace_tokens:  list of (1-based line_no, '{' | '}') in source order
+            line_depths:   1-indexed depth list (index i = brace depth at START of line i)
+        """
+        cleaned_lines: List[str] = []
+        brace_tokens: List[Tuple[int, str]] = []
+        line_depths: List[int] = [0] * (len(lines) + 2)
+        in_block_comment = False
+        cur_depth = 0
+
+        for idx, line in enumerate(lines, 1):
+            line_depths[idx] = cur_depth
+            out_chars: List[str] = []
+            i = 0
+            n = len(line)
+            while i < n:
+                if in_block_comment:
+                    end_c = line.find("*/", i)
+                    if end_c != -1:
+                        in_block_comment = False
+                        i = end_c + 2
+                    else:
+                        break
+                elif i + 1 < n and line[i] == "/" and line[i + 1] == "*":
+                    in_block_comment = True
+                    i += 2
+                elif i + 1 < n and line[i] == "/" and line[i + 1] == "/":
+                    break
+                elif line[i] in ('"', "'"):
+                    quote = line[i]
+                    out_chars.append(" ")
+                    i += 1
+                    while i < n and line[i] != quote:
+                        if line[i] == "\\" and i + 1 < n:
+                            i += 2
+                        else:
+                            i += 1
+                    if i < n:
+                        i += 1
+                else:
+                    ch = line[i]
+                    out_chars.append(ch)
+                    if ch == "{":
+                        brace_tokens.append((idx, "{"))
+                        cur_depth += 1
+                    elif ch == "}":
+                        brace_tokens.append((idx, "}"))
+                        cur_depth = max(0, cur_depth - 1)
+                    i += 1
+            cleaned_lines.append("".join(out_chars))
+
+        return cleaned_lines, brace_tokens, line_depths
+
+    @classmethod
+    def _find_matching_brace(
+        cls,
+        cleaned_lines: List[str],
+        brace_tokens: List[Tuple[int, str]],
+        start_line: int,
+        max_header_lines: int = 8,
+    ) -> Tuple[int, int, str]:
+        """Scan forward from `start_line` to find the opening '{' of a declaration and its matching '}'.
+
+        Strictly rejects if ';' or '}' appears BEFORE the opening '{' (prevents matching method
+        calls like `return systemStateToString(state);` or `setRestrictionModeForFocus(mode);`
+        to the next method's opening brace).
+
+        Returns:
+            (open_line, end_line, header_before_brace) or (-1, -1, "") if invalid.
+        """
+        total = len(cleaned_lines)
+        limit_line = min(total, start_line + max_header_lines - 1)
+        header_parts: List[str] = []
+        open_line = -1
+        brace_col_idx = -1
+
+        for ln in range(start_line, limit_line + 1):
+            cline = cleaned_lines[ln - 1]
+            # Scan character by character for ';', '}', or '{'
+            for ch_i, ch in enumerate(cline):
+                if ch in (";", "}"):
+                    # Statement terminator or closing brace BEFORE opening '{' -> NOT a block declaration
+                    return -1, -1, ""
+                if ch == "{":
+                    header_parts.append(cline[:ch_i])
+                    open_line = ln
+                    brace_col_idx = ch_i
+                    break
+            if open_line != -1:
+                break
+            header_parts.append(cline)
+
+        if open_line == -1:
+            return -1, -1, ""
+
+        # Count how many '{' appear on `open_line` before `brace_col_idx` (usually 0)
+        braces_before_on_line = sum(1 for c in cleaned_lines[open_line - 1][:brace_col_idx] if c in ("{", "}"))
+
+        # Locate exact index in brace_tokens for this opening '{'
+        open_tok_idx = -1
+        seen_on_line = 0
+        for b_idx, (b_line, b_val) in enumerate(brace_tokens):
+            if b_line < open_line:
+                continue
+            if b_line > open_line:
+                break
+            if seen_on_line == braces_before_on_line and b_val == "{":
+                open_tok_idx = b_idx
+                break
+            seen_on_line += 1
+
+        if open_tok_idx == -1:
+            return -1, -1, ""
+
+        # Walk forward from open_tok_idx to find matching '}'
+        depth = 1
+        end_line = open_line
+        for b_idx in range(open_tok_idx + 1, len(brace_tokens)):
+            b_line, b_val = brace_tokens[b_idx]
+            if b_val == "{":
+                depth += 1
+            elif b_val == "}":
+                depth -= 1
+                if depth == 0:
+                    end_line = b_line
+                    break
+
+        header_text = " ".join(p.strip() for p in header_parts if p.strip())
+        header_text = re.sub(r"\s+", " ", header_text).strip()
+        header_text = re.sub(r"\(\s+", "(", header_text)
+        header_text = re.sub(r"\s+\)", ")", header_text)
+        return open_line, end_line, header_text
+
+    @classmethod
     def _parse_brace_code(
         cls, content: str, filename: str, lang: str, lines: List[str]
     ) -> ParsedCodeStructure:
-        """Parse C-family, Java, Kotlin curly-brace languages with Pygments & brace tracker."""
+        """Parse C-family, Java, Kotlin curly-brace languages with lexical brace-depth & member tracking."""
         structure = ParsedCodeStructure(
             filename=filename,
             language=lang,
@@ -268,215 +419,162 @@ class CodeStructureEngine:
         for imp in cls._IMPORT_RE.finditer(content):
             structure.imports.append(imp.group(0).strip())
 
-        # Scan for classes and interfaces
-        class_scopes: List[Tuple[str, str, int]] = []  # (kind, name, start_line)
+        cleaned_lines, brace_tokens, line_depths = cls._strip_comments_and_strings(lines)
 
-        # Step 1: Detect all class/interface headers
-        for idx, line in enumerate(lines, 1):
-            m_cls = cls._CLASS_RE.search(line)
-            if m_cls:
-                kind = m_cls.group(1)
-                name = m_cls.group(2)
+        # Step 1: Detect all class / interface / enum / record / struct / namespace scopes
+        # Record (open_depth, start_line, end_line, name, kind) so we know valid member depths
+        scope_records: List[Tuple[int, int, int, str, str]] = []
+        for idx, cline in enumerate(cleaned_lines, 1):
+            m_cls = cls._CLASS_RE.search(cline)
+            if not m_cls:
+                continue
+            kind = m_cls.group(1)
+            name = m_cls.group(2)
+            open_line, end_line, hdr = cls._find_matching_brace(cleaned_lines, brace_tokens, idx, max_header_lines=6)
+            if open_line == -1:
+                continue
+            open_depth = line_depths[idx] + 1
+            scope_records.append((open_depth, idx, end_line, name, kind))
+            if kind != "namespace":
                 structure.classes.append(
                     CodeSymbol(
                         name=name,
                         kind=kind,
-                        signature=line.strip(),
+                        signature=hdr or lines[idx - 1].strip(),
                         start_line=idx,
                         signature_line=idx,
-                        end_line=len(lines),
-                        enclosing_class="",
-                    )
-                )
-
-        # Step 2: Use Pygments token stream to accurately track brace depth and locate methods
-        method_candidates = []
-        # Pre-scan potential method lines using regex
-        for idx, line in enumerate(lines, 1):
-            stripped = line.strip()
-            # Skip comments and control statements
-            if stripped.startswith("//") or stripped.startswith("*") or stripped.startswith("/*"):
-                continue
-            if stripped.startswith("if ") or stripped.startswith("for ") or stripped.startswith("while ") or stripped.startswith("switch "):
-                continue
-            if stripped.startswith("catch ") or stripped.startswith("else"):
-                continue
-
-            m = cls._METHOD_RE.search(line)
-            if m:
-                ret_or_mod = m.group(1) or ""
-                m_name = m.group(2)
-                params = m.group(3) or ""
-                # Filter out keywords that look like function calls
-                if m_name in ("if", "for", "while", "switch", "catch", "synchronized", "sizeof", "typeof"):
-                    continue
-                # Determine preceding docstring/comment lines
-                doc_lines = []
-                c_idx = idx - 2
-                while c_idx >= 0:
-                    prev = lines[c_idx].strip()
-                    if prev.startswith("*") or prev.startswith("/*") or prev.startswith("*/") or prev.startswith("//") or prev.startswith("@"):
-                        doc_lines.insert(0, lines[c_idx])
-                        c_idx -= 1
-                    else:
-                        break
-                
-                docstring = "\n".join(doc_lines)
-                start_l = (c_idx + 2) if doc_lines else idx
-
-                method_candidates.append({
-                    "name": m_name,
-                    "signature": line.strip(),
-                    "signature_line": idx,
-                    "start_line": start_l,
-                    "docstring": docstring,
-                })
-
-        # Step 3: Pygments brace depth tracking to match method start and end braces
-        brace_tokens = []
-        if _HAS_PYGMENTS:
-            try:
-                lexer = get_lexer_for_filename(filename) if filename else get_lexer_by_name(lang)
-            except Exception:
-                lexer = None
-
-            if lexer:
-                cur_line = 1
-                for tok_type, val in pygments.lex(content, lexer):
-                    if tok_type in Token.Punctuation and val in ("{", "}"):
-                        brace_tokens.append((cur_line, val))
-                    cur_line += val.count("\n")
-
-        # Fallback simple brace scanner if pygments not loaded or produced no braces
-        if not brace_tokens:
-            in_multiline_comment = False
-            for idx, line in enumerate(lines, 1):
-                clean = ""
-                i = 0
-                while i < len(line):
-                    if in_multiline_comment:
-                        end_c = line.find("*/", i)
-                        if end_c != -1:
-                            in_multiline_comment = False
-                            i = end_c + 2
-                        else:
-                            break
-                    elif line[i:i+2] == "/*":
-                        in_multiline_comment = True
-                        i += 2
-                    elif line[i:i+2] == "//":
-                        break
-                    elif line[i] in ('"', "'"):
-                        quote = line[i]
-                        i += 1
-                        while i < len(line) and line[i] != quote:
-                            if line[i] == "\\" and i + 1 < len(line):
-                                i += 2
-                            else:
-                                i += 1
-                        i += 1
-                    else:
-                        clean += line[i]
-                        i += 1
-                for ch in clean:
-                    if ch in ("{", "}"):
-                        brace_tokens.append((idx, ch))
-
-        # Match class candidates to closing braces
-        for c in structure.classes:
-            sig_line = c.signature_line
-            open_idx = -1
-            open_depth = 0
-            cur_depth = 0
-            for b_idx, (b_line, b_val) in enumerate(brace_tokens):
-                if b_line < sig_line:
-                    cur_depth += 1 if b_val == "{" else -1
-                elif b_line >= sig_line and b_line <= sig_line + 5:
-                    if b_val == "{" and open_idx == -1:
-                        open_idx = b_idx
-                        open_depth = cur_depth + 1
-                        cur_depth += 1
-                    else:
-                        cur_depth += 1 if b_val == "{" else -1
-                else:
-                    cur_depth += 1 if b_val == "{" else -1
-
-            if open_idx != -1:
-                match_depth = open_depth - 1
-                run_depth = open_depth
-                for b_idx in range(open_idx + 1, len(brace_tokens)):
-                    b_line, b_val = brace_tokens[b_idx]
-                    if b_val == "{":
-                        run_depth += 1
-                    elif b_val == "}":
-                        run_depth -= 1
-                        if run_depth == match_depth:
-                            c.end_line = b_line
-                            break
-
-        # Match method candidates to opening and closing braces
-        for cand in method_candidates:
-            sig_line = cand["signature_line"]
-            # Find the opening brace on or immediately after signature line (within 5 lines)
-            open_idx = -1
-            open_depth = 0
-            cur_depth = 0
-
-            for b_idx, (b_line, b_val) in enumerate(brace_tokens):
-                if b_line < sig_line:
-                    cur_depth += 1 if b_val == "{" else -1
-                elif b_line >= sig_line and b_line <= sig_line + 5:
-                    if b_val == "{" and open_idx == -1:
-                        open_idx = b_idx
-                        open_depth = cur_depth + 1
-                        cur_depth += 1
-                    else:
-                        cur_depth += 1 if b_val == "{" else -1
-                else:
-                    cur_depth += 1 if b_val == "{" else -1
-
-            if open_idx != -1:
-                # Find matching closing brace where depth returns to open_depth - 1
-                match_depth = open_depth - 1
-                run_depth = open_depth
-                end_line = cand["signature_line"]
-                for b_idx in range(open_idx + 1, len(brace_tokens)):
-                    b_line, b_val = brace_tokens[b_idx]
-                    if b_val == "{":
-                        run_depth += 1
-                    elif b_val == "}":
-                        run_depth -= 1
-                        if run_depth == match_depth:
-                            end_line = b_line
-                            break
-
-                # Infer enclosing class (innermost class enclosing signature line)
-                enclosing = ""
-                min_span = float("inf")
-                for c in structure.classes:
-                    if c.start_line <= sig_line <= c.end_line:
-                        span = c.end_line - c.start_line
-                        if span < min_span:
-                            min_span = span
-                            enclosing = c.name
-
-                # Extract method body
-                start_l = cand["start_line"]
-                body = "\n".join(lines[start_l - 1 : end_line])
-
-                structure.methods.append(
-                    CodeSymbol(
-                        name=cand["name"],
-                        kind="method",
-                        signature=cand["signature"],
-                        start_line=start_l,
-                        signature_line=cand["signature_line"],
                         end_line=end_line,
-                        docstring=cand["docstring"],
-                        enclosing_class=enclosing,
-                        body=body,
+                        enclosing_class="",
+                        body="\n".join(lines[idx - 1 : end_line]),
                     )
                 )
+
+        # Languages where methods MUST be declared inside a class/interface/enum/record
+        class_member_only = lang in ("java", "csharp", "aidl")
+
+        # Step 2: Scan lines at valid declaration depths only (NEVER inside another method body)
+        occupied_until = 0
+        total_lines = len(lines)
+        idx = 1
+        while idx <= total_lines:
+            if idx <= occupied_until:
+                idx += 1
+                continue
+
+            cline = cleaned_lines[idx - 1].strip()
+            if not cline or "(" not in cline:
+                idx += 1
+                continue
+
+            # Quick reject statements, assignments, annotations-only, control flow
+            if cline.startswith(("@", "//", "/*", "*", "}", "{", ".", "return ", "throw ", "new ", "case ", "else")):
+                idx += 1
+                continue
+            if cline.startswith(("if ", "if(", "for ", "for(", "while ", "while(", "switch ", "switch(", "catch ", "catch(", "synchronized(", "synchronized ")):
+                idx += 1
+                continue
+
+            cur_depth = line_depths[idx]
+
+            # Find innermost enclosing scope (class / struct / interface / enum / namespace)
+            enclosing_scope = None
+            min_span = float("inf")
+            for s_depth, s_start, s_end, s_name, s_kind in scope_records:
+                if s_start < idx <= s_end:
+                    span = s_end - s_start
+                    if span < min_span:
+                        min_span = span
+                        enclosing_scope = (s_depth, s_start, s_end, s_name, s_kind)
+
+            # Enforce strict member-declaration depth:
+            # - If inside a class/interface/enum/struct/namespace, line depth MUST equal that scope's open_depth
+            #   (otherwise we are inside a method body or nested control block!).
+            # - If outside any scope, line depth MUST be 0 (and allowed only for languages with top-level functions).
+            if enclosing_scope is not None:
+                if cur_depth != enclosing_scope[0]:
+                    idx += 1
+                    continue
+            else:
+                if class_member_only or cur_depth != 0:
+                    idx += 1
+                    continue
+
+            # Find matching opening '{' and closing '}' without crossing ';' or '}'
+            open_line, end_line, header_text = cls._find_matching_brace(
+                cleaned_lines, brace_tokens, idx, max_header_lines=8
+            )
+            if open_line == -1 or not header_text:
+                idx += 1
+                continue
+
+            # Reject if '=' appears before '(' (field / lambda assignment like `Runnable r = () -> {`)
+            paren_pos = header_text.find("(")
+            if paren_pos <= 0:
+                idx += 1
+                continue
+            prefix_before_paren = header_text[:paren_pos].strip()
+            if "=" in prefix_before_paren or "->" in prefix_before_paren:
+                idx += 1
+                continue
+            # Reject chained calls (e.g. `foo.bar()`) — identifier directly before '(' must not follow '.'
+            if re.search(r"\.\s*[a-zA-Z_][\w]*$", prefix_before_paren):
+                idx += 1
+                continue
+
+            m = cls._METHOD_DECL_RE.match(header_text)
+            if not m:
+                idx += 1
+                continue
+
+            raw_name = m.group(1)
+            short_name = raw_name.split("::")[-1]
+            if short_name in cls._NON_METHOD_KEYWORDS:
+                idx += 1
+                continue
+
+            # Also verify first token of declaration isn't a non-declaration keyword
+            first_tok = prefix_before_paren.split()[0] if prefix_before_paren.split() else ""
+            if first_tok in ("return", "throw", "new", "if", "for", "while", "switch", "catch", "else", "case"):
+                idx += 1
+                continue
+
+            # Collect preceding Javadoc / comments / annotations (never crossing into previous method)
+            doc_lines: List[str] = []
+            c_idx = idx - 2
+            while c_idx >= occupied_until:
+                prev = lines[c_idx].strip()
+                if prev.startswith(("*", "/*", "*/", "//", "@")):
+                    doc_lines.insert(0, lines[c_idx])
+                    c_idx -= 1
+                else:
+                    break
+            docstring = "\n".join(doc_lines)
+            start_l = (c_idx + 2) if doc_lines else idx
+
+            enclosing_cls = ""
+            if enclosing_scope is not None and enclosing_scope[4] != "namespace":
+                enclosing_cls = enclosing_scope[3]
+            elif "::" in raw_name:
+                enclosing_cls = raw_name.split("::")[0]
+
+            body = "\n".join(lines[start_l - 1 : end_line])
+            structure.methods.append(
+                CodeSymbol(
+                    name=short_name,
+                    kind="method" if enclosing_cls else "function",
+                    signature=header_text,
+                    start_line=start_l,
+                    signature_line=idx,
+                    end_line=end_line,
+                    docstring=docstring,
+                    enclosing_class=enclosing_cls,
+                    body=body,
+                )
+            )
+            # Advance past this method's closing brace (prevents inner lambdas/anonymous classes
+            # from creating mislabelled duplicate chunks at the same level)
+            occupied_until = end_line
+            idx = end_line + 1
 
         # Build header context: Package, Imports, and First Class Declaration up to first method
         first_m_line = structure.methods[0].start_line if structure.methods else len(lines)

@@ -491,11 +491,15 @@ def _tool_gerrit_get_change_detail(args: dict) -> str:
     return "\n".join(lines)
 
 
-def _format_gerrit_diff_hunks(diff_obj: dict, max_lines: int = 240) -> str:
-    """Convert Gerrit structured diff JSON (`content`: [{ab|a|b|skip}]) into readable unified diff."""
+def _format_gerrit_diff_hunks(diff_obj: dict, max_lines: int = 0) -> str:
+    """Convert Gerrit structured diff JSON (`content`: [{ab|a|b|skip}]) into readable unified diff.
+
+    When `max_lines <= 0` (default for disk caching), formats the full diff without truncation.
+    """
     chunks = diff_obj.get("content") if isinstance(diff_obj, dict) else None
     if not isinstance(chunks, list):
         return "(no diff hunks returned)"
+    cap = int(max_lines or 0)
     out: List[str] = []
     old_ln = 1
     new_ln = 1
@@ -512,21 +516,21 @@ def _format_gerrit_diff_hunks(diff_obj: dict, max_lines: int = 240) -> str:
                 out.append(f" {new_ln:>4} |  {line}")
                 old_ln += 1
                 new_ln += 1
-                if len(out) >= max_lines:
-                    out.append(f"... (diff truncated at {max_lines} lines; use gerrit_get_file_content to inspect specific line ranges)")
+                if cap > 0 and len(out) >= cap:
+                    out.append(f"... (diff truncated at {cap} lines; pass start_line={len(out) + 1} or use gerrit_get_file_content)")
                     return "\n".join(out)
         else:
             for line in (ch.get("a") or []):
                 out.append(f"-{old_ln:>4} | -{line}")
                 old_ln += 1
-                if len(out) >= max_lines:
-                    out.append(f"... (diff truncated at {max_lines} lines)")
+                if cap > 0 and len(out) >= cap:
+                    out.append(f"... (diff truncated at {cap} lines; pass start_line={len(out) + 1})")
                     return "\n".join(out)
             for line in (ch.get("b") or []):
                 out.append(f"+{new_ln:>4} | +{line}")
                 new_ln += 1
-                if len(out) >= max_lines:
-                    out.append(f"... (diff truncated at {max_lines} lines)")
+                if cap > 0 and len(out) >= cap:
+                    out.append(f"... (diff truncated at {cap} lines; pass start_line={len(out) + 1})")
                     return "\n".join(out)
     return "\n".join(out) if out else "(empty diff)"
 
@@ -541,11 +545,20 @@ def _gerrit_cache_dir() -> Path:
     return d
 
 
+def _gerrit_cache_ext(kind: str) -> str:
+    k = str(kind or "").lower()
+    if k == "diff":
+        return ".diff"
+    if k == "file":
+        return ".txt"
+    return ".json"
+
+
 def _gerrit_cache_key(kind: str, *parts: Any) -> str:
     raw = "|".join(str(p or "") for p in parts)
     digest = hashlib.sha256(raw.encode("utf-8")).hexdigest()[:24]
     safe_kind = re.sub(r"[^a-z0-9_]", "_", str(kind).lower())
-    return f"{safe_kind}_{digest}.json"
+    return f"{safe_kind}_{digest}{_gerrit_cache_ext(kind)}"
 
 
 def _gerrit_cache_get(kind: str, ttl_s: float, *parts: Any) -> Optional[Any]:
@@ -555,7 +568,10 @@ def _gerrit_cache_get(kind: str, ttl_s: float, *parts: Any) -> Optional[Any]:
             return None
         if (time.time() - fp.stat().st_mtime) > ttl_s:
             return None
-        data = json.loads(fp.read_text(encoding="utf-8", errors="replace"))
+        raw = fp.read_text(encoding="utf-8", errors="replace")
+        if fp.suffix in (".diff", ".txt"):
+            return raw
+        data = json.loads(raw)
         return data.get("payload") if isinstance(data, dict) else None
     except Exception:
         return None
@@ -564,11 +580,16 @@ def _gerrit_cache_get(kind: str, ttl_s: float, *parts: Any) -> Optional[Any]:
 def _gerrit_cache_set(kind: str, payload: Any, *parts: Any) -> None:
     try:
         fp = _gerrit_cache_dir() / _gerrit_cache_key(kind, *parts)
-        tmp = fp.with_suffix(".tmp")
-        tmp.write_text(
-            json.dumps({"ts": time.time(), "kind": kind, "payload": payload}, ensure_ascii=False),
-            encoding="utf-8",
-        )
+        tmp = fp.with_suffix(fp.suffix + ".tmp")
+        if fp.suffix in (".diff", ".txt") and isinstance(payload, str):
+            # Store diffs and source files as plain multi-line text (never 1-line escaped JSON)
+            # so both paginated tool calls and direct grep/read_file work cleanly line-by-line.
+            tmp.write_text(payload, encoding="utf-8")
+        else:
+            tmp.write_text(
+                json.dumps({"ts": time.time(), "kind": kind, "payload": payload}, ensure_ascii=False, indent=2),
+                encoding="utf-8",
+            )
         os.replace(tmp, fp)
     except Exception:
         pass
@@ -579,12 +600,13 @@ def clear_gerrit_cache() -> int:
     removed = 0
     try:
         d = _gerrit_cache_dir()
-        for f in d.glob("*.json"):
-            try:
-                f.unlink()
-                removed += 1
-            except OSError:
-                pass
+        for pattern in ("*.json", "*.diff", "*.txt"):
+            for f in d.glob(pattern):
+                try:
+                    f.unlink()
+                    removed += 1
+                except OSError:
+                    pass
     except Exception:
         pass
     return removed
@@ -595,8 +617,14 @@ def fetch_gerrit_change_diff(
     file_path: str = "",
     context_lines: int = 8,
     use_cache: bool = True,
+    start_line: int = 1,
+    max_lines: int = 400,
 ) -> Tuple[bool, str, str]:
-    """Fetch unified diff for one file (or top changed files) of a Gerrit CL directly over HTTPS (cached under ai_agent/data/gerrit_cache/)."""
+    """Fetch unified diff for one file (or top changed files) of a Gerrit CL over HTTPS.
+
+    Full untruncated diff is cached as plain multi-line `.diff` under `ai_agent/data/gerrit_cache/`
+    and sliced cleanly by `(start_line, max_lines)` so large CLs can be paginated without loss.
+    """
     creds, err = _resolve_gerrit_creds()
     if err:
         return False, "", err
@@ -607,38 +635,56 @@ def fetch_gerrit_change_diff(
     ctx_n = max(0, min(int(context_lines or 8), 30))
 
     fp = str(file_path or "").strip()
+    full_txt: Optional[str] = None
     if use_cache:
         cached = _gerrit_cache_get("diff", _GERRIT_CACHE_TTL_CONTENT_S, creds.get("base_url", ""), cid, fp, ctx_n)
         if isinstance(cached, str) and cached:
-            return True, cached, ""
+            full_txt = cached
 
-    target_files: List[str] = [fp] if fp else []
-    if not target_files:
-        ok_d, detail, err_d = fetch_gerrit_change_detail(cid)
-        if not ok_d:
-            return False, "", err_d
-        target_files = [f for f in (detail.get("files") or []) if f != "/COMMIT_MSG"][:15]
+    if full_txt is None:
+        target_files: List[str] = [fp] if fp else []
         if not target_files:
-            return True, f"CL #{cid}: no modified files found.", ""
+            ok_d, detail, err_d = fetch_gerrit_change_detail(cid)
+            if not ok_d:
+                return False, "", err_d
+            target_files = [f for f in (detail.get("files") or []) if f != "/COMMIT_MSG"][:20]
+            if not target_files:
+                return True, f"CL #{cid}: no modified files found.", ""
 
-    sections: List[str] = []
-    per_file_cap = 600 if len(target_files) == 1 else 250
-    for fpath in target_files:
-        enc_fp = urllib.parse.quote(fpath, safe="")
-        ok, data, rerr = _gerrit_request(
-            f"/changes/{enc_cid}/revisions/current/files/{enc_fp}/diff?context={ctx_n}",
-            creds,
-        )
-        if not ok or not isinstance(data, dict):
-            sections.append(f"=== {fpath} ===\n[ERROR] {rerr or 'Failed to fetch diff'}")
-            continue
-        ch_type = data.get("change_type") or "MODIFIED"
-        body = _format_gerrit_diff_hunks(data, max_lines=per_file_cap)
-        sections.append(f"=== {fpath} ({ch_type}) ===\n{body}")
-    result_txt = "\n\n".join(sections)
-    if use_cache and result_txt:
-        _gerrit_cache_set("diff", result_txt, creds.get("base_url", ""), cid, fp, ctx_n)
-    return True, result_txt, ""
+        sections: List[str] = []
+        for fpath in target_files:
+            enc_fp = urllib.parse.quote(fpath, safe="")
+            ok, data, rerr = _gerrit_request(
+                f"/changes/{enc_cid}/revisions/current/files/{enc_fp}/diff?context={ctx_n}",
+                creds,
+            )
+            if not ok or not isinstance(data, dict):
+                sections.append(f"=== {fpath} ===\n[ERROR] {rerr or 'Failed to fetch diff'}")
+                continue
+            ch_type = data.get("change_type") or "MODIFIED"
+            # Format full diff for cache (no mid-file truncation); slicing happens below
+            body = _format_gerrit_diff_hunks(data, max_lines=0)
+            sections.append(f"=== {fpath} ({ch_type}) ===\n{body}")
+        full_txt = "\n\n".join(sections)
+        if use_cache and full_txt:
+            _gerrit_cache_set("diff", full_txt, creds.get("base_url", ""), cid, fp, ctx_n)
+
+    # Paginate cleanly from the cached full multi-line diff
+    all_lines = full_txt.splitlines()
+    total_lines = len(all_lines)
+    s_ln = max(1, int(start_line or 1))
+    win = max(50, min(int(max_lines or 400), 800))
+    if s_ln > total_lines:
+        return True, f"(start_line={s_ln} exceeds total diff lines={total_lines})", ""
+    e_ln = min(total_lines, s_ln + win - 1)
+    sliced = "\n".join(all_lines[s_ln - 1 : e_ln])
+    if s_ln > 1 or e_ln < total_lines:
+        more_hint = (
+            f" Call gerrit_get_change_diff(change_id=\"{cid}\"{f', file_path=\"{fp}\"' if fp else ''}, start_line={e_ln + 1}) for next page"
+            + ("" if fp else " or pass file_path=\"<file>\" to inspect a specific file directly.")
+        ) if e_ln < total_lines else ""
+        sliced += f"\n\n[Diff lines {s_ln}-{e_ln} of {total_lines} (cached).{more_hint}]"
+    return True, sliced, ""
 
 
 def fetch_gerrit_file_content(
@@ -711,14 +757,18 @@ def fetch_gerrit_file_content(
 
 
 def _tool_gerrit_get_change_diff(args: dict) -> str:
-    """Fetch unified diff for a Gerrit CL (one file or top changed files) for code review."""
+    """Fetch unified diff for a Gerrit CL (one file or top changed files) with clean pagination."""
     cfg = get_ai_gerrit_config()
     if not cfg.get("enabled"):
         return "[ERROR] Gerrit integration is disabled. Enable and configure it in AI Config -> MCP & Knowledge -> Gerrit."
     cid = str(args.get("change_id") or args.get("number") or "").strip()
     fp = str(args.get("file_path") or "").strip()
     ctx = int(args.get("context_lines") or 8)
-    ok, diff_txt, err = fetch_gerrit_change_diff(cid, file_path=fp, context_lines=ctx)
+    s_ln = int(args.get("start_line") or 1)
+    m_ln = int(args.get("max_lines") or 400)
+    ok, diff_txt, err = fetch_gerrit_change_diff(
+        cid, file_path=fp, context_lines=ctx, start_line=s_ln, max_lines=m_ln
+    )
     if not ok:
         return f"[ERROR] Failed to fetch Gerrit diff: {err}"
     return diff_txt

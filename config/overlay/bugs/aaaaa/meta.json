@@ -1,0 +1,23 @@
+{
+  "slug": "aaaaa",
+  "title": "aaaaa",
+  "bug_id": "â",
+  "severity": "P1",
+  "project": "",
+  "aosp_version": "",
+  "affected_teams": "aaa",
+  "created_at": "2026-12-18 22:35:12",
+  "updated_at": "2026-12-18 22:35:12",
+  "current_stage": "evidence",
+  "stages": {
+    "evidence": "active",
+    "triage": "idle",
+    "root_cause": "idle",
+    "fix": "idle",
+    "verify": "idle"
+  },
+  "reject_note": "",
+  "docs_path": "",
+  "pinned": false,
+  "archived": false
+}

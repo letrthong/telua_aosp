@@ -3065,13 +3065,15 @@ TOOL_SCHEMAS = [
         "type": "function",
         "function": {
             "name": "gerrit_get_change_diff",
-            "description": "Fetch unified code diff (Before/After lines with line numbers) for a Gerrit CL directly over HTTPS — works even without local source checkout. Omit file_path to get diffs of the top changed files.",
+            "description": "Fetch unified code diff (Before/After lines with line numbers) for a Gerrit CL directly over HTTPS — cached as plain multi-line .diff under ai_agent/data/gerrit_cache/. Prefer passing file_path for large CLs, or paginate with start_line/max_lines.",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "change_id": {"type": "string", "description": "Gerrit CL number (e.g. '123456') or Change-Id"},
-                    "file_path": {"type": "string", "description": "Optional specific file path from gerrit_get_change_detail (omit to fetch top changed files)"},
+                    "file_path": {"type": "string", "description": "Optional specific file path from gerrit_get_change_detail (recommended for large CLs)"},
                     "context_lines": {"type": "integer", "description": "Unchanged context lines around each hunk (default 8, max 30)"},
+                    "start_line": {"type": "integer", "description": "1-based start line for paginating large cached diffs (default 1)"},
+                    "max_lines": {"type": "integer", "description": "Max diff lines to return per call (default 400, max 800)"},
                 },
                 "required": ["change_id"],
             },

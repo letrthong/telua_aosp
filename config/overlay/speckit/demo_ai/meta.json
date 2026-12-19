@@ -1,0 +1,42 @@
+{
+  "slug": "demo_ai",
+  "title": "demo AI",
+  "source_type": "rtc",
+  "rtc_id": "",
+  "gerrit_cl": "",
+  "task_id": "",
+  "source_url": "",
+  "project": "",
+  "aosp_version": "",
+  "stage_states": {
+    "constitution": "approved",
+    "specify": "approved",
+    "plan": "draft",
+    "tasks": "draft",
+    "implement": "idle",
+    "verify": "idle",
+    "report": "idle"
+  },
+  "plan_spec_hash": "8cad31437294",
+  "tasks_spec_hash": "8cad31437294",
+  "retry_count": 0,
+  "exported_rst_path": "",
+  "exported_rst_at": "",
+  "created_at": "2026-12-10T17:08:31Z",
+  "updated_at": "2026-12-12T12:31:34Z",
+  "last_reject": null,
+  "reject_history": [
+    {
+      "from_stage": "tasks",
+      "to_stage": "plan",
+      "reason": "",
+      "at": "2026-12-11T15:30:20Z"
+    },
+    {
+      "from_stage": "plan",
+      "to_stage": "specify",
+      "reason": "",
+      "at": "2026-12-11T15:30:23Z"
+    }
+  ]
+}

@@ -1361,6 +1361,28 @@ class TestAgentToolsAndProviders(unittest.TestCase):
                 self.assertEqual(m_req.call_count, 1, "Second slice read must hit disk cache without another HTTPS request")
                 self.assertIn("cached", r2["source"])
                 self.assertIn("line_201", r2["content"])
+                # Cached file must be plain multi-line .txt (not 1-line escaped JSON)
+                txt_files = list(cache_dir.glob("file_*.txt"))
+                self.assertEqual(len(txt_files), 1)
+                self.assertGreater(len(txt_files[0].read_text(encoding="utf-8").splitlines()), 400)
+
+            # Also verify diff pagination + plain multi-line .diff cache (Bug 10)
+            big_diff_obj = {
+                "change_type": "MODIFIED",
+                "content": [{"b": [f"int v{i} = {i};" for i in range(1, 220)]}],
+            }
+            with patch.object(ai_gerrit, "_gerrit_cache_dir", return_value=cache_dir), \
+                 patch.object(ai_gerrit, "_resolve_gerrit_creds", return_value=(fake_creds, "")), \
+                 patch.object(ai_gerrit, "_gerrit_request", return_value=(True, big_diff_obj, "")) as m_diff:
+                ok_p1, d1, _ = ai_gerrit.fetch_gerrit_change_diff("99999", file_path="CarAudioService.java", start_line=1, max_lines=80)
+                ok_p2, d2, _ = ai_gerrit.fetch_gerrit_change_diff("99999", file_path="CarAudioService.java", start_line=81, max_lines=80)
+                self.assertTrue(ok_p1 and ok_p2)
+                self.assertEqual(m_diff.call_count, 1, "Second diff page must hit plain .diff disk cache")
+                self.assertIn("start_line=81", d1)
+                self.assertIn("int v120 = 120;", d2)
+                diff_files = list(cache_dir.glob("diff_*.diff"))
+                self.assertEqual(len(diff_files), 1)
+                self.assertGreater(len(diff_files[0].read_text(encoding="utf-8").splitlines()), 200)
 
     def test_chroma_sqlite_busy_retry_during_concurrent_sync(self):
         """_with_sqlite_retry recovers cleanly from transient SQLite 'database is locked' / 'busy' errors."""
