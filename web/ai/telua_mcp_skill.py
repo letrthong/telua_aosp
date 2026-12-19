@@ -1807,6 +1807,11 @@ def _new_progress(trigger: str) -> dict:
         "errors": 0,
         "last_error": "",
         "reader_threads": 0,
+        "embed_workers": 0,
+        "writer_threads": 0,
+        "batch_size": 50,
+        "ram_avail_gb": 0.0,
+        "ram_total_gb": 0.0,
         "cancel_requested": False,
         "result": None,
     }
@@ -1849,6 +1854,13 @@ def get_sync_progress() -> dict:
         return {"running": False, "phase": "idle"}
     end = p.get("finished_at") or time.time()
     elapsed = max(0.001, end - p["started_at"])
+    if p.get("running"):
+        try:
+            avail_gb, total_gb = _detect_available_ram_gb()
+            p["ram_avail_gb"] = avail_gb
+            p["ram_total_gb"] = total_gb
+        except Exception:
+            pass
     fps = p["files_processed"] / elapsed
     p["elapsed_s"] = round(elapsed, 1)
     p["files_per_s"] = round(fps, 1)
@@ -2097,6 +2109,7 @@ def _run_sync_pipeline(collection_name: str, incremental: bool) -> dict:
         reader_threads=n_readers,
         embed_workers=n_embed_workers,
         writer_threads=len(shard_specs),
+        batch_size=batch_size,
         ram_avail_gb=avail_ram_gb,
         ram_total_gb=total_ram_gb,
         shards=sorted(shard_specs.keys()),

@@ -1495,6 +1495,40 @@ function renderAIMcpSyncProgress(p) {
       : `${n(p.files_discovered)} files found…`;
   }
 
+  const hwEl = $("#ai-mcp-sync-progress-hw");
+  if (hwEl) {
+    const rCnt = Number(p.reader_threads || 0);
+    const eCnt = Number(p.embed_workers || 0);
+    const wCnt = Number(p.writer_threads || 1);
+    const totalThreads = 1 + rCnt + eCnt + wCnt; // +1 walker
+    const ramFree = Number(p.ram_avail_gb || 0);
+    const ramTot = Number(p.ram_total_gb || 0);
+    const bSz = Number(p.batch_size || 50);
+    const pills = [];
+    if (rCnt || eCnt || wCnt) {
+      pills.push(
+        `<span style="padding:1px 7px;border-radius:999px;background:rgba(88,166,255,0.12);border:1px solid rgba(88,166,255,0.35);color:#79c0ff;" ` +
+        `title="1 Walker + ${rCnt} Readers + ${eCnt} Parallel Embedders + ${wCnt} Shard Writers">` +
+        `🧵 Threads: <b>${totalThreads}</b> (${rCnt}R · ${eCnt}E · ${wCnt}W)</span>`
+      );
+      pills.push(
+        `<span style="padding:1px 7px;border-radius:999px;background:rgba(163,113,247,0.12);border:1px solid rgba(163,113,247,0.35);color:#d2a8ff;">` +
+        `📦 Batch: <b>${bSz}</b></span>`
+      );
+    }
+    if (ramFree > 0 || ramTot > 0) {
+      const ramColor = ramFree >= 12 ? "#3fb950" : (ramFree >= 6 ? "#d29922" : "#f85149");
+      const ramBg = ramFree >= 12 ? "rgba(63,185,80,0.12)" : (ramFree >= 6 ? "rgba(210,153,34,0.12)" : "rgba(248,81,73,0.12)");
+      const ramText = ramTot > 0 ? `${ramFree.toFixed(1)} / ${ramTot.toFixed(1)} GB free` : `${ramFree.toFixed(1)} GB free`;
+      pills.push(
+        `<span style="padding:1px 7px;border-radius:999px;background:${ramBg};border:1px solid ${ramColor}55;color:${ramColor};">` +
+        `💾 RAM: <b>${ramText}</b></span>`
+      );
+    }
+    hwEl.innerHTML = pills.join("");
+    hwEl.style.display = pills.length ? "flex" : "none";
+  }
+
   const stats = $("#ai-mcp-sync-progress-stats");
   if (stats) {
     stats.textContent =

@@ -2579,6 +2579,76 @@ esac
             agent_tools._CHAT_CTX.vdb_session_state = None
             agent_tools.invalidate_search_knowledge_cache()
 
+    def test_auto_sync_concurrency_scales_with_ram_and_parallel_embed(self):
+        """Verify RAM-based auto-scaling (8G/16G/32G+) and parallel pre-embedding in VectorDB sync."""
+        from web.ai import telua_mcp_skill
+
+        c_low = telua_mcp_skill._auto_sync_concurrency(avail_gb=4.0, cpu_count=16)
+        c_8g = telua_mcp_skill._auto_sync_concurrency(avail_gb=8.0, cpu_count=16)
+        c_16g = telua_mcp_skill._auto_sync_concurrency(avail_gb=16.0, cpu_count=16)
+        c_32g = telua_mcp_skill._auto_sync_concurrency(avail_gb=32.0, cpu_count=16)
+
+        self.assertEqual(c_low["embed_workers"], 1)
+        self.assertEqual(c_8g["embed_workers"], 2)
+        self.assertEqual(c_16g["embed_workers"], 4)
+        self.assertEqual(c_32g["embed_workers"], 8)
+        self.assertLess(c_low["readers"], c_8g["readers"])
+        self.assertLess(c_8g["readers"], c_16g["readers"])
+        self.assertLess(c_16g["readers"], c_32g["readers"])
+
+        # Verify parallel pre-embedding passes precomputed embeddings into 50-item upsert() batches
+        embed_batches = []
+        upserted_with_embs = []
+
+        class _FakeParallelVdb:
+            backend_name = "chroma"
+
+            def is_available(self):
+                return True, ""
+
+            def _compute_embeddings_off_lock(self, texts, col=None):
+                embed_batches.append(len(texts))
+                return [[0.5, 0.5] for _ in texts]
+
+            def upsert(self, ids, documents, metadatas, project="", aosp_version="", collection_name="", embeddings=None):
+                upserted_with_embs.append((len(ids), embeddings is not None and len(embeddings) == len(ids)))
+
+            def delete_ids(self, ids, project="", aosp_version="", collection_name=""):
+                return 0
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+            root = Path(td)
+            src_dir = root / "skills_120"
+            src_dir.mkdir(parents=True, exist_ok=True)
+            for i in range(120):
+                (src_dir / f"doc_{i:03d}.md").write_text(f"# Doc {i}\nBody {i}\n", encoding="utf-8")
+
+            fake_sources = [{
+                "id": "ram_src",
+                "name": "RAM Scale Source",
+                "project": "aosp_aaos",
+                "aosp_version": "",
+                "api_level": None,
+                "branch": "",
+                "visibility": "public",
+                "is_private": False,
+                "dir": src_dir,
+            }]
+            with patch.object(telua_mcp_skill, "_repo_root", return_value=root), \
+                 patch.object(telua_mcp_skill, "_pre_sync_git_sources", return_value={}), \
+                 patch.object(telua_mcp_skill, "_resolve_sources_with_fallback", return_value=fake_sources), \
+                 patch.object(telua_mcp_skill, "get_mcp_skill_config", return_value={"auto_git_pull": False}), \
+                 patch.object(telua_mcp_skill, "_detect_available_ram_gb", return_value=(16.0, 32.0)), \
+                 patch.object(telua_mcp_skill, "_load_skill_hashes", return_value={}), \
+                 patch.object(telua_mcp_skill, "_save_skill_hashes", return_value=None), \
+                 patch("web.ai.db.get_vector_db", return_value=_FakeParallelVdb()):
+                res = telua_mcp_skill.sync_skills_to_chroma(incremental=False)
+
+            self.assertTrue(res.get("ok"), f"Sync failed: {res}")
+            self.assertEqual(sum(n for n, _ in upserted_with_embs), 120)
+            self.assertTrue(all(has_e for _, has_e in upserted_with_embs), "All sub-batches should receive precomputed embeddings")
+            self.assertGreaterEqual(len(embed_batches), 3)
+
 
 if __name__ == "__main__":
     unittest.main()
