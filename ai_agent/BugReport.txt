@@ -23,6 +23,10 @@ Status:      FIXED & REMOVED:
 Note:        Bug numbers stay stable (no renumbering) for traceability with
              earlier commits and test names.
 ================================================================================
+Bug 
+ The diff output is cut off before the `CarAudioService` hunks. The cache stores each diff as one JSON line, so I'll try a regex that pulls a window around the relevant symbols.
+ 
+ 
 --------------------------------------------------------------------------------
 BUG-004 [P2][Maintainability] [OPEN]
 26+ silent "except Exception: pass" swallow errors; NO logging framework
