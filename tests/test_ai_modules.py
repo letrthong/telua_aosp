@@ -2583,18 +2583,25 @@ esac
         """Verify RAM-based auto-scaling (8G/16G/32G+) and parallel pre-embedding in VectorDB sync."""
         from web.ai import telua_mcp_skill
 
-        c_low = telua_mcp_skill._auto_sync_concurrency(avail_gb=4.0, cpu_count=16)
-        c_8g = telua_mcp_skill._auto_sync_concurrency(avail_gb=8.0, cpu_count=16)
-        c_16g = telua_mcp_skill._auto_sync_concurrency(avail_gb=16.0, cpu_count=16)
-        c_32g = telua_mcp_skill._auto_sync_concurrency(avail_gb=32.0, cpu_count=16)
+        c_low = telua_mcp_skill._auto_sync_concurrency(avail_gb=4.0, cpu_count=64)
+        c_8g = telua_mcp_skill._auto_sync_concurrency(avail_gb=8.0, cpu_count=64)
+        c_16g = telua_mcp_skill._auto_sync_concurrency(avail_gb=16.0, cpu_count=64)
+        c_32g = telua_mcp_skill._auto_sync_concurrency(avail_gb=32.0, cpu_count=64)
+        c_64g = telua_mcp_skill._auto_sync_concurrency(avail_gb=64.0, cpu_count=64)
+        c_320g = telua_mcp_skill._auto_sync_concurrency(avail_gb=320.0, cpu_count=64)
 
         self.assertEqual(c_low["embed_workers"], 1)
         self.assertEqual(c_8g["embed_workers"], 2)
         self.assertEqual(c_16g["embed_workers"], 4)
         self.assertEqual(c_32g["embed_workers"], 8)
+        self.assertEqual(c_64g["embed_workers"], 12)
+        self.assertEqual(c_320g["embed_workers"], 16)
+        self.assertEqual(c_320g["readers"], 32)
         self.assertLess(c_low["readers"], c_8g["readers"])
         self.assertLess(c_8g["readers"], c_16g["readers"])
         self.assertLess(c_16g["readers"], c_32g["readers"])
+        self.assertLess(c_32g["readers"], c_64g["readers"])
+        self.assertLess(c_64g["readers"], c_320g["readers"])
 
         # Verify parallel pre-embedding passes precomputed embeddings into 50-item upsert() batches
         embed_batches = []

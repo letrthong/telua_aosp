@@ -1980,12 +1980,26 @@ def _detect_available_ram_gb() -> Tuple[float, float]:
 
 
 def _auto_sync_concurrency(avail_gb: Optional[float] = None, cpu_count: Optional[int] = None) -> Dict[str, int]:
-    """Auto-scale reader threads, parallel embed workers, and batch size based on free RAM (8/16/32GB+) & CPU."""
+    """Auto-scale reader threads, parallel embed workers, and batch size based on free RAM (8/16/32/64/128GB+) & CPU."""
     if avail_gb is None:
         avail_gb, _tot = _detect_available_ram_gb()
     cpus = max(2, int(cpu_count or os.cpu_count() or 4))
+    if avail_gb >= 96.0:
+        # 128 GB - 320 GB+ AOSP build server
+        return {
+            "readers": min(32, max(8, cpus)),
+            "embed_workers": min(16, max(6, cpus // 2)),
+            "batch_size": 50,
+        }
+    if avail_gb >= 48.0:
+        # 64 GB workstation / server
+        return {
+            "readers": min(24, max(6, cpus)),
+            "embed_workers": min(12, max(4, cpus // 2)),
+            "batch_size": 50,
+        }
     if avail_gb >= 24.0:
-        # 32 GB+ class machine
+        # 32 GB class machine
         return {
             "readers": min(16, max(6, cpus)),
             "embed_workers": min(8, max(4, cpus // 2)),

@@ -1523,7 +1523,7 @@ function renderAIMcpSyncProgress(p) {
       const ramText = ramTot > 0 ? `${ramFree.toFixed(1)} / ${ramTot.toFixed(1)} GB free` : `${ramFree.toFixed(1)} GB free`;
       pills.push(
         `<span style="padding:1px 7px;border-radius:999px;background:${ramBg};border:1px solid ${ramColor}55;color:${ramColor};cursor:help;" ` +
-        `title="Live available system RAM used to auto-scale Readers & Parallel Embedders (<6G: 1E, 8G: 2E, 16G: 4E, 32G+: 8E)">` +
+        `title="Live available system RAM used to auto-scale Readers & Parallel Embedders (<6G: 1E, 8G: 2E, 16G: 4E, 32G: 8E, 64G: 12E, 128G+: 16E, capped by CPU cores)">` +
         `💾 RAM: <b>${ramText}</b></span>`
       );
     }
