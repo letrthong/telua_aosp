@@ -1506,6 +1506,13 @@ function renderAIMcpSyncProgress(p) {
     const bSz = Number(p.batch_size || 50);
     const pills = [];
     if (rCnt || eCnt || wCnt) {
+      if (p.embedding_model) {
+        pills.push(
+          `<span style="padding:1px 7px;border-radius:999px;background:rgba(56,139,253,0.12);border:1px solid rgba(56,139,253,0.35);color:#58a6ff;cursor:help;" ` +
+          `title="Active embedding model loaded from VectorDB config (AI Config → Embedding Model)">` +
+          `🧬 Model: <b>${esc(p.embedding_model)}</b></span>`
+        );
+      }
       pills.push(
         `<span style="padding:1px 7px;border-radius:999px;background:rgba(88,166,255,0.12);border:1px solid rgba(88,166,255,0.35);color:#79c0ff;cursor:help;" ` +
         `title="Auto-scaled sync threads: 1 Walker + ${rCnt} Readers (file scan/AST chunking) + ${eCnt} Parallel Embedders (vector compute) + ${wCnt} Shard Writer(s) (SQLite/HNSW commit)">` +

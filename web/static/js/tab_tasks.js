@@ -259,16 +259,16 @@ function renderTasksList() {
     const isReviewFilterActive = _tasksSubtab === "review" && _tasksReviewStatus !== "all";
     const extraBtn = isReviewFilterActive
       ? `<div style="margin-top:10px;">` +
-          `<button class="btn primary" id="btn-tasks-reset-review-filter" style="font-size:11px;">` +
-            `📋 Xem tất cả Review Tasks` +
-          `</button>` +
-        `</div>`
+      `<button class="btn primary" id="btn-tasks-reset-review-filter" style="font-size:11px;">` +
+      `📋 Xem tất cả Review Tasks` +
+      `</button>` +
+      `</div>`
       : (_tasksScope !== "all" && hiddenTotal > 0)
         ? `<div style="margin-top:10px;">` +
-            `<button class="btn primary" id="btn-tasks-show-all-hint" style="font-size:11px;">` +
-              `📋 Xem tất cả ${hiddenTotal} task` + (quarterCnt ? ` (gồm ${quarterCnt} task 3M Roadmap)` : "") +
-            `</button>` +
-          `</div>`
+        `<button class="btn primary" id="btn-tasks-show-all-hint" style="font-size:11px;">` +
+        `📋 Xem tất cả ${hiddenTotal} task` + (quarterCnt ? ` (gồm ${quarterCnt} task 3M Roadmap)` : "") +
+        `</button>` +
+        `</div>`
         : "";
     const scopeHint = isReviewFilterActive
       ? `Không có Review Task nào ở trạng thái "${(TASK_REVIEW_STATUS_META[_tasksReviewStatus]?.label || _tasksReviewStatus)}".`
@@ -277,9 +277,9 @@ function renderTasksList() {
         : "Không có task nào khớp bộ lọc hiện tại.");
     container.innerHTML =
       `<div class="flow-card" style="text-align:center;padding:28px 16px;opacity:0.9;">` +
-        `<div style="font-size:24px;margin-bottom:6px;">📋</div>` +
-        `<div class="meta">${esc(scopeHint)}</div>` +
-        extraBtn +
+      `<div style="font-size:24px;margin-bottom:6px;">📋</div>` +
+      `<div class="meta">${esc(scopeHint)}</div>` +
+      extraBtn +
       `</div>`;
     $("#btn-tasks-reset-review-filter")?.addEventListener("click", () => {
       _tasksReviewStatus = "all";
@@ -454,9 +454,9 @@ function renderTasksList() {
           </div>
           <div style="display:flex;gap:4px;flex-shrink:0;">
             ${[25, 50, 75, 100].map(v =>
-              `<button class="btn ghost task-btn-pct" data-id="${esc(t.id)}" data-pct="${v}"
+      `<button class="btn ghost task-btn-pct" data-id="${esc(t.id)}" data-pct="${v}"
                 style="font-size:10px;padding:2px 6px;${prog === v ? "border-color:var(--accent);color:var(--accent);" : ""}">${v}%</button>`
-            ).join("")}
+    ).join("")}
           </div>
         </div>
       </div>
@@ -787,8 +787,8 @@ function renderDailyDigest() {
   if (!_digestData.loaded) {
     container.innerHTML =
       `<div class="flow-card" style="text-align:center;padding:28px 16px;opacity:0.9;">` +
-        `<div style="font-size:24px;margin-bottom:6px;">📬</div>` +
-        `<div class="meta">Đang tải Email &amp; tin nhắn MS Teams…</div>` +
+      `<div style="font-size:24px;margin-bottom:6px;">📬</div>` +
+      `<div class="meta">Đang tải Email &amp; tin nhắn MS Teams…</div>` +
       `</div>`;
     return;
   }
@@ -799,8 +799,8 @@ function renderDailyDigest() {
       : (_digestData.email?.error || _digestData.teams?.error || "Chưa có dữ liệu Email / MS Teams.");
     container.innerHTML =
       `<div class="flow-card" style="text-align:center;padding:28px 16px;opacity:0.9;">` +
-        `<div style="font-size:24px;margin-bottom:6px;">📬</div>` +
-        `<div class="meta">${esc(hint)}</div>` +
+      `<div style="font-size:24px;margin-bottom:6px;">📬</div>` +
+      `<div class="meta">${esc(hint)}</div>` +
       `</div>`;
     return;
   }
@@ -817,23 +817,23 @@ function renderDailyDigest() {
       : "";
     return (
       `<div class="flow-card digest-item-card" style="padding:11px 14px;border-left:3px solid ${accent};">` +
-        `<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap;">` +
-          `<div style="flex:1;min-width:240px;">` +
-            `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:4px;">` +
-              `<span class="chip" style="font-size:10px;padding:1px 6px;background:${isEmail ? "rgba(88,166,255,0.16)" : "rgba(188,140,255,0.16)"};color:${accent};font-weight:700;">${srcLabel}</span>` +
-              `<strong style="font-size:13px;">${esc(it.subject)}</strong>` +
-              unreadChip +
-              groupChip +
-              `<span class="chip" style="font-size:10px;padding:1px 6px;">👤 ${esc(it.sender)}</span>` +
-              (it.date ? `<span class="meta mono" style="font-size:10px;">🕒 ${esc(it.date)}</span>` : "") +
-            `</div>` +
-            `<div class="meta" style="font-size:11.5px;white-space:pre-wrap;word-break:break-word;line-height:1.45;">${esc(it.preview || "(empty)")}</div>` +
-          `</div>` +
-          `<div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">` +
-            `<button type="button" class="btn ghost digest-btn-to-task" data-idx="${idx}" style="font-size:11px;padding:3px 8px;" title="Tạo Task từ nội dung này">➕ Task</button>` +
-            `<button type="button" class="btn ghost digest-btn-ask-ai" data-idx="${idx}" style="font-size:11px;padding:3px 8px;" title="Nhờ AI Agent tóm tắt / gợi ý trả lời">🤖 AI</button>` +
-          `</div>` +
-        `</div>` +
+      `<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:10px;flex-wrap:wrap;">` +
+      `<div style="flex:1;min-width:240px;">` +
+      `<div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;margin-bottom:4px;">` +
+      `<span class="chip" style="font-size:10px;padding:1px 6px;background:${isEmail ? "rgba(88,166,255,0.16)" : "rgba(188,140,255,0.16)"};color:${accent};font-weight:700;">${srcLabel}</span>` +
+      `<strong style="font-size:13px;">${esc(it.subject)}</strong>` +
+      unreadChip +
+      groupChip +
+      `<span class="chip" style="font-size:10px;padding:1px 6px;">👤 ${esc(it.sender)}</span>` +
+      (it.date ? `<span class="meta mono" style="font-size:10px;">🕒 ${esc(it.date)}</span>` : "") +
+      `</div>` +
+      `<div class="meta" style="font-size:11.5px;white-space:pre-wrap;word-break:break-word;line-height:1.45;">${esc(it.preview || "(empty)")}</div>` +
+      `</div>` +
+      `<div style="display:flex;align-items:center;gap:6px;flex-shrink:0;">` +
+      `<button type="button" class="btn ghost digest-btn-to-task" data-idx="${idx}" style="font-size:11px;padding:3px 8px;" title="Tạo Task từ nội dung này">➕ Task</button>` +
+      `<button type="button" class="btn ghost digest-btn-ask-ai" data-idx="${idx}" style="font-size:11px;padding:3px 8px;" title="Nhờ AI Agent tóm tắt / gợi ý trả lời">🤖 AI</button>` +
+      `</div>` +
+      `</div>` +
       `</div>`
     );
   }).join("");
@@ -1202,8 +1202,8 @@ async function askAIReviewToRst(task) {
 
   const gerritStep = clId
     ? `1. **Full File Context (Before & After — Remote Gerrit Only)**:\n` +
-      `   - **NOTE — LOCAL REPO USUALLY DOES NOT HAVE GERRIT CL CODE:** Do NOT assume the local workspace has this unmerged Gerrit CL (or even has this repository checked out locally). Do NOT waste tool calls grepping/reading local files for symbols introduced by this CL.\n` +
-      `   - Use \`gerrit_get_change_detail\`, \`gerrit_get_change_diff\`, and \`gerrit_get_file_content\` (both current patchset and \`parent=true\`) for CL #${clId}${task.project ? ` (project: ${task.project})` : ""}${task.gerrit_branch ? ` (branch: ${task.gerrit_branch})` : ""} to inspect the full surrounding class/method context (locks, lifecycle, state machine) — fetched data is automatically cached under \`ai_agent/data/gerrit_cache/\` for fast multi-slice reads.\n`
+    `   - **NOTE — LOCAL REPO USUALLY DOES NOT HAVE GERRIT CL CODE:** Do NOT assume the local workspace has this unmerged Gerrit CL (or even has this repository checked out locally). Do NOT waste tool calls grepping/reading local files for symbols introduced by this CL.\n` +
+    `   - Use \`gerrit_get_change_detail\`, \`gerrit_get_change_diff\`, and \`gerrit_get_file_content\` (both current patchset and \`parent=true\`) for CL #${clId}${task.project ? ` (project: ${task.project})` : ""}${task.gerrit_branch ? ` (branch: ${task.gerrit_branch})` : ""} to inspect the full surrounding class/method context (locks, lifecycle, state machine) — fetched data is automatically cached under \`ai_agent/data/gerrit_cache/\` for fast multi-slice reads.\n`
     : `1. **Full File Context**: Read the full relevant source files for Review Ticket [${task.id}] "${task.title}"${task.project ? ` (project: ${task.project})` : ""} via \`read_file\` or \`gerrit_get_file_content\`.\n`;
 
   const rtcMatch = `${task.title || ""} ${task.notes || ""}`.match(/\b(?:RTC|WI|WorkItem)\s*[-#:]?\s*(\d{4,10})\b/i);
@@ -1896,7 +1896,7 @@ async function loadTasksCalendar() {
       }
       bodyEl.innerHTML =
         `<div class="meta" style="font-size:11px;">` +
-          `Chưa kết nối lịch họp. Bấm <b>⚙ Connect</b> để cấu hình <b>Outlook (Graph Token có quyền <code>Calendars.Read</code> hoặc Outlook Desktop COM)</b>.` +
+        `Chưa kết nối lịch họp. Bấm <b>⚙ Connect</b> để cấu hình <b>Outlook (Graph Token có quyền <code>Calendars.Read</code> hoặc Outlook Desktop COM)</b>.` +
         `</div>`;
       return;
     }

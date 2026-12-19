@@ -458,9 +458,9 @@ def purge_removed_sources(removed_sources: List[dict], collection_name: str = "t
     if not removed_sources:
         return {"deleted_docs": 0, "dropped_shards": [], "purged_hashes": 0}
     try:
-        from .db import get_vector_db, shard_key as _shard_key
+        from .db import get_vector_db, get_vector_db_config, shard_key as _shard_key
     except ImportError:
-        from db import get_vector_db, shard_key as _shard_key
+        from db import get_vector_db, get_vector_db_config, shard_key as _shard_key
 
     vdb = get_vector_db(base_dir=_repo_root() / "ai_agent" / "data")
     backend = vdb.backend_name
@@ -2043,9 +2043,9 @@ def _run_sync_pipeline(collection_name: str, incremental: bool) -> dict:
 
     from .code_structure_engine import CodeStructureEngine
     try:
-        from .db import get_vector_db, shard_key as _shard_key
+        from .db import get_vector_db, get_vector_db_config, shard_key as _shard_key
     except ImportError:
-        from db import get_vector_db, shard_key as _shard_key
+        from db import get_vector_db, get_vector_db_config, shard_key as _shard_key
 
     avail_ram_gb, total_ram_gb = _detect_available_ram_gb()
     auto_conc = _auto_sync_concurrency(avail_gb=avail_ram_gb)
@@ -2095,6 +2095,11 @@ def _run_sync_pipeline(collection_name: str, incremental: bool) -> dict:
     }
 
     db_backend = vdb.backend_name
+    try:
+        vdb_cfg_now = get_vector_db_config()
+        embed_model_now = str((vdb_cfg_now.get("embedding") or {}).get("model") or "all-MiniLM-L6-v2")
+    except Exception:
+        embed_model_now = "all-MiniLM-L6-v2"
     previous_hashes = _load_skill_hashes(backend=db_backend)  # isolated per VectorDB backend
 
     # Self-healing incremental sync: if a source has stale "ghost" hashes in mcp_skills_hashes_*.json
@@ -2128,6 +2133,7 @@ def _run_sync_pipeline(collection_name: str, incremental: bool) -> dict:
     _prog_set(
         phase="indexing",
         backend=db_backend,
+        embedding_model=embed_model_now,
         sources_total=len(sources),
         reader_threads=n_readers,
         embed_workers=n_embed_workers,
