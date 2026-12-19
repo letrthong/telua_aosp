@@ -28,6 +28,7 @@ Bug 10
  
  Bug 11
   Thinking (step 6/64)… có thể hiện think gì nếu quá 60 giây ?
+         (empty response)
  bug 12
  Kết luận ngắn
 VectorDB đang hoạt động. Lần này cả 3 query, kể cả câu dài CarAudioService restriction mode LIMITED NONE, trả về trong vài giây và không bị timeout. Mình đoán 2 lần timeout trước là do cold-start model embedding hoặc shard bận, nhưng mình không kiểm chứng được nguyên nhân.
