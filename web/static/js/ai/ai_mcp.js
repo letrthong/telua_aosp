@@ -1528,10 +1528,17 @@ function renderAIMcpSyncProgress(p) {
       const ramColor = ramFree >= 12 ? "#3fb950" : (ramFree >= 6 ? "#d29922" : "#f85149");
       const ramBg = ramFree >= 12 ? "rgba(63,185,80,0.12)" : (ramFree >= 6 ? "rgba(210,153,34,0.12)" : "rgba(248,81,73,0.12)");
       const ramText = ramTot > 0 ? `${ramFree.toFixed(1)} / ${ramTot.toFixed(1)} GB free` : `${ramFree.toFixed(1)} GB free`;
+      const procNow = Number(p.proc_ram_gb || 0);
+      const procPeak = Number(p.proc_ram_peak_gb || 0);
+      const ramMin = Number(p.ram_min_avail_gb || 0);
+      const procSeg = procPeak > 0
+        ? ` · Used: <b>${procNow > 0 ? procNow.toFixed(2) : procPeak.toFixed(2)} GB</b> (Peak <b>${procPeak.toFixed(2)} GB</b>)`
+        : (procNow > 0 ? ` · Used: <b>${procNow.toFixed(2)} GB</b>` : "");
+      const minTip = ramMin > 0 ? ` | Lowest free RAM during sync: ${ramMin.toFixed(1)} GB` : "";
       pills.push(
         `<span style="padding:1px 7px;border-radius:999px;background:${ramBg};border:1px solid ${ramColor}55;color:${ramColor};cursor:help;" ` +
-        `title="Live available system RAM used to auto-scale Readers & Parallel Embedders (<6G: 1E, 8G: 2E, 16G: 4E, 32G: 8E, 64G: 12E, 128G+: 16E, capped by CPU cores)">` +
-        `💾 RAM: <b>${ramText}</b></span>`
+        `title="Live available system RAM & Telua process RSS / Peak RAM during sync${minTip} (<6G: 1E, 8G: 2E, 16G: 4E, 32G: 8E, 64G: 12E, 128G+: 16E)">` +
+        `💾 RAM: <b>${ramText}</b>${procSeg}</span>`
       );
     }
     hwEl.innerHTML = pills.join("");

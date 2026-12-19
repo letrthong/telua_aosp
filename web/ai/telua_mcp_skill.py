@@ -1816,6 +1816,9 @@ def _new_progress(trigger: str) -> dict:
         "batch_size": 50,
         "ram_avail_gb": 0.0,
         "ram_total_gb": 0.0,
+        "ram_min_avail_gb": 0.0,
+        "proc_ram_gb": 0.0,
+        "proc_ram_peak_gb": 0.0,
         "cancel_requested": False,
         "result": None,
     }
@@ -1868,6 +1871,22 @@ def get_sync_progress() -> dict:
             avail_gb, total_gb = _detect_available_ram_gb()
             p["ram_avail_gb"] = avail_gb
             p["ram_total_gb"] = total_gb
+            rss_gb, hwm_gb = _detect_process_ram_gb()
+            if rss_gb > 0:
+                p["proc_ram_gb"] = rss_gb
+            if p.get("running"):
+                with _SYNC_STATE_LOCK:
+                    prev_peak = float(_SYNC_PROGRESS.get("proc_ram_peak_gb") or 0.0)
+                    new_peak = max(prev_peak, rss_gb, hwm_gb)
+                    _SYNC_PROGRESS["proc_ram_gb"] = rss_gb
+                    _SYNC_PROGRESS["proc_ram_peak_gb"] = round(new_peak, 2)
+                    prev_min = float(_SYNC_PROGRESS.get("ram_min_avail_gb") or 0.0)
+                    new_min = avail_gb if prev_min <= 0 else min(prev_min, avail_gb)
+                    _SYNC_PROGRESS["ram_min_avail_gb"] = round(new_min, 1)
+                    p["proc_ram_peak_gb"] = _SYNC_PROGRESS["proc_ram_peak_gb"]
+                    p["ram_min_avail_gb"] = _SYNC_PROGRESS["ram_min_avail_gb"]
+            elif not p.get("proc_ram_peak_gb") and (rss_gb > 0 or hwm_gb > 0):
+                p["proc_ram_peak_gb"] = round(max(rss_gb, hwm_gb), 2)
         except Exception:
             pass
     fps = p["files_processed"] / elapsed
@@ -1927,6 +1946,53 @@ def _pre_sync_git_sources(cfg: dict, timeout_s: int = 20) -> dict:
         except Exception as exc:
             summary["warnings"].append({"id": sid, "message": str(exc)})
     return summary
+
+
+def _detect_process_ram_gb() -> Tuple[float, float]:
+    """Return (current_rss_gb, peak_rss_gb) for this Telua web process (Linux /proc/self/status & Windows)."""
+    # 1. Linux /proc/self/status (VmRSS = current, VmHWM = kernel high-water-mark peak)
+    try:
+        st = Path("/proc/self/status")
+        if st.is_file():
+            rss_kb = 0
+            hwm_kb = 0
+            for line in st.read_text(encoding="utf-8", errors="ignore").splitlines():
+                if line.startswith("VmRSS:"):
+                    rss_kb = int(line.split()[1])
+                elif line.startswith("VmHWM:"):
+                    hwm_kb = int(line.split()[1])
+            if rss_kb > 0 or hwm_kb > 0:
+                return round(rss_kb / (1024.0 * 1024.0), 2), round(hwm_kb / (1024.0 * 1024.0), 2)
+    except Exception:
+        pass
+    # 2. Windows GetProcessMemoryInfo
+    if os.name == "nt":
+        try:
+            import ctypes
+
+            class _PMC(ctypes.Structure):
+                _fields_ = [
+                    ("cb", ctypes.c_ulong),
+                    ("PageFaultCount", ctypes.c_ulong),
+                    ("PeakWorkingSetSize", ctypes.c_size_t),
+                    ("WorkingSetSize", ctypes.c_size_t),
+                    ("QuotaPeakPagedPoolUsage", ctypes.c_size_t),
+                    ("QuotaPagedPoolUsage", ctypes.c_size_t),
+                    ("QuotaPeakNonPagedPoolUsage", ctypes.c_size_t),
+                    ("QuotaNonPagedPoolUsage", ctypes.c_size_t),
+                    ("PagefileUsage", ctypes.c_size_t),
+                    ("PeakPagefileUsage", ctypes.c_size_t),
+                ]
+
+            pmc = _PMC()
+            pmc.cb = ctypes.sizeof(_PMC)
+            hproc = ctypes.windll.kernel32.GetCurrentProcess()
+            if ctypes.windll.psapi.GetProcessMemoryInfo(hproc, ctypes.byref(pmc), pmc.cb):
+                gb = 1024.0 ** 3
+                return round(pmc.WorkingSetSize / gb, 2), round(pmc.PeakWorkingSetSize / gb, 2)
+        except Exception:
+            pass
+    return 0.0, 0.0
 
 
 def _detect_available_ram_gb() -> Tuple[float, float]:
