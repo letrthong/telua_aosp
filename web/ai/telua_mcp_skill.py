@@ -1936,6 +1936,22 @@ def _skill_doc_id(s_id: str, rel: str) -> str:
     return f"skill_{s_id}_{clean_rel}"
 
 
+def _sync_ram_log(stage: str, detail: str = "") -> None:
+    """Emit a concise, timestamped RAM & progress telemetry line to stderr (.telua_web.log)."""
+    try:
+        avail_gb, total_gb = _detect_available_ram_gb()
+        rss_gb, hwm_gb = _detect_process_ram_gb()
+        ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        det = f" {detail}" if detail else ""
+        sys.stderr.write(
+            f"[{ts}] [Telua Sync] {stage}{det} | "
+            f"RAM free={avail_gb:.1f}/{total_gb:.1f}GB | RSS={rss_gb:.2f}GB (Peak {hwm_gb:.2f}GB)\n"
+        )
+        sys.stderr.flush()
+    except Exception:
+        pass
+
+
 def _pre_sync_git_sources(cfg: dict, timeout_s: int = 20) -> dict:
     """Best-effort `git clone / pull --ff-only` for enabled sources with a repo_url before VectorDB sync.
 
@@ -1958,14 +1974,17 @@ def _pre_sync_git_sources(cfg: dict, timeout_s: int = 20) -> dict:
         sid = str(src.get("id") or "").strip()
         if not sid:
             continue
+        _sync_ram_log("GIT_PULL", f"source={sid} timeout={timeout_s}s")
         try:
             ok, msg, meta = sync_git_source(source_id=sid, timeout_s=timeout_s)
             if ok:
                 summary["synced"].append({"id": sid, "action": meta.get("action", "pull"), "message": msg})
             else:
                 summary["warnings"].append({"id": sid, "message": msg})
+                _sync_ram_log("GIT_PULL_SKIP", f"source={sid} reason={str(msg)[:120]}")
         except Exception as exc:
             summary["warnings"].append({"id": sid, "message": str(exc)})
+            _sync_ram_log("GIT_PULL_SKIP", f"source={sid} reason={str(exc)[:120]}")
     return summary
 
 
@@ -2240,6 +2259,13 @@ def _run_sync_pipeline(collection_name: str, incremental: bool) -> dict:
         ram_effective_gb=round(eff_ram_gb, 1),
         shards=sorted(shard_specs.keys()),
     )
+    cap_str = f"{ram_limit_gb}GB" if ram_limit_gb > 0 else "Unlimited"
+    _sync_ram_log(
+        "START",
+        f"model={embed_model_now} sources={len(sources)} shards={len(shard_specs)} "
+        f"threads={n_readers}R/{n_embed_workers}E/{len(shard_specs)}W batch={batch_size} "
+        f"cap={cap_str} eff={eff_ram_gb:.1f}GB incremental={incremental}",
+    )
 
     file_q: "queue.Queue" = queue.Queue(maxsize=50000)
     abort = threading.Event()
@@ -2264,6 +2290,12 @@ def _run_sync_pipeline(collection_name: str, incremental: bool) -> dict:
                 _save_skill_hashes(current_hashes, backend=db_backend)
                 last_hash_save[0] = now
                 _prog_event(f"💾 Checkpointed {len(current_hashes):,} file hashes to disk")
+                with _SYNC_STATE_LOCK:
+                    fp_n = _SYNC_PROGRESS.get("files_processed", 0)
+                    fd_n = _SYNC_PROGRESS.get("files_discovered", 0)
+                    cw_n = _SYNC_PROGRESS.get("chunks_written", 0)
+                    bw_n = _SYNC_PROGRESS.get("batches_written", 0)
+                _sync_ram_log("PROGRESS", f"files={fp_n}/{fd_n} chunks={cw_n} batches={bw_n}")
 
     # ---------------- walker ----------------
     source_size_acc: Dict[str, dict] = {}
@@ -2641,6 +2673,7 @@ def _run_sync_pipeline(collection_name: str, incremental: bool) -> dict:
         if shared_embed_pool is not None:
             shared_embed_pool.shutdown(wait=True)
         # Release all pooled sync ONNX sessions and return freed glibc heap arenas to Linux OS
+        freed_s = 0
         try:
             from .db.embeddings import release_sync_bge_sessions
             freed_s = release_sync_bge_sessions()
@@ -2649,6 +2682,12 @@ def _run_sync_pipeline(collection_name: str, incremental: bool) -> dict:
         except Exception:
             import gc
             gc.collect()
+        p_end = get_sync_progress()
+        _sync_ram_log(
+            "DONE",
+            f"cancelled={_SYNC_CANCEL.is_set()} indexed={p_end.get('files_indexed', 0)} "
+            f"chunks={p_end.get('chunks_written', 0)} elapsed={p_end.get('elapsed_s', 0)}s freed_onnx={freed_s}",
+        )
 
     try:
         checkpoint_hashes(force=True)
