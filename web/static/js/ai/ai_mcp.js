@@ -1358,6 +1358,11 @@ async function loadAIMcpStatus() {
         schedSel.value = String(intH || "3");
       }
     }
+    const ramLimSel = $("#ai-mcp-ram-limit-select");
+    if (ramLimSel && cfgRes?.config) {
+      const lim = cfgRes.config.sync_max_ram_gb;
+      ramLimSel.value = (lim !== undefined && lim !== null) ? String(lim) : "64";
+    }
 
     const info = $("#ai-mcp-sync-info");
     if (info) {
@@ -1531,14 +1536,17 @@ function renderAIMcpSyncProgress(p) {
       const procNow = Number(p.proc_ram_gb || 0);
       const procPeak = Number(p.proc_ram_peak_gb || 0);
       const ramMin = Number(p.ram_min_avail_gb || 0);
+      const ramLim = Number(p.ram_limit_gb ?? 64);
+      const limSeg = ramLim > 0 ? ` · Cap: ${ramLim} GB` : "";
       const procSeg = procPeak > 0
         ? ` · Used: <b>${procNow > 0 ? procNow.toFixed(2) : procPeak.toFixed(2)} GB</b> (Peak <b>${procPeak.toFixed(2)} GB</b>)`
         : (procNow > 0 ? ` · Used: <b>${procNow.toFixed(2)} GB</b>` : "");
       const minTip = ramMin > 0 ? ` | Lowest free RAM during sync: ${ramMin.toFixed(1)} GB` : "";
+      const capTip = ramLim > 0 ? ` | Configured cap: ${ramLim} GB (effective: min(${ramLim}, free))` : " | Configured cap: Unlimited";
       pills.push(
         `<span style="padding:1px 7px;border-radius:999px;background:${ramBg};border:1px solid ${ramColor}55;color:${ramColor};cursor:help;" ` +
-        `title="Live available system RAM & Telua process RSS / Peak RAM during sync${minTip} (<6G: 1E, 8G: 2E, 16G: 4E, 32G: 8E, 64G: 12E, 128G+: 16E)">` +
-        `💾 RAM: <b>${ramText}</b>${procSeg}</span>`
+        `title="Live available system RAM & Telua process RSS / Peak RAM during sync${capTip}${minTip}">` +
+        `💾 RAM: <b>${ramText}</b>${limSeg}${procSeg}</span>`
       );
     }
     hwEl.innerHTML = pills.join("");

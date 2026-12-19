@@ -37,12 +37,18 @@ When assisting a developer, **ALWAYS prefer using `telua` (or `./build_apk.sh`) 
 │   ├── telua_web.py          # Flask application entrypoint & REST routing
 │   ├── telua_web_bi.py       # Business Intelligence & multi-tab workbook engine
 │   ├── telua_web_power_controls.py # Dual-output hardware relay control (Main Power + ACC)
-│   ├── ai/                   # AI Agent & MCP Knowledge subsystem
-│   │   ├── telua_web_ai.py   # AI Agent loop, tool executors, token guardrails & monthly usage tracker
-│   │   ├── code_structure_engine.py # AST & Pygments Perception Engine: outline, method extract, snap
-│   │   └── telua_mcp_skill.py # Multi-source MCP skills scanner, A12-A16 versioning & ChromaDB synchronizer
+│   ├── ai/                   # AI Agent, Spec-Kit Flow, Bugs Triage & Hybrid RAG subsystem
+│   │   ├── telua_web_ai.py   # AI Agent SSE ReAct loop (5s heartbeat, 360s cap, Turn-1-only context, empty-retry)
+│   │   ├── ai_agent_session.py # Session tool cache, loop breaker & New Session reset
+│   │   ├── agent_tools.py    # Tool executors (search_knowledge 12-20s + DEGRADED BM25 fallback + session dedup)
+│   │   ├── telua_web_flow.py # Spec-Kit Flow engine (HLD/LLD Plan, Clarify A/B/C, Sphinx .rst export)
+│   │   ├── telua_web_bugs.py # 5-stage Bugs & in-memory Logcat OK-vs-FAIL diff triage + Sphinx .rst export
+│   │   ├── ai_gerrit.py      # Remote Gerrit HTTPS client with plain multi-line .diff/.txt disk cache & pagination
+│   │   ├── code_structure_engine.py # Lexical brace-depth & AST chunker (Java/C++/Python + tiny-method coalescing)
+│   │   ├── db/               # Sharded ChromaDB + BM25s RRF + reader-priority + thread-local ONNX embeddings + Weaviate
+│   │   └── telua_mcp_skill.py # Multi-source MCP skills & RAM-aware adaptive VectorDB synchronizer (4G–320G+)
 │   └── static/               # Web frontend UI (HTML, CSS, vanilla JS tabs)
-├── ai_agent/data/            # Persistent ChromaDB vector database (git-ignored, 'telua_knowledge')
+├── ai_agent/data/            # Persistent sharded ChromaDB/BM25s (`shards/`) & Gerrit disk cache (`gerrit_cache/`, git-ignored)
 ├── repos/                    # External cloned MCP skills repositories (git-ignored, e.g. claude-code-java)
 ├── requirements.txt          # Python dependencies (cryptography, flask, sphinx, chromadb)
 ├── sphinx/                   # Sphinx Doc-as-Code modular template & build scripts
@@ -93,7 +99,9 @@ When the user asks you to perform a task, map their intent to the corresponding 
 | **Link Java AI Skills** | `telua java skill` | Links `.skill/java/` knowledge base (`telua_skill` + `claude-code-java`) into workspace |
 | **Config Manager & AI Web UI** | `telua web [start\|stop\|status\|restart\|log]` | Launches Flask Web UI with AI Agent, BI Studio & Power Switch |
 | **Launch AI Autonomous Coding Agent** | `telua web start` → navigate to `http://<host>:5000` → **🤖 AI Agent** | Interactive agent loop with line-chunked file I/O, auto-coding & vector search |
-| **Sync MCP Skills to ChromaDB** | Web UI → `⚙ Config` → `🔄 Sync to ChromaDB` (or `POST /api/ai/mcp/sync`) | Indexes 134 skills into local vector DB (`ai_agent/data`) |
+| **Sync MCP Skills to ChromaDB** | Web UI → `⚙ Config` → `🔄 Sync to ChromaDB` (or `POST /api/ai/mcp/sync`) | RAM-aware adaptive parallel sync (`4G–320G+`), `as_completed()` 50-chunk commits, skips `assets/prebuilts/testdata` |
+| **Bugs & Logcat Triage** | Web UI → **🐛 Bugs** (`POST /api/bugs/compare-logcat`) | 5-stage triage (`Evidence → Verify & Docs`) + in-memory 1-file / OK-vs-FAIL Drain-style diff + Sphinx `.rst` export |
+| **AI Gerrit Code Review** | Web UI → **📋 Tasks → Review Tasks → 🤖 AI Review** | Remote Gerrit `.diff`/`.txt` cache + `start_line`/`max_lines` pagination + IBM RTC + VectorDB big-picture `.rst` |
 | **Control Bench Relay Power** | Web UI → **⚡ Hardware Power** (or `POST /api/power/set`) | Toggles Main Power / ACC Ignition and logs power state |
 | **Private Config Encryption** | `telua crypto [status\|enc\|dec]` (or `tel enc` / `tel dec`) | Checks, encrypts, or decrypts private configs in `config/overlay/` |
 | **Sphinx Doc-as-Code Manager** | `telua docs [init -t <tpl>\|sync\|build\|clean\|start\|check]` | Initializes template (`basic`, `architecture`, `minimal`, `api`), syncs metadata & builds HTML |

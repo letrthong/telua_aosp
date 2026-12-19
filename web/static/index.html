@@ -3568,7 +3568,7 @@
 
             <div
               style="display:flex;gap:12px;align-items:center;margin-bottom:8px;flex-wrap:wrap;background:rgba(255,255,255,0.03);padding:8px 10px;border-radius:8px;border:1px solid var(--border);">
-              <div style="flex:1;min-width:240px;">
+              <div style="flex:1;min-width:220px;">
                 <label class="meta" style="display:block;margin-bottom:4px;font-size:11px;color:var(--text);">⏱
                   Auto-Sync
                   &amp; Indexing Schedule:</label>
@@ -3581,9 +3581,23 @@
                   <option value="manual">🛑 Manual sync only</option>
                 </select>
               </div>
+              <div style="min-width:170px;">
+                <label class="meta" style="display:block;margin-bottom:4px;font-size:11px;color:var(--text);"
+                  title="Maximum RAM budget for VectorDB sync. Backend auto-scales threads using min(Limit, actual free RAM).">💾
+                  Max Sync RAM Limit:</label>
+                <select id="ai-mcp-ram-limit-select" class="theme-select" style="width:100%;font-size:12px;">
+                  <option value="4">4 GB (Low RAM)</option>
+                  <option value="8">8 GB (Balanced)</option>
+                  <option value="16">16 GB (Workstation)</option>
+                  <option value="32">32 GB (High)</option>
+                  <option value="64" selected>64 GB (Default)</option>
+                  <option value="128">128 GB (Server)</option>
+                  <option value="0">Unlimited (All free RAM)</option>
+                </select>
+              </div>
               <div style="align-self:flex-end;">
-                <button class="btn btn-3d btn-3d-amber" id="btn-ai-mcp-save-schedule" title="Save sync schedule">💾 Save
-                  Schedule</button>
+                <button class="btn btn-3d btn-3d-amber" id="btn-ai-mcp-save-schedule" title="Save sync schedule and RAM limit">💾 Save
+                  Sync Config</button>
               </div>
             </div>
 

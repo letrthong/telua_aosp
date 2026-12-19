@@ -721,15 +721,20 @@ async function initAI() {
       } else {
         payload = { auto_sync_enabled: true, sync_on_startup: true, startup_delay_hours: 0, sync_interval_hours: parseFloat(val) || 3 };
       }
+      const ramLimRaw = $("#ai-mcp-ram-limit-select")?.value;
+      if (ramLimRaw !== undefined && ramLimRaw !== "") {
+        payload.sync_max_ram_gb = parseInt(ramLimRaw, 10);
+      }
       try {
         await api("/api/ai/mcp/config", {
           method: "POST",
           body: JSON.stringify(payload),
         });
-        toast("Schedule Saved ⏱", "Updated ChromaDB sync schedule.", "ok", 3500);
+        const capLbl = payload.sync_max_ram_gb === 0 ? "Unlimited" : `${payload.sync_max_ram_gb ?? 64} GB`;
+        toast("Sync Config Saved ⏱", `Updated sync schedule & RAM limit (${capLbl}).`, "ok", 3500);
         await loadAIMcpStatus();
       } catch (err) {
-        toast("Save Schedule Error", err.message, "err");
+        toast("Save Sync Config Error", err.message, "err");
       }
     });
     $("#btn-ai-load-template")?.addEventListener("click", async () => {

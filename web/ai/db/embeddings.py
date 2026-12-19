@@ -76,6 +76,20 @@ def find_bge_m3_onnx_files() -> Tuple[Optional[Path], Optional[Path]]:
 
 
 _BGE_TLS = threading.local()
+_SYNC_RAM_BUDGET_GB: Optional[float] = None
+
+
+def set_sync_ram_budget_gb(budget_gb: Optional[float]) -> None:
+    """Set effective RAM budget (min(configured limit, actual free RAM)) for sync ONNX sessions."""
+    global _SYNC_RAM_BUDGET_GB
+    _SYNC_RAM_BUDGET_GB = float(budget_gb) if (budget_gb is not None and float(budget_gb) > 0) else None
+
+
+def _effective_bge_ram_gb() -> float:
+    free_gb = _detect_free_ram_gb_fast()
+    if _SYNC_RAM_BUDGET_GB is not None and _SYNC_RAM_BUDGET_GB > 0:
+        return min(free_gb, _SYNC_RAM_BUDGET_GB)
+    return free_gb
 
 
 def _detect_free_ram_gb_fast() -> float:
@@ -159,7 +173,7 @@ def _load_local_bge_m3():
         tls_map = getattr(_BGE_TLS, "sessions", None)
         if isinstance(tls_map, dict) and cache_key in tls_map:
             return tls_map[cache_key]
-        if _detect_free_ram_gb_fast() >= 32.0:
+        if _effective_bge_ram_gb() >= 32.0:
             pair = _create_bge_m3_session(model_p, tok_p, dedicated_worker=True)
             if not isinstance(tls_map, dict):
                 tls_map = {}
@@ -188,7 +202,7 @@ def embed_texts_local_bge_m3(texts: List[str]) -> List[List[float]]:
         return []
     sess, tok, input_names = _load_local_bge_m3()
     n = len(texts)
-    high_ram = _detect_free_ram_gb_fast() >= 32.0
+    high_ram = _effective_bge_ram_gb() >= 32.0
     # Sort indices by text length to minimize padding waste per batch, then restore original order
     indexed = sorted(((len(str(t or "")), idx, str(t or "")) for idx, t in enumerate(texts)), key=lambda x: x[0])
     out_vecs: List[Optional[List[float]]] = [None] * n

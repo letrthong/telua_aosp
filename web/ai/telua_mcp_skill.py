@@ -248,6 +248,7 @@ def get_mcp_skill_config() -> dict:
         "sync_on_startup": True,
         "startup_delay_hours": 1,
         "sync_interval_hours": 3,
+        "sync_max_ram_gb": 64,
         "repo_url": DEFAULT_SKILL_REPO_URL,
         "local_path": DEFAULT_SKILL_LOCAL_PATH,
         "collection_name": "telua_knowledge",
@@ -2134,7 +2135,14 @@ def _run_sync_pipeline(collection_name: str, incremental: bool) -> dict:
         from db import get_vector_db, get_vector_db_config, shard_key as _shard_key
 
     avail_ram_gb, total_ram_gb = _detect_available_ram_gb()
-    auto_conc = _auto_sync_concurrency(avail_gb=avail_ram_gb)
+    ram_limit_gb = _cfg_int(cfg, "sync_max_ram_gb", 64, 0, 2048)  # 0 = unlimited; default 64 GB
+    eff_ram_gb = min(avail_ram_gb, float(ram_limit_gb)) if ram_limit_gb > 0 else avail_ram_gb
+    try:
+        from .db.embeddings import set_sync_ram_budget_gb
+        set_sync_ram_budget_gb(eff_ram_gb)
+    except Exception:
+        pass
+    auto_conc = _auto_sync_concurrency(avail_gb=eff_ram_gb)
     n_readers = _cfg_int(cfg, "sync_reader_threads", auto_conc["readers"], 1, 32)
     n_embed_workers = _cfg_int(cfg, "sync_embed_workers", auto_conc["embed_workers"], 1, 16)
     batch_size = _cfg_int(cfg, "sync_batch_size", auto_conc["batch_size"], 10, 1000)
@@ -2175,7 +2183,7 @@ def _run_sync_pipeline(collection_name: str, incremental: bool) -> dict:
         if sk_cli not in shard_specs:
             shard_specs[sk_cli] = ("aosp_aaos", "")
 
-    q_mult = 64 if avail_ram_gb >= 24.0 else 16
+    q_mult = 64 if eff_ram_gb >= 24.0 else 16
     shard_queues: Dict[str, "queue.Queue"] = {
         sk: queue.Queue(maxsize=max(64, n_readers * q_mult))
         for sk in shard_specs
@@ -2228,6 +2236,8 @@ def _run_sync_pipeline(collection_name: str, incremental: bool) -> dict:
         batch_size=batch_size,
         ram_avail_gb=avail_ram_gb,
         ram_total_gb=total_ram_gb,
+        ram_limit_gb=ram_limit_gb,
+        ram_effective_gb=round(eff_ram_gb, 1),
         shards=sorted(shard_specs.keys()),
     )
 
