@@ -1374,6 +1374,7 @@ SKILL_VALID_EXTS = {
 SKILL_IGNORE_DIRS = {
     ".git", ".github", ".claude", "node_modules", "target", "build", "_build",
     ".idea", ".repo", "out", "__pycache__", ".gradle",
+    "assets", "prebuilts", "testdata", "test-data", "dist", ".venv", "venv", ".pytest_cache",
 }
 SKILL_CODE_EXTS = {".java", ".kt", ".kts", ".c", ".cpp", ".cc", ".cxx", ".h", ".hpp",
                    ".py", ".js", ".ts", ".rs", ".go", ".aidl"}
@@ -1462,7 +1463,7 @@ def _iter_source_files(base_dir, should_stop=None):
             for entry in it:
                 try:
                     if entry.is_dir(follow_symlinks=False):
-                        if entry.name not in SKILL_IGNORE_DIRS:
+                        if entry.name.lower() not in SKILL_IGNORE_DIRS:
                             stack.append(entry.path)
                         continue
                     if not entry.is_file(follow_symlinks=False):
