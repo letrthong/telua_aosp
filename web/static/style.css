@@ -2000,7 +2000,7 @@ code,
   background: linear-gradient(160deg, #2b161b 0%, #180d10 100%);
   border: 2px solid #f85149;
   box-shadow: 0 18px 50px rgba(0, 0, 0, .82), 0 0 28px rgba(248, 81, 73, .26);
-  width: min(500px, 92vw);
+  width: min(540px, 92vw);
   padding: 20px 24px;
   color: #f0f6fc;
 }

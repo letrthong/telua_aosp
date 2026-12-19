@@ -424,12 +424,20 @@
   }
 
   async function wipeAllAIVectorDb() {
+    const dbSizeText = ($("#ai-mcp-db-size-badge")?.textContent || "").trim();
+    const activeModel = _aiActiveEmbedModel || ($("#ai-emb-model-select")?.value || "all-MiniLM-L6-v2");
+    const detailLines = [
+      "• Deletes:  ai_agent/data/shards/* (ChromaDB vectors + BM25s indices)",
+      "• Resets:   config/overlay/ai_agent/mcp_skills_hashes*.json",
+      "• Keeps:    All configured Knowledge Sources & your original source files",
+      `• Active:   Model = ${activeModel}${dbSizeText ? ` · ${dbSizeText}` : ""}`,
+    ].join("\n");
     const ok = await confirmDialog({
       title: "Delete ALL VectorDB Data?",
-      message: "Permanently delete all local VectorDB shards, BM25 indices, and incremental sync hash caches?",
-      detail: "This removes every indexed shard under ai_agent/data/shards/ and resets all sync hashes. Your configured Knowledge Sources and source files are NOT affected.",
-      hint: "⚠️ This action cannot be undone. Run '🔄 Sync to ChromaDB' afterward to rebuild the index from scratch.",
-      confirmText: "Yes, Delete All DB",
+      message: "Permanently wipe all local VectorDB shards, BM25s indices, and sync hash caches?",
+      detail: detailLines,
+      hint: "⚠️ This action cannot be undone. Run '🔄 Sync to ChromaDB' afterward to rebuild a clean index.",
+      confirmText: "🗑️ Yes, Delete All DB",
       cancelText: "Cancel",
       icon: "🗑️",
     });
