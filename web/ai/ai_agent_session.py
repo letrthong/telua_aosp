@@ -32,11 +32,12 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict, Optional
 
+# Note: "search_knowledge" is intentionally excluded here — agent_tools.py manages its own
+# VectorDB-sync-aware cache + session-level reference-only dedup (avoids double-caching full bodies on disk).
 READ_ONLY_CACHEABLE_TOOLS = frozenset({
     "list_files",
     "grep_search",
     "read_file",
-    "search_knowledge",
     "list_telua_skills",
     "get_telua_skill",
     "get_aosp_project_info",
@@ -149,6 +150,11 @@ class AIAgentSessionStore:
             tmp.replace(self._file_path)
         except Exception:
             pass
+
+    @property
+    def session_id(self) -> str:
+        with self._lock:
+            return str(self._state.get("session_id") or "")
 
     def start_new_session(self) -> Dict[str, Any]:
         """Clear RAM cache + write a fresh session state to disk."""

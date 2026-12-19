@@ -925,8 +925,14 @@ def _build_ai_chat_messages(data: dict):
     _CHAT_CTX.target_dir = resolved_target
 
     session = get_ai_agent_session()
+    if len(history) == 0:
+        try:
+            from .agent_tools import invalidate_search_knowledge_cache
+            invalidate_search_knowledge_cache()
+        except Exception:
+            pass
     session.ensure_session_for_turn(len(history))
-    _CHAT_CTX.session_id = str(getattr(session, "session_id", "") or data.get("session_id") or "").strip()
+    _CHAT_CTX.session_id = str(session.session_id or data.get("session_id") or "").strip()
     _CHAT_CTX.vdb_session_state = None
 
     messages = []
@@ -1356,8 +1362,13 @@ def _iter_ai_chat_stream_events(data: dict):
 
 @ai_bp.post("/api/ai/session/new")
 def api_ai_session_new():
-    """Start a fresh AI Agent session (clears RAM tool cache + writes clean session file)."""
+    """Start a fresh AI Agent session (clears RAM tool cache + VectorDB query cache + writes clean session file)."""
     summary = get_ai_agent_session().start_new_session()
+    try:
+        from .agent_tools import invalidate_search_knowledge_cache
+        invalidate_search_knowledge_cache()
+    except Exception:
+        pass
     return jsonify({"ok": True, "session": summary})
 
 
