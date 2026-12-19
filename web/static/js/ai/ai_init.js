@@ -318,10 +318,27 @@ async function initAI() {
       }
     });
     $("#btn-ai-mcp-sync-cancel")?.addEventListener("click", async () => {
-      if (!confirm("Stop the running ChromaDB sync? Already indexed batches are kept and the next sync resumes incrementally.")) return;
+      const ok = typeof confirmDialog === "function"
+        ? await confirmDialog({
+            title: "⏹ Stop ChromaDB Vector Sync?",
+            icon: "⏹",
+            message:
+              "Stop the currently running ChromaDB sync?\n\n" +
+              "• All batches already written to VectorDB and their file hashes are safely kept.\n" +
+              "• The next sync will resume incrementally from where it stopped.",
+            confirmText: "⏹ Stop Sync",
+            cancelText: "Keep Syncing",
+            danger: true,
+          })
+        : confirm("Stop the running ChromaDB sync? Already indexed batches are kept and the next sync resumes incrementally.");
+      if (!ok) return;
       try {
         const res = await api("/api/ai/mcp/sync/cancel", { method: "POST" });
-        if (!res.ok) toast("Cancel", res.error || "No sync running", "err");
+        if (res.ok) {
+          toast("Cancelling Sync ⏹", "Finishing current batch cleanly before stopping…", "info", 3200);
+        } else {
+          toast("Cancel", res.error || "No sync running", "err");
+        }
       } catch (err) {
         toast("Cancel Error", err.message, "err");
       }
