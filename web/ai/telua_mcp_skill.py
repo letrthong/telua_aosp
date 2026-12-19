@@ -1808,6 +1808,8 @@ def _new_progress(trigger: str) -> dict:
         "chunks_written": 0,
         "batches_written": 0,
         "current_file": "",
+        "active_stage": "Initializing…",
+        "recent_events": [],
         "errors": 0,
         "last_error": "",
         "reader_threads": 0,
@@ -1839,6 +1841,23 @@ def _prog_error(msg: str) -> None:
     with _SYNC_STATE_LOCK:
         _SYNC_PROGRESS["errors"] = _SYNC_PROGRESS.get("errors", 0) + 1
         _SYNC_PROGRESS["last_error"] = msg[:500]
+    _prog_event(f"❌ {msg[:180]}")
+
+
+def _prog_event(msg: str, stage: Optional[str] = None) -> None:
+    """Append a timestamped backend activity entry (keeps last 8 entries for live UI feed)."""
+    ts = datetime.now().strftime("%H:%M:%S")
+    line = f"[{ts}] {msg[:220]}"
+    with _SYNC_STATE_LOCK:
+        if stage is not None:
+            _SYNC_PROGRESS["active_stage"] = stage
+        evts = _SYNC_PROGRESS.get("recent_events")
+        if not isinstance(evts, list):
+            evts = []
+            _SYNC_PROGRESS["recent_events"] = evts
+        evts.append(line)
+        if len(evts) > 8:
+            del evts[:-8]
 
 
 def get_sync_progress() -> dict:
@@ -1892,6 +1911,7 @@ def get_sync_progress() -> dict:
     fps = p["files_processed"] / elapsed
     p["elapsed_s"] = round(elapsed, 1)
     p["files_per_s"] = round(fps, 1)
+    p["chunks_per_s"] = round(p.get("chunks_written", 0) / elapsed, 1)
     p["mb_per_s"] = round(p["bytes_processed"] / elapsed / 1048576.0, 2)
     p["percent"] = None
     p["eta_s"] = None
@@ -2233,6 +2253,7 @@ def _run_sync_pipeline(collection_name: str, incremental: bool) -> dict:
             if force or (now - last_hash_save[0] > _HASH_CHECKPOINT_S):
                 _save_skill_hashes(current_hashes, backend=db_backend)
                 last_hash_save[0] = now
+                _prog_event(f"💾 Checkpointed {len(current_hashes):,} file hashes to disk")
 
     # ---------------- walker ----------------
     source_size_acc: Dict[str, dict] = {}
@@ -2489,7 +2510,7 @@ def _run_sync_pipeline(collection_name: str, incremental: bool) -> dict:
                             bm = b_metas[-1] if b_metas else {}
                             b_file = str(bm.get("rel_path") or bm.get("file") or "").strip()
                             if b_file:
-                                _prog_set(current_file=f"[{s_key}] {b_file}")
+                                _prog_set(current_file=f"[{s_key}] {b_file}", active_stage=f"Committing +{len(b_ids)} chunks to {s_key}")
                             up_kwargs: Dict[str, Any] = {
                                 "ids": b_ids,
                                 "documents": b_docs,
@@ -2502,14 +2523,19 @@ def _run_sync_pipeline(collection_name: str, incremental: bool) -> dict:
                                 up_kwargs["embeddings"] = b_embs
                             vdb.upsert(**up_kwargs)
                             _prog_inc(chunks_written=len(b_ids), batches_written=1)
+                            b_num = _SYNC_PROGRESS.get("batches_written", 0)
+                            if b_num <= 5 or (b_num % 4 == 0):
+                                _prog_event(f"✓ Batch #{b_num} (+{len(b_ids)} chunks) → [{s_key}] {b_file or ''}")
                             return True
 
                         # Stream-commit each 50-item batch via as_completed() as soon as ANY embedder finishes
                         # (overlaps SQLite upsert with remaining embedders & keeps UI progress updating every ~2-4s).
                         if embed_pool is not None and len(sub_batches) >= 2 and not stopped():
                             _prog_set(
-                                current_file=f"[{s_key}] Embedding {len(ids)} chunks ({len(sub_batches)} batches × {n_embed_workers} workers)…"
+                                current_file=f"[{s_key}] Embedding {len(ids)} chunks ({len(sub_batches)} batches × {n_embed_workers} workers)…",
+                                active_stage=f"Parallel Embedding ({len(ids)} chunks · {n_embed_workers} workers)",
                             )
+                            _prog_event(f"⚡ Dispatched {len(ids)} chunks ({len(sub_batches)} batches) to {n_embed_workers} embedders [{s_key}]")
                             col_handle = vdb._get_collection(s_proj, s_ver, collection_name) if callable(getattr(vdb, "_get_collection", None)) else None
                             fut_map = {
                                 embed_pool.submit(vdb._compute_embeddings_off_lock, b_docs, col_handle): (b_ids, b_docs, b_metas)

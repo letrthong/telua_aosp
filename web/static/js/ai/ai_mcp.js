@@ -1550,15 +1550,12 @@ function renderAIMcpSyncProgress(p) {
     stats.textContent =
       `Files ${n(p.files_processed)}/${n(p.files_discovered)}${p.scan_done ? "" : "+"}` +
       ` · ${_fmtBytes(p.bytes_processed)}/${_fmtBytes(p.bytes_discovered)}` +
-      ` · indexed ${n(p.files_indexed)} (${n(p.chunks_written)} chunks)` +
+      ` · indexed ${n(p.files_indexed)} (${n(p.chunks_written)} chunks, ${n(p.batches_written)} batches)` +
       ` · cached ${n(p.files_skipped)}` +
       (p.files_too_large ? ` · too large ${n(p.files_too_large)}` : "") +
       (p.files_failed ? ` · failed ${n(p.files_failed)}` : "") +
-      ` · ${p.files_per_s || 0} files/s, ${p.mb_per_s || 0} MB/s` +
-      ` · ${p.reader_threads || 0} readers` +
-      (p.embed_workers ? ` + ${p.embed_workers} embedder${p.embed_workers > 1 ? "s" : ""}` : "") +
-      ` + ${p.writer_threads || 1} shard writer${(p.writer_threads || 1) > 1 ? "s" : ""}` +
-      (p.ram_avail_gb ? ` (RAM ${p.ram_avail_gb} GB free)` : "") +
+      ` · ${p.files_per_s || 0} files/s, ${p.chunks_per_s || 0} chunks/s, ${p.mb_per_s || 0} MB/s` +
+      (p.running && p.active_stage ? ` · ⚙️ ${p.active_stage}` : "") +
       ` · elapsed ${_fmtDuration(p.elapsed_s)}`;
   }
   const fileEl = $("#ai-mcp-sync-progress-file");
@@ -1567,6 +1564,18 @@ function renderAIMcpSyncProgress(p) {
       ? (p.current_file ? `→ ${p.current_file}` : "")
       : (p.last_error ? `Last error: ${p.last_error}` : "");
     fileEl.title = fileEl.textContent;
+  }
+  const logEl = $("#ai-mcp-sync-progress-log");
+  if (logEl) {
+    const evts = Array.isArray(p.recent_events) ? p.recent_events : [];
+    if (evts.length > 0) {
+      logEl.textContent = evts.join("\n");
+      logEl.classList.remove("hidden");
+      logEl.scrollTop = logEl.scrollHeight;
+    } else {
+      logEl.textContent = "";
+      logEl.classList.add("hidden");
+    }
   }
 }
 
