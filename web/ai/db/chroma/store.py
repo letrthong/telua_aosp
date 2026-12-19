@@ -630,10 +630,11 @@ class ChromaVectorDB(VectorDB):
             b_hits: List[dict] = []
             for key, path, is_legacy, col, _cnt in shard_cols:
                 try:
-                    # Avoid triggering a heavy BM25s rebuild mid-sync while upsert() is writing batches
-                    if sync_active and not (path / "bm25s").is_dir():
-                        continue
                     bm25_idx = self._get_bm25_index(path, key)
+                    # Avoid triggering a heavy BM25s rebuild mid-sync while upsert() is writing batches,
+                    # but keep serving the existing in-memory BM25 snapshot at 0ms if already loaded.
+                    if sync_active and bm25_idx._retriever is None and not (path / "bm25s").is_dir():
+                        continue
                     if not sync_active:
                         # ShardBM25Index builds snapshots off-lock; do NOT hold _get_shard_lock here
                         # or it will serialize/block _run_vector_search() in the parallel thread.

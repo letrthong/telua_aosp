@@ -1210,8 +1210,9 @@ def _stage_pending_write(tool_name: str, args: dict) -> Tuple[str, Optional[dict
     llm_msg = (
         f"[PENDING USER APPROVAL id={approval_id}] Proposed {tool_name} on '{resolved_str}' was staged "
         f"and NOT written to disk yet because Auto-Apply Edits is OFF. "
-        f"Do NOT retry writing this file; summarize your proposed change and wait for the user "
-        f"to click Approve or Reject in the UI."
+        f"STOP calling search_knowledge, read_file, grep_search, or gerrit_* tools now and do NOT retry writing this file; "
+        f"do NOT print (A)/(B) approve/reject options in your text (the UI already renders the Approve & Write card). "
+        f"Immediately return a concise summary."
     )
     return llm_msg, public_item
 

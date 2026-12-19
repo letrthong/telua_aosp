@@ -687,6 +687,16 @@ def api_ai_chat():
         if aosp_dir and Path(aosp_dir).is_dir():
             resolved_target = aosp_dir
     _CHAT_CTX.target_dir = resolved_target
+    session = get_ai_agent_session()
+    if len(history) == 0:
+        try:
+            from .agent_tools import invalidate_search_knowledge_cache
+            invalidate_search_knowledge_cache()
+        except Exception:
+            pass
+    session.ensure_session_for_turn(len(history))
+    _CHAT_CTX.session_id = str(session.session_id or data.get("session_id") or "").strip()
+    _CHAT_CTX.vdb_session_state = None
 
     provider, model, base_url, max_iter, _active_name, _active_model = _ai_settings()
     guardrails = get_ai_guardrails()

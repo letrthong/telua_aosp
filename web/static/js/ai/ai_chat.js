@@ -1188,10 +1188,15 @@ async function aiSend() {
         gotDone = true;
         const finalAnswer = evt.answer || streamedAnswer || "(no answer)";
         const finalHtml = aiRenderMarkdown(finalAnswer);
+        const hasPendingApprovals = Array.isArray(evt.pending_approvals) && evt.pending_approvals.length > 0;
         const bubble = ensureStreamBubble();
         if (bubble) {
           bubble.innerHTML = finalHtml;
-          aiAttachChoiceButtons(bubble, finalAnswer);
+          // Do not render clickable (A)/(B) chat buttons when real Approve & Write cards are pending
+          // (prevents clicking "(A) Approve" as a chat message instead of the Approve & Write card).
+          if (!hasPendingApprovals) {
+            aiAttachChoiceButtons(bubble, finalAnswer);
+          }
           if (log) log.scrollTop = log.scrollHeight;
         }
         _aiChatLog.push({ type: "msg", role: "assistant", html: finalHtml });

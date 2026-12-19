@@ -775,16 +775,17 @@ class TestAgentToolsAndProviders(unittest.TestCase):
         agent_tools.invalidate_search_knowledge_cache()
         calls = []
 
-        def _fake_impl(a):
+        def _fake_impl(a, sess_state=None):
             calls.append(a)
-            return "HIT_FROM_VDB"
+            return "HIT_FROM_VDB", ["[1] LockingGuide.md:L1-L20"], [("lockingguide.md", "1", "")]
 
-        with patch.object(agent_tools, "_tool_search_knowledge_impl", side_effect=_fake_impl):
+        with patch.object(agent_tools, "_tool_search_knowledge_impl_with_refs", side_effect=_fake_impl):
             r1 = agent_tools._tool_search_knowledge({"query": "  Java_Android   Locking "})
             r2 = agent_tools._tool_search_knowledge({"query": "java_android locking"})
             self.assertEqual(r1, "HIT_FROM_VDB")
-            self.assertEqual(r2, "HIT_FROM_VDB")
-            self.assertEqual(len(calls), 1, "Identical normalized query must hit in-memory LRU/TTL cache")
+            self.assertIn("SESSION CACHE HIT", r2)
+            self.assertIn("LockingGuide.md:L1-L20", r2)
+            self.assertEqual(len(calls), 1, "Identical normalized query must hit in-memory session/LRU cache")
 
             agent_tools.invalidate_search_knowledge_cache()
             r3 = agent_tools._tool_search_knowledge({"query": "java_android locking"})
@@ -805,7 +806,8 @@ class TestAgentToolsAndProviders(unittest.TestCase):
 
         with patch("web.ai.ai_executors.get_search_pool", return_value=_FakePool()):
             r_to = agent_tools._tool_search_knowledge({"query": "slow query"})
-            self.assertTrue(r_to.startswith("[TIMEOUT]"), r_to)
+            self.assertIn("DEGRADED: true", r_to)
+            self.assertIn("TIMEOUT", r_to)
             self.assertIn("list_telua_skills", r_to)
 
     def test_bm25_pool_per_shard_timeout_does_not_hang_other_shards(self):
