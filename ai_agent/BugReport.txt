@@ -23,71 +23,7 @@ Status:      FIXED & REMOVED:
 Note:        Bug numbers stay stable (no renumbering) for traceability with
              earlier commits and test names.
 ================================================================================
-Bug 10
- The diff output is cut off before the `CarAudioService` hunks. The cache stores each diff as one JSON line, so I'll try a regex that pulls a window around the relevant symbols.
- 
- Bug 11
-  Thinking (step 6/64)… có thể hiện think gì nếu quá 60 giây ?
-         (empty response)
- bug 12
- Kết luận ngắn
-VectorDB đang hoạt động. Lần này cả 3 query, kể cả câu dài CarAudioService restriction mode LIMITED NONE, trả về trong vài giây và không bị timeout. Mình đoán 2 lần timeout trước là do cold-start model embedding hoặc shard bận, nhưng mình không kiểm chứng được nguyên nhân.
-Việc review chậm không chỉ do VectorDB. Có một lỗi là của mình: lệnh write_file đã gửi đi mà thiếu trường content, nên file .rst chưa được lưu. Mình xin lỗi vì lỗi này. Mình sẽ không lặp lại.
-
-Metadata của chunk bị lệch ranh giới method.	Chunk gắn nhãn METHOD: systemStateToString (CarLcmStateListener.java 93-124), nhưng nội dung là phần đuôi của getCurrentSystemState() cộng với toàn bộ handleLcmStateChangedEvents. Chunk METHOD: setRestrictionModeForFocus (CarAudioService.java 794-822) thực chất chứa setRestrictionModeForVolume. Dòng SIGNATURE là câu lệnh cuối của method trước, ví dụ return systemStateToString(mSystemState);.	Tìm theo tên method sẽ ra sai chunk. Dễ đọc nhầm method, và mình phải gọi read_file để xác minh.
-
-Query ngắn thì ổn, query câu dài từng timeout.	2 lần timeout 75s trước đó, so với phản hồi nhanh bây giờ.	Không có warm-up hoặc retry, nên lần đầu gọi dễ làm hỏng cả luồng review.
-
-Kết quả bị lặp khi cache.	Các query CarLcmStateListener và RestrictionMode trả SESSION CACHE HIT và đưa lại đúng chunk cũ.	Tốn token khi tool trả chunk đã có, và không có thêm thông tin mới.
-4	Chưa rõ phạm vi index.	Cả 9 hit đều nằm ở packages/services/Car/.... Mình chưa thấy hit nào từ target vendor/bosch/services/car/oemcarservice.	Chưa xác minh. Mình chưa probe riêng nên không kết luận là Bosch chưa được index.
-5	Không có thông tin phiên bản chunk.	Chunk ghi BRANCH: main và da3_a16_services, nhưng không có commit hash hay thời điểm index.	Khi review CL đã merge hoặc đang đổi, mình không biết chunk ứng với patchset nào. Với CL 1333622, code đã merge xuất hiện trong index, nên có vẻ index mới hơn CL, nhưng mình không chắc.
-Cần cải thiện gì
-
-Cần cải thiện gì
-Sửa chunker. Cắt chunk theo AST (class, method) và lấy SIGNATURE từ khai báo method thật, không lấy dòng đầu của đoạn text. Đây là cải thiện có giá trị nhất.
-Thêm warm-up. Gọi một query nhẹ khi khởi động service, và thêm retry với timeout ngắn hơn (ví dụ 15–20s) để lỗi lộ ra sớm.
-Lưu commit_sha và indexed_at vào metadata, để review biết chunk có khớp với patchset hay không.
-Dedup trong session. Khi trúng cache, chỉ trả danh sách tham chiếu, không trả lại cả body.
-Thêm tool hoặc filter tra theo file + method. Lúc đó không cần query bằng câu mô tả.
-Kiểm tra index có chứa vendor/bosch/services/car/oemcarservice hay không, và sync nếu thiếu.
-Cách mình sẽ review nhanh hơn từ giờ
-Chỉ dùng query ngắn theo tên symbol, tối đa 3–4 query, và không lặp query đã có.
-Gọi read_file hoặc gerrit_get_file_content để xác nhận cho những chỗ chunk có vẻ lệch ranh giới.
-Gửi write_file một lần, đủ nội dung, rồi mới cập nhật 2 file index.rst và tsk_bb58477a.
-Bạn chọn bước tiếp theo:
-(A) Viết lại cl_1333622.rst ngay (Recommended). Mình dùng kết quả review đã có và đánh dấu rõ các mục chưa xác minh.
-(B) Probe index Bosch trước (1–2 query), rồi mới viết báo cáo.
-(C) Khác. Bạn mô tả yêu cầu.
-Lưu ý: nếu proposal write_file trước đó vẫn đang chờ duyệt, bạn hãy Reject nó trước khi mình gửi lại.
-
-bug 13
-VectorDB improvements: result quality and speed
-I agree the idea is good. In this review it already helped, for example by confirming that CoreAudioVolumeGroup is covered through isBlockedLocked(). These are the changes I'd make, in priority order. Items 1–3 come from what I saw in this session. The rest are standard practice that I haven't tested on your setup.
-1. Result quality
-Priority	Change	Why (observed or expected)
-P0	AST-based chunking (tree-sitter for Java/C++). Take the METHOD and SIGNATURE fields from the real declaration.	Observed: a chunk labelled systemStateToString held the tail of getCurrentSystemState() plus handleLcmStateChangedEvents. A chunk labelled setRestrictionModeForFocus actually held setRestrictionModeForVolume. Name-based lookups return the wrong code.
-P0	Hybrid search: BM25/keyword plus vector, then a reranker.	Code queries are mostly exact symbols (isBlockedLocked, RestrictionMode). Pure embeddings are weak on identifiers. Keyword matching handles those, and the vector side handles natural-language questions.
-P0	Add commit_sha, indexed_at and repo/path to chunk metadata.	Observed: the chunks say only BRANCH: main. For a review I can't tell which patchset a chunk matches.
-P1	Exact lookup tool or filter: file + method/class.	Most of my queries were really "show me method X in file Y". That should not need a similarity search.
-P1	Neighbor expansion. Return the previous and next chunk, or the whole method, when a chunk is cut off.	I had to call read_file because several chunks were partial.
-P1	Separate collections for source, tests and docs, with a kind filter.	Observed: the first hits were CarAudioFocusUnitTest.java, not production code. A kind=main filter fixes that.
-P2	Per-project indexing for vendor/bosch/..., with an index-coverage report.	I saw no hit from oemcarservice. I haven't probed it, so I can't say whether it is indexed.
-P2	Retrieval eval set: 30–50 real queries with expected files, tracking recall@5 and MRR.	Without it you can't tell whether a change helped or hurt.
-2. Speed
-Priority	Change	Why (observed or expected)
-P0	Keep the embedding model loaded, and warm it at startup.	Observed: two 75s timeouts, then fast answers once it was warm. That looks like cold start, but I haven't confirmed it.
-P0	Route to one shard by project and aosp_version. Don't fan out to every shard.	Fan-out latency is set by the slowest shard. A busy shard probably caused one of the timeouts. I haven't confirmed that.
-P1	Short timeout (10–20s) with a partial result and a flag such as degraded: true.	A 75s block stalls the whole agent turn. A quick partial answer or a clear error is better.
-P1	LRU cache for query embeddings. Return only references on a session cache hit.	Observed: SESSION CACHE HIT returned the same full chunks again and used tokens for no new information.
-P2	Check the HNSW/ANN settings (ef_search, M) and consider a quantized or smaller embedding model.	Lowers latency and memory. The trade-off is a small recall loss, so measure it with the eval set.
-P2	Cap chunk size in the response (for example 60 lines) and add a truncated flag.	Smaller payloads and fewer wasted tokens.
-P2	Log p50/p95 latency per shard and per query type.	You need this to see where the time goes.
-3. Suggested order
-Week 1: fix the chunker (AST), add the metadata, and add warm-up with the shard routing.
-Week 2: add hybrid search with a reranker, and the exact file+method lookup.
-Week 3: build the eval set and the latency dashboard. Tune the ANN parameters and model size using those numbers.
-
---------------------------------------------------------------------------------
+ -------------------------------------------------------
 BUG-004 [P2][Maintainability] [OPEN]
 26+ silent "except Exception: pass" swallow errors; NO logging framework
  

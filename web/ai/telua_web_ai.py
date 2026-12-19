@@ -646,6 +646,8 @@ def run_ai_agent_headless(
         _CHAT_CTX.aosp_version = ""
         _CHAT_CTX.docs_dir = ""
         _CHAT_CTX.target_dir = ""
+        _CHAT_CTX.session_id = ""
+        _CHAT_CTX.vdb_session_state = None
 
 
 @ai_bp.post("/api/ai/chat")
@@ -888,6 +890,8 @@ def api_ai_chat():
         _CHAT_CTX.aosp_version = ""
         _CHAT_CTX.docs_dir = ""
         _CHAT_CTX.target_dir = ""
+        _CHAT_CTX.session_id = ""
+        _CHAT_CTX.vdb_session_state = None
 
 
 def _build_ai_chat_messages(data: dict):
@@ -920,6 +924,8 @@ def _build_ai_chat_messages(data: dict):
 
     session = get_ai_agent_session()
     session.ensure_session_for_turn(len(history))
+    _CHAT_CTX.session_id = str(getattr(session, "session_id", "") or data.get("session_id") or "").strip()
+    _CHAT_CTX.vdb_session_state = None
 
     messages = []
     for h in history[-10:]:
@@ -1005,27 +1011,118 @@ def _iter_ai_chat_stream_events(data: dict):
     turn_cache_write_tokens = 0
     turn_completion_tokens = 0
     last_prompt_tokens = 0
+    empty_retries = 0
 
     try:
         for step_idx in range(1, max_iter + 1):
+            last_tool = trace[-1].get("tool", "") if trace else ""
+            after_str = f", after {last_tool}" if last_tool else ""
+            ctx_kb = max(1, round(sum(len(str(m.get("content") or "")) for m in messages) / 1024.0))
             yield {
                 "type": "status",
                 "step": step_idx,
                 "max_iter": max_iter,
                 "message": f"Thinking (step {step_idx}/{max_iter})…",
             }
-            resp = _call_llm(messages, provider, model, base_url)
+            # Run _call_llm on a worker thread so we can stream live heartbeat status every 5s
+            # (shows elapsed time, model, context size, and what it's waiting on if >60s,
+            # and prevents idle SSE proxy drops).
+            llm_box: Dict[str, Any] = {}
+            llm_done = threading.Event()
+            call_t0 = time.monotonic()
+
+            def _run_llm_call():
+                try:
+                    llm_box["resp"] = _call_llm(messages, provider, model, base_url)
+                except Exception as exc:
+                    llm_box["exc"] = exc
+                finally:
+                    llm_done.set()
+
+            t_llm = threading.Thread(target=_run_llm_call, name="telua-llm-step", daemon=True)
+            t_llm.start()
+            max_think_s = 360  # Hard cap: auto-stop if a single LLM thinking step exceeds 360s (6 min)
+            timed_out = False
+            while not llm_done.wait(timeout=5.0):
+                elapsed_s = int(time.monotonic() - call_t0)
+                if elapsed_s >= max_think_s:
+                    timed_out = True
+                    break
+                if elapsed_s >= 60:
+                    hb_msg = (
+                        f"⏳ Still thinking (step {step_idx}/{max_iter} · {elapsed_s}s/{max_think_s}s) — "
+                        f"{model} ({provider}) processing {len(messages)} msgs (~{ctx_kb} KB{after_str}; "
+                        f"deep reasoning or slow API)…"
+                    )
+                else:
+                    hb_msg = (
+                        f"Thinking (step {step_idx}/{max_iter} · {elapsed_s}s) — "
+                        f"waiting for {model} ({len(messages)} msgs, ~{ctx_kb} KB{after_str})…"
+                    )
+                yield {
+                    "type": "status",
+                    "step": step_idx,
+                    "max_iter": max_iter,
+                    "elapsed_s": elapsed_s,
+                    "message": hb_msg,
+                }
+            if timed_out:
+                stop_msg = (
+                    f"⏱ Thinking stopped after {max_think_s}s (6 min limit) at step {step_idx}/{max_iter} "
+                    f"while waiting for {model} ({provider}) with {len(messages)} msgs (~{ctx_kb} KB{after_str}). "
+                    "Please retry, narrow the task, or switch to a faster model."
+                )
+                yield {"type": "delta", "text": stop_msg}
+                yield {
+                    "type": "done",
+                    "ok": False,
+                    "timed_out": True,
+                    "answer": stop_msg,
+                    "trace": trace,
+                    "pending_approvals": pending_approvals,
+                    "model": model,
+                    "provider": provider,
+                }
+                return
+            if "exc" in llm_box:
+                raise llm_box["exc"]
+            resp = llm_box["resp"]
+            call_elapsed = max(1, int(time.monotonic() - call_t0))
+
             u = resp.get("usage") or {}
             step_pt = int(u.get("prompt_tokens") or 0)
+            step_ct = int(u.get("completion_tokens") or 0)
             if step_pt > 0:
                 last_prompt_tokens = step_pt
             turn_prompt_tokens += step_pt
             turn_cached_tokens += int(u.get("cached_tokens") or 0)
             turn_cache_write_tokens += int(u.get("cache_write_tokens") or 0)
-            turn_completion_tokens += int(u.get("completion_tokens") or 0)
+            turn_completion_tokens += step_ct
 
             if not resp["tool_calls"]:
-                answer = resp["text"] or "(empty response)"
+                raw_text = (resp.get("text") or "").strip()
+                if not raw_text and empty_retries < 1 and step_idx < max_iter:
+                    empty_retries += 1
+                    yield {
+                        "type": "status",
+                        "step": step_idx,
+                        "max_iter": max_iter,
+                        "message": f"⚠️ Empty response from {resp.get('model', model)} after {call_elapsed}s — retrying once to synthesize final answer…",
+                    }
+                    messages.append({
+                        "role": "user",
+                        "content": "Your previous response was empty. Please provide your concise final answer now based on the tool outputs above.",
+                    })
+                    continue
+
+                if raw_text:
+                    answer = resp["text"]
+                else:
+                    answer = (
+                        f"(empty response from {resp.get('model', model)} [{resp.get('provider', provider)}] "
+                        f"after {call_elapsed}s · prompt_tokens={step_pt}, completion_tokens={step_ct}. "
+                        f"The model may have exhausted max_tokens during hidden reasoning or hit a gateway/safety filter — try retrying or switching model.)"
+                    )
                 if turn_prompt_tokens > 0 or turn_completion_tokens > 0:
                     record_ai_token_usage(
                         turn_prompt_tokens,
@@ -1251,6 +1348,8 @@ def _iter_ai_chat_stream_events(data: dict):
         _CHAT_CTX.aosp_version = ""
         _CHAT_CTX.docs_dir = ""
         _CHAT_CTX.target_dir = ""
+        _CHAT_CTX.session_id = ""
+        _CHAT_CTX.vdb_session_state = None
 
 
 @ai_bp.post("/api/ai/session/new")

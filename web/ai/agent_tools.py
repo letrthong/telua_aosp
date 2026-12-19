@@ -1453,6 +1453,32 @@ def _parse_version_list(raw) -> List[str]:
     return out
 
 
+def _knowledge_chunk_key(rec: dict) -> Tuple[str, str, str]:
+    """Stable identity key for a VectorDB chunk used for session-level deduplication."""
+    m = rec.get("meta") or {}
+    loc = str(m.get("abs_path") or m.get("rel_path") or m.get("source") or rec.get("id") or "").strip().lower()
+    sl = str(m.get("start_line") or "")
+    sym = str(m.get("symbol_name") or "").strip().lower()
+    return (loc, sl, sym)
+
+
+def _format_knowledge_ref(idx: int, rec: dict, source_dirs: Optional[dict] = None) -> str:
+    """Compact 1-line reference for a chunk already shown in this session (body omitted to save tokens)."""
+    m = rec.get("meta") or {}
+    s_map = source_dirs if source_dirs is not None else _get_configured_source_dir_map()
+    real_path = resolve_knowledge_abs_path(m, source_dirs=s_map)
+    rel_path = str(m.get("rel_path") or m.get("source") or real_path or "unknown").strip()
+    sl = m.get("start_line")
+    el = m.get("end_line")
+    line_seg = f":L{sl}-L{el}" if (sl and el) else (f":L{sl}" if sl else "")
+    sym = str(m.get("symbol_name") or "").strip()
+    sym_seg = f" | symbol: {sym}" if sym else ""
+    shard_lbl = rec.get("shard") or ""
+    shard_seg = f" | Shard: {shard_lbl}" if shard_lbl else ""
+    path_seg = f" | Path: {real_path}" if (real_path and real_path != rel_path) else ""
+    return f"[{idx}] {rel_path}{line_seg}{sym_seg}{shard_seg}{path_seg}"
+
+
 def _format_knowledge_hit(idx: int, rec: dict, source_dirs: Optional[dict] = None) -> str:
     m = rec.get("meta") or {}
     proj = m.get("project") or "—"
@@ -1534,16 +1560,81 @@ def _filter_rag_records(records: list, allow_private: bool, limit: int, query: s
 
 
 _SEARCH_WARMED_UP = False
+_SEARCH_TIMEOUT_WARM_S = 12.0
+_SEARCH_TIMEOUT_COLD_S = 20.0
 _VDB_QUERY_CACHE_LOCK = threading.Lock()
-_VDB_QUERY_CACHE: "dict" = {}  # insertion-ordered dict used as LRU + TTL cache: key -> (ts, result_str)
+_VDB_QUERY_CACHE: "dict" = {}  # insertion-ordered dict used as LRU + TTL cache: key -> (ts, result_str, refs_list, chunk_keys)
 _VDB_QUERY_CACHE_TTL = 600.0   # 10 minutes
 _VDB_QUERY_CACHE_MAX = 128
 
+# Session-level dedup state: session_id -> {"ts": float, "queries": {cache_key: [ref_lines]}, "chunks": set(chunk_keys)}
+_SESSION_VDB_LOCK = threading.Lock()
+_SESSION_VDB_STATE: "dict" = {}
+_SESSION_VDB_TTL = 1800.0  # 30 minutes
+_SESSION_VDB_MAX = 64
+
+
+def _get_session_vdb_state() -> dict:
+    """Return mutable per-session (or per-turn) dedup state for search_knowledge."""
+    sid = str(getattr(_CHAT_CTX, "session_id", "") or "").strip()
+    if sid:
+        now_t = time.monotonic()
+        with _SESSION_VDB_LOCK:
+            st = _SESSION_VDB_STATE.get(sid)
+            if st is not None and (now_t - st.get("ts", 0.0)) <= _SESSION_VDB_TTL:
+                st["ts"] = now_t
+                _SESSION_VDB_STATE.pop(sid, None)
+                _SESSION_VDB_STATE[sid] = st
+                return st
+            st = {"ts": now_t, "queries": {}, "chunks": set()}
+            _SESSION_VDB_STATE.pop(sid, None)
+            _SESSION_VDB_STATE[sid] = st
+            while len(_SESSION_VDB_STATE) > _SESSION_VDB_MAX:
+                _SESSION_VDB_STATE.pop(next(iter(_SESSION_VDB_STATE)), None)
+            return st
+    st = getattr(_CHAT_CTX, "vdb_session_state", None)
+    if not isinstance(st, dict):
+        st = {"ts": time.monotonic(), "queries": {}, "chunks": set()}
+        _CHAT_CTX.vdb_session_state = st
+    return st
+
 
 def invalidate_search_knowledge_cache() -> None:
-    """Clear in-memory VectorDB query cache (called after VectorDB sync or save_training_knowledge)."""
+    """Clear in-memory VectorDB query cache & session dedup state (called after VectorDB sync or save_training_knowledge)."""
     with _VDB_QUERY_CACHE_LOCK:
         _VDB_QUERY_CACHE.clear()
+    with _SESSION_VDB_LOCK:
+        _SESSION_VDB_STATE.clear()
+    try:
+        _CHAT_CTX.vdb_session_state = None
+    except Exception:
+        pass
+
+
+def _extract_refs_from_formatted_output(text: str) -> List[str]:
+    """Extract compact header lines (`[1] (...)`) from a formatted search_knowledge output string."""
+    refs: List[str] = []
+    for ln in str(text or "").splitlines():
+        s = ln.strip()
+        if re.match(r"^\[\d+\]\s+", s):
+            refs.append(s)
+    return refs
+
+
+def _format_session_cache_hit(query: str, refs: List[str]) -> str:
+    """Return a compact reference-only response when a query repeats within the same session."""
+    if not refs:
+        return (
+            f"[ALREADY CHECKED — 0 MATCHES] Query '{query}' already returned 0 matches in this session. "
+            "STOP retrying this query in a loop — proceed with available evidence, try a completely different exact symbol, "
+            "or ask the user for the missing file/repo."
+        )
+    bullet_refs = "\n".join(f"- {r}" for r in refs)
+    return (
+        f"[SESSION CACHE HIT — bodies omitted; already shown earlier in this session for query '{query}']\n"
+        f"{bullet_refs}\n"
+        "Refer to the full code already provided above; do NOT repeat this query."
+    )
 
 
 def _make_vdb_cache_key(args: dict, allow_private: bool) -> Tuple:
@@ -1581,57 +1672,117 @@ def _tool_search_knowledge(args: dict) -> str:
 
     allow_private = bool(get_ai_guardrails().get("allow_private_in_rag", False))
     cache_key = _make_vdb_cache_key(args, allow_private)
+    sess_state = _get_session_vdb_state()
     now_t = time.monotonic()
+
+    # 1. Session-level dedup: if this exact query was ALREADY run in this session,
+    # return ONLY compact references (never dump the full body again, and stop 0-match retry loops).
+    if cache_key in sess_state["queries"]:
+        return _format_session_cache_hit(query, sess_state["queries"][cache_key])
+
+    # 2. Global TTL/LRU cache (hit from another session): return full body once to this session,
+    # and record its references so any subsequent call in this session returns references only.
     with _VDB_QUERY_CACHE_LOCK:
         entry = _VDB_QUERY_CACHE.get(cache_key)
         if entry is not None:
-            ts, cached_out = entry
+            ts, cached_out, cached_refs, cached_ckeys = entry
             if (now_t - ts) <= _VDB_QUERY_CACHE_TTL:
-                # Refresh LRU position
                 _VDB_QUERY_CACHE.pop(cache_key, None)
-                _VDB_QUERY_CACHE[cache_key] = (ts, cached_out)
+                _VDB_QUERY_CACHE[cache_key] = (ts, cached_out, cached_refs, cached_ckeys)
+                sess_state["queries"][cache_key] = list(cached_refs)
+                if cached_ckeys:
+                    sess_state["chunks"].update(cached_ckeys)
                 return cached_out
             _VDB_QUERY_CACHE.pop(cache_key, None)
 
     ctx_snapshot = dict(getattr(_CHAT_CTX, "__dict__", {}))
+    ctx_snapshot["vdb_session_state"] = sess_state
 
-    def _worker() -> str:
+    def _worker() -> Tuple[str, List[str], List[Tuple[str, str, str]]]:
         try:
             for k, v in ctx_snapshot.items():
                 setattr(_CHAT_CTX, k, v)
-            return _tool_search_knowledge_impl(args)
+            return _tool_search_knowledge_impl_with_refs(args, sess_state)
         except Exception as exc:
-            return f"[ERROR searching knowledge] {exc}"
+            return f"[ERROR searching knowledge] {exc}", [], []
 
-    timeout_s = 30.0 if _SEARCH_WARMED_UP else 75.0
+    timeout_s = _SEARCH_TIMEOUT_WARM_S if _SEARCH_WARMED_UP else _SEARCH_TIMEOUT_COLD_S
     fut = get_search_pool().submit(_worker)
     try:
-        out = fut.result(timeout=timeout_s) or "(No knowledge results.)"
+        out, refs, ckeys = fut.result(timeout=timeout_s)
+        out = out or "(No knowledge results.)"
         _SEARCH_WARMED_UP = True
-        if not out.startswith(("[ERROR", "[TIMEOUT", "[BLOCKED")):
+        if not out.startswith(("[ERROR", "[TIMEOUT", "[BLOCKED", "[DEGRADED")):
+            sess_state["queries"][cache_key] = list(refs)
+            if ckeys:
+                sess_state["chunks"].update(ckeys)
             with _VDB_QUERY_CACHE_LOCK:
                 _VDB_QUERY_CACHE.pop(cache_key, None)
-                _VDB_QUERY_CACHE[cache_key] = (time.monotonic(), out)
+                _VDB_QUERY_CACHE[cache_key] = (time.monotonic(), out, list(refs), list(ckeys))
                 while len(_VDB_QUERY_CACHE) > _VDB_QUERY_CACHE_MAX:
                     _VDB_QUERY_CACHE.pop(next(iter(_VDB_QUERY_CACHE)), None)
         return out
     except FuturesTimeoutError:
+        # P1 graceful degradation: try a fast (<3s) BM25s keyword-only partial fallback
+        # so the agent gets immediate symbol/keyword hits with `degraded: true` instead of stalling 75s.
+        fallback_args = dict(args or {})
+        fallback_args["_search_mode_override"] = "keyword"
+        try:
+            fb_fut = get_search_pool().submit(
+                lambda: _tool_search_knowledge_impl_with_refs(fallback_args, sess_state)
+            )
+            fb_out, fb_refs, _fb_ckeys = fb_fut.result(timeout=3.0)
+            if fb_out and fb_refs and not fb_out.startswith(("[ERROR", "[NO MATCHES")):
+                return (
+                    f"[DEGRADED: true | mode: bm25_keyword_fallback | timeout_s: {int(timeout_s)}]\n"
+                    f"Vector/embedding search exceeded {int(timeout_s)}s; returning fast BM25s keyword partial results:\n\n"
+                    f"{fb_out}"
+                )
+        except Exception:
+            pass
         return (
-            f"[TIMEOUT] search_knowledge exceeded {int(timeout_s)}s (local embedding model cold-start or VectorDB busy). "
-            "For coding rules/skills, use list_telua_skills / get_telua_skill (instant); otherwise use grep_search, read_file, or get_aosp_project_info."
+            f"[DEGRADED: true | TIMEOUT: {int(timeout_s)}s] search_knowledge exceeded {int(timeout_s)}s "
+            "(local embedding model cold-start or VectorDB busy) and fast BM25 keyword fallback returned no hits. "
+            "Do NOT retry in a loop — use list_telua_skills / get_telua_skill (instant), gerrit_get_file_content, or read_file."
         )
 
 
 def _tool_search_knowledge_impl(args: dict) -> str:
+    """Backward-compatible wrapper returning only the formatted text."""
+    out, _refs, _ckeys = _tool_search_knowledge_impl_with_refs(args, None)
+    return out
+
+
+def _tool_search_knowledge_impl_with_refs(
+    args: dict,
+    sess_state: Optional[dict] = None,
+) -> Tuple[str, List[str], List[Tuple[str, str, str]]]:
     """Search sharded VectorDB knowledge base with automatic project / aosp_version(s) / source_id isolation.
 
-    Pass `aosp_versions: ["a12", "a14", "a16"]` to compare multiple Android versions in a single call.
-    Private/NDA skills (`is_private=True`) are excluded by default unless `allow_private_in_rag` is enabled
-    in Guardrails (BUG-001 protection).
+    Returns (formatted_output, compact_refs, chunk_keys).
+    Chunks already shown earlier in the same session are rendered as compact references (body omitted).
     """
     query = str(args.get("query", "")).strip()
     if not query:
-        return "[ERROR] missing 'query' parameter"
+        return "[ERROR] missing 'query' parameter", [], []
+    seen_chunks = sess_state.get("chunks") if isinstance(sess_state, dict) else None
+
+    def _render_records(recs: list) -> Tuple[str, List[str], List[Tuple[str, str, str]]]:
+        s_map = _get_configured_source_dir_map()
+        blocks: List[str] = []
+        refs_out: List[str] = []
+        ckeys_out: List[Tuple[str, str, str]] = []
+        for i, rec in enumerate(recs, 1):
+            ck = _knowledge_chunk_key(rec)
+            ref_ln = _format_knowledge_ref(i, rec, source_dirs=s_map)
+            refs_out.append(ref_ln)
+            ckeys_out.append(ck)
+            if seen_chunks is not None and ck in seen_chunks:
+                blocks.append(f"{ref_ln}\n[ALREADY SHOWN IN SESSION — body omitted; refer to earlier context above]")
+            else:
+                blocks.append(_format_knowledge_hit(i, rec, source_dirs=s_map))
+        return "\n\n---\n\n".join(blocks), refs_out, ckeys_out
+
     try:
         from .db import get_vector_db, get_vector_db_config
         from .llm_providers import get_ai_guardrails
@@ -1646,6 +1797,8 @@ def _tool_search_knowledge_impl(args: dict) -> str:
         fetch_n = n_results if allow_private else min(n_results * 3, 60 if is_high_res else 30)
         project = _clean_filter_val(args.get("project")) or _clean_filter_val(getattr(_CHAT_CTX, "project", ""))
         source_id = _clean_filter_val(args.get("source_id"))
+        mode_override = str(args.get("_search_mode_override") or "").strip().lower()
+        q_extra = {"search_mode": mode_override} if mode_override in ("hybrid", "vector", "keyword") else {}
 
         versions = _parse_version_list(args.get("aosp_versions"))
         if len(versions) >= 2:
@@ -1653,6 +1806,8 @@ def _tool_search_knowledge_impl(args: dict) -> str:
             per_ver = max(1, min(n_results, 10 if is_high_res else 6))
             per_ver_fetch = per_ver if allow_private else min(per_ver * 3, 30 if is_high_res else 18)
             sections = []
+            all_refs: List[str] = []
+            all_ckeys: List[Tuple[str, str, str]] = []
             for ver in versions[:6]:
                 raw_recs, _ = vdb.query(
                     query_text=query,
@@ -1661,14 +1816,17 @@ def _tool_search_knowledge_impl(args: dict) -> str:
                     aosp_version=ver,
                     source_id=source_id,
                     collection_name=CHROMA_COLLECTION_NAME,
+                    **q_extra,
                 )
-                recs = _filter_rag_records(raw_recs, allow_private, per_ver)
+                recs = _filter_rag_records(raw_recs, allow_private, per_ver, query=query)
                 if not recs:
                     sections.append(f"=== AOSP VERSION: {ver} (0 matches) ===")
                 else:
-                    body = "\n\n---\n\n".join(_format_knowledge_hit(i + 1, r) for i, r in enumerate(recs))
+                    body, v_refs, v_ckeys = _render_records(recs)
+                    all_refs.extend(f"[{ver}] {r}" for r in v_refs)
+                    all_ckeys.extend(v_ckeys)
                     sections.append(f"=== AOSP VERSION: {ver} ({len(recs)} match(es)) ===\n{body}")
-            return "\n\n".join(sections)
+            return "\n\n".join(sections), all_refs, all_ckeys
 
         aosp_version = (
             (versions[0] if len(versions) == 1 else "")
@@ -1684,14 +1842,19 @@ def _tool_search_knowledge_impl(args: dict) -> str:
             aosp_version=aosp_version,
             source_id=source_id,
             collection_name=CHROMA_COLLECTION_NAME,
+            **q_extra,
         )
         records = _filter_rag_records(raw_records, allow_private, n_results, query=query)
         if not records:
             filt_str = f" with filter {where}" if where else ""
-            return f"(No knowledge records matched query: '{query}'{filt_str})"
-        return "\n\n---\n\n".join(_format_knowledge_hit(i + 1, rec) for i, rec in enumerate(records))
+            return (
+                f"[NO MATCHES] 0 knowledge records matched query: '{query}'{filt_str}. "
+                "Do NOT retry similar VectorDB queries in a loop — stop searching and ask the user for missing code/docs "
+                "or inspect the exact file directly (gerrit_get_file_content / read_file)."
+            ), [], []
+        return _render_records(records)
     except Exception as exc:
-        return f"[ERROR querying VectorDB] {exc}"
+        return f"[ERROR querying VectorDB] {exc}", [], []
 
 
 def _tool_save_training_knowledge(args: dict) -> str:

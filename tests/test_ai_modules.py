@@ -2464,6 +2464,121 @@ esac
             finally:
                 vdb.close()
 
+    def test_search_knowledge_session_dedup_refs_only_and_no_match_stop(self):
+        """Session-level dedup: cache hits return compact references only (no body), and 0-match stops retry loops."""
+        from web.ai import agent_tools
+
+        agent_tools.invalidate_search_knowledge_cache()
+        agent_tools._CHAT_CTX.session_id = "sess_dedup_test_1"
+        agent_tools._CHAT_CTX.vdb_session_state = None
+
+        sample_body = "public boolean isBlockedLocked(int uid) { return mBlockedUids.contains(uid); }"
+        fake_rec = {
+            "id": "c1",
+            "text": f"// METHOD: isBlockedLocked\n{sample_body}",
+            "meta": {
+                "rel_path": "service/CarAudioService.java",
+                "symbol_name": "isBlockedLocked",
+                "start_line": 120,
+                "end_line": 145,
+                "project": "aosp_aaos",
+                "source": "demo/service/CarAudioService.java",
+            },
+            "shard": "aosp_aaos__shared",
+        }
+
+        class _FakeVdb:
+            def __init__(self):
+                self.calls = 0
+
+            def query(self, query_text="", **kwargs):
+                self.calls += 1
+                if "missing" in query_text.lower():
+                    return [], ["aosp_aaos__shared"]
+                return [fake_rec], ["aosp_aaos__shared"]
+
+        fake_vdb = _FakeVdb()
+        try:
+            with patch("web.ai.db.get_vector_db", return_value=fake_vdb), \
+                 patch("web.ai.db.get_vector_db_config", return_value={"embedding": {"model": "all-MiniLM-L6-v2"}}), \
+                 patch("web.ai.agent_tools.get_ai_guardrails", return_value={"allow_private_in_rag": True}), \
+                 patch("web.ai.llm_providers.get_ai_guardrails", return_value={"allow_private_in_rag": True}):
+                # 1. First call returns full body
+                out1 = agent_tools._tool_search_knowledge({"query": "isBlockedLocked", "n_results": 3})
+                self.assertIn(sample_body, out1)
+                self.assertEqual(fake_vdb.calls, 1)
+
+                # 2. Repeat exact query in same session -> compact reference list ONLY (no body, 0 DB calls)
+                out2 = agent_tools._tool_search_knowledge({"query": "isBlockedLocked", "n_results": 3})
+                self.assertIn("SESSION CACHE HIT", out2)
+                self.assertIn("CarAudioService.java:L120-L145", out2)
+                self.assertNotIn(sample_body, out2)
+                self.assertEqual(fake_vdb.calls, 1)
+
+                # 3. Different query hitting the same chunk -> chunk body omitted (deduped in session)
+                out3 = agent_tools._tool_search_knowledge({"query": "CarAudioService isBlockedLocked", "n_results": 3})
+                self.assertIn("ALREADY SHOWN IN SESSION", out3)
+                self.assertNotIn(sample_body, out3)
+
+                # 4. 0-match query returns anti-loop instruction; repeat returns ALREADY CHECKED with 0 DB calls
+                calls_before_empty = fake_vdb.calls
+                out_empty1 = agent_tools._tool_search_knowledge({"query": "missingNonExistentSymbol"})
+                self.assertIn("[NO MATCHES]", out_empty1)
+                self.assertIn("Do NOT retry", out_empty1)
+                self.assertEqual(fake_vdb.calls, calls_before_empty + 1)
+
+                out_empty2 = agent_tools._tool_search_knowledge({"query": "missingNonExistentSymbol"})
+                self.assertIn("[ALREADY CHECKED — 0 MATCHES]", out_empty2)
+                self.assertIn("STOP retrying", out_empty2)
+                self.assertEqual(fake_vdb.calls, calls_before_empty + 1)
+        finally:
+            agent_tools._CHAT_CTX.session_id = ""
+            agent_tools._CHAT_CTX.vdb_session_state = None
+            agent_tools.invalidate_search_knowledge_cache()
+
+    def test_search_knowledge_short_timeout_returns_degraded_bm25_partial_result(self):
+        """P1: short timeout (12-20s) falls back to fast BM25s keyword partial result with DEGRADED: true."""
+        import time
+        from web.ai import agent_tools
+
+        agent_tools.invalidate_search_knowledge_cache()
+        agent_tools._CHAT_CTX.session_id = "sess_degraded_test"
+        agent_tools._CHAT_CTX.vdb_session_state = None
+
+        # Verify default timeout constants are in the 10-20s range (no more 75s stall)
+        self.assertGreaterEqual(agent_tools._SEARCH_TIMEOUT_WARM_S, 10.0)
+        self.assertLessEqual(agent_tools._SEARCH_TIMEOUT_COLD_S, 20.0)
+
+        fake_rec = {
+            "id": "bm1",
+            "text": "// METHOD: setRestrictionMode\nvoid setRestrictionMode(int m) {}",
+            "meta": {"rel_path": "service/CarAudioService.java", "symbol_name": "setRestrictionMode", "start_line": 50},
+            "shard": "aosp_aaos__shared",
+        }
+
+        class _SlowHybridFastKeywordVdb:
+            def query(self, query_text="", search_mode="hybrid", **kwargs):
+                if search_mode == "keyword":
+                    return [fake_rec], ["aosp_aaos__shared"]
+                time.sleep(0.5)  # Exceeds patched 0.1s timeout
+                return [], ["aosp_aaos__shared"]
+
+        try:
+            with patch.object(agent_tools, "_SEARCH_TIMEOUT_WARM_S", 0.1), \
+                 patch.object(agent_tools, "_SEARCH_TIMEOUT_COLD_S", 0.1), \
+                 patch("web.ai.db.get_vector_db", return_value=_SlowHybridFastKeywordVdb()), \
+                 patch("web.ai.db.get_vector_db_config", return_value={"embedding": {"model": "all-MiniLM-L6-v2"}}), \
+                 patch("web.ai.agent_tools.get_ai_guardrails", return_value={"allow_private_in_rag": True}), \
+                 patch("web.ai.llm_providers.get_ai_guardrails", return_value={"allow_private_in_rag": True}):
+                out = agent_tools._tool_search_knowledge({"query": "setRestrictionMode", "n_results": 3})
+                self.assertIn("[DEGRADED: true", out)
+                self.assertIn("bm25_keyword_fallback", out)
+                self.assertIn("setRestrictionMode", out)
+        finally:
+            agent_tools._CHAT_CTX.session_id = ""
+            agent_tools._CHAT_CTX.vdb_session_state = None
+            agent_tools.invalidate_search_knowledge_cache()
+
 
 if __name__ == "__main__":
     unittest.main()

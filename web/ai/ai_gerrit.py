@@ -679,9 +679,10 @@ def fetch_gerrit_change_diff(
     e_ln = min(total_lines, s_ln + win - 1)
     sliced = "\n".join(all_lines[s_ln - 1 : e_ln])
     if s_ln > 1 or e_ln < total_lines:
+        fp_arg = f', file_path="{fp}"' if fp else ""
         more_hint = (
-            f" Call gerrit_get_change_diff(change_id=\"{cid}\"{f', file_path=\"{fp}\"' if fp else ''}, start_line={e_ln + 1}) for next page"
-            + ("" if fp else " or pass file_path=\"<file>\" to inspect a specific file directly.")
+            f' Call gerrit_get_change_diff(change_id="{cid}"{fp_arg}, start_line={e_ln + 1}) for next page'
+            + ("" if fp else ' or pass file_path="<file>" to inspect a specific file directly.')
         ) if e_ln < total_lines else ""
         sliced += f"\n\n[Diff lines {s_ln}-{e_ln} of {total_lines} (cached).{more_hint}]"
     return True, sliced, ""
