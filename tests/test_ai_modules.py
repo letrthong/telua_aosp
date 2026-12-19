@@ -2330,6 +2330,118 @@ esac
             self.assertTrue(all(1 <= n <= 50 for n in batch_sizes_seen), f"Unexpected batch sizes: {batch_sizes_seen}")
             self.assertGreaterEqual(len(batch_sizes_seen), 3)
 
+    def test_upsert_embedding_and_bm25_rebuild_never_block_concurrent_query(self):
+        """Regression test: slow CPU embedding in upsert() and BM25 rebuild must NEVER hold shard lock or block query()."""
+        import threading
+        import time
+        from web.ai.db.chroma import ChromaVectorDB
+
+        embed_started = threading.Event()
+        embed_release = threading.Event()
+        embed_calls = []
+
+        class _FakeEF:
+            def name(self):
+                return "default"
+
+            def is_legacy(self):
+                return True
+
+            def __call__(self, input):
+                texts = list(input)
+                embed_calls.append(len(texts))
+                if len(texts) >= 2:
+                    embed_started.set()
+                    # Simulate slow CPU ONNX embedding (would deadlock/block query if shard lock were held)
+                    embed_release.wait(timeout=3.0)
+                return [[1.0, 0.0] for _ in texts]
+
+        fake_ef = _FakeEF()
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+            vdb = ChromaVectorDB(base_dir=Path(td) / "data")
+            try:
+                # Seed 1 doc so shard exists and query() can hit it
+                vdb.upsert(
+                    ids=["seed_1"],
+                    documents=["CarAudioService restriction mode LIMITED NONE"],
+                    metadatas=[{"source_id": "s1", "project": "p1", "aosp_version": ""}],
+                    embeddings=[[1.0, 0.0]],
+                    project="p1",
+                )
+
+                with patch.object(vdb, "_get_embedding_fn", return_value=fake_ef):
+                    # 1. Start a slow batch upsert in background thread
+                    t_up = threading.Thread(
+                        target=vdb.upsert,
+                        kwargs={
+                            "ids": ["b1", "b2", "b3"],
+                            "documents": ["doc 1", "doc 2", "doc 3"],
+                            "metadatas": [
+                                {"source_id": "s1", "project": "p1", "aosp_version": ""},
+                                {"source_id": "s1", "project": "p1", "aosp_version": ""},
+                                {"source_id": "s1", "project": "p1", "aosp_version": ""},
+                            ],
+                            "project": "p1",
+                        },
+                        daemon=True,
+                    )
+                    t_up.start()
+                    self.assertTrue(embed_started.wait(timeout=2.0), "Background upsert did not enter embedding")
+
+                    # 2. While upsert is stuck in slow embedding, query() MUST complete immediately without blocking!
+                    t0 = time.monotonic()
+                    hits, queried = vdb.query(
+                        query_text="CarAudioService restriction mode",
+                        n_results=2,
+                        project="p1",
+                        search_mode="vector",
+                    )
+                    elapsed = time.monotonic() - t0
+                    embed_release.set()
+                    t_up.join(timeout=3.0)
+
+                    self.assertLess(elapsed, 1.0, f"query() was blocked by upsert() embedding ({elapsed:.2f}s)")
+                    self.assertEqual(queried, ["p1__shared"])
+                    self.assertGreaterEqual(len(hits), 1)
+
+                # 3. Verify BM25 ensure_synced_with_collection runs WITHOUT holding the shard lock
+                shard_lock_free_during_bm25 = []
+                bm25_idx = vdb._get_bm25_index(vdb.shards_dir / "p1__shared", "p1__shared")
+                orig_ensure = bm25_idx.ensure_synced_with_collection
+
+                def _probe_ensure(col):
+                    # Probe from a second thread whether the shard lock is free (RLock is reentrant on same thread)
+                    probe_ok = []
+
+                    def _try_lock():
+                        lk = vdb._get_shard_lock("p1__shared")
+                        got = lk.acquire(blocking=False)
+                        if got:
+                            lk.release()
+                        probe_ok.append(got)
+
+                    pt = threading.Thread(target=_try_lock, daemon=True)
+                    pt.start()
+                    pt.join(timeout=1.0)
+                    shard_lock_free_during_bm25.extend(probe_ok)
+                    return orig_ensure(col)
+
+                with patch.object(bm25_idx, "ensure_synced_with_collection", side_effect=_probe_ensure):
+                    vdb.query(
+                        query_text="CarAudioService",
+                        n_results=2,
+                        project="p1",
+                        search_mode="keyword",
+                    )
+                self.assertEqual(
+                    shard_lock_free_during_bm25,
+                    [True],
+                    "BM25 ensure_synced_with_collection must NOT hold per-shard lock",
+                )
+            finally:
+                vdb.close()
+
 
 if __name__ == "__main__":
     unittest.main()

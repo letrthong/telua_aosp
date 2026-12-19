@@ -448,6 +448,23 @@ class ChromaVectorDB(VectorDB):
             matched.append((key, path, False))
         return matched
 
+    def _compute_embeddings_off_lock(self, texts: List[str], col: Any = None) -> Optional[List[List[float]]]:
+        """Compute embeddings OUTSIDE per-shard RLock so CPU/API embedding never blocks concurrent queries."""
+        if not texts:
+            return None
+        ef = self._get_embedding_fn()
+        if ef is None and col is not None:
+            ef = getattr(col, "_embedding_function", None)
+        if not callable(ef):
+            return None
+        try:
+            raw = ef(texts)
+            if raw is None or len(raw) != len(texts):
+                return None
+            return [e.tolist() if hasattr(e, "tolist") else list(e) for e in raw]
+        except Exception:
+            return None
+
     def upsert(
         self,
         ids: List[str],
@@ -461,11 +478,15 @@ class ChromaVectorDB(VectorDB):
         if not ids:
             return
         sk = shard_key(project, aosp_version)
+        # Pre-compute embeddings OUTSIDE the shard lock so heavy ONNX/API embedding (1-30s)
+        # never blocks concurrent AI Agent query() calls on this shard.
+        col = self._get_collection(project, aosp_version, collection_name)
+        if embeddings is None:
+            embeddings = self._compute_embeddings_off_lock(documents, col=col)
         kwargs: Dict[str, Any] = {"ids": ids, "documents": documents, "metadatas": metadatas}
         if embeddings is not None:
             kwargs["embeddings"] = embeddings
         with self._get_shard_lock(sk):
-            col = self._get_collection(project, aosp_version, collection_name)
             _with_sqlite_retry(lambda: col.upsert(**kwargs))
             self._invalidate_bm25(self.shards_dir / sk)
 
@@ -480,11 +501,12 @@ class ChromaVectorDB(VectorDB):
         embedding: Optional[List[float]] = None,
     ) -> str:
         sk = shard_key(project, aosp_version)
+        col = self._get_collection(project, aosp_version, collection_name)
+        embs = [embedding] if embedding is not None else self._compute_embeddings_off_lock([document], col=col)
         kwargs: Dict[str, Any] = {"ids": [doc_id], "documents": [document], "metadatas": [metadata]}
-        if embedding is not None:
-            kwargs["embeddings"] = [embedding]
+        if embs is not None:
+            kwargs["embeddings"] = embs
         with self._get_shard_lock(sk):
-            col = self._get_collection(project, aosp_version, collection_name)
             _with_sqlite_retry(lambda: col.add(**kwargs))
             self._invalidate_bm25(self.shards_dir / sk)
         return sk
@@ -538,9 +560,13 @@ class ChromaVectorDB(VectorDB):
         shard_cols: List[Tuple[str, Path, bool, Any, int]] = []
         for key, path, is_legacy in dbs:
             try:
+                # Fast read-only SQLite pre-check skips empty shards in <1ms without touching locks or HNSW
+                fast_cnt = _sqlite_collection_count(path, collection_name)
+                if fast_cnt == 0:
+                    continue
                 with self._get_shard_lock(key):
                     col = self._open_collection(path, collection_name)
-                    cnt = int(_with_sqlite_retry(lambda: col.count()))
+                    cnt = fast_cnt if (fast_cnt is not None and fast_cnt > 0) else int(_with_sqlite_retry(lambda: col.count()))
                 if cnt <= 0:
                     continue
                 queried.append(key)
@@ -554,6 +580,14 @@ class ChromaVectorDB(VectorDB):
 
         sync_active = _is_vectordb_sync_running()
 
+        # Pre-compute query embedding ONCE outside per-shard locks so multi-shard search
+        # does not re-embed per shard and never holds a shard lock during CPU/API embedding.
+        eff_query_embedding = query_embedding
+        if use_vector and eff_query_embedding is None:
+            pre_embs = self._compute_embeddings_off_lock([query_text], col=shard_cols[0][3])
+            if pre_embs:
+                eff_query_embedding = pre_embs[0]
+
         def _run_vector_search() -> List[dict]:
             v_hits: List[dict] = []
             for key, _path, is_legacy, col, cnt in shard_cols:
@@ -564,8 +598,8 @@ class ChromaVectorDB(VectorDB):
                         source_id=source_id,
                     )
                     q_kwargs: Dict[str, Any] = {"n_results": min(fetch_k, cnt)}
-                    if query_embedding is not None:
-                        q_kwargs["query_embeddings"] = [query_embedding]
+                    if eff_query_embedding is not None:
+                        q_kwargs["query_embeddings"] = [eff_query_embedding]
                     else:
                         q_kwargs["query_texts"] = [query_text]
                     if where:
@@ -601,8 +635,9 @@ class ChromaVectorDB(VectorDB):
                         continue
                     bm25_idx = self._get_bm25_index(path, key)
                     if not sync_active:
-                        with self._get_shard_lock(key):
-                            bm25_idx.ensure_synced_with_collection(col)
+                        # ShardBM25Index builds snapshots off-lock; do NOT hold _get_shard_lock here
+                        # or it will serialize/block _run_vector_search() in the parallel thread.
+                        bm25_idx.ensure_synced_with_collection(col)
                     b_hits.extend(
                         bm25_idx.query(
                             query_text=query_text,

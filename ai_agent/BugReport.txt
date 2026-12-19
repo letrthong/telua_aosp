@@ -49,13 +49,6 @@ BUG-005 [P3][Security-hardening] [OPEN]
 Command blacklist regex is bypassable
 --------------------------------------------------------------------------------
 
-🔧 search_knowledge query=CarAudioService restriction mode LIMITED NONE n_results=3
-[TIMEOUT] search_knowledge exceeded 75s (local embedding model cold-start or VectorDB busy). For coding rules/skills, use list_telua_skills / get_telua_skill (instant); otherwise use grep_search, read_file, or get_aosp_project_info.
-💭 The first query timed out. I'll retry once with a narrower query. I'll also check whether the instant tools wor
-
-.1" 200 -
-tail: inotify resources exhausted
-tail: inotify cannot be used, reverting to polling
 
 Module:   web/ai/agent_tools.py
 Location: BLOCKED_CMD_PATTERNS, _cmd_is_blocked
