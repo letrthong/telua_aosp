@@ -7564,35 +7564,70 @@ body.telua-popout-ai .layout {
   box-shadow: 0 1px 0 rgba(0, 0, 0, .3);
 }
 
-/* 3D elevated cards inside AI Provider Configuration modal */
+/* 3D elevated cards inside AI Provider Configuration modal (theme-aware high-contrast borders) */
 .ai-card-3d,
 #modal-ai-config .settings-section {
-  background: linear-gradient(180deg, rgba(255, 255, 255, 0.055) 0%, rgba(255, 255, 255, 0.018) 100%) !important;
-  border: 1px solid rgba(148, 163, 184, 0.24) !important;
-  border-top-color: rgba(255, 255, 255, 0.22) !important;
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.065) 0%, rgba(0, 0, 0, 0.14) 100%) !important;
+  border: 1.5px solid rgba(255, 255, 255, 0.26) !important;
+  border-top-color: rgba(255, 255, 255, 0.42) !important;
+  border-bottom-color: rgba(0, 0, 0, 0.65) !important;
   border-radius: 10px !important;
   box-shadow:
-    0 6px 18px rgba(0, 0, 0, 0.38),
-    0 2px 4px rgba(0, 0, 0, 0.28),
-    inset 0 1px 0 rgba(255, 255, 255, 0.12),
-    inset 0 -1px 0 rgba(0, 0, 0, 0.22) !important;
+    0 6px 18px rgba(0, 0, 0, 0.48),
+    0 2px 4px rgba(0, 0, 0, 0.36),
+    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.35) !important;
   transition: border-color 0.16s ease, box-shadow 0.16s ease, transform 0.16s ease;
 }
 .ai-card-3d:hover,
 #modal-ai-config .settings-section:hover {
-  border-color: rgba(88, 166, 255, 0.42) !important;
+  border-color: rgba(255, 255, 255, 0.45) !important;
   box-shadow:
-    0 8px 22px rgba(0, 0, 0, 0.46),
-    0 2px 6px rgba(56, 139, 253, 0.14),
-    inset 0 1px 0 rgba(255, 255, 255, 0.16) !important;
+    0 8px 22px rgba(0, 0, 0, 0.56),
+    0 2px 8px rgba(88, 166, 255, 0.18),
+    inset 0 1px 0 rgba(255, 255, 255, 0.24) !important;
 }
 .ai-card-3d.ai-card-3d-accent {
-  border-color: rgba(139, 92, 246, 0.42) !important;
-  border-top-color: rgba(196, 181, 253, 0.34) !important;
-  background: linear-gradient(180deg, rgba(139, 92, 246, 0.09) 0%, rgba(255, 255, 255, 0.02) 100%) !important;
+  border-color: rgba(167, 139, 250, 0.58) !important;
+  border-top-color: rgba(221, 214, 254, 0.62) !important;
+  background: linear-gradient(180deg, rgba(139, 92, 246, 0.14) 0%, rgba(0, 0, 0, 0.14) 100%) !important;
 }
+
+/* Light & Cream themes: crisp dark borders + pure white elevated 3D cards */
+:root[data-theme="light"] .ai-card-3d,
+:root[data-theme="cream"] .ai-card-3d,
+:root[data-theme="light"] #modal-ai-config .settings-section,
+:root[data-theme="cream"] #modal-ai-config .settings-section {
+  background: linear-gradient(180deg, #ffffff 0%, #f6f8fa 100%) !important;
+  border: 1.5px solid rgba(15, 23, 42, 0.26) !important;
+  border-top-color: rgba(15, 23, 42, 0.22) !important;
+  border-bottom-color: rgba(15, 23, 42, 0.40) !important;
+  box-shadow:
+    0 6px 16px rgba(15, 23, 42, 0.14),
+    0 2px 4px rgba(15, 23, 42, 0.10),
+    inset 0 1px 0 rgba(255, 255, 255, 0.95) !important;
+}
+:root[data-theme="light"] .ai-card-3d:hover,
+:root[data-theme="cream"] .ai-card-3d:hover,
+:root[data-theme="light"] #modal-ai-config .settings-section:hover,
+:root[data-theme="cream"] #modal-ai-config .settings-section:hover {
+  border-color: rgba(15, 23, 42, 0.45) !important;
+  box-shadow:
+    0 8px 20px rgba(15, 23, 42, 0.18),
+    0 2px 6px rgba(37, 99, 235, 0.12),
+    inset 0 1px 0 rgba(255, 255, 255, 1) !important;
+}
+:root[data-theme="light"] .ai-card-3d.ai-card-3d-accent,
+:root[data-theme="cream"] .ai-card-3d.ai-card-3d-accent {
+  background: linear-gradient(180deg, #ffffff 0%, #f5f3ff 100%) !important;
+  border-color: rgba(109, 40, 217, 0.48) !important;
+  border-bottom-color: rgba(91, 33, 182, 0.62) !important;
+}
+
 #modal-ai-config .settings-section.ai-section-plain,
-#modal-ai-config .settings-section.ai-section-plain:hover {
+#modal-ai-config .settings-section.ai-section-plain:hover,
+:root[data-theme="light"] #modal-ai-config .settings-section.ai-section-plain,
+:root[data-theme="cream"] #modal-ai-config .settings-section.ai-section-plain {
   background: transparent !important;
   border: none !important;
   box-shadow: none !important;
