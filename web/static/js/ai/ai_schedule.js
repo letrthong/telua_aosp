@@ -52,7 +52,7 @@
             <div style="display:flex;align-items:center;gap:5px;flex-shrink:0;">
               <span class="meta mono" style="font-size:10px;">${lastRun}</span>
               <button type="button" class="btn ai-sched-run" data-id="${esc(s.id)}" style="font-size:10px;padding:2px 8px;" ${s.last_status === "running" ? "disabled" : ""}>▶ Run Now</button>
-              <button type="button" class="btn ghost ai-sched-del" data-id="${esc(s.id)}" style="font-size:10px;padding:2px 6px;color:#f85149;">🗑</button>
+              <button type="button" class="btn ghost ai-sched-del" data-id="${esc(s.id)}" title="Delete scheduled trigger" style="font-size:10px;padding:2px 6px;color:#f85149;">🗑</button>
             </div>
           </div>
           <div class="meta" style="font-size:11px;margin-top:4px;">${esc(s.prompt)}</div>
@@ -92,11 +92,43 @@
 
       listEl.querySelectorAll(".ai-sched-del").forEach(btn => {
         btn.addEventListener("click", async () => {
+          const id = btn.dataset.id;
+          const item = items.find(x => String(x.id) === String(id));
+          const name = item?.name || id;
+          const cadence = item
+            ? (item.mode === "interval"
+                ? `Every ${item.interval_minutes || 60}m`
+                : (item.mode === "weekdays" ? `Mon–Fri ${item.time_of_day || "08:30"}` : `Daily ${item.time_of_day || "08:30"}`))
+            : "";
+          const promptPreview = item?.prompt
+            ? (item.prompt.length > 140 ? item.prompt.slice(0, 140) + "…" : item.prompt)
+            : "";
+          const detailLines = [
+            `Name: ${name}`,
+            cadence ? `Schedule: ${cadence}` : "",
+            promptPreview ? `Prompt: ${promptPreview}` : "",
+          ].filter(Boolean).join("\n");
+
+          const ok = typeof confirmDialog === "function"
+            ? await confirmDialog({
+                title: "🗑 Delete Scheduled AI Trigger?",
+                icon: "🗑",
+                message: `Are you sure you want to delete "${name}"?`,
+                detail: detailLines,
+                hint: "💡 This removes the recurring trigger immediately. You can recreate it anytime below.",
+                confirmText: "🗑 Delete Trigger",
+                cancelText: "Cancel",
+              })
+            : window.confirm(`Delete scheduled AI trigger "${name}"?`);
+          if (!ok) return;
+
+          btn.disabled = true;
           try {
-            await api(`/api/ai/schedules/${encodeURIComponent(btn.dataset.id)}`, { method: "DELETE" });
-            toast("Schedule Deleted", "Removed scheduled trigger.", "ok", 2200);
+            await api(`/api/ai/schedules/${encodeURIComponent(id)}`, { method: "DELETE" });
+            toast("Schedule Deleted", `Removed "${name}".`, "ok", 2200);
             await loadAISchedules();
           } catch (err) {
+            btn.disabled = false;
             toast("Delete Failed", err.message, "err");
           }
         });
