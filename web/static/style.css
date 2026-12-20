@@ -7563,3 +7563,31 @@ body.telua-popout-ai .layout {
   opacity: .45;
   box-shadow: 0 1px 0 rgba(0, 0, 0, .3);
 }
+
+/* 3D elevated cards inside AI Provider Configuration modal */
+.ai-card-3d,
+#modal-ai-config .settings-section {
+  background: linear-gradient(180deg, rgba(255, 255, 255, 0.055) 0%, rgba(255, 255, 255, 0.018) 100%) !important;
+  border: 1px solid rgba(148, 163, 184, 0.24) !important;
+  border-top-color: rgba(255, 255, 255, 0.22) !important;
+  border-radius: 10px !important;
+  box-shadow:
+    0 6px 18px rgba(0, 0, 0, 0.38),
+    0 2px 4px rgba(0, 0, 0, 0.28),
+    inset 0 1px 0 rgba(255, 255, 255, 0.12),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.22) !important;
+  transition: border-color 0.16s ease, box-shadow 0.16s ease, transform 0.16s ease;
+}
+.ai-card-3d:hover,
+#modal-ai-config .settings-section:hover {
+  border-color: rgba(88, 166, 255, 0.42) !important;
+  box-shadow:
+    0 8px 22px rgba(0, 0, 0, 0.46),
+    0 2px 6px rgba(56, 139, 253, 0.14),
+    inset 0 1px 0 rgba(255, 255, 255, 0.16) !important;
+}
+.ai-card-3d.ai-card-3d-accent {
+  border-color: rgba(139, 92, 246, 0.42) !important;
+  border-top-color: rgba(196, 181, 253, 0.34) !important;
+  background: linear-gradient(180deg, rgba(139, 92, 246, 0.09) 0%, rgba(255, 255, 255, 0.02) 100%) !important;
+}
