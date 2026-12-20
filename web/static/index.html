@@ -3459,8 +3459,6 @@
                 <span class="meta" style="font-size:10px;opacity:0.85;">All changes (Add / Edit / Toggle / Delete) are
                   persisted directly via backend API.</span>
                 <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
-                  <button class="btn btn-xs ghost" id="btn-ai-mcp-prune-db"
-                    title="Delete renamed or unused VectorDB and BM25s shard folders that no longer match any configured source">🧹 Clean Unused DB</button>
                   <button class="btn btn-xs ghost" id="btn-ai-mcp-export-bundle"
                     title="Download one .zip bundle: knowledge sources + AI provider config + sync state">⬇ Export
                     ZIP</button>
@@ -3470,6 +3468,8 @@
                   <input type="file" id="ai-mcp-import-bundle-file" accept=".zip,.json" class="hidden">
                   <button class="btn btn-3d" id="btn-ai-mcp-refresh-sources" style="font-size:11px;padding:5px 12px;"
                     title="Reload Configured Knowledge Sources from backend">⟳ Refresh</button>
+                  <button class="btn btn-xs ghost" id="btn-ai-mcp-prune-db"
+                    title="Delete renamed or unused VectorDB and BM25s shard folders that no longer match any configured source">🧹 Clean Unused DB</button>
                 </div>
               </div>
             </div>
