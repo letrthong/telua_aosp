@@ -7637,8 +7637,9 @@ body.telua-popout-ai .layout {
 /* Floating title badge sitting cleanly on the top border of a 3D card */
 .ai-card-3d-titled {
   position: relative;
-  margin-top: 10px;
-  padding-top: 15px !important;
+  margin-top: 16px !important;
+  margin-bottom: 16px !important;
+  padding-top: 17px !important;
 }
 .ai-card-border-title {
   position: absolute;
@@ -7657,10 +7658,43 @@ body.telua-popout-ai .layout {
   border: 1px solid rgba(196, 181, 253, 0.55);
   box-shadow: 0 2px 6px rgba(0, 0, 0, 0.45);
 }
+.ai-card-border-title.ai-card-title-blue {
+  color: #bae6fd;
+  background: linear-gradient(180deg, #16304c 0%, #0f2033 100%);
+  border-color: rgba(125, 211, 252, 0.55);
+}
+.ai-card-border-title.ai-card-title-emerald {
+  color: #a7f3d0;
+  background: linear-gradient(180deg, #12382b 0%, #0c241c 100%);
+  border-color: rgba(110, 231, 183, 0.52);
+}
+.ai-card-border-title.ai-card-title-amber {
+  color: #fde68a;
+  background: linear-gradient(180deg, #3e2e10 0%, #271d0a 100%);
+  border-color: rgba(252, 211, 77, 0.52);
+}
 :root[data-theme="light"] .ai-card-border-title,
 :root[data-theme="cream"] .ai-card-border-title {
   color: #5b21b6;
   background: linear-gradient(180deg, #ffffff 0%, #f3e8ff 100%);
   border-color: rgba(109, 40, 217, 0.48);
   box-shadow: 0 2px 6px rgba(15, 23, 42, 0.14);
+}
+:root[data-theme="light"] .ai-card-border-title.ai-card-title-blue,
+:root[data-theme="cream"] .ai-card-border-title.ai-card-title-blue {
+  color: #0369a1;
+  background: linear-gradient(180deg, #ffffff 0%, #e0f2fe 100%);
+  border-color: rgba(3, 105, 161, 0.45);
+}
+:root[data-theme="light"] .ai-card-border-title.ai-card-title-emerald,
+:root[data-theme="cream"] .ai-card-border-title.ai-card-title-emerald {
+  color: #047857;
+  background: linear-gradient(180deg, #ffffff 0%, #d1fae5 100%);
+  border-color: rgba(4, 120, 87, 0.45);
+}
+:root[data-theme="light"] .ai-card-border-title.ai-card-title-amber,
+:root[data-theme="cream"] .ai-card-border-title.ai-card-title-amber {
+  color: #b45309;
+  background: linear-gradient(180deg, #ffffff 0%, #fef3c7 100%);
+  border-color: rgba(180, 83, 9, 0.45);
 }

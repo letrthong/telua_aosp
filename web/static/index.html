@@ -3443,14 +3443,11 @@
             </p>
 
             <!-- Dynamic Sources List -->
-            <div class="ai-card-3d" style="padding:11px 13px;margin-bottom:11px;">
-              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;gap:8px;flex-wrap:wrap;">
-                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-                  <label class="meta" style="font-weight:600;color:var(--text);font-size:11px;">📂 Configured Knowledge
-                    Sources:</label>
-                  <span class="chip" id="ai-mcp-db-size-badge" style="font-size:10px;padding:1px 7px;"
-                    title="Total local disk usage of VectorDB and BM25s shards">💾 Total DB: —</span>
-                </div>
+            <div class="ai-card-3d ai-card-3d-titled" style="padding:12px 13px;">
+              <span class="ai-card-border-title ai-card-title-blue">📂 Configured Knowledge Sources</span>
+              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:7px;gap:8px;flex-wrap:wrap;">
+                <span class="chip" id="ai-mcp-db-size-badge" style="font-size:10px;padding:1px 7px;"
+                  title="Total local disk usage of VectorDB and BM25s shards">💾 Total DB: —</span>
                 <span class="meta" style="font-size:10px;opacity:0.8;">Supports relative or absolute paths</span>
               </div>
               <div id="ai-mcp-sources-list"
@@ -3478,12 +3475,12 @@
             </div>
 
             <!-- Add Source Form (adds directly via POST /api/ai/mcp/sources; hidden if backend failed to load) -->
-            <div id="ai-mcp-add-source-box" class="ai-card-3d hidden"
-              style="padding:11px 13px;margin-bottom:11px;">
+            <div id="ai-mcp-add-source-box" class="ai-card-3d ai-card-3d-titled hidden"
+              style="padding:12px 13px;">
+              <span class="ai-card-border-title ai-card-title-emerald">➕ Add New Source</span>
               <div
-                style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;flex-wrap:wrap;gap:6px;">
+                style="display:flex;justify-content:space-between;align-items:center;margin-bottom:7px;flex-wrap:wrap;gap:6px;">
                 <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-                  <span style="font-size:11px;font-weight:600;color:var(--accent);">➕ Add new source:</span>
                   <select id="ai-mcp-new-type" class="theme-select" style="font-size:11px;padding:3px 8px;"
                     title="Choose whether to add a local folder or a Git repository (GitHub / Gerrit)">
                     <option value="folder" selected>📁 Local Folder</option>
@@ -3578,8 +3575,9 @@
               </div>
             </div>
 
-            <div class="ai-card-3d"
-              style="display:flex;gap:12px;align-items:center;margin-bottom:10px;flex-wrap:wrap;padding:10px 12px;">
+            <div class="ai-card-3d ai-card-3d-titled"
+              style="display:flex;gap:12px;align-items:center;flex-wrap:wrap;padding:12px 13px;">
+              <span class="ai-card-border-title ai-card-title-amber">⏱ Auto-Sync &amp; RAM Limit</span>
               <div style="flex:1;min-width:220px;">
                 <label class="meta" style="display:block;margin-bottom:4px;font-size:11px;color:var(--text);">⏱
                   Auto-Sync
