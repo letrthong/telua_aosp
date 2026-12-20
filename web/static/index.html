@@ -3332,14 +3332,21 @@
   <!-- ============ AI Provider Config modal ============ -->
   <div class="modal hidden" id="modal-ai-config">
     <div class="modal-box wide">
-      <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:4px;">
-        <h3 style="margin:0;">🤖 AI Provider Configuration</h3>
+      <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:6px;">
+        <div style="display:flex;align-items:center;gap:8px;">
+          <h3 style="margin:0;">🤖 AI Provider Configuration</h3>
+          <button type="button" class="btn btn-xs" id="btn-ai-cfg-about"
+            title="About AI Provider Configuration &amp; config file paths" aria-label="About"
+            style="padding:1px 7px;border-radius:999px;font-size:11px;opacity:0.85;">ⓘ</button>
+        </div>
         <button type="button" class="btn btn-xs danger" id="btn-ai-cfg-cancel" title="Close" aria-label="Close"
           style="background:#da3633;border-color:#f85149;color:#fff;font-weight:600;padding:4px 10px;">✕ Close</button>
       </div>
-      <p class="meta">Configure LLM endpoints, MCP knowledge sources, token guardrails, and usage statistics.
-        Shared config: <code>config/ai_agent/</code> · Personal/keys: <code>config/overlay/ai_agent/</code>
-        (git-ignored).</p>
+      <div id="ai-cfg-about-box" class="meta hidden"
+        style="margin:0 0 8px;padding:7px 10px;border-radius:6px;background:rgba(88,166,255,0.08);border:1px solid rgba(88,166,255,0.28);font-size:11.5px;line-height:1.45;">
+        Configure LLM endpoints, MCP knowledge sources, VectorDB / embedding models, token guardrails, and usage statistics.<br>
+        Shared config: <code>config/ai_agent/</code> · Personal/keys: <code>config/overlay/ai_agent/</code> (git-ignored).
+      </div>
 
       <!-- 6 Sub-tabs -->
       <div class="ai-cfg-tabs" role="tablist">
