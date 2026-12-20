@@ -4402,8 +4402,8 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
                         style="width:100%;box-sizing:border-box;opacity:0.72;cursor:not-allowed;"
                         value="./ai_agent/models/install_model.sh" disabled>
                     </div>
-                    <div class="meta" style="font-size:10.5px;line-height:1.45;margin-top:auto;">
-                      ⚡ Best for fast testing &amp; low-RAM machines (~5 ms/query on CPU).
+                    <div class="meta" style="font-size:10.5px;line-height:1.45;margin-top:auto;padding-top:6px;border-top:1px dashed var(--border);">
+                      ⚡ <b>22M params</b> (6 layers, 384d). ~10–15× faster CPU sync, low RAM (&lt;2 GB), ~3× DB size — great for large AOSP codebases paired with Hybrid BM25s.
                     </div>
                   </div>
                 </div>
@@ -4459,6 +4459,11 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
                           style="width:100%;box-sizing:border-box;opacity:0.85;"
                           value="./ai_agent/models/start_bge_m3_docker.sh" readonly>
                       </div>
+                    </div>
+                    <div class="meta" style="font-size:10.5px;line-height:1.45;margin-top:auto;padding-top:6px;border-top:1px dashed var(--border);">
+                      🧠 <b>BAAI/bge-m3</b> (568M params, 24-layer Transformer, MIT, 100% offline).<br>
+                      • <b>Best for:</b> Deep VN/EN multilingual &amp; long-context code search (1024d · 8K ctx).<br>
+                      • <b>CPU trade-off:</b> ~5–10× slower initial sync, ~2–2.5 GB RAM/session &amp; ~5–6× DB size (incremental syncs take seconds; fast on GPU/Ollama).
                     </div>
                   </div>
                 </div>
