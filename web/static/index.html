@@ -3533,23 +3533,15 @@
               </div>
             </div>
 
-            <!-- Dedicated ChromaDB Sync Card (action + live progress / sync complete) -->
+            <!-- Dedicated ChromaDB Sync Card (info + live progress + footer actions) -->
             <div class="ai-card-3d ai-card-3d-accent ai-card-3d-titled"
-              style="padding:11px 13px;margin-bottom:12px;">
+              style="padding:12px 13px;">
               <span class="ai-card-border-title">🧠 ChromaDB Vector Sync</span>
-              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
-                <div>
-                  <div class="meta" style="font-size:10.5px;">Index all enabled sources into local ChromaDB in the
-                    background (incremental).</div>
-                  <div id="ai-mcp-sync-exts" class="meta mono"
-                    style="font-size:9.5px;margin-top:4px;display:flex;flex-wrap:wrap;gap:3px;align-items:center;"></div>
-                </div>
-                <div style="display:flex;gap:8px;align-items:center;">
-                  <button class="btn btn-3d btn-3d-violet" id="btn-ai-mcp-sync"
-                    title="Sync all enabled sources to ChromaDB">🔄 Sync to ChromaDB</button>
-                  <button class="btn btn-3d btn-3d-red hidden" id="btn-ai-mcp-sync-cancel"
-                    title="Stop the running sync (already indexed batches are kept)">⏹ Cancel Sync</button>
-                </div>
+              <div>
+                <div class="meta" style="font-size:10.5px;">Index all enabled sources into local ChromaDB in the
+                  background (incremental).</div>
+                <div id="ai-mcp-sync-exts" class="meta mono"
+                  style="font-size:9.5px;margin-top:4px;display:flex;flex-wrap:wrap;gap:3px;align-items:center;"></div>
               </div>
 
               <!-- Live sync progress (polled from /api/ai/mcp/sync/status) -->
@@ -3572,6 +3564,15 @@
                 </div>
                 <pre id="ai-mcp-sync-progress-log" class="mono hidden"
                   style="margin:6px 0 0;padding:6px 8px;font-size:10px;line-height:1.45;max-height:92px;overflow-y:auto;background:rgba(0,0,0,0.28);border:1px solid var(--border);border-radius:5px;color:var(--muted);white-space:pre-wrap;"></pre>
+              </div>
+
+              <!-- Card Footer Actions -->
+              <div
+                style="display:flex;justify-content:flex-end;align-items:center;gap:8px;flex-wrap:wrap;margin-top:10px;padding-top:9px;border-top:1px solid var(--border);">
+                <button class="btn btn-3d btn-3d-red hidden" id="btn-ai-mcp-sync-cancel"
+                  title="Stop the running sync (already indexed batches are kept)">⏹ Cancel Sync</button>
+                <button class="btn btn-3d btn-3d-violet" id="btn-ai-mcp-sync"
+                  title="Sync all enabled sources to ChromaDB">🔄 Sync to ChromaDB</button>
               </div>
             </div>
 
