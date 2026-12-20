@@ -7591,3 +7591,10 @@ body.telua-popout-ai .layout {
   border-top-color: rgba(196, 181, 253, 0.34) !important;
   background: linear-gradient(180deg, rgba(139, 92, 246, 0.09) 0%, rgba(255, 255, 255, 0.02) 100%) !important;
 }
+#modal-ai-config .settings-section.ai-section-plain,
+#modal-ai-config .settings-section.ai-section-plain:hover {
+  background: transparent !important;
+  border: none !important;
+  box-shadow: none !important;
+  padding: 2px 0 0 !important;
+}
