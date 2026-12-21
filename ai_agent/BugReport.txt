@@ -49,7 +49,7 @@ Suggested fix:
 BUG-005 [P3][Security-hardening] [OPEN]
 Command blacklist regex is bypassable
 --------------------------------------------------------------------------------
-
+💭 I'll query the a16 shard with a few different angles in parallel.
 
 Module:   web/ai/agent_tools.py
 Location: BLOCKED_CMD_PATTERNS, _cmd_is_blocked
