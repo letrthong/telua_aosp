@@ -51,6 +51,9 @@ Command blacklist regex is bypassable
 --------------------------------------------------------------------------------
 💭 I'll query the a16 shard with a few different angles in parallel.
 
+search_knowledge query=java skill coding guidelines thread safety n_results=2
+[DEGRADED: true | TIMEOUT: 20s] search_knowledge exceeded 20s (local embedding model cold-start or VectorDB busy) and fast BM25 keyword fallback returned no hits. Do NOT retry in a loop — use list_telua_skills / get_telua_skill (instant), gerrit_get_file_content, or read_file.
+
 Module:   web/ai/agent_tools.py
 Location: BLOCKED_CMD_PATTERNS, _cmd_is_blocked
 
