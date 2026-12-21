@@ -994,14 +994,22 @@ def _sqlite_shard_source_chunks(shard_dir: Path) -> Dict[str, int]:
                 pass
 
 
-def get_vectordb_disk_usage(refresh: bool = False) -> dict:
+_DB_USAGE_BG_LOCK = threading.Lock()
+_DB_USAGE_BG_RUNNING = False
+
+
+def get_vectordb_disk_usage(refresh: bool = False, allow_scan: bool = True) -> dict:
     """Return disk usage of local VectorDB shards, BM25s sidecars, and per-source proportional share.
 
     - Fast path (refresh=False): reads cached `db_usage` directly from
       `config/overlay/ai_agent/mcp_skills_state.json` without scanning disk.
-    - Refresh path (refresh=True, or first run before state exists): computes sizes
+    - When `allow_scan=False` (used by `?lite=1` UI endpoints) and no cached snapshot exists yet,
+      returns an immediate empty placeholder in <1ms and triggers a single background refresh
+      thread so the UI never stalls on large VectorDB shards or HGFS.
+    - Refresh path (refresh=True, or `allow_scan=True` on first run): computes sizes
       via iterative os.scandir + read-only SQLite chunk counts and persists into `mcp_skills_state.json`.
     """
+    global _DB_USAGE_BG_RUNNING
     if not refresh:
         try:
             cached = get_mcp_skill_state().get("db_usage")
@@ -1014,6 +1022,34 @@ def get_vectordb_disk_usage(refresh: bool = False) -> dict:
                 return cached
         except Exception:
             pass
+        if not allow_scan:
+            with _DB_USAGE_BG_LOCK:
+                if not _DB_USAGE_BG_RUNNING:
+                    _DB_USAGE_BG_RUNNING = True
+
+                    def _bg_refresh_usage():
+                        global _DB_USAGE_BG_RUNNING
+                        try:
+                            get_vectordb_disk_usage(refresh=True, allow_scan=True)
+                        except Exception:
+                            pass
+                        finally:
+                            with _DB_USAGE_BG_LOCK:
+                                _DB_USAGE_BG_RUNNING = False
+
+                    threading.Thread(target=_bg_refresh_usage, name="telua-db-usage-bg", daemon=True).start()
+            return {
+                "total_bytes": 0,
+                "total_human": "0 B",
+                "vectordb_bytes": 0,
+                "vectordb_human": "0 B",
+                "bm25_bytes": 0,
+                "bm25_human": "0 B",
+                "shard_count": 0,
+                "per_shard": {},
+                "per_source": {},
+                "pending_scan": True,
+            }
 
     base_dir = _vectordb_base_dir()
     shards_dir = base_dir / "shards"

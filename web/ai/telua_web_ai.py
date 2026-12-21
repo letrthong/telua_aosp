@@ -1987,7 +1987,7 @@ def api_ai_mcp_config_get():
         for s in skills:
             by_src[s["source_id"]] = by_src.get(s["source_id"], 0) + 1
         skills_count = len(skills)
-    db_usage = get_vectordb_disk_usage()
+    db_usage = get_vectordb_disk_usage(refresh=False, allow_scan=not lite)
     return jsonify({
         "ok": True,
         "config": cfg,
@@ -2028,7 +2028,7 @@ def api_ai_mcp_sources_list():
         by_src = {}
         for s in skills:
             by_src[s["source_id"]] = by_src.get(s["source_id"], 0) + 1
-    db_usage = get_vectordb_disk_usage(refresh=refresh_usage)
+    db_usage = get_vectordb_disk_usage(refresh=refresh_usage, allow_scan=(refresh_usage or not lite))
     sources = [serialize_mcp_source(s, by_src, disk_usage=db_usage) for s in get_all_configured_sources()]
     return jsonify({"ok": True, "sources": sources, "count": len(sources), "db_usage": db_usage})
 
@@ -2122,7 +2122,7 @@ def api_ai_mcp_sources_bulk_add():
         else:
             skipped.append({"name": item.get("name") or item.get("local_path"), "reason": err or "skipped"})
 
-    db_usage = get_vectordb_disk_usage()
+    db_usage = get_vectordb_disk_usage(refresh=False, allow_scan=not lite)
     sources = [serialize_mcp_source(s, disk_usage=db_usage) for s in get_all_configured_sources()]
     return jsonify({
         "ok": True,

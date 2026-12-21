@@ -1242,28 +1242,39 @@ function renderAIMcpSourcesList() {
 }
 
 async function loadAIMcpStatus() {
+  const _MCP_CACHE_KEY = "telua_ai_mcp_sources_cache_v1";
   const _withTimeout = (ms) => (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function")
     ? { cache: "no-store", signal: AbortSignal.timeout(ms) }
     : { cache: "no-store" };
 
-  try {
-    // Phase 1 (instant, <20ms): load metadata + sources + Chroma status using ?lite=1 (zero disk walk!)
-    const [stSettled, cfgSettled, srcSettled] = await Promise.allSettled([
-      api("/api/ai/chroma/status", _withTimeout(15000)),
-      api("/api/ai/mcp/config?lite=1", _withTimeout(15000)),
-      api("/api/ai/mcp/sources?lite=1", _withTimeout(15000)),
-    ]);
+  // Step 0 (0ms instant paint): show cached Configured Knowledge Sources from localStorage immediately
+  // while fresh backend config loads in <20ms.
+  if (!_aiMcpSourcesLoaded) {
+    try {
+      const rawSnap = localStorage.getItem(_MCP_CACHE_KEY);
+      if (rawSnap) {
+        const snap = JSON.parse(rawSnap);
+        if (snap && Array.isArray(snap.sources)) {
+          if (Array.isArray(snap.projects)) _aiProjects = snap.projects;
+          if (Array.isArray(snap.aosp_versions)) _aiAospVersions = snap.aosp_versions;
+          _aiMcpSources = snap.sources;
+          _aiMcpSourcesLoaded = true;
+          _aiMcpSourcesError = "";
+          renderAIProjectsSelect();
+          renderAIAospVersionsSelect();
+          renderAIMcpSourcesList();
+        }
+      }
+    } catch { /* ignore cache parse errors */ }
+  }
 
-    const st = stSettled.status === "fulfilled" ? (stSettled.value || {}) : null;
-    const cfgRes = cfgSettled.status === "fulfilled" ? (cfgSettled.value || {}) : null;
-    const srcRes = srcSettled.status === "fulfilled" ? (srcSettled.value || {}) : null;
-
+  // Helper to update ChromaDB status pill independently (never blocks Configured Knowledge Sources!)
+  const _applyChromaStatus = (st, errReason = "") => {
     const pill = $("#ai-mcp-status-pill");
     if (pill) {
       if (!st) {
-        const errMsg = stSettled.reason?.message || "timeout";
         pill.textContent = "ChromaDB: status unavailable";
-        pill.title = `Failed to load /api/ai/chroma/status: ${errMsg}`;
+        pill.title = `Failed to load /api/ai/chroma/status: ${errReason || "timeout"}`;
         pill.className = "chip warn";
       } else if (st.installed) {
         const sc = st.shard_count || (st.shards ? st.shards.length : 0);
@@ -1287,15 +1298,34 @@ async function loadAIMcpStatus() {
         pill.className = "chip";
       }
     }
-
     if (st && Array.isArray(st.shards)) {
       _aiChromaShards = st.shards;
     }
+  };
 
-    if (!srcRes && !cfgRes) {
-      const errReason = srcSettled.reason?.message || cfgSettled.reason?.message || "Failed to fetch";
-      throw new Error(errReason);
+  // Fire /api/ai/chroma/status in background so SQLite/HNSW checks NEVER delay Configured Knowledge Sources
+  let _latestChromaStatus = null;
+  const _chromaPromise = api("/api/ai/chroma/status", _withTimeout(15000))
+    .then((st) => {
+      _latestChromaStatus = st || null;
+      _applyChromaStatus(_latestChromaStatus);
+      return _latestChromaStatus;
+    })
+    .catch((err) => {
+      _applyChromaStatus(null, err?.message || "timeout");
+      return null;
+    });
+
+  try {
+    // Phase 1 (instant, <20ms): single lightweight /api/ai/mcp/config?lite=1 call
+    // (already includes sources, db_usage, projects, aosp_versions — zero disk walk!)
+    const cfgRes = await api("/api/ai/mcp/config?lite=1", _withTimeout(15000));
+    if (!cfgRes) {
+      throw new Error("Failed to fetch /api/ai/mcp/config");
     }
+
+    const st = _latestChromaStatus;
+    const srcRes = cfgRes;
 
     _aiProjects = Array.isArray(cfgRes?.projects)
       ? cfgRes.projects
@@ -1303,11 +1333,19 @@ async function loadAIMcpStatus() {
     _aiAospVersions = Array.isArray(cfgRes?.aosp_versions)
       ? cfgRes.aosp_versions
       : (Array.isArray(cfgRes?.config?.aosp_versions) ? cfgRes.config.aosp_versions : []);
-    _aiMcpSources = Array.isArray(srcRes?.sources)
-      ? srcRes.sources
-      : (Array.isArray(cfgRes?.sources) ? cfgRes.sources : []);
+    _aiMcpSources = Array.isArray(cfgRes?.sources) ? cfgRes.sources : [];
     _aiMcpSourcesLoaded = true;
     _aiMcpSourcesError = "";
+
+    // Persist lightweight snapshot for 0ms instant paint next time the modal opens
+    try {
+      localStorage.setItem(_MCP_CACHE_KEY, JSON.stringify({
+        ts: Date.now(),
+        projects: _aiProjects,
+        aosp_versions: _aiAospVersions,
+        sources: _aiMcpSources,
+      }));
+    } catch { /* ignore quota errors */ }
     const dbUsage = srcRes?.db_usage || cfgRes?.db_usage || null;
     const dbSizeBadge = $("#ai-mcp-db-size-badge");
     if (dbSizeBadge && dbUsage) {
