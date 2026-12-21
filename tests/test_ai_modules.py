@@ -2745,6 +2745,136 @@ esac
         self.assertEqual(calls["n"], 2)
         self.assertEqual(done_evts[0]["answer"], "Recovered final answer.")
 
+    def test_malformed_tool_json_error_and_early_stop(self):
+        """Truncated tool-call JSON must return an explicit error (not {}) and stop early after 2 failures."""
+        web_dir = str(REPO_ROOT / "web")
+        if web_dir not in sys.path:
+            sys.path.insert(0, web_dir)
+        import importlib
+        telua_web_ai = importlib.import_module("ai.telua_web_ai")
+
+        truncated_json = '{"stage": "plan", "content": "' + ("A" * 500)
+        args, err = telua_web_ai._parse_tool_call_args(truncated_json, "speckit_write_artifact")
+        self.assertEqual(args, {})
+        self.assertIsNotNone(err)
+        self.assertIn("MALFORMED/TRUNCATED JSON", err)
+        self.assertIn("max_tokens", err)
+
+        # Streaming loop must stop early after 2 consecutive malformed JSON tool calls
+        calls = {"n": 0}
+
+        def _fake_llm(messages, provider, model, base_url):
+            calls["n"] += 1
+            tc = {"id": f"tc_{calls['n']}", "name": "speckit_write_artifact", "arguments": truncated_json}
+            return {
+                "text": "",
+                "tool_calls": [tc],
+                "raw_assistant_message": {"role": "assistant", "content": "", "tool_calls": [tc]},
+                "usage": {"prompt_tokens": 50, "completion_tokens": 20},
+                "model": "m1",
+                "provider": "p1",
+            }
+
+        with patch.object(telua_web_ai, "_call_llm", side_effect=_fake_llm):
+            evts = list(telua_web_ai._iter_ai_chat_stream_events({"message": "save plan.md"}))
+
+        done_evts = [e for e in evts if e.get("type") == "done"]
+        self.assertEqual(len(done_evts), 1)
+        self.assertEqual(calls["n"], 2)
+        self.assertIn("malformed/truncated JSON", done_evts[0]["answer"])
+
+    def test_speckit_write_artifact_aliases_and_append_mode(self):
+        """speckit_write_artifact accepts markdown/body/text aliases and supports append=True."""
+        web_dir = str(REPO_ROOT / "web")
+        if web_dir not in sys.path:
+            sys.path.insert(0, web_dir)
+        import importlib
+        flow_mod = importlib.import_module("ai.telua_web_flow")
+
+        with tempfile.TemporaryDirectory() as td:
+            speckit_root = Path(td)
+            fdir = speckit_root / "demo_feat"
+            fdir.mkdir(parents=True, exist_ok=True)
+            (fdir / "meta.json").write_text(
+                json.dumps({"slug": "demo_feat", "title": "Demo", "stages": {}}),
+                encoding="utf-8",
+            )
+            with patch.object(flow_mod, "_speckit_dir", return_value=speckit_root):
+                # Missing content returns clear actionable error
+                err_res = flow_mod._tool_speckit_write_artifact({"slug": "demo_feat", "stage": "plan"})
+                self.assertIn("Missing required `content`", err_res)
+                self.assertIn("append: true", err_res)
+
+                # Alias `markdown` writes part 1
+                ok1 = flow_mod._tool_speckit_write_artifact({
+                    "slug": "demo_feat",
+                    "stage": "plan",
+                    "markdown": "# Part 1\nArchitecture overview",
+                })
+                self.assertIn("[SUCCESS]", ok1)
+
+                # `append=True` appends part 2 without overwriting part 1
+                ok2 = flow_mod._tool_speckit_write_artifact({
+                    "slug": "demo_feat",
+                    "stage": "plan",
+                    "content": "## Part 2\nImplementation steps",
+                    "append": True,
+                })
+                self.assertIn("[SUCCESS] Appended", ok2)
+                plan_txt = (fdir / "plan.md").read_text(encoding="utf-8")
+                self.assertIn("# Part 1", plan_txt)
+                self.assertIn("## Part 2", plan_txt)
+
+    def test_search_knowledge_bm25_fallback_isolated_pool_and_cooldown(self):
+        """BM25 fallback must run on its isolated pool even when search pool is clogged, and activate cooldown."""
+        web_dir = str(REPO_ROOT / "web")
+        if web_dir not in sys.path:
+            sys.path.insert(0, web_dir)
+        import importlib
+        import threading
+        import time
+        from concurrent.futures import ThreadPoolExecutor
+        tools_mod = importlib.import_module("ai.agent_tools")
+        exec_mod = importlib.import_module("ai.ai_executors")
+
+        tools_mod.invalidate_search_knowledge_cache()
+        release_evt = threading.Event()
+        clogged_pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="test-clogged")
+        fb_pool = ThreadPoolExecutor(max_workers=2, thread_name_prefix="test-fb")
+        try:
+            # Clog the 1-worker search pool completely
+            clogged_pool.submit(lambda: release_evt.wait(timeout=5.0))
+
+            def _fake_impl(args, sess_state):
+                if (args or {}).get("_search_mode_override") == "keyword":
+                    return "[1] (a16) CarAudioService.java\nBM25 hit body", ["[1] (a16) CarAudioService.java"], []
+                release_evt.wait(timeout=5.0)
+                return "vector hit", ["[1] vec"], []
+
+            with patch.object(tools_mod, "_SEARCH_TIMEOUT_COLD_S", 0.15), \
+                 patch.object(tools_mod, "_SEARCH_TIMEOUT_WARM_S", 0.15), \
+                 patch.object(tools_mod, "_SEARCH_DEGRADED_COOLDOWN_S", 10.0), \
+                 patch.object(tools_mod, "_tool_search_knowledge_impl_with_refs", side_effect=_fake_impl), \
+                 patch.object(exec_mod, "get_search_pool", return_value=clogged_pool), \
+                 patch.object(exec_mod, "get_bm25_fallback_pool", return_value=fb_pool):
+                # Call 1: search pool is clogged -> times out in 0.15s -> isolated BM25 pool returns hit
+                r1 = tools_mod._tool_search_knowledge({"query": "CarAudioService lock order", "n_results": 2})
+                self.assertIn("[DEGRADED: true | mode: bm25_keyword_fallback", r1)
+                self.assertIn("BM25 hit body", r1)
+
+                # Call 2: immediately enters cooldown -> returns BM25 hit in <0.1s without waiting another timeout
+                t0 = time.monotonic()
+                r2 = tools_mod._tool_search_knowledge({"query": "CarLcmStateListener dump", "n_results": 2})
+                elapsed = time.monotonic() - t0
+                self.assertIn("[DEGRADED: true | mode: bm25_keyword_fallback", r2)
+                self.assertIn("cooldown active", r2.lower())
+                self.assertLess(elapsed, 0.5)
+        finally:
+            release_evt.set()
+            clogged_pool.shutdown(wait=False)
+            fb_pool.shutdown(wait=False)
+            tools_mod.invalidate_search_knowledge_cache()
+
 
 if __name__ == "__main__":
     unittest.main()

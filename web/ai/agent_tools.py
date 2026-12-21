@@ -1610,8 +1610,14 @@ def _get_session_vdb_state() -> dict:
     return st
 
 
+_SEARCH_DEGRADED_UNTIL = 0.0
+_SEARCH_DEGRADED_COOLDOWN_S = 15.0
+
+
 def invalidate_search_knowledge_cache() -> None:
     """Clear in-memory VectorDB query cache & session dedup state (called after VectorDB sync or save_training_knowledge)."""
+    global _SEARCH_DEGRADED_UNTIL
+    _SEARCH_DEGRADED_UNTIL = 0.0
     with _VDB_QUERY_CACHE_LOCK:
         _VDB_QUERY_CACHE.clear()
     with _SESSION_VDB_LOCK:
@@ -1670,12 +1676,14 @@ def _tool_search_knowledge(args: dict) -> str:
     """Timeout-guarded & LRU/TTL-cached wrapper around VectorDB search using bounded ThreadPoolExecutor.
 
     - Identical queries return instantly (<0.1ms) from in-memory LRU/TTL cache (auto-invalidated on sync/save).
-    - Allows a 75s grace window on the first cold-start call (loading local bge-m3/ONNX
-      embedding model over HGFS), then enforces a strict 30s timeout once warm.
+    - Uses short 20s cold / 12s warm timeout with an isolated BM25s fallback pool (`get_bm25_fallback_pool`)
+      so clogged embedding workers never starve fast keyword fallback.
+    - After a timeout, activates a short 15s degraded cooldown so follow-up calls in the same parallel
+      batch immediately use fast BM25s fallback (<0.2s) instead of waiting another 20s each.
     """
-    global _SEARCH_WARMED_UP
+    global _SEARCH_WARMED_UP, _SEARCH_DEGRADED_UNTIL
     from concurrent.futures import TimeoutError as FuturesTimeoutError
-    from .ai_executors import get_search_pool
+    from .ai_executors import get_bm25_fallback_pool, get_search_pool
 
     query = str((args or {}).get("query", "")).strip()
     if not query:
@@ -1709,6 +1717,53 @@ def _tool_search_knowledge(args: dict) -> str:
     ctx_snapshot = dict(getattr(_CHAT_CTX, "__dict__", {}))
     ctx_snapshot["vdb_session_state"] = sess_state
 
+    def _run_bm25_fallback(timeout_s_ref: float, via_cooldown: bool = False) -> str:
+        fallback_args = dict(args or {})
+        fallback_args["_search_mode_override"] = "keyword"
+
+        def _fb_worker() -> Tuple[str, List[str], List[Tuple[str, str, str]]]:
+            try:
+                for k, v in ctx_snapshot.items():
+                    setattr(_CHAT_CTX, k, v)
+                return _tool_search_knowledge_impl_with_refs(fallback_args, sess_state)
+            except Exception as exc:
+                return f"[ERROR searching knowledge] {exc}", [], []
+
+        try:
+            fb_fut = get_bm25_fallback_pool().submit(_fb_worker)
+            fb_out, fb_refs, _fb_ckeys = fb_fut.result(timeout=3.0)
+            if fb_out and fb_refs and not fb_out.startswith(("[ERROR", "[NO MATCHES")):
+                reason = (
+                    "Embedding model recently timed out (cooldown active); returning fast BM25s keyword partial results:"
+                    if via_cooldown
+                    else f"Vector/embedding search exceeded {int(timeout_s_ref)}s; returning fast BM25s keyword partial results:"
+                )
+                return (
+                    f"[DEGRADED: true | mode: bm25_keyword_fallback | timeout_s: {int(timeout_s_ref)}]\n"
+                    f"{reason}\n\n"
+                    f"{fb_out}"
+                )
+        except Exception:
+            pass
+        if via_cooldown:
+            return (
+                "[DEGRADED: true | COOLDOWN] Embedding search recently timed out (still warming up / busy) "
+                "and fast BM25 keyword fallback returned no hits. "
+                "Do NOT retry in a loop — use list_telua_skills / get_telua_skill (instant), gerrit_get_file_content, or read_file."
+            )
+        return (
+            f"[DEGRADED: true | TIMEOUT: {int(timeout_s_ref)}s] search_knowledge exceeded {int(timeout_s_ref)}s "
+            "(local embedding model cold-start or VectorDB busy) and fast BM25 keyword fallback returned no hits. "
+            "Do NOT retry in a loop — use list_telua_skills / get_telua_skill (instant), gerrit_get_file_content, or read_file."
+        )
+
+    timeout_s = _SEARCH_TIMEOUT_WARM_S if _SEARCH_WARMED_UP else _SEARCH_TIMEOUT_COLD_S
+
+    # 3. Fast degraded cooldown: if a prior search in this burst just timed out, skip burning
+    # another 20s waiting on the same cold-start/busy embedding pool and serve BM25s immediately.
+    if now_t < _SEARCH_DEGRADED_UNTIL:
+        return _run_bm25_fallback(timeout_s, via_cooldown=True)
+
     def _worker() -> Tuple[str, List[str], List[Tuple[str, str, str]]]:
         try:
             for k, v in ctx_snapshot.items():
@@ -1717,12 +1772,12 @@ def _tool_search_knowledge(args: dict) -> str:
         except Exception as exc:
             return f"[ERROR searching knowledge] {exc}", [], []
 
-    timeout_s = _SEARCH_TIMEOUT_WARM_S if _SEARCH_WARMED_UP else _SEARCH_TIMEOUT_COLD_S
     fut = get_search_pool().submit(_worker)
     try:
         out, refs, ckeys = fut.result(timeout=timeout_s)
         out = out or "(No knowledge results.)"
         _SEARCH_WARMED_UP = True
+        _SEARCH_DEGRADED_UNTIL = 0.0
         if not out.startswith(("[ERROR", "[TIMEOUT", "[BLOCKED", "[DEGRADED")):
             sess_state["queries"][cache_key] = list(refs)
             if ckeys:
@@ -1734,28 +1789,8 @@ def _tool_search_knowledge(args: dict) -> str:
                     _VDB_QUERY_CACHE.pop(next(iter(_VDB_QUERY_CACHE)), None)
         return out
     except FuturesTimeoutError:
-        # P1 graceful degradation: try a fast (<3s) BM25s keyword-only partial fallback
-        # so the agent gets immediate symbol/keyword hits with `degraded: true` instead of stalling 75s.
-        fallback_args = dict(args or {})
-        fallback_args["_search_mode_override"] = "keyword"
-        try:
-            fb_fut = get_search_pool().submit(
-                lambda: _tool_search_knowledge_impl_with_refs(fallback_args, sess_state)
-            )
-            fb_out, fb_refs, _fb_ckeys = fb_fut.result(timeout=3.0)
-            if fb_out and fb_refs and not fb_out.startswith(("[ERROR", "[NO MATCHES")):
-                return (
-                    f"[DEGRADED: true | mode: bm25_keyword_fallback | timeout_s: {int(timeout_s)}]\n"
-                    f"Vector/embedding search exceeded {int(timeout_s)}s; returning fast BM25s keyword partial results:\n\n"
-                    f"{fb_out}"
-                )
-        except Exception:
-            pass
-        return (
-            f"[DEGRADED: true | TIMEOUT: {int(timeout_s)}s] search_knowledge exceeded {int(timeout_s)}s "
-            "(local embedding model cold-start or VectorDB busy) and fast BM25 keyword fallback returned no hits. "
-            "Do NOT retry in a loop — use list_telua_skills / get_telua_skill (instant), gerrit_get_file_content, or read_file."
-        )
+        _SEARCH_DEGRADED_UNTIL = time.monotonic() + _SEARCH_DEGRADED_COOLDOWN_S
+        return _run_bm25_fallback(timeout_s, via_cooldown=False)
 
 
 def _tool_search_knowledge_impl(args: dict) -> str:
@@ -3453,13 +3488,14 @@ TOOL_SCHEMAS = [
         "type": "function",
         "function": {
             "name": "speckit_write_artifact",
-            "description": "Write or update a Spec-Kit Markdown artifact ('constitution', 'spec', 'plan', 'tasks', or 'verify') in the Flow · Spec-Kit workspace.",
+            "description": "Write or update a Spec-Kit Markdown artifact ('constitution', 'spec', 'plan', 'tasks', or 'verify') in the Flow · Spec-Kit workspace. For very large documents, write part 1 normally and append part 2 with append=true to avoid max_tokens JSON truncation.",
             "parameters": {
                 "type": "object",
                 "properties": {
                     "slug": {"type": "string", "description": "Feature slug (defaults to active feature if omitted; optional when stage='constitution')"},
                     "stage": {"type": "string", "enum": ["constitution", "spec", "plan", "tasks", "verify"], "description": "Target Spec-Kit artifact: 'constitution' (constitution.md), 'spec' (spec.md), 'plan' (plan.md), 'tasks' (tasks.md), or 'verify' (verify.md)"},
-                    "content": {"type": "string", "description": "Full Markdown content to write into the artifact"}
+                    "content": {"type": "string", "description": "Markdown content to write (or append when append=true) into the artifact"},
+                    "append": {"type": "boolean", "description": "Optional. If true, appends `content` to the end of the existing artifact instead of overwriting (default false). Useful for splitting large artifacts."}
                 },
                 "required": ["stage", "content"],
             },

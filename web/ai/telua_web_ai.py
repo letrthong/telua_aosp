@@ -573,6 +573,36 @@ def api_ai_key():
     })
 
 
+def _parse_tool_call_args(raw_arguments: Any, tool_name: str):
+    """Parse tool-call JSON arguments without silently swallowing truncation into `{}`.
+
+    Returns ``(args_dict, error_message_or_none)``.
+    """
+    if isinstance(raw_arguments, dict):
+        return raw_arguments, None
+    raw_str = "" if raw_arguments is None else str(raw_arguments)
+    if not raw_str.strip():
+        return {}, None
+    try:
+        parsed = json.loads(raw_str)
+    except json.JSONDecodeError as exc:
+        raw_len = len(raw_str)
+        trunc_hint = (
+            " Your tool call was likely truncated by the `max_tokens` output limit while generating large content."
+            if raw_len >= 400
+            else ""
+        )
+        return {}, (
+            f"[ERROR: MALFORMED/TRUNCATED JSON ARGUMENTS for `{tool_name}` ({raw_len} chars, {exc.msg})."
+            f"{trunc_hint} Do NOT repeat the exact same huge call — keep `content` more concise, "
+            "or split into 2 smaller calls using `append: true` (for `speckit_write_artifact`) / `edit_file`, "
+            "then retry ONCE with valid JSON.]"
+        )
+    if not isinstance(parsed, dict):
+        return {}, f"[ERROR] Tool `{tool_name}` arguments must be a JSON object, got {type(parsed).__name__}."
+    return parsed, None
+
+
 def run_ai_agent_headless(
     user_msg: str,
     project: str = "",
@@ -592,6 +622,9 @@ def run_ai_agent_headless(
     loop_breaker = bool(guardrails.get("loop_breaker_enabled", True))
     max_output = max(1000, min(int(guardrails.get("max_tool_output_chars", 6000)), 20000))
     seen_calls = {}
+    loop_breaker_hits = 0
+    malformed_json_hits = 0
+    abort_stop_msg = ""
     messages = [{"role": "user", "content": str(user_msg or "").strip()}]
     turn_prompt_tokens = 0
     turn_completion_tokens = 0
@@ -611,30 +644,47 @@ def run_ai_agent_headless(
 
             messages.append(resp["raw_assistant_message"])
             for tc in resp["tool_calls"]:
-                try:
-                    args = json.loads(tc["arguments"] or "{}")
-                except json.JSONDecodeError:
-                    args = {}
                 tool_name = tc["name"]
-                call_key = canonical_tool_key(tool_name, args)
-                call_count = seen_calls.get(call_key, 0) + 1
-                seen_calls[call_key] = call_count
-                if loop_breaker and call_count >= 2:
-                    result = f"[LOOP BREAKER SHIELD: duplicate call to '{tool_name}'. Synthesize final response now.]"
-                elif not auto_confirm and tool_name in ("write_file", "edit_file"):
-                    result, _ = _stage_pending_write(tool_name, args)
+                args, parse_err = _parse_tool_call_args(tc.get("arguments"), tool_name)
+                if parse_err:
+                    malformed_json_hits += 1
+                    result = parse_err
+                    if malformed_json_hits >= 2:
+                        abort_stop_msg = (
+                            f"⚠️ Stopped after `{tool_name}` produced malformed/truncated JSON arguments "
+                            f"{malformed_json_hits} times (likely exceeded `max_tokens`). "
+                            "Try splitting the content into smaller parts or increasing `max_tokens`."
+                        )
                 else:
-                    fn = TOOL_EXECUTORS.get(tool_name)
-                    if fn:
-                        try:
-                            result = fn(args)
-                        except Exception as exc:
-                            result = f"[ERROR executing {tool_name}] {exc}"
+                    call_key = canonical_tool_key(tool_name, args)
+                    call_count = seen_calls.get(call_key, 0) + 1
+                    seen_calls[call_key] = call_count
+                    if loop_breaker and call_count >= 2:
+                        loop_breaker_hits += 1
+                        result = f"[LOOP BREAKER SHIELD: duplicate call to '{tool_name}'. Synthesize final response now.]"
+                        if loop_breaker_hits >= 2:
+                            abort_stop_msg = (
+                                f"⚠️ Stopped after `{tool_name}` repeated the exact same blocked call "
+                                f"{call_count} times without progress."
+                            )
+                    elif not auto_confirm and tool_name in ("write_file", "edit_file"):
+                        result, _ = _stage_pending_write(tool_name, args)
                     else:
-                        result = f"[ERROR] unknown tool: {tool_name}"
+                        fn = TOOL_EXECUTORS.get(tool_name)
+                        if fn:
+                            try:
+                                result = fn(args)
+                            except Exception as exc:
+                                result = f"[ERROR executing {tool_name}] {exc}"
+                        else:
+                            result = f"[ERROR] unknown tool: {tool_name}"
                 if len(result) > max_output:
                     result = result[:max_output] + f"\n... [Truncated at {max_output} chars]"
                 messages.append({"role": "tool", "tool_call_id": tc["id"], "content": result})
+            if abort_stop_msg:
+                if turn_prompt_tokens > 0 or turn_completion_tokens > 0:
+                    record_ai_token_usage(turn_prompt_tokens, turn_completion_tokens, model=model, provider=provider)
+                return {"ok": True, "answer": abort_stop_msg, "model": model}
 
         if turn_prompt_tokens > 0 or turn_completion_tokens > 0:
             record_ai_token_usage(turn_prompt_tokens, turn_completion_tokens, model=model, provider=provider)
@@ -704,6 +754,9 @@ def api_ai_chat():
     max_output = max(1000, min(int(guardrails.get("max_tool_output_chars", 6000)), 20000))
     auto_confirm = bool(data.get("auto_confirm", False))
     seen_calls = {}
+    loop_breaker_hits = 0
+    malformed_json_hits = 0
+    abort_stop_msg = ""
     pending_approvals = []
 
     messages = []
@@ -797,48 +850,60 @@ def api_ai_chat():
             # Record assistant tool-call message and execute each tool.
             messages.append(resp["raw_assistant_message"])
             for tc in resp["tool_calls"]:
-                try:
-                    args = json.loads(tc["arguments"] or "{}")
-                except json.JSONDecodeError:
-                    args = {}
-
                 tool_name = tc["name"]
+                args, parse_err = _parse_tool_call_args(tc.get("arguments"), tool_name)
 
                 # Loop Breaker Guardrail + Cross-turn Session Tool Cache
                 session = get_ai_agent_session()
-                call_key = canonical_tool_key(tool_name, args)
-                call_count = seen_calls.get(call_key, 0) + 1
-                seen_calls[call_key] = call_count
-                if loop_breaker and call_count >= 2:
-                    result = (
-                        f"[LOOP BREAKER SHIELD: You have executed '{tool_name}' with the exact same arguments "
-                        f"{call_count} times in this turn. To protect token limits and prevent infinite loops, "
-                        f"do not repeat this tool call. Please synthesize your final response now.]"
-                    )
-                elif not auto_confirm and tool_name in ("write_file", "edit_file"):
-                    try:
-                        result, approval_item = _stage_pending_write(tool_name, args)
-                        if approval_item is not None:
-                            pending_approvals.append(approval_item)
-                    except Exception as exc:
-                        result = f"[ERROR staging {tool_name}] {exc}"
+                if parse_err:
+                    malformed_json_hits += 1
+                    result = parse_err
+                    if malformed_json_hits >= 2:
+                        abort_stop_msg = (
+                            f"⚠️ Stopped: `{tool_name}` failed {malformed_json_hits} times with malformed/truncated JSON arguments "
+                            "(likely exceeded `max_tokens` while generating large content). "
+                            "Ask the agent to write shorter sections or increase `max_tokens` in AI Config."
+                        )
                 else:
-                    cached_res = session.get_cached_tool_result(tool_name, args)
-                    if cached_res is not None:
-                        result = f"[SESSION CACHE HIT — already retrieved earlier in this session]\n{cached_res}"
+                    call_key = canonical_tool_key(tool_name, args)
+                    call_count = seen_calls.get(call_key, 0) + 1
+                    seen_calls[call_key] = call_count
+                    if loop_breaker and call_count >= 2:
+                        loop_breaker_hits += 1
+                        result = (
+                            f"[LOOP BREAKER SHIELD: You have executed '{tool_name}' with the exact same arguments "
+                            f"{call_count} times in this turn. To protect token limits and prevent infinite loops, "
+                            f"do not repeat this tool call. Please synthesize your final response now.]"
+                        )
+                        if loop_breaker_hits >= 2:
+                            abort_stop_msg = (
+                                f"⚠️ Stopped: AI Agent repeated the same blocked `{tool_name}` call without changing arguments. "
+                                "Please retry with clearer instructions or split the task into smaller steps."
+                            )
+                    elif not auto_confirm and tool_name in ("write_file", "edit_file"):
+                        try:
+                            result, approval_item = _stage_pending_write(tool_name, args)
+                            if approval_item is not None:
+                                pending_approvals.append(approval_item)
+                        except Exception as exc:
+                            result = f"[ERROR staging {tool_name}] {exc}"
                     else:
-                        fn = TOOL_EXECUTORS.get(tool_name)
-                        if fn:
-                            try:
-                                result = fn(args)
-                                if tool_name in MUTATING_TOOLS:
-                                    session.invalidate_fs_cache()
-                                else:
-                                    session.put_tool_result(tool_name, args, result)
-                            except Exception as exc:
-                                result = f"[ERROR executing {tool_name}] {exc}"
+                        cached_res = session.get_cached_tool_result(tool_name, args)
+                        if cached_res is not None:
+                            result = f"[SESSION CACHE HIT — already retrieved earlier in this session]\n{cached_res}"
                         else:
-                            result = f"[ERROR] unknown tool: {tool_name}"
+                            fn = TOOL_EXECUTORS.get(tool_name)
+                            if fn:
+                                try:
+                                    result = fn(args)
+                                    if tool_name in MUTATING_TOOLS:
+                                        session.invalidate_fs_cache()
+                                    else:
+                                        session.put_tool_result(tool_name, args, result)
+                                except Exception as exc:
+                                    result = f"[ERROR executing {tool_name}] {exc}"
+                            else:
+                                result = f"[ERROR] unknown tool: {tool_name}"
 
                 # Enforce output length limit
                 if len(result) > max_output:
@@ -859,6 +924,22 @@ def api_ai_chat():
                     "role": "tool",
                     "tool_call_id": tc["id"],
                     "content": result,
+                })
+            if abort_stop_msg:
+                if turn_prompt_tokens > 0 or turn_completion_tokens > 0:
+                    record_ai_token_usage(turn_prompt_tokens, turn_completion_tokens, model=model, provider=provider)
+                return jsonify({
+                    "ok": True,
+                    "answer": abort_stop_msg,
+                    "trace": trace,
+                    "pending_approvals": pending_approvals,
+                    "model": model,
+                    "provider": provider,
+                    "usage": {
+                        "prompt_tokens": turn_prompt_tokens,
+                        "completion_tokens": turn_completion_tokens,
+                        "total_tokens": turn_prompt_tokens + turn_completion_tokens,
+                    },
                 })
 
         if turn_prompt_tokens > 0 or turn_completion_tokens > 0:
@@ -1026,6 +1107,9 @@ def _iter_ai_chat_stream_events(data: dict):
     max_output = max(1000, min(int(guardrails.get("max_tool_output_chars", 6000)), 20000))
     auto_confirm = bool(data.get("auto_confirm", False))
     seen_calls = {}
+    loop_breaker_hits = 0
+    malformed_json_hits = 0
+    abort_stop_msg = ""
     pending_approvals = []
     trace = []
     turn_prompt_tokens = 0
@@ -1195,12 +1279,9 @@ def _iter_ai_chat_stream_events(data: dict):
 
             messages.append(resp["raw_assistant_message"])
             for tc in resp["tool_calls"]:
-                try:
-                    args = json.loads(tc["arguments"] or "{}")
-                except json.JSONDecodeError:
-                    args = {}
-
                 tool_name = tc["name"]
+                args, parse_err = _parse_tool_call_args(tc.get("arguments"), tool_name)
+
                 yield {
                     "type": "tool_start",
                     "step": step_idx,
@@ -1210,86 +1291,103 @@ def _iter_ai_chat_stream_events(data: dict):
                 }
 
                 session = get_ai_agent_session()
-                call_key = canonical_tool_key(tool_name, args)
-                call_count = seen_calls.get(call_key, 0) + 1
-                seen_calls[call_key] = call_count
                 approval_item = None
 
-                if loop_breaker and call_count >= 2:
-                    result = (
-                        f"[LOOP BREAKER SHIELD: You have executed '{tool_name}' with the exact same arguments "
-                        f"{call_count} times in this turn. To protect token limits and prevent infinite loops, "
-                        f"do not repeat this tool call. Please synthesize your final response now.]"
-                    )
-                elif not auto_confirm and tool_name in ("write_file", "edit_file"):
-                    try:
-                        result, approval_item = _stage_pending_write(tool_name, args)
-                        if approval_item is not None:
-                            pending_approvals.append(approval_item)
-                    except Exception as exc:
-                        result = f"[ERROR staging {tool_name}] {exc}"
+                if parse_err:
+                    malformed_json_hits += 1
+                    result = parse_err
+                    if malformed_json_hits >= 2:
+                        abort_stop_msg = (
+                            f"⚠️ Stopped: `{tool_name}` failed {malformed_json_hits} times with malformed/truncated JSON arguments "
+                            "(likely exceeded `max_tokens` while generating large content). "
+                            "Ask the agent to write shorter sections or increase `max_tokens` in AI Config."
+                        )
                 else:
-                    cached_res = session.get_cached_tool_result(tool_name, args)
-                    if cached_res is not None:
-                        result = f"[SESSION CACHE HIT — already retrieved earlier in this session]\n{cached_res}"
+                    call_key = canonical_tool_key(tool_name, args)
+                    call_count = seen_calls.get(call_key, 0) + 1
+                    seen_calls[call_key] = call_count
+
+                    if loop_breaker and call_count >= 2:
+                        loop_breaker_hits += 1
+                        result = (
+                            f"[LOOP BREAKER SHIELD: You have executed '{tool_name}' with the exact same arguments "
+                            f"{call_count} times in this turn. To protect token limits and prevent infinite loops, "
+                            f"do not repeat this tool call. Please synthesize your final response now.]"
+                        )
+                        if loop_breaker_hits >= 2:
+                            abort_stop_msg = (
+                                f"⚠️ Stopped: AI Agent repeated the same blocked `{tool_name}` call without changing arguments. "
+                                "Please retry with clearer instructions or split the task into smaller steps."
+                            )
+                    elif not auto_confirm and tool_name in ("write_file", "edit_file"):
+                        try:
+                            result, approval_item = _stage_pending_write(tool_name, args)
+                            if approval_item is not None:
+                                pending_approvals.append(approval_item)
+                        except Exception as exc:
+                            result = f"[ERROR staging {tool_name}] {exc}"
                     else:
-                        fn = TOOL_EXECUTORS.get(tool_name)
-                        if fn:
-                            if tool_name == "run_tel":
-                                import queue as _q
-                                log_q: "_q.Queue[str]" = _q.Queue()
-                                ctx_snapshot = dict(getattr(_CHAT_CTX, "__dict__", {}))
-                                holder = {"result": ""}
-
-                                def _run_streaming_tool() -> None:
-                                    try:
-                                        for k, v in ctx_snapshot.items():
-                                            setattr(_CHAT_CTX, k, v)
-                                        _CHAT_CTX.tool_log_cb = lambda chunk: log_q.put(str(chunk))
-                                        holder["result"] = fn(args)
-                                    except Exception as exc:
-                                        holder["result"] = f"[ERROR executing {tool_name}] {exc}"
-                                    finally:
-                                        _CHAT_CTX.tool_log_cb = None
-
-                                from .ai_executors import get_run_tel_pool
-                                fut_worker = get_run_tel_pool().submit(_run_streaming_tool)
-                                while not fut_worker.done() or not log_q.empty():
-                                    batch_parts = []
-                                    try:
-                                        first = log_q.get(timeout=0.2)
-                                        batch_parts.append(first)
-                                        while len(batch_parts) < 40:
-                                            try:
-                                                batch_parts.append(log_q.get_nowait())
-                                            except _q.Empty:
-                                                break
-                                    except _q.Empty:
-                                        pass
-                                    if batch_parts:
-                                        yield {
-                                            "type": "tool_log",
-                                            "step": step_idx,
-                                            "tool": tool_name,
-                                            "chunk": "".join(batch_parts),
-                                        }
-                                try:
-                                    fut_worker.result(timeout=1.0)
-                                except Exception:
-                                    pass
-                                result = holder["result"]
-                                session.invalidate_fs_cache()
-                            else:
-                                try:
-                                    result = fn(args)
-                                    if tool_name in MUTATING_TOOLS:
-                                        session.invalidate_fs_cache()
-                                    else:
-                                        session.put_tool_result(tool_name, args, result)
-                                except Exception as exc:
-                                    result = f"[ERROR executing {tool_name}] {exc}"
+                        cached_res = session.get_cached_tool_result(tool_name, args)
+                        if cached_res is not None:
+                            result = f"[SESSION CACHE HIT — already retrieved earlier in this session]\n{cached_res}"
                         else:
-                            result = f"[ERROR] unknown tool: {tool_name}"
+                            fn = TOOL_EXECUTORS.get(tool_name)
+                            if fn:
+                                if tool_name == "run_tel":
+                                    import queue as _q
+                                    log_q: "_q.Queue[str]" = _q.Queue()
+                                    ctx_snapshot = dict(getattr(_CHAT_CTX, "__dict__", {}))
+                                    holder = {"result": ""}
+
+                                    def _run_streaming_tool() -> None:
+                                        try:
+                                            for k, v in ctx_snapshot.items():
+                                                setattr(_CHAT_CTX, k, v)
+                                            _CHAT_CTX.tool_log_cb = lambda chunk: log_q.put(str(chunk))
+                                            holder["result"] = fn(args)
+                                        except Exception as exc:
+                                            holder["result"] = f"[ERROR executing {tool_name}] {exc}"
+                                        finally:
+                                            _CHAT_CTX.tool_log_cb = None
+
+                                    from .ai_executors import get_run_tel_pool
+                                    fut_worker = get_run_tel_pool().submit(_run_streaming_tool)
+                                    while not fut_worker.done() or not log_q.empty():
+                                        batch_parts = []
+                                        try:
+                                            first = log_q.get(timeout=0.2)
+                                            batch_parts.append(first)
+                                            while len(batch_parts) < 40:
+                                                try:
+                                                    batch_parts.append(log_q.get_nowait())
+                                                except _q.Empty:
+                                                    break
+                                        except _q.Empty:
+                                            pass
+                                        if batch_parts:
+                                            yield {
+                                                "type": "tool_log",
+                                                "step": step_idx,
+                                                "tool": tool_name,
+                                                "chunk": "".join(batch_parts),
+                                            }
+                                    try:
+                                        fut_worker.result(timeout=1.0)
+                                    except Exception:
+                                        pass
+                                    result = holder["result"]
+                                    session.invalidate_fs_cache()
+                                else:
+                                    try:
+                                        result = fn(args)
+                                        if tool_name in MUTATING_TOOLS:
+                                            session.invalidate_fs_cache()
+                                        else:
+                                            session.put_tool_result(tool_name, args, result)
+                                    except Exception as exc:
+                                        result = f"[ERROR executing {tool_name}] {exc}"
+                            else:
+                                result = f"[ERROR] unknown tool: {tool_name}"
 
                 if len(result) > max_output:
                     result = result[:max_output] + f"\n... [Truncated at {max_output} chars to protect token budget]"
@@ -1320,6 +1418,25 @@ def _iter_ai_chat_stream_events(data: dict):
                     "tool_call_id": tc["id"],
                     "content": result,
                 })
+            if abort_stop_msg:
+                if turn_prompt_tokens > 0 or turn_completion_tokens > 0:
+                    record_ai_token_usage(turn_prompt_tokens, turn_completion_tokens, model=model, provider=provider)
+                yield {"type": "delta", "text": abort_stop_msg}
+                yield {
+                    "type": "done",
+                    "ok": True,
+                    "answer": abort_stop_msg,
+                    "trace": trace,
+                    "pending_approvals": pending_approvals,
+                    "model": model,
+                    "provider": provider,
+                    "usage": {
+                        "prompt_tokens": turn_prompt_tokens,
+                        "completion_tokens": turn_completion_tokens,
+                        "total_tokens": turn_prompt_tokens + turn_completion_tokens,
+                    },
+                }
+                return
 
         if turn_prompt_tokens > 0 or turn_completion_tokens > 0:
             record_ai_token_usage(turn_prompt_tokens, turn_completion_tokens, model=model, provider=provider)

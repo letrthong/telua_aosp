@@ -32,8 +32,9 @@ _ACTIVE_PROCS: Set[subprocess.Popen] = set()
 _SHUTTING_DOWN = threading.Event()
 
 _POOL_SPECS = {
-    "search": (2, "telua-vdb-search"),   # VectorDB search_knowledge queries (AI tab)
-    "vscode": (2, "telua-vscode-bm25"),  # Dedicated Visual Code BM25s search / F12 / Quick Open
+    "search": (2, "telua-vdb-search"),         # VectorDB search_knowledge queries (AI tab)
+    "bm25_fallback": (2, "telua-bm25-fb"),     # Isolated fast BM25s fallback (never blocked by embedding pool)
+    "vscode": (2, "telua-vscode-bm25"),        # Dedicated Visual Code BM25s search / F12 / Quick Open
     "sync": (2, "telua-vectordb-sync"),  # Isolated background VectorDB/BM25s indexing for large 100GB+ trees
     "run_tel": (2, "telua-run-tel"),     # tel b / tel t / streaming shell commands
     "notify": (2, "telua-notify"),       # Async Telegram / outbound alerts
@@ -55,6 +56,10 @@ def get_pool(name: str) -> ThreadPoolExecutor:
 
 def get_search_pool() -> ThreadPoolExecutor:
     return get_pool("search")
+
+
+def get_bm25_fallback_pool() -> ThreadPoolExecutor:
+    return get_pool("bm25_fallback")
 
 
 def get_vscode_pool() -> ThreadPoolExecutor:

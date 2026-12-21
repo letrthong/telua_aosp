@@ -1575,6 +1575,85 @@ function vscodeWireEvents() {
     vscodeAddAndOpenFolder(p, lbl);
   });
 
+  async function vscodeReloadOpenTabs() {
+    if (!vscodeState.openTabs.length) return { reloaded: 0, updated: 0, skippedDirty: 0, missing: 0 };
+    const ta = $("#vscode-textarea");
+    const prevScrollTop = ta ? ta.scrollTop : 0;
+    const prevScrollLeft = ta ? ta.scrollLeft : 0;
+    const prevSelStart = ta ? ta.selectionStart : 0;
+    const prevSelEnd = ta ? ta.selectionEnd : 0;
+
+    let reloaded = 0;
+    let updated = 0;
+    let skippedDirty = 0;
+    let missing = 0;
+
+    for (const tab of vscodeState.openTabs) {
+      try {
+        const qs = new URLSearchParams({ root: tab.root, path: tab.path });
+        const data = await api(`/api/code/file?${qs.toString()}`, { cache: "no-store" });
+        const diskContent = data.content ?? "";
+        const isDirty = tab.content !== tab.savedContent;
+        const diskChanged = diskContent !== tab.savedContent;
+
+        if (isDirty) {
+          if (diskChanged && diskContent !== tab.content) {
+            const ok = typeof confirmDialog === "function"
+              ? await confirmDialog({
+                  title: "Reload Unsaved File From Disk?",
+                  icon: "⟳",
+                  message: `File "${tab.name}" has unsaved edits in the editor, and the file on disk has changed.`,
+                  detail: `Path: ${tab.path}`,
+                  hint: "💡 Reloading from disk will discard your unsaved edits in this tab.",
+                  confirmText: "⟳ Reload From Disk",
+                  cancelText: "Keep My Edits",
+                })
+              : window.confirm(`"${tab.name}" has unsaved edits and changed on disk. Reload from disk?`);
+            if (!ok) {
+              skippedDirty += 1;
+              continue;
+            }
+          } else {
+            skippedDirty += 1;
+            continue;
+          }
+        }
+
+        if (diskContent !== tab.content) updated += 1;
+        tab.content = diskContent;
+        tab.savedContent = diskContent;
+        tab.readonly = Boolean(data.readonly);
+        tab.size = data.size || 0;
+        if (data.language) tab.lang = data.language;
+        reloaded += 1;
+      } catch {
+        missing += 1;
+      }
+    }
+
+    const activeTab = vscodeGetActiveTab();
+    vscodeRenderOpenTabs();
+    if (activeTab && ta) {
+      ta.value = activeTab.content;
+      ta.readOnly = activeTab.readonly;
+      const maxPos = ta.value.length;
+      try {
+        ta.setSelectionRange(Math.min(prevSelStart, maxPos), Math.min(prevSelEnd, maxPos));
+      } catch { /* ignore */ }
+      ta.scrollTop = prevScrollTop;
+      ta.scrollLeft = prevScrollLeft;
+      vscodeSyncEditorRender();
+      vscodeUpdateButtonsAndStatus();
+      vscodeUpdateCursorPos();
+      vscodePrefetchSymbols(activeTab);
+      vscodeSyncAIContext(false);
+      vscodeScheduleDiagnostics(true);
+      if (typeof vscodeSyncDocPreviewUI === "function") vscodeSyncDocPreviewUI(activeTab);
+    }
+
+    return { reloaded, updated, skippedDirty, missing };
+  }
+
   $("#btn-vscode-refresh")?.addEventListener("click", async () => {
     const keepExpanded = Array.from(vscodeState.expandedDirs);
     vscodeState.dirCache.clear();
@@ -1585,7 +1664,18 @@ function vscodeWireEvents() {
       await vscodeLoadDir(d);
     }
     vscodeRenderTree();
-    toast("Visual Code", "Đã tải lại cấu trúc thư mục.", "info", 1800);
+    const res = await vscodeReloadOpenTabs();
+    const parts = ["Reloaded folder tree"];
+    if (res.reloaded > 0) {
+      parts.push(
+        res.updated > 0
+          ? `updated ${res.updated}/${res.reloaded} open tab(s)`
+          : `checked ${res.reloaded} open tab(s) (up to date)`
+      );
+    }
+    if (res.skippedDirty > 0) parts.push(`kept ${res.skippedDirty} unsaved tab(s)`);
+    if (res.missing > 0) parts.push(`${res.missing} tab(s) unreadable/deleted`);
+    toast("Visual Code", parts.join(" · ") + ".", "info", 2400);
   });
 
   $("#btn-vscode-collapse-all")?.addEventListener("click", () => {

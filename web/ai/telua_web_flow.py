@@ -1621,14 +1621,29 @@ def _tool_speckit_read_context(args: dict) -> str:
 def _tool_speckit_write_artifact(args: dict) -> str:
     slug = str(args.get("slug") or _ACTIVE_CONTEXT.get("slug") or "").strip()
     stage = str(args.get("stage") or args.get("artifact") or "").strip().lower()
+    append = bool(args.get("append", False))
     content = args.get("content")
+    if content is None:
+        for alias in ("markdown", "body", "text"):
+            if args.get(alias) is not None:
+                content = args.get(alias)
+                break
+    missing_msg = (
+        "[ERROR] Missing required `content` argument for `speckit_write_artifact`. "
+        "Provide non-empty Markdown in `content` (keep it concise, or split large documents "
+        "into 2 calls using `append: true` for the second part). Do NOT retry without `content`."
+    )
     if stage == "constitution":
         if content is None or not str(content).strip():
-            return "[ERROR] `content` cannot be empty."
-        saved = save_constitution(str(content))
+            return missing_msg
+        new_text = str(content)
+        if append:
+            existing = get_constitution()
+            new_text = (existing.rstrip() + "\n\n" + new_text.lstrip()) if existing.strip() else new_text
+        saved = save_constitution(new_text)
         return (
-            f"[SUCCESS] Saved Spec-Kit `constitution.md` ({len(saved)} chars) to disk. "
-            "Do NOT call `speckit_write_artifact` again for this stage — summarize the result for the user now."
+            f"[SUCCESS] {'Appended to' if append else 'Saved'} Spec-Kit `constitution.md` ({len(saved)} chars total) to disk. "
+            "Do NOT call `speckit_write_artifact` again for this stage unless appending another part — summarize the result for the user now."
         )
     stage_alias = {"specify": "spec", "spec": "spec", "plan": "plan", "tasks": "tasks", "verify": "verify"}
     art = stage_alias.get(stage, "")
@@ -1637,14 +1652,22 @@ def _tool_speckit_write_artifact(args: dict) -> str:
     if not art:
         return "[ERROR] Invalid `stage` (expected 'constitution', 'spec', 'plan', 'tasks', or 'verify')."
     if content is None or not str(content).strip():
-        return "[ERROR] `content` cannot be empty."
-    data, err = save_feature_artifact(slug, art, content=str(content), stage_state="draft")
+        return missing_msg
+    new_text = str(content)
+    if append:
+        fdir, f_err = _safe_feature_dir(slug)
+        if f_err or fdir is None:
+            return f"[ERROR] {f_err}"
+        art_path = fdir / f"{art}.md"
+        existing = art_path.read_text(encoding="utf-8", errors="replace") if art_path.is_file() else ""
+        new_text = (existing.rstrip() + "\n\n" + new_text.lstrip()) if existing.strip() else new_text
+    data, err = save_feature_artifact(slug, art, content=new_text, stage_state="draft")
     if err or not data:
         return f"[ERROR] {err}"
     return (
-        f"[SUCCESS] Saved Spec-Kit `{slug}/{art}.md` ({len(str(content))} chars) to disk. "
+        f"[SUCCESS] {'Appended to' if append else 'Saved'} Spec-Kit `{slug}/{art}.md` ({len(new_text)} chars total) to disk. "
         "User can review & approve in the Flow tab. "
-        "Do NOT call `speckit_write_artifact` again for this stage — present a concise summary to the user now."
+        "Do NOT call `speckit_write_artifact` again for this stage unless appending another part — present a concise summary to the user now."
     )
 
 
