@@ -189,6 +189,16 @@
       cSt.textContent = v.chroma.available ? `✓ ${v.chroma.message}` : `⚠ ${v.chroma.message}`;
       cSt.style.color = v.chroma.available ? "#3fb950" : "#f85149";
     }
+    if (v.chroma) {
+      const dirEl = $("#ai-vdb-chroma-dir");
+      if (dirEl) dirEl.value = v.chroma.storage_dir || "";
+      const dirHint = $("#ai-vdb-chroma-dir-hint");
+      if (dirHint) {
+        dirHint.textContent = v.chroma.is_custom_dir
+          ? `Active shards (custom): ${v.chroma.shards_dir || v.chroma.effective_dir}`
+          : "Active shards (default): ai_agent/data/shards/";
+      }
+    }
     if (v.weaviate) {
       const urlEl = $("#ai-vdb-weaviate-url");
       if (urlEl) urlEl.value = v.weaviate.url || "http://localhost:8080";
@@ -280,6 +290,7 @@
         method: "POST",
         body: JSON.stringify({
           backend,
+          storage_dir: ($("#ai-vdb-chroma-dir")?.value || "").trim(),
           url: ($("#ai-vdb-weaviate-url")?.value || "").trim(),
           api_key: ($("#ai-vdb-weaviate-key")?.value || "").trim(),
         }),
@@ -314,6 +325,9 @@
         method: "POST",
         body: JSON.stringify({
           backend,
+          chroma: {
+            storage_dir: ($("#ai-vdb-chroma-dir")?.value || "").trim(),
+          },
           weaviate: {
             url: ($("#ai-vdb-weaviate-url")?.value || "http://localhost:8080").trim(),
             grpc_port: parseInt($("#ai-vdb-weaviate-grpc")?.value || "50051", 10) || 50051,
@@ -322,6 +336,7 @@
         }),
       });
       if (res && res.vectordb) _renderAIVectorDbState(res.vectordb);
+      if (typeof loadAIMcpConfig === "function") loadAIMcpConfig();
       if (backend === "weaviate" && pill) { pill.textContent = "✓ Verified & Active"; pill.style.color = "#3fb950"; }
       if (out) { out.textContent = `✅ ${res.message || "Saved!"}`; out.style.color = "#3fb950"; }
       toast("VectorDB Updated 🗄️", res.message || `Active VectorDB: ${backend}`, "ok", 4000);

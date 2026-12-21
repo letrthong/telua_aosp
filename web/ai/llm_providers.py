@@ -939,7 +939,8 @@ def _fetch_inline_bm25_context(path: str, prefix: str, max_chars: int = 1400, ti
         return ""
 
     def _worker() -> str:
-        data_dir = _repo_root() / "ai_agent" / "data"
+        from .db import get_chroma_storage_dir
+        data_dir = get_chroma_storage_dir()
         if not (data_dir / "shards").is_dir():
             return ""
         vdb = get_vector_db(base_dir=data_dir)

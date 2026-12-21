@@ -1265,7 +1265,7 @@
               title="Tìm kiếm nội dung code/hàm toàn project (Ctrl+Shift+F)">🌐 Grep</button>
             <button class="btn btn-xs btn-3d-subtle hidden" id="btn-vscode-preview"
               title="Xem trước file Markdown (.md) / Sphinx (.rst) trực tiếp">👁 Preview</button>
-            <button class="btn btn-xs ghost" id="btn-vscode-refresh" title="Tải lại cây thư mục">⟳ Refresh</button>
+            <button class="btn btn-xs ghost" id="btn-vscode-refresh" title="Reload folder tree and open file tabs from disk">⟳ Refresh</button>
             <button class="btn btn-xs ghost" id="btn-vscode-config"
               title="Cấu hình trình soạn thảo Visual Code (format theo ngôn ngữ, khoảng trắng cuối dòng, Tab size, EOL...)">⚙
               Config</button>
@@ -4268,12 +4268,15 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
                   <div
                     style="border:1px solid var(--border);border-radius:8px;padding:10px 12px;background:rgba(255,255,255,0.02);display:flex;flex-direction:column;gap:8px;flex:1;">
                     <div>
-                      <label class="meta" style="font-size:10.5px;display:block;margin-bottom:3px;">Storage
-                        Directory</label>
-                      <input type="text" class="term-input mono"
-                        style="width:100%;box-sizing:border-box;opacity:0.72;cursor:not-allowed;"
-                        value="ai_agent/data/shards/" disabled
-                        title="Managed automatically per project / AOSP version shard (read-only)">
+                      <label class="meta" for="ai-vdb-chroma-dir" style="font-size:10.5px;display:block;margin-bottom:3px;">Storage
+                        Directory (absolute path, empty = repo default)</label>
+                      <input type="text" id="ai-vdb-chroma-dir" class="term-input mono"
+                        style="width:100%;box-sizing:border-box;"
+                        placeholder="ai_agent/data (empty = repo default, e.g. /home/user/vectordb)"
+                        title="Absolute path for local ChromaDB storage (auto-created if missing). Leave empty to use repo default ai_agent/data/shards/.">
+                      <div id="ai-vdb-chroma-dir-hint" class="meta mono" style="font-size:10px;margin-top:3px;opacity:0.8;word-break:break-all;">
+                        Shards: ai_agent/data/shards/
+                      </div>
                     </div>
                     <div style="display:grid;grid-template-columns:1fr 1fr;gap:8px;">
                       <div>

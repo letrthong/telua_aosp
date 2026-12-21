@@ -83,10 +83,19 @@ BLOCKED_CMD_PATTERNS = [
 
 
 
-CHROMA_DATA_DIR = _repo_root() / "ai_agent" / "data"
+_DEFAULT_CHROMA_DATA_DIR = _repo_root() / "ai_agent" / "data"
+CHROMA_DATA_DIR = _DEFAULT_CHROMA_DATA_DIR
 _CHROMA_CLIENT = None
 _CHROMA_CLIENT_LOCK = threading.Lock()
 CHROMA_COLLECTION_NAME = "telua_knowledge"
+
+
+def _effective_chroma_data_dir() -> Path:
+    """Return active ChromaDB storage directory (respects test patches of CHROMA_DATA_DIR)."""
+    if CHROMA_DATA_DIR != _DEFAULT_CHROMA_DATA_DIR:
+        return Path(CHROMA_DATA_DIR)
+    from .db import get_chroma_storage_dir
+    return get_chroma_storage_dir()
 
 
 def _get_chroma_client():
@@ -98,8 +107,9 @@ def _get_chroma_client():
             return _CHROMA_CLIENT
         try:
             import chromadb
-            CHROMA_DATA_DIR.mkdir(parents=True, exist_ok=True)
-            _CHROMA_CLIENT = chromadb.PersistentClient(path=str(CHROMA_DATA_DIR))
+            data_dir = _effective_chroma_data_dir()
+            data_dir.mkdir(parents=True, exist_ok=True)
+            _CHROMA_CLIENT = chromadb.PersistentClient(path=str(data_dir))
             return _CHROMA_CLIENT
         except Exception:
             return None
@@ -1787,7 +1797,7 @@ def _tool_search_knowledge_impl_with_refs(
     try:
         from .db import get_vector_db, get_vector_db_config
         from .llm_providers import get_ai_guardrails
-        vdb = get_vector_db(base_dir=CHROMA_DATA_DIR)
+        vdb = get_vector_db(base_dir=_effective_chroma_data_dir())
         allow_private = bool(get_ai_guardrails().get("allow_private_in_rag", False))
         embed_model = str((get_vector_db_config().get("embedding") or {}).get("model") or "all-MiniLM-L6-v2")
         is_high_res = embed_model in ("bge-m3", "gemini-embedding-2")
@@ -1869,7 +1879,7 @@ def _tool_save_training_knowledge(args: dict) -> str:
     aosp_version = _clean_filter_val(args.get("aosp_version")) or _clean_filter_val(getattr(_CHAT_CTX, "aosp_version", ""))
     try:
         from .db import get_vector_db
-        vdb = get_vector_db(base_dir=CHROMA_DATA_DIR)
+        vdb = get_vector_db(base_dir=_effective_chroma_data_dir())
         import uuid
         import time
         doc_id = f"doc_{int(time.time())}_{uuid.uuid4().hex[:6]}"

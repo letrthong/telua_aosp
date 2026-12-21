@@ -488,6 +488,65 @@ class TestVectorDbSwitcher(unittest.TestCase):
         self.assertTrue(ok)
         self.assertEqual(pub["backend"], "chroma")
 
+    def test_custom_chroma_storage_dir_auto_create_and_fallback(self):
+        from ai.db import (
+            DEFAULT_DATA_DIR,
+            get_chroma_storage_dir,
+            get_vector_db,
+            get_vector_db_public_config,
+            save_embedding_model_config,
+            save_vector_db_config,
+            test_vector_db_connection,
+        )
+
+        # Default uses repo ai_agent/data
+        self.assertEqual(get_chroma_storage_dir(), DEFAULT_DATA_DIR.resolve())
+        pub0 = get_vector_db_public_config()
+        self.assertEqual(pub0["chroma"]["storage_dir"], "")
+        self.assertFalse(pub0["chroma"]["is_custom_dir"])
+
+        # Relative path must be rejected
+        ok_rel, _pub_rel, msg_rel = save_vector_db_config({
+            "backend": "chroma",
+            "chroma": {"storage_dir": "relative/vectordb"},
+        })
+        self.assertFalse(ok_rel)
+        self.assertIn("absolute path", msg_rel.lower())
+
+        # Non-destructive test check accepts non-existent valid path without creating it
+        custom_dir = Path(self.tmp.name) / "nested" / "vectordb"
+        self.assertFalse(custom_dir.exists())
+        ok_test, msg_test = test_vector_db_connection(backend="chroma", storage_dir=str(custom_dir))
+        self.assertTrue(ok_test, msg_test)
+        self.assertFalse(custom_dir.exists())
+
+        # Save auto-creates custom directory + shards/ and updates active VectorDB base_dir
+        ok_save, pub_custom, msg_save = save_vector_db_config({
+            "backend": "chroma",
+            "chroma": {"storage_dir": str(custom_dir)},
+        })
+        self.assertTrue(ok_save, msg_save)
+        self.assertTrue(custom_dir.is_dir())
+        self.assertTrue((custom_dir / "shards").is_dir())
+        self.assertEqual(get_chroma_storage_dir(), custom_dir.resolve())
+        self.assertTrue(pub_custom["chroma"]["is_custom_dir"])
+        self.assertEqual(pub_custom["chroma"]["storage_dir"], str(custom_dir.resolve()))
+        self.assertEqual(get_vector_db().base_dir, custom_dir.resolve())
+
+        # Saving embedding config preserves custom chroma.storage_dir
+        ok_emb, pub_emb, _msg_emb, _need = save_embedding_model_config({"model": "all-MiniLM-L6-v2"})
+        self.assertTrue(ok_emb)
+        self.assertEqual(pub_emb["chroma"]["storage_dir"], str(custom_dir.resolve()))
+
+        # Clearing storage_dir falls back to repo default
+        ok_reset, pub_reset, _msg_reset = save_vector_db_config({
+            "backend": "chroma",
+            "chroma": {"storage_dir": ""},
+        })
+        self.assertTrue(ok_reset)
+        self.assertFalse(pub_reset["chroma"]["is_custom_dir"])
+        self.assertEqual(get_chroma_storage_dir(), DEFAULT_DATA_DIR.resolve())
+
     def test_weaviate_store_full_crud_and_hybrid_query(self):
         from ai.db.weaviate.store import WeaviateVectorDB
 

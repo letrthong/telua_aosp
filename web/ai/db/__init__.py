@@ -58,6 +58,9 @@ _CFG_LOCK = threading.Lock()
 
 _DEFAULT_VDB_CFG = {
     "backend": "chroma",
+    "chroma": {
+        "storage_dir": "",  # empty = repo default (ai_agent/data)
+    },
     "weaviate": {
         "url": "http://localhost:8080",
         "grpc_port": 50051,
@@ -78,12 +81,85 @@ def _vectordb_cfg_file() -> Path:
     return _ai_overlay_file("ai_vectordb.json")
 
 
+def _validate_and_prepare_chroma_dir(raw_path: str, *, create: bool = True) -> Tuple[bool, str, str]:
+    """Validate optional custom ChromaDB storage directory.
+
+    - Empty string -> repo default (`ai_agent/data/shards/`).
+    - Non-empty string -> must be an absolute path; if its root is valid and the
+      directory does not exist yet, auto-creates it (and `shards/`) when `create=True`.
+
+    Returns ``(ok, normalized_storage_dir, message)``.
+    """
+    raw = str(raw_path or "").strip()
+    if not raw:
+        default_shards = DEFAULT_DATA_DIR.resolve() / "shards"
+        return True, "", f"Using repo default ({default_shards})"
+
+    p = Path(raw).expanduser()
+    if not p.is_absolute():
+        return (
+            False,
+            "",
+            "ChromaDB Storage Directory must be an absolute path (e.g. /home/user/vectordb) or empty for repo default.",
+        )
+
+    anchor = Path(p.anchor) if p.anchor else None
+    if anchor is not None and not anchor.exists():
+        return False, "", f"Root path '{anchor}' does not exist."
+
+    if p.exists() and not p.is_dir():
+        return False, "", f"Path '{p}' already exists and is a file, not a directory."
+
+    if create:
+        try:
+            existed = p.exists()
+            p.mkdir(parents=True, exist_ok=True)
+            (p / "shards").mkdir(parents=True, exist_ok=True)
+            probe = p / f".telua_write_probe_{os.getpid()}"
+            probe.write_text("ok", encoding="utf-8")
+            probe.unlink(missing_ok=True)
+            resolved = str(p.resolve())
+            verb = "Verified" if existed else "Created & verified"
+            return True, resolved, f"{verb} ChromaDB directory: {resolved}"
+        except OSError as exc:
+            return False, "", f"Cannot create/write ChromaDB Storage Directory '{p}': {exc}"
+
+    # Non-destructive check (Verify Connection)
+    if p.is_dir():
+        if not os.access(str(p), os.W_OK):
+            return False, "", f"Directory '{p}' is not writable."
+        resolved = str(p.resolve())
+        return True, resolved, f"Directory exists & writable: {resolved}"
+
+    parent = p.parent
+    while not parent.exists() and parent != parent.parent:
+        parent = parent.parent
+    if not parent.is_dir() or not os.access(str(parent), os.W_OK):
+        return False, "", f"Parent directory '{parent}' is not writable — cannot create '{p}'."
+    return True, str(p), f"Valid path (will be auto-created on Save): {p}"
+
+
+def get_chroma_storage_dir(cfg: Optional[dict] = None) -> Path:
+    """Return resolved ChromaDB base storage directory (custom path or repo default `ai_agent/data`)."""
+    effective_cfg = cfg if isinstance(cfg, dict) else get_vector_db_config()
+    chroma_cfg = effective_cfg.get("chroma") if isinstance(effective_cfg.get("chroma"), dict) else {}
+    raw = str(chroma_cfg.get("storage_dir") or "").strip()
+    if raw:
+        p = Path(raw).expanduser()
+        if p.is_absolute():
+            return p.resolve()
+    return DEFAULT_DATA_DIR.resolve()
+
+
 def get_vector_db_config() -> dict:
     """Load private VectorDB selection & connection config from config/overlay/ai_agent/ai_vectordb.json."""
     with _CFG_LOCK:
         p = _vectordb_cfg_file()
         cfg = {
             "backend": str(os.environ.get("TELUA_VECTOR_DB") or "chroma").strip().lower(),
+            "chroma": {
+                "storage_dir": str(os.environ.get("TELUA_CHROMA_DIR") or "").strip(),
+            },
             "weaviate": dict(_DEFAULT_VDB_CFG["weaviate"]),
             "embedding": dict(_DEFAULT_VDB_CFG["embedding"]),
         }
@@ -94,6 +170,8 @@ def get_vector_db_config() -> dict:
                     b = str(loaded.get("backend") or "").strip().lower()
                     if b in _BACKENDS:
                         cfg["backend"] = b
+                    if isinstance(loaded.get("chroma"), dict):
+                        cfg["chroma"].update(loaded["chroma"])
                     if isinstance(loaded.get("weaviate"), dict):
                         cfg["weaviate"].update(loaded["weaviate"])
                     if isinstance(loaded.get("embedding"), dict):
@@ -102,6 +180,7 @@ def get_vector_db_config() -> dict:
                 pass
         if cfg["backend"] not in _BACKENDS:
             cfg["backend"] = "chroma"
+        cfg["chroma"]["storage_dir"] = str(cfg["chroma"].get("storage_dir") or "").strip()
         if cfg["embedding"].get("model") not in SUPPORTED_EMBEDDING_MODELS:
             cfg["embedding"]["model"] = DEFAULT_EMBEDDING_MODEL
         if cfg["embedding"].get("bge_runtime") not in ("local_onnx", "ollama_docker"):
@@ -112,19 +191,28 @@ def get_vector_db_config() -> dict:
 def get_vector_db_public_config() -> dict:
     """Return VectorDB config safe for UI display (Weaviate API key masked)."""
     cfg = get_vector_db_config()
+    c = cfg.get("chroma") or {}
     w = cfg["weaviate"]
     e = cfg["embedding"]
     w_key = str(w.get("api_key") or "")
-    chroma_ok, chroma_msg = ChromaVectorDB().is_available()
+    configured_dir = str(c.get("storage_dir") or "").strip()
+    effective_dir = get_chroma_storage_dir(cfg)
+    shards_dir = effective_dir / "shards"
+    chroma_ok, chroma_msg = ChromaVectorDB(base_dir=effective_dir).is_available()
     bge_model_p, bge_tok_p = find_bge_m3_onnx_files()
     minilm_p = minilm_onnx_path()
+    default_display = str(shards_dir) if configured_dir else "ai_agent/data/shards/"
     return {
         "backend": cfg["backend"],
         "available_backends": sorted(_BACKENDS.keys()),
         "chroma": {
             "available": chroma_ok,
-            "message": chroma_msg or "Local sharded ChromaDB ready (ai_agent/data/shards/)",
+            "message": chroma_msg or f"Local sharded ChromaDB ready ({default_display})",
             "module_path": "web/ai/db/chroma",
+            "storage_dir": configured_dir,
+            "effective_dir": str(effective_dir),
+            "shards_dir": str(shards_dir),
+            "is_custom_dir": bool(configured_dir),
         },
         "weaviate": {
             "url": str(w.get("url") or "http://localhost:8080"),
@@ -197,13 +285,21 @@ def test_vector_db_connection(
     backend: str = "chroma",
     url: Optional[str] = None,
     api_key: Optional[str] = None,
+    storage_dir: Optional[str] = None,
 ) -> Tuple[bool, str]:
     b = (backend or "chroma").strip().lower()
     if b == "weaviate":
         return test_weaviate_connection(url=url, api_key=api_key)
     if b == "chroma":
         ok, err = ChromaVectorDB().is_available()
-        return (True, "Local sharded ChromaDB is available & ready.") if ok else (False, err)
+        if not ok:
+            return False, err
+        if storage_dir is not None:
+            dir_ok, _norm, dir_msg = _validate_and_prepare_chroma_dir(storage_dir, create=False)
+            if not dir_ok:
+                return False, dir_msg
+            return True, f"Local sharded ChromaDB ready. {dir_msg}"
+        return True, "Local sharded ChromaDB is available & ready."
     return False, f"Unknown VectorDB backend '{b}'."
 
 
@@ -216,6 +312,19 @@ def save_vector_db_config(updates: dict, verify_weaviate: bool = True) -> Tuple[
     target_backend = str(updates.get("backend") or cur["backend"]).strip().lower()
     if target_backend not in _BACKENDS:
         return False, get_vector_db_public_config(), f"Unsupported VectorDB backend '{target_backend}'."
+
+    c_in = updates.get("chroma") if isinstance(updates.get("chroma"), dict) else {}
+    new_c = dict(cur.get("chroma") or {"storage_dir": ""})
+    dir_note = ""
+    if "storage_dir" in c_in:
+        dir_ok, norm_dir, dir_msg = _validate_and_prepare_chroma_dir(
+            str(c_in.get("storage_dir") or ""),
+            create=True,
+        )
+        if not dir_ok:
+            return False, get_vector_db_public_config(), dir_msg
+        new_c["storage_dir"] = norm_dir
+        dir_note = dir_msg
 
     w_in = updates.get("weaviate") if isinstance(updates.get("weaviate"), dict) else {}
     new_w = dict(cur["weaviate"])
@@ -231,21 +340,45 @@ def save_vector_db_config(updates: dict, verify_weaviate: bool = True) -> Tuple[
     elif "api_key" in w_in and str(w_in["api_key"] or "").strip():
         new_w["api_key"] = str(w_in["api_key"]).strip()
 
-    verify_msg = "Switched to local ChromaDB (default)."
+    if target_backend == "chroma":
+        verify_msg = (
+            f"Saved local ChromaDB config. {dir_note}"
+            if dir_note
+            else "Switched to local ChromaDB (default)."
+        )
+    else:
+        verify_msg = "Switched to Weaviate."
     if target_backend == "weaviate" and verify_weaviate:
         ok, msg = test_weaviate_connection(url=new_w["url"], api_key=new_w["api_key"])
         if not ok:
             return False, get_vector_db_public_config(), f"Cannot switch to Weaviate — connection verification failed: {msg}"
         verify_msg = msg
 
-    new_cfg = {"backend": target_backend, "weaviate": new_w, "embedding": cur["embedding"]}
+    old_storage_dir = str((cur.get("chroma") or {}).get("storage_dir") or "")
+    new_cfg = {
+        "backend": target_backend,
+        "chroma": new_c,
+        "weaviate": new_w,
+        "embedding": cur["embedding"],
+    }
     with _CFG_LOCK:
         p = _vectordb_cfg_file()
         p.parent.mkdir(parents=True, exist_ok=True)
         p.write_text(json.dumps(new_cfg, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
 
-    # Reset cached instances so active backend switches immediately
+    # Reset cached instances so active backend / storage_dir switches immediately
     _clear_cached_instances()
+    if new_c["storage_dir"] != old_storage_dir:
+        try:
+            from ..agent_tools import invalidate_search_knowledge_cache
+            invalidate_search_knowledge_cache()
+        except Exception:
+            pass
+        try:
+            from ..telua_mcp_skill import get_vectordb_disk_usage
+            get_vectordb_disk_usage(refresh=True)
+        except Exception:
+            pass
 
     return True, get_vector_db_public_config(), verify_msg
 
@@ -264,7 +397,7 @@ def _clear_cached_instances() -> None:
 
 def wipe_vector_db_data(base_dir: Optional[Path] = None) -> dict:
     """Delete all local VectorDB shards, legacy sqlite DB, and incremental hash caches."""
-    root_data = Path(base_dir).resolve() if base_dir is not None else DEFAULT_DATA_DIR.resolve()
+    root_data = Path(base_dir).resolve() if base_dir is not None else get_chroma_storage_dir()
     _clear_cached_instances()
     clear_embedding_cache()
 
@@ -372,6 +505,7 @@ def save_embedding_model_config(
 
     new_cfg = {
         "backend": cur["backend"],
+        "chroma": cur.get("chroma", {"storage_dir": ""}),
         "weaviate": cur["weaviate"],
         "embedding": {
             "model": target_model,
@@ -409,7 +543,7 @@ def get_vector_db(
     cls = _BACKENDS.get(name)
     if cls is None:
         raise ValueError(f"Unknown VectorDB backend '{name}'. Available: {sorted(_BACKENDS.keys())}")
-    resolved_dir = Path(base_dir).resolve() if base_dir is not None else DEFAULT_DATA_DIR.resolve()
+    resolved_dir = Path(base_dir).resolve() if base_dir is not None else get_chroma_storage_dir(saved_cfg)
     if config is not None:
         eff_config = config
     elif name == "weaviate":
@@ -439,6 +573,7 @@ __all__ = [
     "parse_shard_key",
     "register_vector_db",
     "get_vector_db",
+    "get_chroma_storage_dir",
     "get_vector_db_config",
     "get_vector_db_public_config",
     "save_vector_db_config",

@@ -454,6 +454,25 @@ def save_mcp_skill_config(cfg: dict) -> dict:
     return get_mcp_skill_config()
 
 
+def _vectordb_base_dir() -> Path:
+    """Return active ChromaDB storage base directory.
+
+    Uses custom `chroma.storage_dir` from `ai_vectordb.json` when configured;
+    otherwise falls back to `<_repo_root()>/ai_agent/data` (keeping test patches
+    of `_repo_root()` working seamlessly).
+    """
+    try:
+        from .db import get_vector_db_config
+    except ImportError:
+        from db import get_vector_db_config
+    raw = str((get_vector_db_config().get("chroma") or {}).get("storage_dir") or "").strip()
+    if raw:
+        p = Path(raw).expanduser()
+        if p.is_absolute():
+            return p.resolve()
+    return (_repo_root() / "ai_agent" / "data").resolve()
+
+
 def purge_removed_sources(removed_sources: List[dict], collection_name: str = "telua_knowledge") -> dict:
     """Remove VectorDB chunks, hash cache entries, and any newly-empty shards for deleted sources."""
     if not removed_sources:
@@ -463,7 +482,7 @@ def purge_removed_sources(removed_sources: List[dict], collection_name: str = "t
     except ImportError:
         from db import get_vector_db, get_vector_db_config, shard_key as _shard_key
 
-    vdb = get_vector_db(base_dir=_repo_root() / "ai_agent" / "data")
+    vdb = get_vector_db(base_dir=_vectordb_base_dir())
     backend = vdb.backend_name
     deleted_docs = 0
     dropped_shards = []
@@ -551,7 +570,7 @@ def prune_unused_vectordb_shards(collection_name: str = "telua_knowledge") -> di
         active_shards.add(_shard_key("aosp_aaos", ""))
         active_source_ids.add("telua_cli_ref")
 
-    base_dir = _repo_root() / "ai_agent" / "data"
+    base_dir = _vectordb_base_dir()
     vdb = get_vector_db(base_dir=base_dir)
     backend = vdb.backend_name
     shards_dir = base_dir / "shards"
@@ -996,7 +1015,7 @@ def get_vectordb_disk_usage(refresh: bool = False) -> dict:
         except Exception:
             pass
 
-    base_dir = _repo_root() / "ai_agent" / "data"
+    base_dir = _vectordb_base_dir()
     shards_dir = base_dir / "shards"
     per_shard: Dict[str, dict] = {}
     per_source: Dict[str, dict] = {}
@@ -1081,8 +1100,14 @@ def serialize_mcp_source(s: dict, count_map: dict = None, disk_usage: dict = Non
     proj = s.get("project", "aosp_aaos")
     ver = s.get("aosp_version", "")
     sk = _shard_key(proj, ver)
-    vdb_dir = (_repo_root() / "ai_agent" / "data" / "shards" / sk).resolve()
+    vdb_dir = (_vectordb_base_dir() / "shards" / sk).resolve()
     bm25_dir = vdb_dir / "bm25s"
+    try:
+        vdb_rel = vdb_dir.relative_to(_repo_root().resolve()).as_posix()
+        bm25_rel = bm25_dir.relative_to(_repo_root().resolve()).as_posix()
+    except ValueError:
+        vdb_rel = str(vdb_dir)
+        bm25_rel = str(bm25_dir)
     sh_usage = (disk_usage or {}).get("per_shard", {}).get(sk)
     src_usage = (disk_usage or {}).get("per_source", {}).get(f"{sk}::{s['id']}")
     if sh_usage is None:
@@ -1153,12 +1178,12 @@ def serialize_mcp_source(s: dict, count_map: dict = None, disk_usage: dict = Non
         "source_size_human": src_size_h,
         "shard_key": sk,
         "vectordb_path": str(vdb_dir),
-        "vectordb_rel_path": f"ai_agent/data/shards/{sk}",
+        "vectordb_rel_path": vdb_rel,
         "vectordb_exists": (vdb_dir / "chroma.sqlite3").is_file(),
         "vectordb_size_bytes": eff_vdb_b,
         "vectordb_size_human": eff_vdb_h,
         "bm25_path": str(bm25_dir),
-        "bm25_rel_path": f"ai_agent/data/shards/{sk}/bm25s",
+        "bm25_rel_path": bm25_rel,
         "bm25_exists": bm25_dir.is_dir(),
         "bm25_size_bytes": eff_bm25_b,
         "bm25_size_human": eff_bm25_h,
@@ -2167,7 +2192,7 @@ def _run_sync_pipeline(collection_name: str, incremental: bool) -> dict:
     batch_size = _cfg_int(cfg, "sync_batch_size", auto_conc["batch_size"], 10, 1000)
     max_file_bytes = _cfg_int(cfg, "sync_max_file_kb", 2048, 16, 102400) * 1024
 
-    chroma_base = _repo_root() / "ai_agent" / "data"
+    chroma_base = _vectordb_base_dir()
     chroma_base.mkdir(parents=True, exist_ok=True)
     vdb = get_vector_db(base_dir=chroma_base)
     db_ok, db_err = vdb.is_available()

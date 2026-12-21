@@ -1835,7 +1835,7 @@ def api_ai_chroma_status():
     """Return aggregated status across all sharded VectorDB databases."""
     try:
         from .db import get_vector_db
-        vdb = get_vector_db(base_dir=CHROMA_DATA_DIR)
+        vdb = get_vector_db()
         return jsonify(vdb.status(collection_name=CHROMA_COLLECTION_NAME))
     except Exception as exc:
         return jsonify({"ok": False, "error": str(exc)}), 500
@@ -2342,7 +2342,13 @@ def api_ai_vectordb_test():
     backend = str(data.get("backend") or "weaviate").strip().lower()
     url = str(data.get("url") or "").strip() or None
     api_key = str(data.get("api_key") or "").strip() or None
-    ok, info = test_vector_db_connection(backend=backend, url=url, api_key=api_key)
+    storage_dir = data.get("storage_dir") if "storage_dir" in data else None
+    ok, info = test_vector_db_connection(
+        backend=backend,
+        url=url,
+        api_key=api_key,
+        storage_dir=storage_dir,
+    )
     if not ok:
         return jsonify({"ok": False, "error": info}), 400
     return jsonify({"ok": True, "message": info})
@@ -2921,7 +2927,7 @@ def api_ai_chroma_query():
     try:
         from .db import get_vector_db
         from .agent_tools import _filter_rag_records
-        vdb = get_vector_db(base_dir=CHROMA_DATA_DIR)
+        vdb = get_vector_db()
         allow_private = bool(get_ai_guardrails().get("allow_private_in_rag", False))
         fetch_n = n_results if allow_private else min(n_results * 3, 50)
         project = _clean_filter_val(data.get("project"))
