@@ -50,6 +50,9 @@ Suggested fix:
  Local ChromaDB Configuration
 	Storage Directory (absolute path, empty = repo default)
 	   /home/etr1hc/vectordb
+-----------------------------------
+Visual code nếu file đang mở nếu ấn btn refresh như dữ liệu mới k updated mà cần close và mở lại
+
 -------------------------------
 plan.md was not updated. My three save attempts went out without a content argument, and the tool rejected the first and blocked the repeats.	
 [LOOP BREAKER SHIELD: You have executed 'speckit_write_artifact' with the exact same arguments 3 times in this turn. To protect token limits and prevent infinite loops, do not repeat this tool call. Please synthesize your final response now.]
@@ -58,6 +61,8 @@ plan.md was not updated. My three save attempts went out without a content argum
 
 ------------------------------------------
 lúc sync db ví dụ có nhiều resouce thì có thể chia thread thành 2 để chạy 2 resouce do sẽ có 2 db file lúc đó sẽ nhanh hơn k ?
+
+nếu nhiều RAM nên cân nhắc phương án này
 
 --------------------------------------------------------------------------------
 BUG-005 [P3][Security-hardening] [OPEN]
