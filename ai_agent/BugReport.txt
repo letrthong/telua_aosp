@@ -50,7 +50,8 @@ Suggested fix:
  Local ChromaDB Configuration
 	Storage Directory (absolute path, empty = repo default)
 	   /home/etr1hc/vectordb
-	
+-------------------------------
+plan.md was not updated. My three save attempts went out without a content argument, and the tool rejected the first and blocked the repeats.	
 --------------------------------------------------------------------------------
 BUG-005 [P3][Security-hardening] [OPEN]
 Command blacklist regex is bypassable
