@@ -44,7 +44,13 @@ Suggested fix:
   - Replace bare pass/continue with logging.debug/warning including context.
   - Migrate scheduler sys.stderr writes to logging.
 -----------------------------------------------------------------------------
-
+🗄️ VectorDB & Embedding Model Configuration
+● Active: ChromaDB
+ 
+ Local ChromaDB Configuration
+	Storage Directory (absolute path, empty = repo default)
+	   /home/etr1hc/vectordb
+	
 --------------------------------------------------------------------------------
 BUG-005 [P3][Security-hardening] [OPEN]
 Command blacklist regex is bypassable
