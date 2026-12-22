@@ -474,6 +474,9 @@ async function initAI() {
     $("#ai-split-aosp-isolate")?.addEventListener("change", () => {
       if (typeof _renderAISplitAospList === "function") _renderAISplitAospList();
     });
+    $("#ai-split-aosp-max-mb")?.addEventListener("change", () => {
+      if (typeof openAISplitAospModal === "function") openAISplitAospModal(true);
+    });
     $("#btn-ai-split-sel-rec")?.addEventListener("click", () => {
       if (_aiSplitAospScan?.subfolders) {
         _aiSplitAospScan.subfolders.forEach(c => { c._checked = Boolean(c.recommended && !c.already_added); });

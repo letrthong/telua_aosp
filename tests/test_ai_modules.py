@@ -3012,6 +3012,118 @@ esac
         r_del = client.delete("/mcp")
         self.assertEqual(r_del.status_code, 204)
 
+    def test_sync_auto_repairs_corrupted_shard_before_indexing(self):
+        """sync_skills_to_chroma must auto-drop a corrupted ChromaDB shard and re-index it cleanly."""
+        web_dir = str(REPO_ROOT / "web")
+        if web_dir not in sys.path:
+            sys.path.insert(0, web_dir)
+        import importlib
+        import shutil
+        telua_mcp_skill = importlib.import_module("ai.telua_mcp_skill")
+        chroma_store = importlib.import_module("ai.db.chroma.store")
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "src").mkdir(parents=True, exist_ok=True)
+            (root / "src" / "Audio.java").write_text(
+                "public class Audio { public void start() { System.out.println(1); } }\n",
+                encoding="utf-8",
+            )
+            bad_shard = root / "ai_agent" / "data" / "shards" / "aosp_aaos__a16"
+            bad_shard.mkdir(parents=True, exist_ok=True)
+            (bad_shard / "chroma.sqlite3").write_bytes(b"corrupt")
+
+            dropped = []
+            upserted = []
+
+            class _FakeVdb:
+                backend_name = "chroma"
+
+                def is_available(self):
+                    return True, ""
+
+                def drop_shard(self, project, aosp_version="", collection_name=""):
+                    dropped.append((project, aosp_version))
+                    shutil.rmtree(bad_shard, ignore_errors=True)
+                    return True
+
+                def upsert(self, ids, documents, metadatas, project="", aosp_version="", collection_name="", embeddings=None):
+                    upserted.extend(ids)
+
+                def delete_ids(self, ids, project="", aosp_version="", collection_name=""):
+                    return 0
+
+            fake_sources = [{
+                "id": "a16_srv",
+                "name": "A16 Services",
+                "project": "aosp_aaos",
+                "aosp_version": "a16",
+                "api_level": 36,
+                "branch": "",
+                "visibility": "private",
+                "is_private": True,
+                "dir": root,
+            }]
+            stale_hashes = {
+                telua_mcp_skill._skill_doc_id("a16_srv", "src/Audio.java"): {
+                    "h": "old", "m": 0, "s": 0, "k": "aosp_aaos__a16", "ids": ["old_1"],
+                }
+            }
+            with patch.object(telua_mcp_skill, "_repo_root", return_value=root), \
+                 patch.object(telua_mcp_skill, "_vectordb_base_dir", return_value=root / "ai_agent" / "data"), \
+                 patch.object(telua_mcp_skill, "_pre_sync_git_sources", return_value={}), \
+                 patch.object(telua_mcp_skill, "_resolve_sources_with_fallback", return_value=fake_sources), \
+                 patch.object(telua_mcp_skill, "get_mcp_skill_config", return_value={"auto_git_pull": False}), \
+                 patch.object(telua_mcp_skill, "_load_skill_hashes", return_value=stale_hashes), \
+                 patch.object(telua_mcp_skill, "_save_skill_hashes", return_value=None), \
+                 patch.object(chroma_store, "_inspect_shard_health", return_value=(False, "Corrupted link_lists.bin (1454.0 GB)")), \
+                 patch("ai.db.get_vector_db", return_value=_FakeVdb()):
+                res = telua_mcp_skill.sync_skills_to_chroma(incremental=True)
+
+            self.assertTrue(res.get("ok"), f"Sync failed: {res}")
+            self.assertEqual(dropped, [("aosp_aaos", "a16")])
+            self.assertFalse(bad_shard.exists())
+            self.assertGreaterEqual(len(upserted), 1)
+
+    def test_discover_aosp_subfolders_auto_splits_by_size_mb(self):
+        """discover_aosp_subfolders(..., max_size_mb=1) recursively splits folders exceeding threshold and reports sizes."""
+        web_dir = str(REPO_ROOT / "web")
+        if web_dir not in sys.path:
+            sys.path.insert(0, web_dir)
+        import importlib
+        telua_mcp_skill = importlib.import_module("ai.telua_mcp_skill")
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "base"
+            # Small sibling (< 1 MB) -> stays 1-level
+            (root / "media").mkdir(parents=True, exist_ok=True)
+            (root / "media" / "Audio.java").write_text("class Audio {}\n" * 100, encoding="utf-8")
+            # Large sibling (> 1 MB total across 2 children) -> auto-splits into services/core & services/audio
+            (root / "services" / "core").mkdir(parents=True, exist_ok=True)
+            (root / "services" / "audio").mkdir(parents=True, exist_ok=True)
+            (root / "services" / "core" / "BigCore.java").write_text("a" * (700 * 1024), encoding="utf-8")
+            (root / "services" / "audio" / "BigAudio.java").write_text("b" * (700 * 1024), encoding="utf-8")
+
+            with patch.object(telua_mcp_skill, "get_all_configured_sources", return_value=[]):
+                res, err = telua_mcp_skill.discover_aosp_subfolders(
+                    root_path=str(root),
+                    base_project="aosp_aaos",
+                    base_version="a16",
+                    max_size_mb=1,
+                )
+
+            self.assertEqual(err, "")
+            rels = [c["rel_path"] for c in res["subfolders"]]
+            self.assertIn("media", rels)
+            self.assertNotIn("services", rels)
+            self.assertIn("services/core", rels)
+            self.assertIn("services/audio", rels)
+            core_item = next(c for c in res["subfolders"] if c["rel_path"] == "services/core")
+            self.assertTrue(core_item["auto_split"])
+            self.assertFalse(core_item["over_limit"])
+            self.assertGreater(core_item["size_bytes"], 600 * 1024)
+            self.assertTrue(core_item["isolated_shard_key"].endswith("__a16"))
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -2096,6 +2096,8 @@ def api_ai_mcp_sources_scan_subfolders():
         root_path=str(data.get("root_path") or ""),
         base_project=str(data.get("project") or "aosp_aaos"),
         base_version=str(data.get("aosp_version") or ""),
+        max_size_mb=int(data.get("max_size_mb") or 0),
+        max_depth=int(data.get("max_depth") or 3),
     )
     if err or not res:
         return jsonify({"ok": False, "error": err or "Failed to scan subfolders."}), 400

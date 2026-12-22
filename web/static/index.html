@@ -5466,9 +5466,20 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
         <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;background:rgba(255,255,255,0.03);padding:8px 10px;border-radius:6px;border:1px solid var(--border);">
           <label style="display:flex;align-items:center;gap:6px;font-size:11px;cursor:pointer;">
             <input type="checkbox" id="ai-split-aosp-isolate" checked>
-            <span><b>Isolate each subfolder into its own VectorDB shard</b> (recommended for 100–200 GB trees)</span>
+            <span><b>Isolate each subfolder into its own VectorDB shard</b> (compact shards, fast recovery)</span>
           </label>
-          <div style="display:flex;gap:4px;">
+          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+            <label style="display:flex;align-items:center;gap:4px;font-size:10.5px;">
+              <span class="meta">✂️ Auto-split &gt;</span>
+              <select id="ai-split-aosp-max-mb" class="term-input" style="font-size:10.5px;padding:2px 6px;height:auto;">
+                <option value="20">20 MB (~200 MB DB)</option>
+                <option value="30" selected>30 MB (~300 MB DB · Recommended)</option>
+                <option value="40">40 MB (~400 MB DB)</option>
+                <option value="60">60 MB (~600 MB DB)</option>
+                <option value="100">100 MB (~1 GB DB)</option>
+                <option value="0">Off (1-level only)</option>
+              </select>
+            </label>
             <button type="button" class="btn btn-xs ghost" id="btn-ai-split-sel-rec">✓ Recommended</button>
             <button type="button" class="btn btn-xs ghost" id="btn-ai-split-sel-all">All</button>
             <button type="button" class="btn btn-xs ghost" id="btn-ai-split-sel-none">None</button>

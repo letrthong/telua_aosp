@@ -655,13 +655,66 @@ _AOSP_RECOMMENDED_RELPATHS = [
 ]
 
 
+def _estimate_indexable_dir_size(
+    path: Path,
+    *,
+    deadline: Optional[float] = None,
+    max_file_bytes: int = 2 * 1024 * 1024,
+) -> Tuple[int, int, bool]:
+    """Fast iterative size & file-count scan of indexable (`SKILL_VALID_EXTS`) files under `path`.
+
+    Skips `SKILL_IGNORE_DIRS`, hidden dirs, and symlinks so numbers match actual VectorDB sync.
+    Returns ``(total_bytes, file_count, timed_out)``.
+    """
+    if not path.is_dir():
+        return 0, 0, False
+    total_bytes = 0
+    file_count = 0
+    stack = [str(path)]
+    ignore_low = {d.lower() for d in SKILL_IGNORE_DIRS}
+    while stack:
+        if deadline is not None and time.monotonic() >= deadline:
+            return total_bytes, file_count, True
+        cur = stack.pop()
+        try:
+            with os.scandir(cur) as it:
+                for entry in it:
+                    name = entry.name
+                    if name.startswith("."):
+                        continue
+                    try:
+                        if entry.is_symlink():
+                            continue
+                        if entry.is_dir(follow_symlinks=False):
+                            if name.lower() not in ignore_low:
+                                stack.append(entry.path)
+                        elif entry.is_file(follow_symlinks=False):
+                            ext = os.path.splitext(name)[1].lower()
+                            if ext not in SKILL_VALID_EXTS:
+                                continue
+                            sz = entry.stat(follow_symlinks=False).st_size
+                            if sz <= max_file_bytes:
+                                total_bytes += sz
+                                file_count += 1
+                    except OSError:
+                        continue
+        except OSError:
+            continue
+    return total_bytes, file_count, False
+
+
 def discover_aosp_subfolders(
     root_path: str,
     base_project: str = "aosp_aaos",
     base_version: str = "",
+    max_size_mb: int = 0,
+    max_depth: int = 3,
 ) -> Tuple[Optional[dict], str]:
-    """Fast non-recursive subfolder discovery for splitting a large 100-200 GB AOSP/code tree
-    into clean, isolated Knowledge Sources and VectorDB shards.
+    """Subfolder discovery for splitting a large AOSP/code tree into isolated Knowledge Sources & shards.
+
+    When ``max_size_mb > 0`` (e.g. 40 MB), estimates indexable code/doc size per subfolder and
+    recursively splits any non-heavy folder exceeding ``max_size_mb`` (up to ``max_depth`` levels)
+    so each resulting ChromaDB shard stays compact (~300–400 MB) and fast to repair/re-sync.
     """
     raw = str(root_path or "").strip()
     if not raw:
@@ -681,6 +734,15 @@ def discover_aosp_subfolders(
     eff_ver = str(base_version or "").strip().lower()
     if eff_ver in ("", "auto", "__manage__", "custom"):
         eff_ver = str(detected.get("aosp_version") or "").strip().lower()
+
+    try:
+        limit_mb = max(0, min(int(max_size_mb or 0), 2000))
+    except (TypeError, ValueError):
+        limit_mb = 0
+    limit_bytes = limit_mb * 1024 * 1024
+    max_split_depth = max(1, min(int(max_depth or 3), 5))
+    scan_deadline = time.monotonic() + 8.0 if limit_mb > 0 else None
+    ignore_low = {d.lower() for d in SKILL_IGNORE_DIRS}
 
     existing_paths = set()
     for s in get_all_configured_sources():
@@ -706,23 +768,34 @@ def discover_aosp_subfolders(
     root_label = p.name or "source"
     candidates: List[dict] = []
     seen_rel = set()
+    try:
+        from .db import shard_key as _shard_key
+    except ImportError:
+        from db import shard_key as _shard_key
 
-    def _add_candidate(rel: str, recommended: bool, heavy: bool, reason: str):
-        rel_norm = rel.replace("\\", "/").strip("/")
-        if not rel_norm or rel_norm in seen_rel:
-            return
-        full = (p / rel_norm).resolve()
-        if not full.is_dir():
-            return
-        seen_rel.add(rel_norm)
+    def _make_candidate_entry(
+        rel_norm: str,
+        full: Path,
+        recommended: bool,
+        heavy: bool,
+        reason: str,
+        *,
+        size_bytes: Optional[int] = None,
+        file_count: Optional[int] = None,
+        auto_split: bool = False,
+        over_limit: bool = False,
+    ) -> dict:
         slug = re.sub(r"[^a-z0-9_]+", "_", rel_norm.lower()).strip("_")
-        short_slug = slug[:24].strip("_") or "sub"
+        # Preserve tail segments when deep paths exceed 28 chars so sibling shards never collide
+        if len(slug) > 28:
+            parts = [pt for pt in rel_norm.lower().split("/") if pt]
+            tail = "_".join(re.sub(r"[^a-z0-9]+", "", pt)[:10] for pt in parts[-3:])
+            short_slug = tail[:28].strip("_") or slug[:28].strip("_") or "sub"
+        else:
+            short_slug = slug or "sub"
         shard_proj = f"{clean_proj}_{short_slug}"
-        try:
-            from .db import shard_key as _shard_key
-        except ImportError:
-            from db import shard_key as _shard_key
-        candidates.append({
+        est_vdb_human = _format_bytes(int(size_bytes * 9)) if size_bytes is not None and size_bytes > 0 else ""
+        return {
             "rel_path": rel_norm,
             "full_path": str(full),
             "suggested_name": f"{root_label} · {rel_norm}",
@@ -734,7 +807,70 @@ def discover_aosp_subfolders(
             "heavy": heavy,
             "reason": reason,
             "already_added": str(full).lower() in existing_paths,
-        })
+            "size_bytes": size_bytes,
+            "size_human": _format_bytes(size_bytes) if size_bytes is not None else "",
+            "file_count": file_count,
+            "est_vdb_human": est_vdb_human,
+            "auto_split": auto_split,
+            "over_limit": over_limit,
+        }
+
+    def _add_candidate(rel: str, recommended: bool, heavy: bool, reason: str, _depth: int = 0, _auto_split: bool = False):
+        rel_norm = rel.replace("\\", "/").strip("/")
+        if not rel_norm or rel_norm in seen_rel:
+            return
+        full = (p / rel_norm).resolve()
+        if not full.is_dir():
+            return
+
+        if limit_mb <= 0 or heavy:
+            seen_rel.add(rel_norm)
+            candidates.append(_make_candidate_entry(rel_norm, full, recommended, heavy, reason))
+            return
+
+        sz_b, f_cnt, timed_out = _estimate_indexable_dir_size(full, deadline=scan_deadline)
+        # Skip empty folders generated during recursive auto-splitting
+        if _auto_split and f_cnt == 0:
+            return
+
+        if sz_b > limit_bytes and _depth < max_split_depth and not timed_out:
+            child_dirs = []
+            try:
+                with os.scandir(str(full)) as cit:
+                    for ce in cit:
+                        if ce.name.startswith(".") or ce.is_symlink():
+                            continue
+                        if ce.is_dir(follow_symlinks=False) and ce.name.lower() not in ignore_low:
+                            child_dirs.append(ce.name)
+            except OSError:
+                child_dirs = []
+            # Recursively split when folder has manageable immediate children (1..30)
+            if 1 <= len(child_dirs) <= 30:
+                before_len = len(candidates)
+                for cn in sorted(child_dirs):
+                    _add_candidate(
+                        f"{rel_norm}/{cn}",
+                        recommended=recommended,
+                        heavy=False,
+                        reason=f"Auto-split from {rel_norm} (>{limit_mb} MB)",
+                        _depth=_depth + 1,
+                        _auto_split=True,
+                    )
+                if len(candidates) > before_len:
+                    return
+
+        seen_rel.add(rel_norm)
+        candidates.append(_make_candidate_entry(
+            rel_norm,
+            full,
+            recommended=(recommended and f_cnt > 0),
+            heavy=heavy,
+            reason=reason,
+            size_bytes=sz_b,
+            file_count=f_cnt,
+            auto_split=_auto_split,
+            over_limit=(sz_b > limit_bytes),
+        ))
 
     if is_aosp:
         # 1. Curated AOSP engineering domain subfolders
@@ -775,20 +911,24 @@ def discover_aosp_subfolders(
         ignore_non_aosp = {"node_modules", "__pycache__", "out", "dist", "build", "target", "venv"}
         for td_name in sorted(top_dirs):
             low = td_name.lower()
-            is_heavy = low in ignore_non_aosp or low in _AOSP_HEAVY_SKIP_DIRS
+            is_heavy = low in ignore_non_aosp or low in _AOSP_HEAVY_SKIP_DIRS or low in ignore_low
             _add_candidate(
                 td_name,
                 recommended=not is_heavy,
                 heavy=is_heavy,
-                reason="Build/vendor folder — usually skip" if is_heavy else "Subfolder",
+                reason="Build/test/vendor folder — usually skip" if is_heavy else "Subfolder",
             )
 
+    total_bytes = sum(int(c.get("size_bytes") or 0) for c in candidates if c.get("size_bytes") is not None)
     return {
         "root_path": str(p),
         "root_name": root_label,
         "is_aosp": is_aosp,
         "base_project": clean_proj,
         "detected_version": eff_ver,
+        "max_size_mb": limit_mb,
+        "total_size_bytes": total_bytes,
+        "total_size_human": _format_bytes(total_bytes) if total_bytes > 0 else "",
         "subfolders": candidates,
         "recommended_count": sum(1 for c in candidates if c["recommended"] and not c["already_added"]),
     }, ""
@@ -2276,6 +2416,39 @@ def _run_sync_pipeline(collection_name: str, incremental: bool) -> dict:
     except Exception:
         embed_model_now = "all-MiniLM-L6-v2"
     previous_hashes = _load_skill_hashes(backend=db_backend)  # isolated per VectorDB backend
+
+    # Auto-repair corrupted ChromaDB shards BEFORE starting readers/embedders:
+    # A corrupted HNSW segment (e.g. bloated sparse link_lists.bin after a crash/OOM)
+    # cannot be opened by ChromaDB, so continuing without dropping it would waste CPU
+    # embedding thousands of chunks that all fail on upsert.
+    if db_backend == "chroma":
+        try:
+            from .db.chroma.store import _inspect_shard_health
+        except ImportError:
+            from db.chroma.store import _inspect_shard_health
+        repaired_shards: List[str] = []
+        for sk, (sp, sv) in list(shard_specs.items()):
+            shard_dir = chroma_base / "shards" / sk
+            if not shard_dir.is_dir():
+                continue
+            healthy, warn = _inspect_shard_health(shard_dir)
+            if not healthy:
+                try:
+                    vdb.drop_shard(sp, sv, collection_name=collection_name)
+                    if shard_dir.exists():
+                        shutil.rmtree(shard_dir, ignore_errors=True)
+                    repaired_shards.append(sk)
+                    _prog_event(f"🧹 Auto-dropped corrupted shard '{sk}' ({warn}) — recreating cleanly…")
+                    _sync_ram_log("REPAIR", f"dropped corrupted shard={sk} reason={warn}")
+                except Exception as exc:
+                    _prog_error(f"auto_repair[{sk}]: {exc}")
+        if repaired_shards and previous_hashes:
+            repaired_set = set(repaired_shards)
+            for hk in [
+                k for k, v in previous_hashes.items()
+                if isinstance(v, dict) and str(v.get("k") or "") in repaired_set
+            ]:
+                previous_hashes.pop(hk, None)
 
     # Self-healing incremental sync: if a source has stale "ghost" hashes in mcp_skills_hashes_*.json
     # but actually has 0 chunks in its target ChromaDB shard on disk (e.g. after shard wipe/move/recovery),

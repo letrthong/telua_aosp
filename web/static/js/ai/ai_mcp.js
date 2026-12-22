@@ -799,13 +799,21 @@ function _renderAISplitAospList() {
         : (c.recommended
           ? `<span class="chip ok" style="font-size:9.5px;padding:0px 5px;">⭐ Recommended</span>`
           : `<span class="chip" style="font-size:9.5px;padding:0px 5px;">Optional</span>`));
+    const splitBadge = c.auto_split
+      ? `<span class="chip" style="font-size:9px;padding:0px 5px;color:#58a6ff;border-color:rgba(88,166,255,0.35);">✂️ Auto-split</span>`
+      : "";
+    const sizeBadge = c.size_human
+      ? `<span class="chip mono" style="font-size:9.5px;padding:0px 5px;${c.over_limit ? "color:#e3b341;border-color:rgba(227,179,65,0.45);" : ""}" title="${c.est_vdb_human ? `Estimated VectorDB shard size: ~${c.est_vdb_human}` : ""}">📦 ${esc(c.size_human)}${c.file_count != null ? ` · ${Number(c.file_count).toLocaleString()}f` : ""}${c.est_vdb_human ? ` (~${esc(c.est_vdb_human)} DB)` : ""}</span>`
+      : "";
     return `
       <label style="display:flex;align-items:flex-start;gap:8px;padding:6px 8px;border:1px solid var(--border);border-radius:6px;background:var(--bg);opacity:${disabled ? 0.55 : 1};cursor:${disabled ? 'default' : 'pointer'};">
         <input type="checkbox" class="ai-split-cb" data-idx="${idx}" ${checked ? "checked" : ""} ${disabled ? "disabled" : ""} style="margin-top:2px;">
         <div style="flex:1;min-width:0;">
-          <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+          <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
             <strong class="mono" style="font-size:11px;">${esc(c.rel_path)}</strong>
             ${badge}
+            ${splitBadge}
+            ${sizeBadge}
             <span class="meta mono" style="font-size:9.5px;margin-left:auto;">🗄️ ${esc(shardKey)}</span>
           </div>
           <div class="meta" style="font-size:10px;margin-top:1px;">${esc(c.reason || "")}</div>
@@ -815,8 +823,11 @@ function _renderAISplitAospList() {
   }).join("");
 
   const updateSummary = () => {
-    const selected = subs.filter(c => !c.already_added && c._checked).length;
-    if (sumEl) sumEl.textContent = `${selected} selected of ${subs.length} subfolder(s)`;
+    const selItems = subs.filter(c => !c.already_added && c._checked);
+    const selected = selItems.length;
+    const selBytes = selItems.reduce((acc, c) => acc + (Number(c.size_bytes) || 0), 0);
+    const selSizeTxt = selBytes > 0 ? ` · ${_fmtBytes(selBytes)}` : "";
+    if (sumEl) sumEl.textContent = `${selected} selected of ${subs.length} subfolder(s)${selSizeTxt}`;
     const submitBtn = $("#btn-ai-split-aosp-submit");
     if (submitBtn) {
       submitBtn.disabled = selected === 0;
@@ -833,7 +844,7 @@ function _renderAISplitAospList() {
   updateSummary();
 }
 
-async function openAISplitAospModal() {
+async function openAISplitAospModal(keepOpen = false) {
   const pathVal = ($("#ai-mcp-new-path")?.value || "").trim();
   if (!pathVal) {
     toast("Split Large Folder", "Paste your AOSP / large folder path into 'Local folder path' first.", "warn", 4000);
@@ -842,12 +853,23 @@ async function openAISplitAospModal() {
   }
   const projVal = $("#ai-mcp-new-project")?.value || "aosp_aaos";
   const verVal = $("#ai-mcp-new-version")?.value || "auto";
+  const maxMbVal = parseInt($("#ai-split-aosp-max-mb")?.value ?? "30", 10);
+  const maxSizeMb = Number.isFinite(maxMbVal) ? maxMbVal : 30;
   const btn = $("#btn-ai-mcp-split-aosp");
-  if (btn) { btn.disabled = true; btn.textContent = "⏳ Scanning…"; }
+  const listEl = $("#ai-split-aosp-list");
+  if (btn && !keepOpen) { btn.disabled = true; btn.textContent = "⏳ Scanning…"; }
+  if (keepOpen && listEl) {
+    listEl.innerHTML = `<div class="meta" style="padding:14px;text-align:center;">⏳ Scanning subfolders &amp; auto-splitting &gt; ${maxSizeMb || "Off"} MB…</div>`;
+  }
   try {
     const res = await api("/api/ai/mcp/sources/scan-subfolders", {
       method: "POST",
-      body: JSON.stringify({ root_path: pathVal, project: projVal, aosp_version: verVal }),
+      body: JSON.stringify({
+        root_path: pathVal,
+        project: projVal,
+        aosp_version: verVal,
+        max_size_mb: maxSizeMb,
+      }),
     });
     _aiSplitAospScan = res;
     (_aiSplitAospScan.subfolders || []).forEach(c => {
@@ -856,14 +878,15 @@ async function openAISplitAospModal() {
     const sub = $("#ai-split-aosp-subtitle");
     if (sub) {
       const verTxt = res.detected_version ? ` · Detected ${res.detected_version.toUpperCase()}` : "";
-      sub.textContent = `${res.root_path} (${res.is_aosp ? "AOSP Tree" : "Multi-folder"}${verTxt})`;
+      const szTxt = res.total_size_human ? ` · ${res.total_size_human} indexable` : "";
+      sub.textContent = `${res.root_path} (${res.is_aosp ? "AOSP Tree" : "Multi-folder"}${verTxt}${szTxt})`;
     }
     _renderAISplitAospList();
     $("#modal-ai-split-aosp")?.classList.remove("hidden");
   } catch (err) {
     toast("Scan Folder Failed ❌", err.message, "err", 5000);
   } finally {
-    if (btn) { btn.disabled = false; btn.textContent = "🌳 Split Large Folder (AOSP)"; }
+    if (btn && !keepOpen) { btn.disabled = false; btn.textContent = "🌳 Split Large Folder (AOSP)"; }
   }
 }
 

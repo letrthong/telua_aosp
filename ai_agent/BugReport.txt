@@ -67,25 +67,6 @@ Suggested fix:
   - Normalize the command string before matching (expand single-dash flag
     clusters, strip quoting).
   - Add unit tests for _cmd_is_blocked with bypass payloads.
------------------------------------------------------------------------------------
- _a16_services
-🔒 Private
- 
- 
- BM25s: /home/etr1hc/vectordb/shards/aosp_aaos__a16/bm25s 🚨 CORRUPTED
- da3_a16/android/qssi/frameworks/base
-
-[11:33:11] ⚡ Dispatched 601 chunks (13 batches) to 12 embedders [aosp_aaos__a16]
-[11:33:11] ❌ upsert[aosp_aaos__a16]: Refusing to open corrupted ChromaDB shard 'aosp_aaos__a16': Corrupted/bloated HNSW segment 'link_lists.bin' (logical 1454.0 GB, disk 0.0 GB) — drop & re-syn
-[11:33:12] ⚡ Dispatched 650 chunks (13 batches) to 12 embedders [aosp_aaos__a16]
-[11:33:12] ❌ upsert[aosp_aaos__a16]: Refusing to open corrupted ChromaDB shard 'aosp_aaos__a16': Corrupted/bloated HNSW segment 'link_lists.bin' (logical 1454.0 GB, disk 0.0 GB) — drop & re-syn
-[11:33:12] ⚡ Dispatched 636 chunks (13 batches) to 12 embedders [aosp_aaos__a16]
-[11:33:12] ❌ upsert[aosp_aaos__a16]: Refusing to open corrupted ChromaDB shard 'aosp_aaos__a16': Corrupted/bloated HNSW segment 'link_lists.bin' (logical 1454.0 GB, disk 0.0 GB) — drop & re-syn
-[11:33:13] ⚡ Dispatched 624 chunks (13 batches) to 12 embedders [aosp_aaos__a16]
-
-/home/etr1hc/da3_a16/android/qssi/frameworks/base
-(338.2 MB)
-
 
 --------------------------------------------------------------------------------
 BUG-006 [P1][Reliability] [PARTIALLY MITIGATED — watchdog / gunicorn / api() timeout still OPEN]
