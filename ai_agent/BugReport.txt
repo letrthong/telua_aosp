@@ -67,6 +67,14 @@ Suggested fix:
   - Normalize the command string before matching (expand single-dash flag
     clusters, strip quoting).
   - Add unit tests for _cmd_is_blocked with bypass payloads.
+-----------------------------------------------------------------------------------
+ _a16_services
+🔒 Private
+ 
+ 
+ BM25s: /home/etr1hc/vectordb/shards/aosp_aaos__a16/bm25s 🚨 CORRUPTED
+ 
+
 
 --------------------------------------------------------------------------------
 BUG-006 [P1][Reliability] [PARTIALLY MITIGATED — watchdog / gunicorn / api() timeout still OPEN]
