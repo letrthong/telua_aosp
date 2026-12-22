@@ -2875,6 +2875,143 @@ esac
             fb_pool.shutdown(wait=False)
             tools_mod.invalidate_search_knowledge_cache()
 
+    def test_vectordb_mcp_server_handshake_tools_and_search(self):
+        """Verify web/ai/telua_vectordb_mcp.py JSON-RPC 2.0 handshake, tools/list, search_vectordb, and read-only mode."""
+        web_dir = str(REPO_ROOT / "web")
+        if web_dir not in sys.path:
+            sys.path.insert(0, web_dir)
+        import importlib
+        import os
+        mcp_mod = importlib.import_module("ai.telua_vectordb_mcp")
+
+        # 1. initialize + notification + ping
+        init_resp = mcp_mod.handle_mcp_request({
+            "jsonrpc": "2.0",
+            "id": 1,
+            "method": "initialize",
+            "params": {"protocolVersion": "2024-11-05"},
+        })
+        self.assertEqual(init_resp["id"], 1)
+        self.assertEqual(init_resp["result"]["serverInfo"]["name"], "telua-vectordb-mcp")
+
+        # Notifications must return None (critical for VS Code MCP handshake)
+        self.assertIsNone(mcp_mod.handle_mcp_request({
+            "jsonrpc": "2.0",
+            "method": "notifications/initialized",
+        }))
+
+        ping_resp = mcp_mod.handle_mcp_request({"jsonrpc": "2.0", "id": 2, "method": "ping"})
+        self.assertEqual(ping_resp["result"], {})
+
+        # 2. tools/list exposes all 6 tools (and hides save_knowledge in read-only mode)
+        list_resp = mcp_mod.handle_mcp_request({"jsonrpc": "2.0", "id": 3, "method": "tools/list"})
+        tool_names = [t["name"] for t in list_resp["result"]["tools"]]
+        for expected in ("search_vectordb", "vectordb_status", "list_knowledge_sources", "list_skills", "get_skill", "save_knowledge"):
+            self.assertIn(expected, tool_names)
+
+        with patch.dict(os.environ, {"TELUA_MCP_READ_ONLY": "1"}):
+            ro_resp = mcp_mod.handle_mcp_request({"jsonrpc": "2.0", "id": 4, "method": "tools/list"})
+            ro_names = [t["name"] for t in ro_resp["result"]["tools"]]
+            self.assertNotIn("save_knowledge", ro_names)
+
+        # 3. tools/call -> search_vectordb
+        class _FakeVdb:
+            backend_name = "chroma"
+
+            def is_available(self):
+                return True, ""
+
+            def query(self, **kwargs):
+                return ([{
+                    "text": "public void setAudioFocus() { ... }",
+                    "shard": "aosp_aaos__a16",
+                    "distance": 0.1234,
+                    "meta": {
+                        "source_name": "AAOS Audio",
+                        "rel_path": "CarAudioService.java",
+                        "abs_path": "/workspace/aosp/CarAudioService.java",
+                    },
+                }], ["aosp_aaos__a16"])
+
+            def add(self, **kwargs):
+                return "aosp_aaos__a16"
+
+        with patch("ai.db.get_vector_db", return_value=_FakeVdb()), \
+             patch("ai.db.get_vector_db_config", return_value={"backend": "chroma", "embedding": {"model": "bge-m3"}}):
+            s_resp = mcp_mod.handle_mcp_request({
+                "jsonrpc": "2.0",
+                "id": 5,
+                "method": "tools/call",
+                "params": {"name": "search_vectordb", "arguments": {"query": "setAudioFocus", "aosp_version": "a16"}},
+            })
+            self.assertFalse(s_resp["result"]["isError"])
+            txt = s_resp["result"]["content"][0]["text"]
+            self.assertIn("CarAudioService.java", txt)
+            self.assertIn("Path: /workspace/aosp/CarAudioService.java", txt)
+            self.assertIn("bge-m3", txt)
+
+            save_resp = mcp_mod.handle_mcp_request({
+                "jsonrpc": "2.0",
+                "id": 6,
+                "method": "tools/call",
+                "params": {"name": "save_knowledge", "arguments": {"content": "Audio focus lock order note", "topic": "audio"}},
+            })
+            self.assertFalse(save_resp["result"]["isError"])
+            self.assertIn("Saved to Telua VectorDB", save_resp["result"]["content"][0]["text"])
+
+    def test_mcp_http_endpoint_streamable_jsonrpc_and_auth(self):
+        """Verify GET/POST/DELETE /mcp (Streamable HTTP JSON-RPC 2.0) and optional TELUA_MCP_TOKEN bearer auth."""
+        web_dir = str(REPO_ROOT / "web")
+        if web_dir not in sys.path:
+            sys.path.insert(0, web_dir)
+        import importlib
+        import os
+        from flask import Flask
+        telua_web_ai = importlib.import_module("ai.telua_web_ai")
+
+        app = Flask(__name__)
+        app.register_blueprint(telua_web_ai.ai_bp)
+        client = app.test_client()
+
+        # 1. GET /mcp discovery info
+        r_get = client.get("/mcp")
+        self.assertEqual(r_get.status_code, 200)
+        self.assertEqual(r_get.get_json()["transport"], "streamable-http")
+        self.assertIn("search_vectordb", r_get.get_json()["tools"])
+
+        # 2. POST /mcp initialize -> 200 + Mcp-Session-Id header
+        r_init = client.post("/mcp", json={"jsonrpc": "2.0", "id": 1, "method": "initialize", "params": {}})
+        self.assertEqual(r_init.status_code, 200)
+        self.assertTrue(r_init.headers.get("Mcp-Session-Id"))
+        self.assertEqual(r_init.get_json()["result"]["serverInfo"]["name"], "telua-vectordb-mcp")
+
+        # 3. POST /mcp notification -> 202 Accepted (empty body)
+        r_notif = client.post("/mcp", json={"jsonrpc": "2.0", "method": "notifications/initialized"})
+        self.assertEqual(r_notif.status_code, 202)
+
+        # 4. POST /mcp tools/list
+        r_list = client.post("/mcp", json={"jsonrpc": "2.0", "id": 2, "method": "tools/list"})
+        self.assertEqual(r_list.status_code, 200)
+        names = [t["name"] for t in r_list.get_json()["result"]["tools"]]
+        self.assertIn("search_vectordb", names)
+
+        # 5. Optional TELUA_MCP_TOKEN bearer auth
+        with patch.dict(os.environ, {"TELUA_MCP_TOKEN": "top-secret-123"}):
+            r_unauth = client.post("/mcp", json={"jsonrpc": "2.0", "id": 3, "method": "ping"})
+            self.assertEqual(r_unauth.status_code, 401)
+
+            r_ok = client.post(
+                "/mcp",
+                json={"jsonrpc": "2.0", "id": 3, "method": "ping"},
+                headers={"Authorization": "Bearer top-secret-123"},
+            )
+            self.assertEqual(r_ok.status_code, 200)
+            self.assertEqual(r_ok.get_json()["result"], {})
+
+        # 6. DELETE /mcp -> 204
+        r_del = client.delete("/mcp")
+        self.assertEqual(r_del.status_code, 204)
+
 
 if __name__ == "__main__":
     unittest.main()

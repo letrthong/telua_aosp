@@ -3139,5 +3139,133 @@ def api_ai_approval_reject(approval_id: str):
     return jsonify({"ok": True, "rejected": True, "path": item["path"], "tool": item["tool"]})
 
 
+# ------------------------------------------------------------------------------
+# Remote MCP (Model Context Protocol — Streamable HTTP JSON-RPC 2.0) Endpoint
+# Connects remote VS Code / Cursor / Claude Code clients over IP:
+#   http://<SERVER_IP>:<PORT>/mcp
+# ------------------------------------------------------------------------------
+
+def _mcp_cors_headers(resp, session_id: str = ""):
+    resp.headers["Access-Control-Allow-Origin"] = "*"
+    resp.headers["Access-Control-Allow-Methods"] = "GET, POST, DELETE, OPTIONS"
+    resp.headers["Access-Control-Allow-Headers"] = "Content-Type, Authorization, Mcp-Session-Id, Accept"
+    resp.headers["Access-Control-Expose-Headers"] = "Mcp-Session-Id"
+    if session_id:
+        resp.headers["Mcp-Session-Id"] = session_id
+    return resp
+
+
+def _mcp_check_bearer_auth():
+    expected = str(os.environ.get("TELUA_MCP_TOKEN") or "").strip()
+    if not expected:
+        return True
+    auth_hdr = str(request.headers.get("Authorization") or "").strip()
+    if auth_hdr.startswith("Bearer ") and auth_hdr[7:].strip() == expected:
+        return True
+    return False
+
+
+@ai_bp.route("/mcp", methods=["GET", "POST", "DELETE", "OPTIONS"])
+def api_mcp_http_endpoint():
+    """MCP Streamable HTTP endpoint exposing Telua VectorDB & Knowledge tools over IP."""
+    import uuid
+    from .telua_vectordb_mcp import (
+        MCP_PROTOCOL_VERSION,
+        SERVER_NAME,
+        SERVER_VERSION,
+        _get_tool_definitions,
+        handle_mcp_request,
+    )
+
+    if request.method == "OPTIONS":
+        return _mcp_cors_headers(Response("", status=204))
+
+    if not _mcp_check_bearer_auth():
+        resp = jsonify({
+            "jsonrpc": "2.0",
+            "id": None,
+            "error": {"code": -32001, "message": "Unauthorized: invalid or missing Bearer token."},
+        })
+        resp.status_code = 401
+        return _mcp_cors_headers(resp)
+
+    if request.method == "DELETE":
+        return _mcp_cors_headers(Response("", status=204))
+
+    if request.method == "GET":
+        accept = str(request.headers.get("Accept") or "").lower()
+        # Stateless HTTP MCP server does not open unsolicited SSE streams on GET
+        if "text/event-stream" in accept and "application/json" not in accept:
+            return _mcp_cors_headers(Response("", status=405))
+        resp = jsonify({
+            "ok": True,
+            "server": SERVER_NAME,
+            "version": SERVER_VERSION,
+            "protocolVersion": MCP_PROTOCOL_VERSION,
+            "transport": "streamable-http",
+            "endpoint": "/mcp",
+            "tools": [t["name"] for t in _get_tool_definitions()],
+        })
+        return _mcp_cors_headers(resp)
+
+    # POST /mcp — JSON-RPC 2.0 request or batch
+    raw_body = request.get_data(as_text=True) or ""
+    try:
+        payload = json.loads(raw_body)
+    except json.JSONDecodeError as exc:
+        resp = jsonify({
+            "jsonrpc": "2.0",
+            "id": None,
+            "error": {"code": -32700, "message": f"Parse error: {exc}"},
+        })
+        resp.status_code = 400
+        return _mcp_cors_headers(resp)
+
+    session_id = str(request.headers.get("Mcp-Session-Id") or "").strip()
+
+    if isinstance(payload, list):
+        if not payload:
+            resp = jsonify({
+                "jsonrpc": "2.0",
+                "id": None,
+                "error": {"code": -32600, "message": "Invalid Request: empty batch."},
+            })
+            resp.status_code = 400
+            return _mcp_cors_headers(resp)
+        results = []
+        for item in payload:
+            if not isinstance(item, dict):
+                continue
+            if item.get("method") == "initialize" and not session_id:
+                session_id = uuid.uuid4().hex
+            r = handle_mcp_request(item)
+            if r is not None:
+                results.append(r)
+        if not results:
+            return _mcp_cors_headers(Response("", status=202), session_id=session_id)
+        resp = Response(json.dumps(results, ensure_ascii=False), status=200, mimetype="application/json")
+        return _mcp_cors_headers(resp, session_id=session_id)
+
+    if not isinstance(payload, dict):
+        resp = jsonify({
+            "jsonrpc": "2.0",
+            "id": None,
+            "error": {"code": -32600, "message": "Invalid Request: expected JSON object or batch array."},
+        })
+        resp.status_code = 400
+        return _mcp_cors_headers(resp)
+
+    if payload.get("method") == "initialize" and not session_id:
+        session_id = uuid.uuid4().hex
+
+    out = handle_mcp_request(payload)
+    if out is None:
+        return _mcp_cors_headers(Response("", status=202), session_id=session_id)
+
+    resp = Response(json.dumps(out, ensure_ascii=False), status=200, mimetype="application/json")
+    return _mcp_cors_headers(resp, session_id=session_id)
+
+
+
 
 

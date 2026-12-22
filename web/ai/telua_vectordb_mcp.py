@@ -1,0 +1,504 @@
+#!/usr/bin/env python3
+# ==============================================================================
+# Copyright (C) 2026 Thong Le <letrthong@gmail.com>
+# Licensed under the Apache License, Version 2.0
+# ==============================================================================
+# web/ai/telua_vectordb_mcp.py — Standalone MCP (Model Context Protocol)
+# JSON-RPC 2.0 stdio server exposing Telua's sharded VectorDB & Knowledge Base
+# to VS Code (GitHub Copilot Agent Mode), Cursor, Claude Code, and other MCP
+# clients.
+#
+# Run directly from any working directory (zero extra dependencies required):
+#   python /path/to/telua_aosp/web/ai/telua_vectordb_mcp.py
+# ==============================================================================
+
+import json
+import os
+import sys
+import time
+import uuid
+from pathlib import Path
+from typing import Any, Dict, List, Optional
+
+# Ensure `<repo>/web` is importable regardless of the caller's cwd (e.g. VS Code)
+_THIS_FILE = Path(__file__).resolve()
+_WEB_DIR = _THIS_FILE.parent.parent
+_REPO_ROOT = _WEB_DIR.parent
+if str(_WEB_DIR) not in sys.path:
+    sys.path.insert(0, str(_WEB_DIR))
+
+MCP_PROTOCOL_VERSION = "2024-11-05"
+SERVER_NAME = "telua-vectordb-mcp"
+SERVER_VERSION = "1.0.0"
+
+
+def _is_read_only_mode() -> bool:
+    return str(os.environ.get("TELUA_MCP_READ_ONLY") or "").strip().lower() in ("1", "true", "yes")
+
+
+def _get_tool_definitions() -> List[Dict[str, Any]]:
+    tools: List[Dict[str, Any]] = [
+        {
+            "name": "search_vectordb",
+            "description": (
+                "Search Telua's sharded local VectorDB (ChromaDB / Weaviate + BM25s hybrid search) "
+                "across indexed AOSP/Java/C++ codebases, design docs, and engineering skills. "
+                "Returns matching chunks with source metadata, shard key, score, and real file paths."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "query": {
+                        "type": "string",
+                        "description": "Natural-language question, class/method symbol, or error message to search for.",
+                    },
+                    "n_results": {
+                        "type": "integer",
+                        "description": "Number of chunks to return (default 6, max 25).",
+                        "default": 6,
+                    },
+                    "project": {
+                        "type": "string",
+                        "description": "Optional project filter (e.g. 'aosp_aaos'). Omit to search across all projects.",
+                    },
+                    "aosp_version": {
+                        "type": "string",
+                        "description": "Optional AOSP/version shard filter (e.g. 'a16', 'a14', 'shared').",
+                    },
+                    "source_id": {
+                        "type": "string",
+                        "description": "Optional Knowledge Source ID filter (see list_knowledge_sources).",
+                    },
+                    "search_mode": {
+                        "type": "string",
+                        "enum": ["hybrid", "vector", "keyword"],
+                        "description": "Search mode: 'hybrid' (default, Vector + BM25s RRF), 'vector' (semantic only), or 'keyword' (instant BM25s only).",
+                        "default": "hybrid",
+                    },
+                    "include_private": {
+                        "type": "boolean",
+                        "description": "Include private sources in results (default true for local IDE usage).",
+                        "default": True,
+                    },
+                },
+                "required": ["query"],
+            },
+        },
+        {
+            "name": "vectordb_status",
+            "description": (
+                "Return Telua VectorDB status: active backend (ChromaDB/Weaviate), embedding model, "
+                "storage directory, total document count, per-shard stats, and disk usage."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {},
+            },
+        },
+        {
+            "name": "list_knowledge_sources",
+            "description": (
+                "List all configured Knowledge Sources in Telua (ID, name, project, AOSP version, "
+                "shard key, enabled state, local path, indexed chunks, and DB size)."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "enabled_only": {
+                        "type": "boolean",
+                        "description": "If true, return only enabled sources (default false).",
+                        "default": False,
+                    },
+                },
+            },
+        },
+        {
+            "name": "list_skills",
+            "description": "List indexed engineering skills, coding rules, and reference examples.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "source": {
+                        "type": "string",
+                        "description": "Optional source ID filter (e.g. 'telua_skill').",
+                    },
+                    "category": {
+                        "type": "string",
+                        "description": "Optional category filter (e.g. 'rules', 'examples', 'design').",
+                    },
+                    "limit": {
+                        "type": "integer",
+                        "description": "Max items to return (default 100, max 500).",
+                        "default": 100,
+                    },
+                },
+            },
+        },
+        {
+            "name": "get_skill",
+            "description": "Retrieve the full text/code of a specific skill or rule file by rel_path or name.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "rel_path": {
+                        "type": "string",
+                        "description": "Relative path, skill filename, or scoped path.",
+                    },
+                },
+                "required": ["rel_path"],
+            },
+        },
+    ]
+    if not _is_read_only_mode():
+        tools.append({
+            "name": "save_knowledge",
+            "description": (
+                "Persist a new technical note, architecture decision, or troubleshooting finding "
+                "directly into Telua's local VectorDB so future searches can retrieve it."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "content": {
+                        "type": "string",
+                        "description": "Technical knowledge / note content to store.",
+                    },
+                    "topic": {
+                        "type": "string",
+                        "description": "Short topic/category label (e.g. 'audio_routing', 'vhal_property').",
+                        "default": "general",
+                    },
+                    "project": {
+                        "type": "string",
+                        "description": "Target project shard (default 'aosp_aaos').",
+                        "default": "aosp_aaos",
+                    },
+                    "aosp_version": {
+                        "type": "string",
+                        "description": "Optional AOSP version shard (e.g. 'a16').",
+                        "default": "",
+                    },
+                    "source": {
+                        "type": "string",
+                        "description": "Origin tag (default 'vscode_mcp').",
+                        "default": "vscode_mcp",
+                    },
+                },
+                "required": ["content"],
+            },
+        })
+    return tools
+
+
+def _exec_search_vectordb(args: Dict[str, Any]) -> str:
+    from ai.db import get_vector_db, get_vector_db_config
+
+    query = str(args.get("query") or "").strip()
+    if not query:
+        raise ValueError("Missing required 'query' parameter.")
+
+    try:
+        n_results = max(1, min(int(args.get("n_results", 6)), 25))
+    except (TypeError, ValueError):
+        n_results = 6
+
+    project = str(args.get("project") or "").strip().lower()
+    aosp_version = str(args.get("aosp_version") or "").strip().lower()
+    source_id = str(args.get("source_id") or "").strip()
+    search_mode = str(args.get("search_mode") or "hybrid").strip().lower()
+    if search_mode not in ("hybrid", "vector", "keyword"):
+        search_mode = "hybrid"
+    include_private = bool(args.get("include_private", True))
+
+    vdb = get_vector_db()
+    ok, err = vdb.is_available()
+    if not ok:
+        raise RuntimeError(f"VectorDB unavailable: {err}")
+
+    fetch_n = n_results if include_private else min(n_results * 3, 50)
+    recs, queried_shards = vdb.query(
+        query_text=query,
+        n_results=fetch_n,
+        project=project,
+        aosp_version=aosp_version,
+        source_id=source_id,
+        collection_name="telua_knowledge",
+        search_mode=search_mode,
+    )
+
+    if not include_private:
+        recs = [
+            r for r in recs
+            if not bool((r.get("meta") or {}).get("is_private"))
+            and str((r.get("meta") or {}).get("visibility") or "public").lower() != "private"
+        ][:n_results]
+    else:
+        recs = recs[:n_results]
+
+    cfg = get_vector_db_config()
+    embed_model = str((cfg.get("embedding") or {}).get("model") or "all-MiniLM-L6-v2")
+    shard_str = ", ".join(queried_shards) if queried_shards else "none"
+
+    if not recs:
+        return (
+            f"No VectorDB matches for query: {query!r}\n"
+            f"Backend: {vdb.backend_name} | Embedding: {embed_model} | Mode: {search_mode} | Shards: {shard_str}"
+        )
+
+    blocks = [
+        f"Found {len(recs)} match(es) | Backend: {vdb.backend_name} | Embedding: {embed_model} | Mode: {search_mode} | Shards: {shard_str}"
+    ]
+    for i, rec in enumerate(recs, 1):
+        meta = rec.get("meta") or {}
+        shard = rec.get("shard") or meta.get("shard") or ""
+        src_name = meta.get("source_name") or meta.get("source_id") or meta.get("source") or "unknown"
+        rel_path = meta.get("rel_path") or meta.get("file") or ""
+        abs_path = meta.get("abs_path") or ""
+        dist = rec.get("distance")
+        score_str = f" | dist={dist:.4f}" if isinstance(dist, (int, float)) else ""
+        header = f"[{i}] ({shard or 'default'}) {src_name}"
+        if rel_path:
+            header += f" — {rel_path}"
+        header += score_str
+        lines = [header]
+        if abs_path:
+            lines.append(f"Path: {abs_path}")
+        text = str(rec.get("text") or "").strip()
+        lines.append(text)
+        blocks.append("\n".join(lines))
+
+    return "\n\n---\n\n".join(blocks)
+
+
+def _exec_vectordb_status() -> str:
+    from ai.db import get_vector_db, get_vector_db_public_config
+    from ai.telua_mcp_skill import get_vectordb_disk_usage
+
+    pub_cfg = get_vector_db_public_config()
+    vdb = get_vector_db()
+    st = vdb.status(collection_name="telua_knowledge")
+    usage = get_vectordb_disk_usage(refresh=False, allow_scan=False)
+    payload = {
+        "backend": pub_cfg.get("backend"),
+        "embedding_model": (pub_cfg.get("embedding") or {}).get("model"),
+        "chroma": pub_cfg.get("chroma"),
+        "status": st,
+        "disk_usage": usage,
+    }
+    return json.dumps(payload, indent=2, ensure_ascii=False)
+
+
+def _exec_list_knowledge_sources(args: Dict[str, Any]) -> str:
+    from ai.telua_mcp_skill import (
+        get_all_configured_sources,
+        get_cached_skill_counts_by_source,
+        get_vectordb_disk_usage,
+        serialize_mcp_source,
+    )
+
+    enabled_only = bool(args.get("enabled_only", False))
+    by_src = get_cached_skill_counts_by_source()
+    usage = get_vectordb_disk_usage(refresh=False, allow_scan=False)
+    items = [
+        serialize_mcp_source(s, by_src, disk_usage=usage)
+        for s in get_all_configured_sources()
+        if (not enabled_only) or bool(s.get("enabled", True))
+    ]
+    return json.dumps({"count": len(items), "sources": items}, indent=2, ensure_ascii=False)
+
+
+def _exec_list_skills(args: Dict[str, Any]) -> str:
+    from ai.telua_mcp_skill import scan_skills
+
+    src = str(args.get("source") or "").strip() or None
+    cat = str(args.get("category") or "").strip().lower()
+    try:
+        limit = max(1, min(int(args.get("limit", 100)), 500))
+    except (TypeError, ValueError):
+        limit = 100
+    skills = scan_skills(source_id=src, with_meta=False)
+    if cat:
+        skills = [s for s in skills if str(s.get("category") or "").lower() == cat]
+    total = len(skills)
+    return json.dumps(
+        {"total": total, "returned": min(total, limit), "skills": skills[:limit]},
+        indent=2,
+        ensure_ascii=False,
+    )
+
+
+def _exec_get_skill(args: Dict[str, Any]) -> str:
+    from ai.telua_mcp_skill import get_skill_content
+
+    rel = str(args.get("rel_path") or "").strip()
+    if not rel:
+        raise ValueError("Missing required 'rel_path' parameter.")
+    res = get_skill_content(rel)
+    if not res:
+        raise FileNotFoundError(f"Skill not found: {rel}")
+    return str(res.get("content") or "")
+
+
+def _exec_save_knowledge(args: Dict[str, Any]) -> str:
+    if _is_read_only_mode():
+        raise PermissionError("MCP server is running in read-only mode (TELUA_MCP_READ_ONLY=1).")
+    from ai.db import get_vector_db
+
+    content = str(args.get("content") or "").strip()
+    if not content:
+        raise ValueError("Missing required 'content' parameter.")
+    topic = str(args.get("topic") or "general").strip()
+    project = str(args.get("project") or "aosp_aaos").strip().lower() or "aosp_aaos"
+    aosp_version = str(args.get("aosp_version") or "").strip().lower()
+    source = str(args.get("source") or "vscode_mcp").strip() or "vscode_mcp"
+
+    vdb = get_vector_db()
+    ok, err = vdb.is_available()
+    if not ok:
+        raise RuntimeError(f"VectorDB unavailable: {err}")
+
+    doc_id = f"doc_{int(time.time())}_{uuid.uuid4().hex[:6]}"
+    meta = {
+        "topic": topic,
+        "source": source,
+        "source_id": source,
+        "project": project,
+        "aosp_version": aosp_version,
+        "type": "user_knowledge",
+        "saved_at": time.strftime("%Y-%m-%d %H:%M:%S"),
+    }
+    shard = vdb.add(
+        ids=[doc_id],
+        documents=[content],
+        metadatas=[meta],
+        project=project,
+        aosp_version=aosp_version,
+        collection_name="telua_knowledge",
+    )
+    return f"Saved to Telua VectorDB ({vdb.backend_name}, shard={shard}, id={doc_id}, topic={topic})."
+
+
+def handle_mcp_request(request: Dict[str, Any]) -> Optional[Dict[str, Any]]:
+    """Process a single JSON-RPC 2.0 MCP message.
+
+    Returns a response dict for requests (messages with an ``id``), or ``None``
+    for JSON-RPC notifications (e.g. ``notifications/initialized``).
+    """
+    req_id = request.get("id")
+    method = str(request.get("method") or "")
+    params = request.get("params") or {}
+
+    # JSON-RPC 2.0 notifications (no id, or notifications/*) MUST NOT return a response
+    if req_id is None or method.startswith("notifications/"):
+        return None
+
+    if method == "initialize":
+        client_proto = str(params.get("protocolVersion") or MCP_PROTOCOL_VERSION)
+        return {
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "result": {
+                "protocolVersion": client_proto or MCP_PROTOCOL_VERSION,
+                "serverInfo": {
+                    "name": SERVER_NAME,
+                    "version": SERVER_VERSION,
+                },
+                "capabilities": {
+                    "tools": {"listChanged": False},
+                },
+            },
+        }
+
+    if method == "ping":
+        return {"jsonrpc": "2.0", "id": req_id, "result": {}}
+
+    if method == "tools/list":
+        return {
+            "jsonrpc": "2.0",
+            "id": req_id,
+            "result": {"tools": _get_tool_definitions()},
+        }
+
+    if method == "tools/call":
+        tool_name = str(params.get("name") or "")
+        args = params.get("arguments") if isinstance(params.get("arguments"), dict) else {}
+        try:
+            if tool_name == "search_vectordb":
+                text = _exec_search_vectordb(args)
+            elif tool_name == "vectordb_status":
+                text = _exec_vectordb_status()
+            elif tool_name == "list_knowledge_sources":
+                text = _exec_list_knowledge_sources(args)
+            elif tool_name == "list_skills":
+                text = _exec_list_skills(args)
+            elif tool_name == "get_skill":
+                text = _exec_get_skill(args)
+            elif tool_name == "save_knowledge":
+                text = _exec_save_knowledge(args)
+            else:
+                return {
+                    "jsonrpc": "2.0",
+                    "id": req_id,
+                    "error": {"code": -32601, "message": f"Unknown tool: {tool_name}"},
+                }
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {
+                    "content": [{"type": "text", "text": text}],
+                    "isError": False,
+                },
+            }
+        except Exception as exc:
+            return {
+                "jsonrpc": "2.0",
+                "id": req_id,
+                "result": {
+                    "content": [{"type": "text", "text": f"[ERROR] {exc}"}],
+                    "isError": True,
+                },
+            }
+
+    return {
+        "jsonrpc": "2.0",
+        "id": req_id,
+        "error": {"code": -32601, "message": f"Method not supported: {method}"},
+    }
+
+
+def run_stdio_server() -> None:
+    """Run the Telua VectorDB MCP server over stdin/stdout (newline-delimited JSON-RPC 2.0)."""
+    # Keep stdout strictly reserved for JSON-RPC frames; log diagnostics to stderr only.
+    sys.stderr.write(f"[{SERVER_NAME}] Ready (protocol {MCP_PROTOCOL_VERSION}, repo={_REPO_ROOT})\n")
+    sys.stderr.flush()
+
+    while True:
+        line = sys.stdin.readline()
+        if not line:
+            break
+        raw = line.strip()
+        if not raw:
+            continue
+        try:
+            req = json.loads(raw)
+        except json.JSONDecodeError as exc:
+            err_resp = {
+                "jsonrpc": "2.0",
+                "id": None,
+                "error": {"code": -32700, "message": f"Parse error: {exc}"},
+            }
+            sys.stdout.write(json.dumps(err_resp, ensure_ascii=False) + "\n")
+            sys.stdout.flush()
+            continue
+
+        if not isinstance(req, dict):
+            continue
+
+        resp = handle_mcp_request(req)
+        if resp is not None:
+            sys.stdout.write(json.dumps(resp, ensure_ascii=False) + "\n")
+            sys.stdout.flush()
+
+
+if __name__ == "__main__":
+    run_stdio_server()

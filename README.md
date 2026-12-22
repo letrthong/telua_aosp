@@ -27,7 +27,8 @@ A full-stack **AOSP / Android Automotive (AAOS) engineering platform** (~100K+ L
 | `web/ai/ai_path.py` | Single Source of Truth for AOSP root/source resolution, Visual Code roots, relative path anchoring & VectorDB `abs_path` mapping |
 | `web/ai/ai_executors.py` | Isolated, lazy, bounded `ThreadPoolExecutor` registry (`search`, `vscode`, `run_tel`, `notify`, `schedule`) + global child subprocess `SIGTERM` cleanup |
 | `web/ai/db/` | Pluggable sharded `VectorDB` (`base.py`), `ChromaVectorDB` + parallel Hybrid RRF + reader-priority & off-lock embedding (`chroma/`), per-shard `bm25s` lexical index (`bm25_index.py`), shared chunk helpers (`utils.py`), thread-local/length-sorted ONNX & API embeddings (`embeddings.py`) & `Weaviate` backend (`weaviate/`) |
-| `web/ai/telua_mcp_skill.py` | Multi-source Knowledge & MCP Skills manager (JSON-RPC 2.0 MCP server, RAM-aware adaptive sync `4G–320G+`, `as_completed()` streaming 50-chunk commits, `CHUNKER_VERSION=2` auto-rechunk, `assets/prebuilts/testdata` pruning, live RAM/Peak/activity feed & post-sync GC cleanup) |
+| `web/ai/telua_mcp_skill.py` | Multi-source Knowledge & MCP Skills manager (RAM-aware adaptive sync `4G–320G+`, `as_completed()` streaming 50-chunk commits, `CHUNKER_VERSION=2` auto-rechunk, `assets/prebuilts/testdata` pruning, live RAM/Peak/activity feed & post-sync GC cleanup) |
+| `web/ai/telua_vectordb_mcp.py` | Standalone **MCP Server (JSON-RPC 2.0 `stdio` + Streamable HTTP `/mcp` via `telua web`)** exposing Telua VectorDB (`search_vectordb`, `vectordb_status`, `list_knowledge_sources`, `list_skills`, `get_skill`, `save_knowledge`) to **VS Code (Copilot Agent Mode)**, Cursor & Claude Code |
 | `web/ai/code_structure_engine.py` | Lexical brace-depth & AST Perception Engine: outline mode, accurate member-level Java/C++/Python method chunking (inline annotation support, tiny-method coalescing on large classes) & boundary snapping |
 | `web/ai/ai_gerrit.py`, `ai_rtc.py`, `ai_confluence.py`, `ai_trello.py`, `ai_teams.py`, `ai_email.py`, `ai_notify.py` | Native enterprise integrations (Gerrit REST & Git auth with plain multi-line `.diff`/`.txt` disk cache & paginated diffs, IBM RTC work items/comments, Confluence CQL, Trello, Teams/Graph, Email, Telegram 2-way Safe-Mode alerts) |
 | `web/ai/telua_web_tasks.py` & `telua_web_schedule.py` | Task Manager (`Today` / `Sprint` / `Roadmap`) with RTC/Trello/Gerrit sync + recurring background scheduler |
@@ -1152,6 +1153,70 @@ To protect proprietary company code, NDA documentation, and internal architectur
     - `bge-m3` *(1024 dims, multilingual VN/EN, 8K context)*: `bge_runtime="local_onnx"` (`ai_agent/models/bge-m3/`, offline CPU via `onnxruntime`) or `bge_runtime="ollama_docker"`.
     - `gemini-embedding-2` *(configurable dims, default 1536)*: Google Gemini Embedding API.
   - **Mathematical Symmetry:** Both indexing (`sync_skills_to_chroma`) and querying (`_tool_search_knowledge` / `/api/ai/chroma/query`) use the same configured embedding model; switching models/dimensions automatically wipes existing shards and hash caches so a clean re-sync prevents `DimensionMismatchError`.
+
+#### Connecting VS Code / IDE to Telua VectorDB via MCP Server
+Telua exposes its sharded VectorDB (`ChromaDB` / `Weaviate` + `BM25s` hybrid search) over **MCP (Model Context Protocol, JSON-RPC 2.0)** in **two modes** so **Visual Studio Code (GitHub Copilot Agent Mode)**, **Cursor**, or **Claude Code** can query it both **remotely over IP** and **locally via stdio**:
+
+1. **Option A — Remote over IP via HTTP MCP *(Recommended when `telua web` runs on a Linux server and VS Code runs on your Windows/Mac laptop)*:**
+   - Start `telua web` on your server (e.g. `http://<SERVER_IP>:8788`) — it automatically serves **`/mcp`** (MCP Streamable HTTP) sharing the already warmed-up VectorDB & `bge-m3` model in RAM (zero local Python/repo/VectorDB setup needed on the client laptop).
+   - Create **`.vscode/mcp.json`** in your workspace (or add under `"mcp": { "servers": { ... } }` in VS Code User `settings.json`):
+     ```json
+     {
+       "servers": {
+         "telua-vectordb": {
+           "type": "http",
+           "url": "http://<SERVER_IP>:8788/mcp"
+         }
+       }
+     }
+     ```
+   - *(Optional auth)* If you set `export TELUA_MCP_TOKEN="my-secret"` before starting `telua web`, add `"headers": { "Authorization": "Bearer my-secret" }` to the server block above. Set `export TELUA_MCP_READ_ONLY=1` on the server to disable `save_knowledge`.
+
+2. **Option B — Local / Remote-SSH via `stdio` ([web/ai/telua_vectordb_mcp.py](web/ai/telua_vectordb_mcp.py)):**
+   ```json
+   {
+     "servers": {
+       "telua-vectordb": {
+         "type": "stdio",
+         "command": "python3",
+         "args": ["/absolute/path/to/telua_aosp/web/ai/telua_vectordb_mcp.py"],
+         "env": {
+           "TELUA_MCP_READ_ONLY": "0"
+         }
+       }
+     }
+   }
+   ```
+   > On Windows, replace `"python3"` with `"python"`. Custom ChromaDB storage directories saved in **⚙ Config → 🗄️ VectorDB** (`config/overlay/ai_agent/ai_vectordb.json`) are picked up automatically (or override via `"TELUA_CHROMA_DIR": "/home/user/vectordb"`).
+
+3. **Step-by-step VS Code Integration:**
+   - **Quickest way via Command Palette (VS Code 1.99+):**
+     1. Press `Ctrl+Shift+P` (macOS: `Cmd+Shift+P`) → run **`MCP: Add Server…`**.
+     2. Choose **`HTTP (HTTP or Server-Sent Events)`** (for remote IP `http://<SERVER_IP>:8788/mcp`) **or** **`Command (stdio)`** (for local `python3 /path/to/telua_aosp/web/ai/telua_vectordb_mcp.py`).
+     3. Enter server name `telua-vectordb` and choose **Workspace** (`.vscode/mcp.json`) or **Global** (User `mcp.json`).
+   - **Or edit `.vscode/mcp.json` directly:** paste Option A or Option B above, then click the **▶ Start** CodeLens button above `"telua-vectordb"`.
+   - **Enable in Copilot Chat:** open **GitHub Copilot Chat** (`Ctrl+Alt+I`) → switch mode dropdown to **Agent** → click the **🔧 Tools** icon → verify `telua-vectordb` tools are checked.
+   - **Test it:** ask Copilot e.g. *"Use `telua-vectordb` to search how audio focus lock order works in a16"* or *"Check `vectordb_status` on telua-vectordb"*.
+
+4. **Available MCP Tools:**
+   | Tool | Description |
+   |---|---|
+   | `search_vectordb` | Hybrid Vector + BM25s search across shards (`query`, `n_results`, `project`, `aosp_version`, `source_id`, `search_mode`: `hybrid` / `vector` / `keyword`). Returns chunks with real `abs_path`. |
+   | `vectordb_status` | Shows active backend (`chroma`/`weaviate`), embedding model, storage directory, shard counts, and disk usage. |
+   | `list_knowledge_sources` | Lists all configured Knowledge Sources, shard keys, chunk counts, and sizes. |
+   | `list_skills` / `get_skill` | Browse and read indexed coding rules, skills, and reference templates. |
+   | `save_knowledge` | Persist a new technical note/decision directly into Telua's VectorDB (hidden when `TELUA_MCP_READ_ONLY=1`). |
+
+5. **Quick smoke tests:**
+   ```bash
+   # HTTP MCP over IP:
+   curl -s http://<SERVER_IP>:8788/mcp
+   curl -s -X POST http://<SERVER_IP>:8788/mcp -H "Content-Type: application/json" \
+     -d '{"jsonrpc":"2.0","id":1,"method":"tools/list"}'
+
+   # Local stdio MCP:
+   echo '{"jsonrpc":"2.0","id":1,"method":"tools/list"}' | python3 web/ai/telua_vectordb_mcp.py
+   ```
 
 ### 9.9 Token Shield & Infinite Loop Guardrails
 To prevent runaway LLM costs and context exhaustion:
