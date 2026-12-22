@@ -1,0 +1,8 @@
+{
+  "servers": {
+    "telua-vectordb": {
+      "type": "http",
+      "url": "http://localhost:8788/mcp"
+    }
+  }
+}
