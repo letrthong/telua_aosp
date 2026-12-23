@@ -3125,6 +3125,139 @@ esac
             self.assertGreater(core_item["size_bytes"], 600 * 1024)
             self.assertTrue(core_item["isolated_shard_key"].endswith("__a16"))
 
+    def test_sync_auto_shards_large_source_into_multiple_parts(self):
+        """Sources exceeding sync_auto_split_mb are transparently split into __p1..__pN shards during sync."""
+        web_dir = str(REPO_ROOT / "web")
+        if web_dir not in sys.path:
+            sys.path.insert(0, web_dir)
+        import importlib
+        db_base = importlib.import_module("ai.db.base")
+        telua_mcp_skill = importlib.import_module("ai.telua_mcp_skill")
+
+        self.assertEqual(db_base.shard_key("aosp_aaos", "a16", part=3), "aosp_aaos__a16__p3")
+        self.assertEqual(db_base.parse_shard_key("aosp_aaos__a16__p3"), ("aosp_aaos", "a16"))
+        self.assertEqual(db_base.parse_shard_part("aosp_aaos__a16__p3"), 3)
+        self.assertEqual(db_base.parse_shard_part("aosp_aaos__a16"), 0)
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            (root / "src").mkdir(parents=True, exist_ok=True)
+            for idx in range(6):
+                (root / "src" / f"Mod{idx}.java").write_text(
+                    f"public class Mod{idx} {{\n" + ("// pad\n" * 60000) + "}\n",
+                    encoding="utf-8",
+                )
+            seen_parts = set()
+
+            class _FakeVdb:
+                backend_name = "chroma"
+
+                def is_available(self):
+                    return True, ""
+
+                def upsert(self, ids, documents, metadatas, project="", aosp_version="", collection_name="", embeddings=None, shard_part=0):
+                    seen_parts.add(int(shard_part))
+
+                def delete_ids(self, ids, project="", aosp_version="", collection_name="", shard_part=0):
+                    return 0
+
+            fake_sources = [{
+                "id": "big_a16",
+                "name": "Big A16",
+                "project": "aosp_aaos",
+                "aosp_version": "a16",
+                "api_level": 36,
+                "branch": "",
+                "visibility": "private",
+                "is_private": True,
+                "dir": root,
+            }]
+            with patch.object(telua_mcp_skill, "_repo_root", return_value=root), \
+                 patch.object(telua_mcp_skill, "_vectordb_base_dir", return_value=root / "ai_agent" / "data"), \
+                 patch.object(telua_mcp_skill, "_pre_sync_git_sources", return_value={}), \
+                 patch.object(telua_mcp_skill, "_resolve_sources_with_fallback", return_value=fake_sources), \
+                 patch.object(telua_mcp_skill, "get_mcp_skill_config", return_value={"auto_git_pull": False, "sync_auto_split_mb": 1}), \
+                 patch.object(telua_mcp_skill, "get_cached_source_sizes", return_value={}), \
+                 patch.object(telua_mcp_skill, "_load_skill_hashes", return_value={}), \
+                 patch.object(telua_mcp_skill, "_save_skill_hashes", return_value=None), \
+                 patch.object(telua_mcp_skill, "save_mcp_skill_state", return_value=None), \
+                 patch("ai.db.get_vector_db", return_value=_FakeVdb()):
+                res = telua_mcp_skill.sync_skills_to_chroma(incremental=False)
+
+            self.assertTrue(res.get("ok"), f"Sync failed: {res}")
+            self.assertGreaterEqual(len(seen_parts), 2, f"Expected >=2 shard parts, got {seen_parts}")
+            self.assertTrue(all(p >= 1 for p in seen_parts))
+
+    def test_reindex_single_mcp_source_purges_and_starts_targeted_sync(self):
+        """reindex_mcp_source purges ONLY the target source and triggers incremental=False sync for that source_id."""
+        web_dir = str(REPO_ROOT / "web")
+        if web_dir not in sys.path:
+            sys.path.insert(0, web_dir)
+        import importlib
+        telua_mcp_skill = importlib.import_module("ai.telua_mcp_skill")
+
+        src_a = {"id": "src_a", "uuid": "u-a", "name": "Source A", "local_path": "/a", "enabled": True, "exists": True}
+        src_b = {"id": "src_b", "uuid": "u-b", "name": "Source B", "local_path": "/b", "enabled": True, "exists": True}
+        purged_arg = []
+        started_kw = {}
+
+        def _fake_purge(removed, collection_name="telua_knowledge"):
+            purged_arg.extend(removed)
+            return {"deleted_docs": 12, "dropped_shards": [], "purged_hashes": 5}
+
+        def _fake_start(**kwargs):
+            started_kw.update(kwargs)
+            return {"ok": True, "started": True}
+
+        with patch.object(telua_mcp_skill, "get_all_configured_sources", return_value=[src_a, src_b]), \
+             patch.object(telua_mcp_skill, "purge_removed_sources", side_effect=_fake_purge), \
+             patch.object(telua_mcp_skill, "start_sync_job", side_effect=_fake_start):
+            res, code = telua_mcp_skill.reindex_mcp_source("u-a")
+            self.assertEqual(code, 202)
+            self.assertTrue(res["ok"])
+            self.assertEqual([s["id"] for s in purged_arg], ["src_a"])
+            self.assertEqual(started_kw["source_ids"], ["src_a"])
+            self.assertFalse(started_kw["incremental"])
+
+            res404, code404 = telua_mcp_skill.reindex_mcp_source("missing_key")
+            self.assertEqual(code404, 404)
+            self.assertFalse(res404["ok"])
+
+    def test_chroma_query_surfaces_per_shard_warnings_instead_of_silent_empty(self):
+        """When shard open or vector/bm25 branch fails, warnings are recorded and surfaced to AI & MCP."""
+        web_dir = str(REPO_ROOT / "web")
+        if web_dir not in sys.path:
+            sys.path.insert(0, web_dir)
+        import importlib
+        chroma_store = importlib.import_module("ai.db.chroma.store")
+        mcp_mod = importlib.import_module("ai.telua_vectordb_mcp")
+
+        with tempfile.TemporaryDirectory() as td:
+            vdb = chroma_store.ChromaVectorDB(base_dir=Path(td))
+            bad_shard = Path(td) / "shards" / "aosp_aaos__a16"
+            bad_shard.mkdir(parents=True, exist_ok=True)
+            (bad_shard / "chroma.sqlite3").write_bytes(b"corrupt")
+
+            with patch.object(chroma_store, "_sqlite_collection_count", return_value=10), \
+                 patch.object(vdb, "_open_collection", side_effect=RuntimeError("corrupted HNSW link_lists.bin")):
+                recs, queried = vdb.query(query_text="CarAudioService", aosp_version="a16")
+
+            self.assertEqual(recs, [])
+            self.assertEqual(queried, [])
+            warns = vdb.get_last_query_warnings()
+            self.assertEqual(len(warns), 1)
+            self.assertIn("shard open failed on 'aosp_aaos__a16'", warns[0])
+
+            # MCP search_vectordb surfaces the warning banner so Copilot never concludes code doesn't exist
+            with patch("ai.db.get_vector_db", return_value=vdb), \
+                 patch("ai.db.get_vector_db_config", return_value={"backend": "chroma", "embedding": {"model": "bge-m3"}}), \
+                 patch.object(vdb, "is_available", return_value=(True, "")), \
+                 patch.object(chroma_store, "_sqlite_collection_count", return_value=10), \
+                 patch.object(vdb, "_open_collection", side_effect=RuntimeError("corrupted HNSW")):
+                out_txt = mcp_mod._exec_search_vectordb({"query": "CarAudioService", "aosp_version": "a16"})
+            self.assertIn("WARNING: partial/incomplete VectorDB search", out_txt)
+            self.assertIn("shard open failed on 'aosp_aaos__a16'", out_txt)
+
 
 if __name__ == "__main__":
     unittest.main()

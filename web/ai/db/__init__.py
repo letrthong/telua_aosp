@@ -28,6 +28,7 @@ from .base import (
     VectorDB,
     clean_tag,
     parse_shard_key,
+    parse_shard_part,
     shard_key,
 )
 from .chroma import ChromaVectorDB
@@ -571,6 +572,7 @@ __all__ = [
     "clean_tag",
     "shard_key",
     "parse_shard_key",
+    "parse_shard_part",
     "register_vector_db",
     "get_vector_db",
     "get_chroma_storage_dir",

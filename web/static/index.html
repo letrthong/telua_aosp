@@ -3523,13 +3523,10 @@
                   <option value="public">🌐 Public</option>
                 </select>
               </div>
-              <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;">
-                <button type="button" class="btn btn-xs" id="btn-ai-mcp-split-aosp"
-                  style="font-size:11px;padding:5px 10px;white-space:nowrap;"
-                  title="Scan a large 100-200 GB Android/AOSP folder and split its subfolders into isolated Knowledge Sources and VectorDB shards">🌳 Split Large Folder (AOSP)</button>
+              <div style="display:flex;justify-content:flex-end;align-items:center;gap:8px;flex-wrap:wrap;">
                 <button class="btn btn-3d btn-3d-emerald" id="btn-ai-mcp-add-source"
                   style="font-size:11px;padding:5px 14px;white-space:nowrap;"
-                  title="Add source to list and save immediately">➕ Add Source</button>
+                  title="Add source to list and save immediately (large folders are automatically split into smaller VectorDB shards during Sync based on Auto-Split Folder threshold)">➕ Add Source</button>
               </div>
             </div>
 
@@ -3606,8 +3603,21 @@
                   <option value="0">Unlimited (All free RAM)</option>
                 </select>
               </div>
+              <div style="min-width:175px;">
+                <label class="meta" style="display:block;margin-bottom:4px;font-size:11px;color:var(--text);"
+                  title="Global threshold applied to all folder splits: folders exceeding this size are recursively split into smaller isolated VectorDB shards (~9-10x source size).">✂️
+                  Auto-Split Folder &gt;:</label>
+                <select id="ai-mcp-auto-split-select" class="theme-select" style="width:100%;font-size:12px;">
+                  <option value="20">20 MB (~200 MB DB)</option>
+                  <option value="30" selected>30 MB (~300 MB DB · Default)</option>
+                  <option value="40">40 MB (~400 MB DB)</option>
+                  <option value="60">60 MB (~600 MB DB)</option>
+                  <option value="100">100 MB (~1 GB DB)</option>
+                  <option value="0">Off (1-level only)</option>
+                </select>
+              </div>
               <div style="align-self:flex-end;">
-                <button class="btn btn-3d btn-3d-amber" id="btn-ai-mcp-save-schedule" title="Save sync schedule and RAM limit">💾 Save
+                <button class="btn btn-3d btn-3d-amber" id="btn-ai-mcp-save-schedule" title="Save sync schedule, RAM limit, and Auto-Split threshold">💾 Save
                   Sync Config</button>
               </div>
             </div>

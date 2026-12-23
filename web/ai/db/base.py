@@ -34,18 +34,26 @@ def clean_tag(val, default: str = "") -> str:
     return s or default
 
 
-def shard_key(project: str = "", aosp_version: str = "") -> str:
-    """Canonical shard / tenant identifier: '<project>__<aosp_version|shared>'."""
+def shard_key(project: str = "", aosp_version: str = "", part: int = 0) -> str:
+    """Canonical shard / tenant identifier: '<project>__<aosp_version|shared>[__p<N>]'."""
     p = clean_tag(project, "aosp_aaos")
     v = clean_tag(aosp_version, "shared")
-    return f"{p}__{v}"
+    p_num = int(part or 0)
+    return f"{p}__{v}__p{p_num}" if p_num > 0 else f"{p}__{v}"
 
 
 def parse_shard_key(key: str) -> Tuple[str, str]:
-    if "__" in key:
-        p, v = key.split("__", 1)
+    base = re.sub(r"__p\d+$", "", str(key or ""))
+    if "__" in base:
+        p, v = base.split("__", 1)
         return p, ("" if v == "shared" else v)
-    return key, ""
+    return base, ""
+
+
+def parse_shard_part(key: str) -> int:
+    """Extract optional 1-based shard part index from '<project>__<ver>__p<N>' (0 if unsplit)."""
+    m = re.search(r"__p(\d+)$", str(key or ""))
+    return int(m.group(1)) if m else 0
 
 
 class VectorDB(ABC):

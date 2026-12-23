@@ -249,6 +249,7 @@ def get_mcp_skill_config() -> dict:
         "startup_delay_hours": 1,
         "sync_interval_hours": 3,
         "sync_max_ram_gb": 64,
+        "sync_auto_split_mb": 30,
         "repo_url": DEFAULT_SKILL_REPO_URL,
         "local_path": DEFAULT_SKILL_LOCAL_PATH,
         "collection_name": "telua_knowledge",
@@ -550,9 +551,19 @@ def prune_unused_vectordb_shards(collection_name: str = "telua_knowledge") -> di
     that no longer correspond to any configured knowledge source, and purge orphan hash entries.
     """
     try:
-        from .db import get_vector_db, shard_key as _shard_key, parse_shard_key as _parse_shard_key
+        from .db import (
+            get_vector_db,
+            parse_shard_key as _parse_shard_key,
+            parse_shard_part as _parse_shard_part,
+            shard_key as _shard_key,
+        )
     except ImportError:
-        from db import get_vector_db, shard_key as _shard_key, parse_shard_key as _parse_shard_key
+        from db import (
+            get_vector_db,
+            parse_shard_key as _parse_shard_key,
+            parse_shard_part as _parse_shard_part,
+            shard_key as _shard_key,
+        )
 
     sources = get_all_configured_sources()
     active_shards = set()
@@ -581,12 +592,17 @@ def prune_unused_vectordb_shards(collection_name: str = "telua_knowledge") -> di
             if not child.is_dir():
                 continue
             sk = child.name
-            if sk in active_shards:
+            base_sk = re.sub(r"__p\d+$", "", sk)
+            if sk in active_shards or base_sk in active_shards:
                 continue
             sp, sv = _parse_shard_key(sk)
+            s_part = _parse_shard_part(sk)
             dropped = False
             try:
-                dropped = bool(vdb.drop_shard(project=sp, aosp_version=sv, collection_name=collection_name))
+                drop_kw = {"project": sp, "aosp_version": sv, "collection_name": collection_name}
+                if s_part > 0:
+                    drop_kw["shard_part"] = s_part
+                dropped = bool(vdb.drop_shard(**drop_kw))
             except Exception:
                 dropped = False
             if child.exists():
@@ -1266,48 +1282,69 @@ def serialize_mcp_source(s: dict, count_map: dict = None, disk_usage: dict = Non
     except ValueError:
         vdb_rel = str(vdb_dir)
         bm25_rel = str(bm25_dir)
-    sh_usage = (disk_usage or {}).get("per_shard", {}).get(sk)
-    src_usage = (disk_usage or {}).get("per_source", {}).get(f"{sk}::{s['id']}")
-    if sh_usage is None:
-        # When disk_usage snapshot is already provided (cached in mcp_skills_state.json),
-        # avoid scanning disk on every page load for shards not yet in the snapshot.
-        if disk_usage is not None:
-            vdb_b, bm25_b = 0, 0
-        else:
-            vdb_b = _dir_size_bytes(vdb_dir, exclude_names={"bm25s"}) if vdb_dir.is_dir() else 0
-            bm25_b = _dir_size_bytes(bm25_dir) if bm25_dir.is_dir() else 0
-        sh_usage = {
-            "vectordb_bytes": vdb_b,
-            "vectordb_human": _format_bytes(vdb_b),
-            "bm25_bytes": bm25_b,
-            "bm25_human": _format_bytes(bm25_b),
-            "total_bytes": vdb_b + bm25_b,
-            "total_human": _format_bytes(vdb_b + bm25_b),
-            "source_count": 0,
-            "total_chunks": 0,
-        }
-
-    # Prefer per-source proportional share when SQLite metadata has chunk counts;
-    # if this shard has other sources indexed but 0 chunks for this source, report 0 B.
-    if src_usage is not None:
-        eff_vdb_b = src_usage["vectordb_bytes"]
-        eff_vdb_h = src_usage["vectordb_human"]
-        eff_bm25_b = src_usage["bm25_bytes"]
-        eff_bm25_h = src_usage["bm25_human"]
-        indexed_chunks = src_usage.get("chunks", 0)
-        is_shared = int(src_usage.get("shared_with", 1)) > 1
-    elif int(sh_usage.get("total_chunks", 0)) > 0:
-        eff_vdb_b, eff_vdb_h = 0, "0 B"
-        eff_bm25_b, eff_bm25_h = 0, "0 B"
-        indexed_chunks = 0
-        is_shared = int(sh_usage.get("source_count", 0)) > 1
+    per_shard_map = (disk_usage or {}).get("per_shard") or {}
+    per_source_map = (disk_usage or {}).get("per_source") or {}
+    # Match both unsplit base shard (`sk`) and auto-split part shards (`sk__p1`, `sk__p2`, ...)
+    part_prefix = f"{sk}__p"
+    matched_shard_keys = [
+        k for k in sorted(per_shard_map.keys())
+        if k == sk or (k.startswith(part_prefix) and k[len(part_prefix):].isdigit())
+    ]
+    matched_src_entries = [
+        (k, per_source_map[f"{k}::{s['id']}"])
+        for k in matched_shard_keys
+        if f"{k}::{s['id']}" in per_source_map
+    ]
+    part_keys = [k for k in matched_shard_keys if k.startswith(part_prefix)]
+    if matched_src_entries:
+        eff_vdb_b = sum(int(e.get("vectordb_bytes") or 0) for _, e in matched_src_entries)
+        eff_bm25_b = sum(int(e.get("bm25_bytes") or 0) for _, e in matched_src_entries)
+        indexed_chunks = sum(int(e.get("chunks") or 0) for _, e in matched_src_entries)
+        is_shared = any(int(e.get("shared_with", 1)) > 1 for _, e in matched_src_entries)
+        eff_vdb_h = _format_bytes(eff_vdb_b)
+        eff_bm25_h = _format_bytes(eff_bm25_b)
+        sh_total_h = _format_bytes(sum(int((per_shard_map.get(k) or {}).get("total_bytes") or 0) for k in matched_shard_keys))
     else:
-        eff_vdb_b = sh_usage["vectordb_bytes"]
-        eff_vdb_h = sh_usage["vectordb_human"]
-        eff_bm25_b = sh_usage["bm25_bytes"]
-        eff_bm25_h = sh_usage["bm25_human"]
-        indexed_chunks = 0
-        is_shared = False
+        sh_usage = per_shard_map.get(sk)
+        if sh_usage is None:
+            if disk_usage is not None:
+                vdb_b, bm25_b = 0, 0
+            else:
+                vdb_b = _dir_size_bytes(vdb_dir, exclude_names={"bm25s"}) if vdb_dir.is_dir() else 0
+                bm25_b = _dir_size_bytes(bm25_dir) if bm25_dir.is_dir() else 0
+            sh_usage = {
+                "vectordb_bytes": vdb_b,
+                "vectordb_human": _format_bytes(vdb_b),
+                "bm25_bytes": bm25_b,
+                "bm25_human": _format_bytes(bm25_b),
+                "total_bytes": vdb_b + bm25_b,
+                "total_human": _format_bytes(vdb_b + bm25_b),
+                "source_count": 0,
+                "total_chunks": 0,
+            }
+        if int(sh_usage.get("total_chunks", 0)) > 0:
+            eff_vdb_b, eff_vdb_h = 0, "0 B"
+            eff_bm25_b, eff_bm25_h = 0, "0 B"
+            indexed_chunks = 0
+            is_shared = int(sh_usage.get("source_count", 0)) > 1
+        else:
+            eff_vdb_b = sh_usage["vectordb_bytes"]
+            eff_vdb_h = sh_usage["vectordb_human"]
+            eff_bm25_b = sh_usage["bm25_bytes"]
+            eff_bm25_h = sh_usage["bm25_human"]
+            indexed_chunks = 0
+            is_shared = False
+        sh_total_h = sh_usage["total_human"]
+
+    saved_parts_map = get_mcp_skill_state().get("source_shard_parts") or {}
+    saved_parts = int(saved_parts_map.get(s["id"]) or 0) if isinstance(saved_parts_map, dict) else 0
+    shard_parts_count = len(part_keys) if len(part_keys) > 1 else (saved_parts if saved_parts > 1 else 1)
+    any_vdb_exists = (vdb_dir / "chroma.sqlite3").is_file() or any(
+        (_vectordb_base_dir() / "shards" / pk / "chroma.sqlite3").is_file() for pk in part_keys
+    )
+    any_bm25_exists = bm25_dir.is_dir() or any(
+        (_vectordb_base_dir() / "shards" / pk / "bm25s").is_dir() for pk in part_keys
+    )
 
     # Source folder size & file count (cached from last sync or in-memory scan — zero disk scan on page load)
     cached_src_sizes = get_cached_source_sizes()
@@ -1335,19 +1372,21 @@ def serialize_mcp_source(s: dict, count_map: dict = None, disk_usage: dict = Non
         "source_size_bytes": src_size_b,
         "source_size_human": src_size_h,
         "shard_key": sk,
+        "shard_parts": shard_parts_count,
+        "shard_keys": matched_shard_keys or [sk],
         "vectordb_path": str(vdb_dir),
         "vectordb_rel_path": vdb_rel,
-        "vectordb_exists": (vdb_dir / "chroma.sqlite3").is_file(),
+        "vectordb_exists": any_vdb_exists,
         "vectordb_size_bytes": eff_vdb_b,
         "vectordb_size_human": eff_vdb_h,
         "bm25_path": str(bm25_dir),
         "bm25_rel_path": bm25_rel,
-        "bm25_exists": bm25_dir.is_dir(),
+        "bm25_exists": any_bm25_exists,
         "bm25_size_bytes": eff_bm25_b,
         "bm25_size_human": eff_bm25_h,
         "indexed_chunks": indexed_chunks,
         "is_shared_shard": is_shared,
-        "shard_total_size_human": sh_usage["total_human"],
+        "shard_total_size_human": sh_total_h,
     }
 
 
@@ -2354,14 +2393,25 @@ def _auto_sync_concurrency(avail_gb: Optional[float] = None, cpu_count: Optional
     }
 
 
-def _run_sync_pipeline(collection_name: str, incremental: bool) -> dict:
+def _run_sync_pipeline(
+    collection_name: str,
+    incremental: bool,
+    source_ids: Optional[List[str]] = None,
+) -> dict:
     """Run the walker/readers/writer pipeline. Caller must hold _CHROMA_LOCK."""
     import queue
 
     cfg = get_mcp_skill_config()
-    git_sync_summary = _pre_sync_git_sources(cfg, timeout_s=_cfg_int(cfg, "git_pull_timeout_s", 20, 5, 120))
+    target_id_set = {str(x).strip() for x in (source_ids or []) if str(x).strip()}
+    git_sync_summary = (
+        {}
+        if target_id_set
+        else _pre_sync_git_sources(cfg, timeout_s=_cfg_int(cfg, "git_pull_timeout_s", 20, 5, 120))
+    )
 
     sources = _resolve_sources_with_fallback()
+    if target_id_set:
+        sources = [s for s in sources if str(s.get("id") or "") in target_id_set]
     if not sources:
         return {"ok": False, "error": "No active skill sources found to index.", "indexed": 0, "git_sync": git_sync_summary}
 
@@ -2392,19 +2442,51 @@ def _run_sync_pipeline(collection_name: str, incremental: bool) -> dict:
     if not db_ok:
         return {"ok": False, "error": db_err or "VectorDB backend not available.", "indexed": 0}
 
-    # Sharded VectorDB: 1 dedicated writer thread per (project, aosp_version) shard
-    shard_specs: Dict[str, Tuple[str, str]] = {}
+    # Sharded VectorDB: 1 dedicated writer thread per shard (auto-splits sources > sync_auto_split_mb into __p1..__pN)
+    import math as _math
+    import zlib as _zlib
+    auto_split_mb = _cfg_int(cfg, "sync_auto_split_mb", 30, 0, 2000)
+    auto_split_bytes = auto_split_mb * 1024 * 1024
+    cached_sizes_pre = get_cached_source_sizes()
+    source_part_counts: Dict[str, int] = {}
+    shard_specs: Dict[str, Tuple[str, str, int]] = {}
     for src in sources:
+        sid = str(src.get("id") or "")
         p = str(src.get("project") or "aosp_aaos")
         v = str(src.get("aosp_version") or "")
-        sk = _shard_key(p, v)
-        if sk not in shard_specs:
-            shard_specs[sk] = (p, v)
+        n_parts = 1
+        if auto_split_bytes > 0 and vdb.backend_name == "chroma":
+            est_bytes = int((cached_sizes_pre.get(sid) or {}).get("bytes") or 0)
+            if est_bytes <= 0 and src.get("dir"):
+                try:
+                    est_bytes, _, _ = _estimate_indexable_dir_size(
+                        Path(src["dir"]),
+                        deadline=time.monotonic() + 4.0,
+                        max_file_bytes=max_file_bytes,
+                    )
+                except Exception:
+                    est_bytes = 0
+            if est_bytes > auto_split_bytes:
+                n_parts = max(2, min(int(_math.ceil(est_bytes / float(auto_split_bytes))), 32))
+                _prog_event(
+                    f"✂️ Auto-sharding '{src.get('name') or sid}' ({_format_bytes(est_bytes)}) "
+                    f"into {n_parts} shards (threshold > {auto_split_mb} MB)"
+                )
+        source_part_counts[sid] = n_parts
+        if n_parts > 1:
+            for pt in range(1, n_parts + 1):
+                sk = _shard_key(p, v, part=pt)
+                if sk not in shard_specs:
+                    shard_specs[sk] = (p, v, pt)
+        else:
+            sk = _shard_key(p, v)
+            if sk not in shard_specs:
+                shard_specs[sk] = (p, v, 0)
 
-    # Always include built-in AI.md (Telua CLI reference) in the shared shard if present
+    # Always include built-in AI.md (Telua CLI reference) in the shared shard if present (full sync only)
     ai_md_path = _repo_root() / "AI.md"
     ai_md_src = None
-    if ai_md_path.is_file():
+    if not target_id_set and ai_md_path.is_file():
         ai_md_src = {
             "id": "telua_cli_ref",
             "name": "Telua CLI Reference (AI.md)",
@@ -2418,7 +2500,7 @@ def _run_sync_pipeline(collection_name: str, incremental: bool) -> dict:
         }
         sk_cli = _shard_key("aosp_aaos", "")
         if sk_cli not in shard_specs:
-            shard_specs[sk_cli] = ("aosp_aaos", "")
+            shard_specs[sk_cli] = ("aosp_aaos", "", 0)
 
     q_mult = 64 if eff_ram_gb >= 24.0 else 16
     shard_queues: Dict[str, "queue.Queue"] = {
@@ -2445,14 +2527,17 @@ def _run_sync_pipeline(collection_name: str, incremental: bool) -> dict:
         except ImportError:
             from db.chroma.store import _inspect_shard_health
         repaired_shards: List[str] = []
-        for sk, (sp, sv) in list(shard_specs.items()):
+        for sk, (sp, sv, s_part) in list(shard_specs.items()):
             shard_dir = chroma_base / "shards" / sk
             if not shard_dir.is_dir():
                 continue
             healthy, warn = _inspect_shard_health(shard_dir)
             if not healthy:
                 try:
-                    vdb.drop_shard(sp, sv, collection_name=collection_name)
+                    drop_kw = {"collection_name": collection_name}
+                    if s_part > 0:
+                        drop_kw["shard_part"] = s_part
+                    vdb.drop_shard(sp, sv, **drop_kw)
                     if shard_dir.exists():
                         shutil.rmtree(shard_dir, ignore_errors=True)
                     repaired_shards.append(sk)
@@ -2675,7 +2760,9 @@ def _run_sync_pipeline(collection_name: str, incremental: bool) -> dict:
                     return
                 src, full, rel, ext, size, mtime = item
                 doc_id = _skill_doc_id(src["id"], rel)
-                s_key = _shard_key(src.get("project"), src.get("aosp_version"))
+                n_parts_src = source_part_counts.get(str(src.get("id") or ""), 1)
+                part_idx = (_zlib.crc32(rel.encode("utf-8")) % n_parts_src) + 1 if n_parts_src > 1 else 0
+                s_key = _shard_key(src.get("project"), src.get("aosp_version"), part=part_idx)
                 target_q = shard_queues[s_key]
                 try:
                     if size > max_file_bytes:
@@ -2734,9 +2821,9 @@ def _run_sync_pipeline(collection_name: str, incremental: bool) -> dict:
 
     # ---------------- writers (1 dedicated writer thread per VectorDB shard) ----------------
     try:
-        from .db import parse_shard_key as _parse_shard_key
+        from .db import parse_shard_key as _parse_shard_key, parse_shard_part as _parse_shard_part
     except ImportError:
-        from db import parse_shard_key as _parse_shard_key
+        from db import parse_shard_key as _parse_shard_key, parse_shard_part as _parse_shard_part
 
     try:
         from .db.chroma.store import wait_for_active_queries as _wait_for_active_queries
@@ -2758,7 +2845,7 @@ def _run_sync_pipeline(collection_name: str, incremental: bool) -> dict:
     shared_embed_pool = _SyncEmbedPool(max_workers=n_embed_workers, thread_name_prefix="SyncEmbed") if can_parallel_embed else None
 
     def make_writer(s_key: str):
-        s_proj, s_ver = shard_specs[s_key]
+        s_proj, s_ver, s_part = shard_specs[s_key]
         doc_q = shard_queues[s_key]
         flush_trigger = batch_size * n_embed_workers if can_parallel_embed else batch_size
 
@@ -2814,6 +2901,8 @@ def _run_sync_pipeline(collection_name: str, incremental: bool) -> dict:
                             }
                             if b_embs is not None:
                                 up_kwargs["embeddings"] = b_embs
+                            if s_part > 0:
+                                up_kwargs["shard_part"] = s_part
                             vdb.upsert(**up_kwargs)
                             _prog_inc(chunks_written=len(b_ids), batches_written=1)
                             b_num = _SYNC_PROGRESS.get("batches_written", 0)
@@ -2831,7 +2920,10 @@ def _run_sync_pipeline(collection_name: str, incremental: bool) -> dict:
                 # Delete stale chunks only after the new ones are safely written
                 if ok and stale_ids:
                     try:
-                        vdb.delete_ids(stale_ids, project=s_proj, aosp_version=s_ver, collection_name=collection_name)
+                        del_kw = {"project": s_proj, "aosp_version": s_ver, "collection_name": collection_name}
+                        if s_part > 0:
+                            del_kw["shard_part"] = s_part
+                        vdb.delete_ids(stale_ids, **del_kw)
                     except Exception as e:
                         ok = False
                         _prog_error(f"delete_stale[{s_key}]: {e}")
@@ -2839,7 +2931,11 @@ def _run_sync_pipeline(collection_name: str, incremental: bool) -> dict:
                     for old_sk, oids in stale_other_map.items():
                         try:
                             op, ov = _parse_shard_key(old_sk)
-                            vdb.delete_ids(oids, project=op, aosp_version=ov, collection_name=collection_name)
+                            o_part = _parse_shard_part(old_sk)
+                            del_kw = {"project": op, "aosp_version": ov, "collection_name": collection_name}
+                            if o_part > 0:
+                                del_kw["shard_part"] = o_part
+                            vdb.delete_ids(oids, **del_kw)
                         except Exception as e:
                             ok = False
                             _prog_error(f"delete_moved[{old_sk}]: {e}")
@@ -2867,7 +2963,11 @@ def _run_sync_pipeline(collection_name: str, incremental: bool) -> dict:
                 if embed_pool is not None and group.ids and not stopped():
                     try:
                         get_col = getattr(vdb, "_get_collection", None)
-                        col_handle = get_col(s_proj, s_ver, collection_name) if callable(get_col) else None
+                        col_handle = (
+                            (get_col(s_proj, s_ver, collection_name, shard_part=s_part) if s_part > 0 else get_col(s_proj, s_ver, collection_name))
+                            if callable(get_col)
+                            else None
+                        )
                         group.submit(embed_pool, vdb._compute_embeddings_off_lock, col_handle)
                         _prog_set(active_stage=f"Parallel Embedding ({len(group.ids)} chunks · {n_embed_workers} workers)")
                         _prog_event(f"⚡ Dispatched {len(group.ids)} chunks ({len(group.sub_batches)} batches) [{s_key}]")
@@ -2963,10 +3063,18 @@ def _run_sync_pipeline(collection_name: str, incremental: bool) -> dict:
 
         def _delete_chunks(shard_k, chunk_ids):
             proj, ver = _parse_shard_key(shard_k)
+            s_pt = _parse_shard_part(shard_k)
             _wait_for_active_queries(timeout_s=5.0, should_stop=stopped)
-            vdb.delete_ids(chunk_ids, project=proj, aosp_version=ver, collection_name=collection_name)
+            del_kw = {"project": proj, "aosp_version": ver, "collection_name": collection_name}
+            if s_pt > 0:
+                del_kw["shard_part"] = s_pt
+            vdb.delete_ids(chunk_ids, **del_kw)
 
-        all_ids = [str(s.get("id") or "") for s in [*(cfg.get("sources") or []), *sources]]
+        all_ids = (
+            [str(s.get("id") or "") for s in sources]
+            if target_id_set
+            else [str(s.get("id") or "") for s in [*(cfg.get("sources") or []), *sources]]
+        )
         shard_of_source = {
             str(s.get("id") or ""): _shard_key(s.get("project"), s.get("aosp_version")) for s in sources
         }
@@ -3006,9 +3114,16 @@ def _run_sync_pipeline(collection_name: str, incremental: bool) -> dict:
     except Exception:
         pass
     if not cancelled and not abort.is_set():
+        prev_st = get_mcp_skill_state()
         state_payload = {"last_sync": timestamp, "indexed_count": p["files_discovered"], "db_usage": db_usage}
         if source_size_acc:
-            state_payload["source_sizes"] = source_size_acc
+            merged_sizes = dict(prev_st.get("source_sizes") or {}) if target_id_set else {}
+            merged_sizes.update(source_size_acc)
+            state_payload["source_sizes"] = merged_sizes
+        if source_part_counts:
+            merged_parts = dict(prev_st.get("source_shard_parts") or {}) if target_id_set else {}
+            merged_parts.update(source_part_counts)
+            state_payload["source_shard_parts"] = merged_parts
         save_mcp_skill_state(state_payload)
     invalidate_skill_scan_cache()
 
@@ -3033,10 +3148,14 @@ def _run_sync_pipeline(collection_name: str, incremental: bool) -> dict:
     }
 
 
-def _run_sync_job(collection_name: str, incremental: bool) -> dict:
+def _run_sync_job(
+    collection_name: str,
+    incremental: bool,
+    source_ids: Optional[List[str]] = None,
+) -> dict:
     """Execute a sync job (caller holds _CHROMA_LOCK and has reset the progress)."""
     try:
-        res = _run_sync_pipeline(collection_name, incremental)
+        res = _run_sync_pipeline(collection_name, incremental, source_ids=source_ids)
     except Exception as e:
         _prog_error(str(e))
         res = {"ok": False, "error": str(e), "indexed": 0}
@@ -3060,9 +3179,13 @@ def _reset_progress(trigger: str) -> None:
         _SYNC_PROGRESS.update(_new_progress(trigger))
 
 
-def sync_skills_to_chroma(collection_name: str = "telua_knowledge", incremental: bool = True,
-                          trigger: str = "manual") -> dict:
-    """Blocking sync of all configured sources into ChromaDB (used by scheduler / MCP CLI).
+def sync_skills_to_chroma(
+    collection_name: str = "telua_knowledge",
+    incremental: bool = True,
+    trigger: str = "manual",
+    source_ids: Optional[List[str]] = None,
+) -> dict:
+    """Blocking sync of configured sources into ChromaDB (used by scheduler / MCP CLI).
 
     If incremental=True, unchanged files (size+mtime, then MD5) are not re-embedded.
     Returns immediately with busy=True if another sync is already running.
@@ -3071,13 +3194,17 @@ def sync_skills_to_chroma(collection_name: str = "telua_knowledge", incremental:
         return {"ok": False, "busy": True, "error": "A ChromaDB sync is already running.", "indexed": 0}
     try:
         _reset_progress(trigger)
-        return _run_sync_job(collection_name, incremental)
+        return _run_sync_job(collection_name, incremental, source_ids=source_ids)
     finally:
         _CHROMA_LOCK.release()
 
 
-def start_sync_job(collection_name: str = "telua_knowledge", incremental: bool = True,
-                   trigger: str = "web") -> dict:
+def start_sync_job(
+    collection_name: str = "telua_knowledge",
+    incremental: bool = True,
+    trigger: str = "web",
+    source_ids: Optional[List[str]] = None,
+) -> dict:
     """Start a sync in a background thread and return immediately (for Flask)."""
     if not _CHROMA_LOCK.acquire(blocking=False):
         return {"ok": True, "started": False, "already_running": True, "progress": get_sync_progress()}
@@ -3086,7 +3213,7 @@ def start_sync_job(collection_name: str = "telua_knowledge", incremental: bool =
 
         def _bg():
             try:
-                _run_sync_job(collection_name, incremental)
+                _run_sync_job(collection_name, incremental, source_ids=source_ids)
             finally:
                 _CHROMA_LOCK.release()
 
@@ -3099,6 +3226,39 @@ def start_sync_job(collection_name: str = "telua_knowledge", incremental: bool =
         _CHROMA_LOCK.release()
         raise
     return {"ok": True, "started": True, "progress": get_sync_progress()}
+
+
+def reindex_mcp_source(source_key: str, collection_name: str = "telua_knowledge") -> Tuple[dict, int]:
+    """Purge VectorDB chunks & hashes for ONE source and regenerate it in the background."""
+    key = str(source_key or "").strip()
+    if not key:
+        return {"ok": False, "error": "Missing source key."}, 400
+    if _CHROMA_LOCK.locked() or get_sync_progress().get("running"):
+        return {"ok": False, "error": "A VectorDB sync is already running. Wait or cancel it first."}, 409
+
+    all_sources = get_all_configured_sources()
+    target = next(
+        (s for s in all_sources if str(s.get("uuid") or "") == key or str(s.get("id") or "") == key),
+        None,
+    )
+    if not target:
+        return {"ok": False, "error": f"Knowledge Source '{key}' not found."}, 404
+    if not bool(target.get("enabled", True)):
+        return {"ok": False, "error": f"Source '{target.get('name') or key}' is disabled. Enable it first."}, 400
+    if not target.get("exists", False):
+        return {"ok": False, "error": f"Source directory not found on disk: {target.get('local_path') or key}"}, 400
+
+    purge_res = purge_removed_sources([target], collection_name=collection_name)
+    res = start_sync_job(
+        collection_name=collection_name,
+        incremental=False,
+        trigger=f"reindex:{target['id']}",
+        source_ids=[target["id"]],
+    )
+    res["source_id"] = target["id"]
+    res["source_name"] = target.get("name") or target["id"]
+    res["purged"] = purge_res
+    return res, 202
 
 
 def cancel_sync_job() -> dict:

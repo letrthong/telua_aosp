@@ -2085,16 +2085,27 @@ def api_ai_mcp_sources_prune_db():
     return jsonify({"ok": True, "message": msg, **res})
 
 
+@ai_bp.post("/api/ai/mcp/sources/<source_key>/reindex")
+def api_ai_mcp_sources_reindex(source_key: str):
+    """Purge & regenerate VectorDB shards for ONE configured Knowledge Source."""
+    from .telua_mcp_skill import reindex_mcp_source
+    res, code = reindex_mcp_source(source_key)
+    return jsonify(res), code
+
+
 @ai_bp.post("/api/ai/mcp/sources/scan-subfolders")
 def api_ai_mcp_sources_scan_subfolders():
     """Scan a large local folder (e.g. 100-200 GB AOSP tree) into recommended subfolder candidates."""
-    from .telua_mcp_skill import discover_aosp_subfolders
+    from .telua_mcp_skill import discover_aosp_subfolders, get_mcp_skill_config
     data = request.get_json(silent=True) or {}
+    default_mb = int(get_mcp_skill_config().get("sync_auto_split_mb", 30) or 0)
+    raw_mb = data.get("max_size_mb")
+    eff_mb = default_mb if raw_mb is None else int(raw_mb)
     res, err = discover_aosp_subfolders(
         root_path=str(data.get("root_path") or ""),
         base_project=str(data.get("project") or "aosp_aaos"),
         base_version=str(data.get("aosp_version") or ""),
-        max_size_mb=int(data.get("max_size_mb") or 0),
+        max_size_mb=eff_mb,
         max_depth=int(data.get("max_depth") or 3),
     )
     if err or not res:
@@ -3050,10 +3061,12 @@ def api_ai_chroma_query():
         project = _clean_filter_val(data.get("project"))
         source_id = _clean_filter_val(data.get("source_id"))
         versions = _parse_version_list(data.get("aosp_versions"))
+        get_warns = getattr(vdb, "get_last_query_warnings", None)
         if len(versions) >= 2:
             by_version = {}
             all_records = []
             queried = []
+            all_warnings = []
             for ver in versions[:6]:
                 raw_recs, q = vdb.query(
                     query_text=query,
@@ -3063,6 +3076,8 @@ def api_ai_chroma_query():
                     source_id=source_id,
                     collection_name=CHROMA_COLLECTION_NAME,
                 )
+                if callable(get_warns):
+                    all_warnings.extend(get_warns())
                 recs = _filter_rag_records(raw_recs, allow_private, n_results)
                 by_version[ver] = recs
                 all_records.extend(recs)
@@ -3075,6 +3090,7 @@ def api_ai_chroma_query():
                 "count": len(all_records),
                 "allow_private_in_rag": allow_private,
                 "shards_queried": list(dict.fromkeys(queried)),
+                "warnings": list(dict.fromkeys(all_warnings)),
                 "filter": {"project": project, "aosp_versions": versions, "source_id": source_id},
             })
 
@@ -3088,6 +3104,7 @@ def api_ai_chroma_query():
             source_id=source_id,
             collection_name=CHROMA_COLLECTION_NAME,
         )
+        q_warnings = list(get_warns()) if callable(get_warns) else []
         records = _filter_rag_records(raw_records, allow_private, n_results)
         return jsonify({
             "ok": True,
@@ -3096,6 +3113,7 @@ def api_ai_chroma_query():
             "count": len(records),
             "allow_private_in_rag": allow_private,
             "shards_queried": queried,
+            "warnings": q_warnings,
             "filter": where,
         })
     except Exception as exc:

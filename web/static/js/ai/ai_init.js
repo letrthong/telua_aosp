@@ -731,13 +731,18 @@ async function initAI() {
       if (ramLimRaw !== undefined && ramLimRaw !== "") {
         payload.sync_max_ram_gb = parseInt(ramLimRaw, 10);
       }
+      const autoSplitRaw = $("#ai-mcp-auto-split-select")?.value;
+      if (autoSplitRaw !== undefined && autoSplitRaw !== "") {
+        payload.sync_auto_split_mb = parseInt(autoSplitRaw, 10);
+      }
       try {
         await api("/api/ai/mcp/config", {
           method: "POST",
           body: JSON.stringify(payload),
         });
         const capLbl = payload.sync_max_ram_gb === 0 ? "Unlimited" : `${payload.sync_max_ram_gb ?? 64} GB`;
-        toast("Sync Config Saved ⏱", `Updated sync schedule & RAM limit (${capLbl}).`, "ok", 3500);
+        const splitLbl = payload.sync_auto_split_mb === 0 ? "Off" : `${payload.sync_auto_split_mb ?? 30} MB`;
+        toast("Sync Config Saved ⏱", `Saved schedule, RAM limit (${capLbl}) & Auto-Split (> ${splitLbl}).`, "ok", 3500);
         await loadAIMcpStatus();
       } catch (err) {
         toast("Save Sync Config Error", err.message, "err");

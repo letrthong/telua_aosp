@@ -1890,15 +1890,33 @@ def _tool_search_knowledge_impl_with_refs(
             collection_name=CHROMA_COLLECTION_NAME,
             **q_extra,
         )
+        get_warns = getattr(vdb, "get_last_query_warnings", None)
+        q_warnings = list(get_warns()) if callable(get_warns) else []
         records = _filter_rag_records(raw_records, allow_private, n_results, query=query)
         if not records:
             filt_str = f" with filter {where}" if where else ""
+            if q_warnings:
+                warn_lines = "\n".join(f"- {w}" for w in q_warnings[:6])
+                return (
+                    f"[DEGRADED: true | SEARCH WARNINGS] 0 results returned for '{query}'{filt_str}, "
+                    "BUT one or more VectorDB shards/branches failed — do NOT conclude the code does not exist:\n"
+                    f"{warn_lines}\n"
+                    "Inspect the file directly (read_file / gerrit_get_file_content) or repair/re-sync the affected shard."
+                ), [], []
             return (
                 f"[NO MATCHES] 0 knowledge records matched query: '{query}'{filt_str}. "
                 "Do NOT retry similar VectorDB queries in a loop — stop searching and ask the user for missing code/docs "
                 "or inspect the exact file directly (gerrit_get_file_content / read_file)."
             ), [], []
-        return _render_records(records)
+        body, refs, ckeys = _render_records(records)
+        if q_warnings:
+            warn_lines = "\n".join(f"- {w}" for w in q_warnings[:6])
+            body = (
+                f"[SEARCH WARNINGS — partial results; some shard(s)/branch(es) failed]:\n"
+                f"{warn_lines}\n\n"
+                f"{body}"
+            )
+        return body, refs, ckeys
     except Exception as exc:
         return f"[ERROR querying VectorDB] {exc}", [], []
 

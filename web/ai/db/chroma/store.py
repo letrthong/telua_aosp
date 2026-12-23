@@ -401,8 +401,8 @@ class ChromaVectorDB(VectorDB):
         from ..embeddings import get_chroma_embedding_function
         return get_chroma_embedding_function(embed_cfg)
 
-    def _get_collection(self, project: str, aosp_version: str, collection_name: str):
-        sk = shard_key(project, aosp_version)
+    def _get_collection(self, project: str, aosp_version: str, collection_name: str, shard_part: int = 0):
+        sk = shard_key(project, aosp_version, part=shard_part)
         client = self._get_client(self.shards_dir / sk)
         ef = self._get_embedding_fn()
         kwargs: Dict[str, Any] = {
@@ -473,13 +473,14 @@ class ChromaVectorDB(VectorDB):
         aosp_version: str = "",
         collection_name: str = DEFAULT_COLLECTION_NAME,
         embeddings: Optional[List[List[float]]] = None,
+        shard_part: int = 0,
     ) -> None:
         if not ids:
             return
-        sk = shard_key(project, aosp_version)
+        sk = shard_key(project, aosp_version, part=shard_part)
         # Pre-compute embeddings OUTSIDE the shard lock so heavy ONNX/API embedding (1-30s)
         # never blocks concurrent AI Agent query() calls on this shard.
-        col = self._get_collection(project, aosp_version, collection_name)
+        col = self._get_collection(project, aosp_version, collection_name, shard_part=shard_part)
         if embeddings is None:
             embeddings = self._compute_embeddings_off_lock(documents, col=col)
         kwargs: Dict[str, Any] = {"ids": ids, "documents": documents, "metadatas": metadatas}
@@ -536,6 +537,18 @@ class ChromaVectorDB(VectorDB):
                 query_embedding=query_embedding,
             )
 
+    def get_last_query_warnings(self) -> List[str]:
+        """Return per-shard/branch warnings captured during this thread's most recent query()."""
+        tl = getattr(self, "_last_query_warnings", None)
+        return list(getattr(tl, "items", []) or []) if tl is not None else []
+
+    def _set_last_query_warnings(self, items: List[str]) -> None:
+        tl = getattr(self, "_last_query_warnings", None)
+        if tl is None:
+            tl = threading.local()
+            self._last_query_warnings = tl
+        tl.items = list(items)
+
     def _query_impl(
         self,
         query_text: str,
@@ -555,6 +568,15 @@ class ChromaVectorDB(VectorDB):
         _mode, eff_alpha, use_vector, use_bm25 = resolve_search_params(search_mode, alpha, query_text)
         fetch_k = max(n_results * 2, 8) if (use_vector and use_bm25) else n_results
 
+        warnings: List[str] = []
+        warn_lock = threading.Lock()
+
+        def _record_warning(msg: str) -> None:
+            with warn_lock:
+                warnings.append(msg)
+
+        self._set_last_query_warnings([])
+
         queried: List[str] = []
         shard_cols: List[Tuple[str, Path, bool, Any, int]] = []
         for key, path, is_legacy in dbs:
@@ -571,10 +593,13 @@ class ChromaVectorDB(VectorDB):
                 queried.append(key)
                 shard_cols.append((key, path, is_legacy, col, cnt))
             except Exception as exc:
-                print(f"[Telua ChromaDB] shard open failed on '{key}': {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
+                w = f"shard open failed on '{key}': {type(exc).__name__}: {exc}"
+                _record_warning(w)
+                print(f"[Telua ChromaDB] {w}", file=sys.stderr, flush=True)
                 continue
 
         if not shard_cols:
+            self._set_last_query_warnings(warnings)
             return [], []
 
         sync_active = _is_vectordb_sync_running()
@@ -621,7 +646,9 @@ class ChromaVectorDB(VectorDB):
                             "search_engine": "vector",
                         })
                 except Exception as exc:
-                    print(f"[Telua ChromaDB] vector query failed on shard '{key}': {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
+                    w = f"vector failed on shard '{key}': {type(exc).__name__}: {exc}"
+                    _record_warning(w)
+                    print(f"[Telua ChromaDB] {w}", file=sys.stderr, flush=True)
             v_hits.sort(key=lambda h: h["distance"])
             return v_hits
 
@@ -648,7 +675,9 @@ class ChromaVectorDB(VectorDB):
                         )
                     )
                 except Exception as exc:
-                    print(f"[Telua BM25s] query failed on shard '{key}': {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
+                    w = f"bm25 failed on shard '{key}': {type(exc).__name__}: {exc}"
+                    _record_warning(w)
+                    print(f"[Telua BM25s] {w}", file=sys.stderr, flush=True)
             b_hits.sort(key=lambda h: -float(h.get("bm25_score") or 0.0))
             return b_hits
 
@@ -659,6 +688,7 @@ class ChromaVectorDB(VectorDB):
                 fut_bm25 = ex.submit(_run_bm25_search)
                 vec_hits = fut_vec.result()
                 bm25_hits = fut_bm25.result()
+            self._set_last_query_warnings(warnings)
             if bm25_hits and vec_hits:
                 return merge_hybrid_rrf(vec_hits, bm25_hits, alpha=eff_alpha, n_results=n_results), queried
             if bm25_hits:
@@ -666,9 +696,13 @@ class ChromaVectorDB(VectorDB):
             return vec_hits[:n_results], queried
 
         if use_bm25:
-            return _run_bm25_search()[:n_results], queried
+            res_bm25 = _run_bm25_search()[:n_results]
+            self._set_last_query_warnings(warnings)
+            return res_bm25, queried
 
-        return _run_vector_search()[:n_results], queried
+        res_vec = _run_vector_search()[:n_results]
+        self._set_last_query_warnings(warnings)
+        return res_vec, queried
 
     def delete_ids(
         self,
@@ -676,16 +710,17 @@ class ChromaVectorDB(VectorDB):
         project: str = "",
         aosp_version: str = "",
         collection_name: str = DEFAULT_COLLECTION_NAME,
+        shard_part: int = 0,
     ) -> int:
         if not ids:
             return 0
-        sk = shard_key(project, aosp_version)
+        sk = shard_key(project, aosp_version, part=shard_part)
         db_path = self.shards_dir / sk
         if not (db_path / "chroma.sqlite3").is_file():
             return 0
         # Errors propagate so the sync writer can keep these files queued for retry
         with self._get_shard_lock(sk):
-            col = self._get_collection(project, aosp_version, collection_name)
+            col = self._get_collection(project, aosp_version, collection_name, shard_part=shard_part)
             before = int(_with_sqlite_retry(lambda: col.count()))
             unique_ids = list(dict.fromkeys(ids))
             # Chunked delete (shared VDB_SQL_BATCH_SIZE define): huge id lists
@@ -732,9 +767,10 @@ class ChromaVectorDB(VectorDB):
         project: str,
         aosp_version: str = "",
         collection_name: str = DEFAULT_COLLECTION_NAME,
+        shard_part: int = 0,
     ) -> bool:
         import gc
-        sk = shard_key(project, aosp_version)
+        sk = shard_key(project, aosp_version, part=shard_part)
         target = (self.shards_dir / sk).resolve()
         with self._lock:
             client = self._clients.pop(str(target), None)

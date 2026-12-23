@@ -853,7 +853,12 @@ async function openAISplitAospModal(keepOpen = false) {
   }
   const projVal = $("#ai-mcp-new-project")?.value || "aosp_aaos";
   const verVal = $("#ai-mcp-new-version")?.value || "auto";
-  const maxMbVal = parseInt($("#ai-split-aosp-max-mb")?.value ?? "30", 10);
+  const globalSplitSel = $("#ai-mcp-auto-split-select");
+  const modalSplitSel = $("#ai-split-aosp-max-mb");
+  if (!keepOpen && globalSplitSel && modalSplitSel) {
+    modalSplitSel.value = globalSplitSel.value;
+  }
+  const maxMbVal = parseInt((modalSplitSel?.value ?? globalSplitSel?.value ?? "30"), 10);
   const maxSizeMb = Number.isFinite(maxMbVal) ? maxMbVal : 30;
   const btn = $("#btn-ai-mcp-split-aosp");
   const listEl = $("#ai-split-aosp-list");
@@ -1079,10 +1084,16 @@ function renderAIMcpSourcesList() {
               ${s.source_size_human ? `<span style="flex-shrink:0;opacity:0.85;color:var(--text);">(${esc(s.source_size_human)})</span>` : ''}
             </div>
             ${s.vectordb_rel_path ? (() => {
-        const shardMeta = (_aiChromaShards || []).find(sh => sh.key === s.shard_key);
-        const isCorrupt = Boolean(shardMeta?.corrupted);
+        const partPrefix = `${s.shard_key}__p`;
+        const matchedShards = (_aiChromaShards || []).filter(sh => sh.key === s.shard_key || String(sh.key || "").startsWith(partPrefix));
+        const corruptShards = matchedShards.filter(sh => sh.corrupted);
+        const shardMeta = corruptShards[0] || matchedShards[0];
+        const isCorrupt = corruptShards.length > 0;
         const shardBytes = Number(s.vectordb_size_bytes || 0) + Number(s.bm25_size_bytes || 0);
-        const sev = _getDbSizeSeverity(shardBytes, isCorrupt);
+        const partsCount = Number(s.shard_parts || 1);
+        // Evaluate per-shard size severity when auto-split into multiple small shards
+        const perShardBytes = partsCount > 1 ? Math.round(shardBytes / partsCount) : shardBytes;
+        const sev = _getDbSizeSeverity(perShardBytes, isCorrupt);
         const vdbColor = sev.level !== "ok" ? sev.color : (s.vectordb_exists ? "#3fb950" : "var(--muted)");
         const tilde = s.is_shared_shard ? "~" : "";
         const vdbSizeTxt = s.vectordb_size_human && s.vectordb_size_bytes > 0 ? ` (${tilde}${esc(s.vectordb_size_human)})` : (s.vectordb_exists ? " (0 B)" : "");
@@ -1090,6 +1101,9 @@ function renderAIMcpSourcesList() {
         const shareNote = s.is_shared_shard && s.shard_total_size_human
           ? ` · ${s.indexed_chunks || 0} chunks (shared shard total: ${s.shard_total_size_human})`
           : (s.indexed_chunks ? ` · ${s.indexed_chunks} chunks` : "");
+        const partsPill = partsCount > 1
+          ? `<span class="chip" style="font-size:9px;padding:0px 5px;color:#58a6ff;background:rgba(56,139,253,0.12);border:1px solid rgba(56,139,253,0.35);" title="Auto-split into ${partsCount} isolated VectorDB shards (${(s.shard_keys || []).join(', ')})">🧩 ${partsCount} shards</span>`
+          : "";
         const warnPill = sev.level !== "ok"
           ? `<span class="chip" style="font-size:9px;padding:0px 5px;color:${sev.color};background:${sev.bg};border:1px solid ${sev.border};font-weight:${sev.bold ? 700 : 600};" title="${esc(shardMeta?.warning || `Shard size threshold: ${sev.label}`)}">${sev.icon} ${esc(sev.label)}</span>`
           : "";
@@ -1097,11 +1111,13 @@ function renderAIMcpSourcesList() {
             <div class="mono meta" style="font-size:9.5px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:2px;opacity:0.9;">
               <span title="VectorDB shard path: ${esc(s.vectordb_path || s.vectordb_rel_path)}${esc(shareNote)}${shardMeta?.warning ? ` — ${esc(shardMeta.warning)}` : ''}" style="color:${vdbColor};font-weight:${sev.bold ? 700 : 400};">🗄️ VectorDB: ${esc(s.vectordb_rel_path)}${vdbSizeTxt}</span>
               <span title="BM25s index path: ${esc(s.bm25_path || s.bm25_rel_path)}${esc(shareNote)}" style="color:${s.bm25_exists ? '#58a6ff' : 'var(--muted)'};">⚡ BM25s: ${esc(s.bm25_rel_path)}${bm25SizeTxt}</span>
+              ${partsPill}
               ${warnPill}
             </div>`;
       })() : ''}
           </div>
           ${gitSyncBtn}
+          <button type="button" class="btn btn-xs ghost ai-mcp-src-reindex" data-idx="${idx}" style="padding:2px 7px;font-size:11px;" title="Regenerate / Re-index only this source (cleans old chunks & re-syncs with current Auto-Split setting)" ${(!s.enabled || !isOk) ? 'disabled' : ''}>🔄</button>
           <button type="button" class="btn btn-xs ghost ai-mcp-src-edit" data-key="${esc(srcKey)}" style="padding:2px 7px;font-size:11px;" title="Edit this source">✏️</button>
           <button type="button" class="btn danger ai-mcp-src-del" data-idx="${idx}" style="padding:2px 7px;font-size:11px;" title="Delete this source">🗑</button>
         </div>
@@ -1232,6 +1248,39 @@ function renderAIMcpSourcesList() {
       } finally {
         b.disabled = false;
         b.textContent = origText;
+      }
+    });
+  });
+
+  container.querySelectorAll(".ai-mcp-src-reindex").forEach(btn => {
+    btn.addEventListener("click", async (e) => {
+      const idx = parseInt(e.currentTarget.dataset.idx, 10);
+      const src = _aiMcpSources[idx];
+      const srcKey = src?.uuid || src?.id;
+      if (!srcKey) return;
+      const name = src.name || src.id;
+      const splitSel = $("#ai-mcp-auto-split-select")?.value ?? "30";
+      const splitLbl = splitSel === "0" ? "Off (single shard)" : `> ${splitSel} MB`;
+      const ok = typeof confirmDialog === "function"
+        ? await confirmDialog({
+            title: `🔄 Regenerate VectorDB for "${name}"?`,
+            icon: "🔄",
+            message: `Clear existing VectorDB chunks & hashes for ONLY "${name}" and re-index it from scratch?`,
+            detail: `Path: ${src.local_path || ""}\nAuto-Split threshold: ${splitLbl}\nOther Knowledge Sources will NOT be affected.`,
+            hint: "💡 Use this after changing Auto-Split MB or repairing a stale/corrupted source without deleting it.",
+            confirmText: "🔄 Regenerate Source",
+            cancelText: "Cancel",
+          })
+        : window.confirm(`Regenerate VectorDB for "${name}"?`);
+      if (!ok) return;
+      e.currentTarget.disabled = true;
+      try {
+        const res = await api(`/api/ai/mcp/sources/${encodeURIComponent(srcKey)}/reindex`, { method: "POST" });
+        toast("Regenerating Source 🔄", `Started full re-index for "${res.source_name || name}".`, "ok", 4000);
+        resumeAIMcpSyncProgress();
+      } catch (err) {
+        e.currentTarget.disabled = false;
+        toast("Regenerate Failed ❌", err.message, "err", 5000);
       }
     });
   });
@@ -1424,6 +1473,14 @@ async function loadAIMcpStatus() {
     if (ramLimSel && cfgRes?.config) {
       const lim = cfgRes.config.sync_max_ram_gb;
       ramLimSel.value = (lim !== undefined && lim !== null) ? String(lim) : "64";
+    }
+    const splitMbSel = $("#ai-mcp-auto-split-select");
+    if (splitMbSel && cfgRes?.config) {
+      const smb = cfgRes.config.sync_auto_split_mb;
+      const eff = (smb !== undefined && smb !== null) ? String(smb) : "30";
+      splitMbSel.value = eff;
+      const modalSplit = $("#ai-split-aosp-max-mb");
+      if (modalSplit) modalSplit.value = eff;
     }
 
     const info = $("#ai-mcp-sync-info");

@@ -238,6 +238,8 @@ def _exec_search_vectordb(args: Dict[str, Any]) -> str:
         collection_name="telua_knowledge",
         search_mode=search_mode,
     )
+    get_warns = getattr(vdb, "get_last_query_warnings", None)
+    q_warnings = list(get_warns()) if callable(get_warns) else []
 
     if not include_private:
         recs = [
@@ -251,15 +253,23 @@ def _exec_search_vectordb(args: Dict[str, Any]) -> str:
     cfg = get_vector_db_config()
     embed_model = str((cfg.get("embedding") or {}).get("model") or "all-MiniLM-L6-v2")
     shard_str = ", ".join(queried_shards) if queried_shards else "none"
+    warn_banner = ""
+    if q_warnings:
+        warn_lines = "\n".join(f"- {w}" for w in q_warnings[:8])
+        warn_banner = (
+            "[WARNING: partial/incomplete VectorDB search — do NOT conclude code does not exist]\n"
+            f"{warn_lines}\n\n"
+        )
 
     if not recs:
         return (
+            f"{warn_banner}"
             f"No VectorDB matches for query: {query!r}\n"
             f"Backend: {vdb.backend_name} | Embedding: {embed_model} | Mode: {search_mode} | Shards: {shard_str}"
         )
 
     blocks = [
-        f"Found {len(recs)} match(es) | Backend: {vdb.backend_name} | Embedding: {embed_model} | Mode: {search_mode} | Shards: {shard_str}"
+        f"{warn_banner}Found {len(recs)} match(es) | Backend: {vdb.backend_name} | Embedding: {embed_model} | Mode: {search_mode} | Shards: {shard_str}"
     ]
     for i, rec in enumerate(recs, 1):
         meta = rec.get("meta") or {}
