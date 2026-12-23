@@ -903,6 +903,7 @@ async function submitAISplitAospSelected() {
     id: c.suggested_id,
     name: c.suggested_name,
     local_path: c.full_path,
+    files_only: Boolean(c.files_only),
     project: isolate ? c.suggested_shard_project : baseProj,
     aosp_version: effVer,
     visibility: vis,

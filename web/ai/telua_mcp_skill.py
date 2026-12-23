@@ -880,25 +880,7 @@ def discover_aosp_subfolders(
                 _add_candidate(rel, recommended=True, heavy=False, reason=desc)
                 covered_tops.add(rel.split("/")[0])
 
-        # 2. Expand vendor/<oem> subfolders if present (often where OEM custom code lives)
-        vendor_dir = p / "vendor"
-        if vendor_dir.is_dir():
-            covered_tops.add("vendor")
-            v_subs = []
-            try:
-                with os.scandir(str(vendor_dir)) as vit:
-                    for ve in vit:
-                        if not ve.name.startswith(".") and ve.is_dir(follow_symlinks=False):
-                            v_subs.append(ve.name)
-            except OSError:
-                pass
-            if v_subs and len(v_subs) <= 12:
-                for vn in sorted(v_subs):
-                    _add_candidate(f"vendor/{vn}", recommended=True, heavy=False, reason="Vendor / OEM layer")
-            else:
-                _add_candidate("vendor", recommended=True, heavy=False, reason="Vendor / OEM layer")
-
-        # 3. Remaining top-level directories (mark heavy/noisy AOSP dirs clearly)
+        # 2. Remaining top-level directories (mark heavy/noisy AOSP dirs clearly)
         for td_name in sorted(top_dirs):
             if td_name in covered_tops:
                 continue
@@ -1645,7 +1627,7 @@ def _skill_category(s_id: str, rel: str) -> str:
     return parts[0] if len(parts) > 1 else "root"
 
 
-def _iter_source_files(base_dir, should_stop=None):
+def _iter_source_files(base_dir, should_stop=None, on_error=None):
     """Fast iterative directory walk (os.scandir) that prunes ignored dirs.
 
     Yields (full_path, rel_posix, ext, size, mtime). Unlike Path.rglob, ignored
@@ -1662,7 +1644,9 @@ def _iter_source_files(base_dir, should_stop=None):
         cur = stack.pop()
         try:
             it = os.scandir(cur)
-        except OSError:
+        except OSError as e:
+            if on_error is not None:
+                on_error(e)
             continue
         with it:
             for entry in it:
@@ -1683,7 +1667,9 @@ def _iter_source_files(base_dir, should_stop=None):
                     if should_stop is not None and (n & 1023) == 0 and should_stop():
                         return
                     yield full, rel.replace("\\", "/"), ext, st.st_size, st.st_mtime
-                except OSError:
+                except OSError as e:
+                    if on_error is not None:
+                        on_error(e)
                     continue
 
 
@@ -1937,16 +1923,27 @@ def _hash_filename(backend: str = "chroma") -> str:
     return f"mcp_skills_hashes_{b}.json"
 
 
-def _load_skill_hashes(backend: str = "chroma") -> dict:
+def _is_chroma(backend: str) -> bool:
+    return str(backend or "chroma").strip().lower() == "chroma"
+
+
+def _load_skill_hashes(backend: str = "chroma", base_dir: Optional[Path] = None) -> dict:
     """Load incremental sync hashes isolated per VectorDB backend (chroma, weaviate, ...).
 
-    Falls back to legacy mcp_skills_hashes.json only for the default 'chroma' backend.
+    ChromaDB hashes live in the storage folder; old config-folder files
+    (including legacy mcp_skills_hashes.json) are moved there on first load.
     """
+    try:
+        from .hash_store import load_chroma_hashes
+    except ImportError:
+        from hash_store import load_chroma_hashes
     root = _repo_root()
     fname = _hash_filename(backend)
     cands = list(_ai_cfg_candidates(fname))
-    if str(backend or "chroma").strip().lower() == "chroma":
+    if _is_chroma(backend):
         cands.extend(HASH_FILE_CANDIDATES)
+        target = (base_dir or _vectordb_base_dir()) / fname
+        return load_chroma_hashes(target, [root / c for c in cands])
     for cand in cands:
         p = root / cand
         if p.is_file():
@@ -1957,17 +1954,37 @@ def _load_skill_hashes(backend: str = "chroma") -> dict:
     return {}
 
 
-def _save_skill_hashes(hashes: dict, backend: str = "chroma"):
-    path = _ai_overlay_file(_hash_filename(backend))
-    path.parent.mkdir(parents=True, exist_ok=True)
-    # Compact + atomic write: the map can hold millions of entries for large
-    # sources and is checkpointed periodically during a sync.
-    tmp = path.with_suffix(path.suffix + ".tmp")
-    tmp.write_text(json.dumps(hashes, separators=(",", ":")), encoding="utf-8")
-    os.replace(tmp, path)
+def _save_skill_hashes(hashes: dict, backend: str = "chroma", base_dir: Optional[Path] = None):
+    try:
+        from .hash_store import save_hashes
+    except ImportError:
+        from hash_store import save_hashes
+    fname = _hash_filename(backend)
+    if _is_chroma(backend):
+        path = (base_dir or _vectordb_base_dir()) / fname
+    else:
+        path = _ai_overlay_file(fname)
+    save_hashes(hashes, path)
 
 
 _CHROMA_LOCK = threading.Lock()
+
+
+def _retry_hash_entry(prev, new_entry: dict) -> dict:
+    """Hash entry for a file whose write/delete failed.
+
+    The empty hash forces a re-index on the next sync, and the chunk ids stay
+    tracked so leftover chunks can still be deleted then.
+    """
+    old = prev if isinstance(prev, dict) else {}
+    entry = dict(new_entry, h="", m=-1)
+    if old.get("k") and old["k"] != new_entry.get("k"):
+        # Shard move: keep pointing at the old shard so its chunks are deleted on retry
+        entry["k"] = old["k"]
+        entry["ids"] = list(old.get("ids") or [])
+    else:
+        entry["ids"] = list(dict.fromkeys([*(old.get("ids") or []), *(new_entry.get("ids") or [])]))
+    return entry
 
 # ------------------------------------------------------------------------------
 # Threaded sync pipeline with live progress
@@ -2415,7 +2432,8 @@ def _run_sync_pipeline(collection_name: str, incremental: bool) -> dict:
         embed_model_now = str((vdb_cfg_now.get("embedding") or {}).get("model") or "all-MiniLM-L6-v2")
     except Exception:
         embed_model_now = "all-MiniLM-L6-v2"
-    previous_hashes = _load_skill_hashes(backend=db_backend)  # isolated per VectorDB backend
+    # Pinned to this run's storage folder, even if the config changes mid-sync
+    previous_hashes = _load_skill_hashes(backend=db_backend, base_dir=chroma_base)
 
     # Auto-repair corrupted ChromaDB shards BEFORE starting readers/embedders:
     # A corrupted HNSW segment (e.g. bloated sparse link_lists.bin after a crash/OOM)
@@ -2521,7 +2539,7 @@ def _run_sync_pipeline(collection_name: str, incremental: bool) -> dict:
         with hash_lock:
             now = time.time()
             if force or (now - last_hash_save[0] > _HASH_CHECKPOINT_S):
-                _save_skill_hashes(current_hashes, backend=db_backend)
+                _save_skill_hashes(current_hashes, backend=db_backend, base_dir=chroma_base)
                 last_hash_save[0] = now
                 _prog_event(f"💾 Checkpointed {len(current_hashes):,} file hashes to disk")
                 with _SYNC_STATE_LOCK:
@@ -2533,6 +2551,7 @@ def _run_sync_pipeline(collection_name: str, incremental: bool) -> dict:
 
     # ---------------- walker ----------------
     source_size_acc: Dict[str, dict] = {}
+    seen_by_source: Dict[str, set] = {}   # only sources whose scan was complete
 
     def walker():
         try:
@@ -2550,7 +2569,10 @@ def _run_sync_pipeline(collection_name: str, incremental: bool) -> dict:
                 s_bytes = 0
                 s_files = 0
                 _prog_set(current_source=src.get("name") or sid)
-                for full, rel, ext, size, mtime in _iter_source_files(src["dir"], stopped):
+                seen_ids: set = set()
+                scan_errors: list = []
+                for full, rel, ext, size, mtime in _iter_source_files(src["dir"], stopped, scan_errors.append):
+                    seen_ids.add(_skill_doc_id(sid, rel))
                     if not put(file_q, (src, full, rel, ext, size, mtime)):
                         return
                     s_bytes += size
@@ -2558,6 +2580,9 @@ def _run_sync_pipeline(collection_name: str, incremental: bool) -> dict:
                     _prog_inc(files_discovered=1, bytes_discovered=size)
                 if sid:
                     source_size_acc[sid] = {"bytes": s_bytes, "files": s_files}
+                # An empty or partly unreadable scan (e.g. unmounted tree) must never trigger deletes
+                if sid and s_files and not scan_errors and not stopped():
+                    seen_by_source[sid] = seen_ids
         except Exception as e:
             _prog_error(f"scan: {e}")
         finally:
@@ -2722,7 +2747,11 @@ def _run_sync_pipeline(collection_name: str, incremental: bool) -> dict:
             def _wait_for_active_queries(timeout_s: float = 5.0, should_stop=None) -> bool:
                 return True
 
-    from concurrent.futures import ThreadPoolExecutor as _SyncEmbedPool, as_completed as _sync_as_completed
+    from concurrent.futures import ThreadPoolExecutor as _SyncEmbedPool
+    try:
+        from .sync_embed_window import EmbedGroup, InFlightWindow
+    except ImportError:
+        from sync_embed_window import EmbedGroup, InFlightWindow
 
     # ONE shared embed pool across ALL shards (prevents N_shards x 16 = 80 ONNX sessions -> OOM kill!)
     can_parallel_embed = n_embed_workers > 1 and callable(getattr(vdb, "_compute_embeddings_off_lock", None))
@@ -2743,26 +2772,16 @@ def _run_sync_pipeline(collection_name: str, incremental: bool) -> dict:
             pending: list = []         # (doc_id, hash_entry, is_indexed_file)
             embed_pool = shared_embed_pool
 
-            def flush():
-                nonlocal ids, docs, metas, seen, stale_ids, stale_other_map, pending
+            def commit(group):
+                ids, metas, pending = group.ids, group.metas, group.pending
+                stale_ids, stale_other_map = group.stale_ids, group.stale_other
                 ok = True
                 if stale_ids or stale_other_map or ids:
                     # Reader-priority: pause cleanly between batches while any VectorDB query() is active
                     _wait_for_active_queries(timeout_s=5.0, should_stop=stopped)
                     if stopped():
+                        group.cancel()
                         return
-                if stale_ids:
-                    try:
-                        vdb.delete_ids(stale_ids, project=s_proj, aosp_version=s_ver, collection_name=collection_name)
-                    except Exception as e:
-                        _prog_error(f"delete_stale[{s_key}]: {e}")
-                if stale_other_map:
-                    for old_sk, oids in stale_other_map.items():
-                        try:
-                            op, ov = _parse_shard_key(old_sk)
-                            vdb.delete_ids(oids, project=op, aosp_version=ov, collection_name=collection_name)
-                        except Exception as e:
-                            _prog_error(f"delete_moved[{old_sk}]: {e}")
                 if ids:
                     try:
                         last_meta = metas[-1] if metas else {}
@@ -2772,11 +2791,6 @@ def _run_sync_pipeline(collection_name: str, incremental: bool) -> dict:
                             current_source=f"{active_src_lbl} [{s_key}]",
                             current_file=f"[{s_key}] {active_file_lbl}" if active_file_lbl else f"[{s_key}] ({len(ids)} chunks)",
                         )
-                        sub_batches = [
-                            (ids[off:off + batch_size], docs[off:off + batch_size], metas[off:off + batch_size])
-                            for off in range(0, len(ids), batch_size)
-                        ]
-
                         def _commit_one_batch(b_ids, b_docs, b_metas, b_embs):
                             nonlocal ok
                             if stopped():
@@ -2807,45 +2821,59 @@ def _run_sync_pipeline(collection_name: str, incremental: bool) -> dict:
                                 _prog_event(f"✓ Batch #{b_num} (+{len(b_ids)} chunks) → [{s_key}] {b_file or ''}")
                             return True
 
-                        # Stream-commit each 50-item batch via as_completed() as soon as ANY embedder finishes
-                        # (overlaps SQLite upsert with remaining embedders & keeps UI progress updating every ~2-4s).
-                        if embed_pool is not None and len(sub_batches) >= 2 and not stopped():
-                            _prog_set(
-                                current_file=f"[{s_key}] Embedding {len(ids)} chunks ({len(sub_batches)} batches × {n_embed_workers} workers)…",
-                                active_stage=f"Parallel Embedding ({len(ids)} chunks · {n_embed_workers} workers)",
-                            )
-                            _prog_event(f"⚡ Dispatched {len(ids)} chunks ({len(sub_batches)} batches) to {n_embed_workers} embedders [{s_key}]")
-                            col_handle = vdb._get_collection(s_proj, s_ver, collection_name) if callable(getattr(vdb, "_get_collection", None)) else None
-                            fut_map = {
-                                embed_pool.submit(vdb._compute_embeddings_off_lock, b_docs, col_handle): (b_ids, b_docs, b_metas)
-                                for (b_ids, b_docs, b_metas) in sub_batches
-                            }
-                            for fut in _sync_as_completed(fut_map):
-                                b_ids, b_docs, b_metas = fut_map[fut]
-                                try:
-                                    b_embs = fut.result()
-                                except Exception:
-                                    b_embs = None
-                                if not _commit_one_batch(b_ids, b_docs, b_metas, b_embs):
-                                    break
-                        else:
-                            for b_ids, b_docs, b_metas in sub_batches:
-                                if not _commit_one_batch(b_ids, b_docs, b_metas, None):
-                                    break
+                        # Commit each batch as soon as its embedding is ready
+                        for b_ids, b_docs, b_metas, b_embs in group.batches():
+                            if not _commit_one_batch(b_ids, b_docs, b_metas, b_embs):
+                                break
                     except Exception as e:
                         ok = False
                         _prog_error(f"upsert[{s_key}]: {e}")
+                # Delete stale chunks only after the new ones are safely written
+                if ok and stale_ids:
+                    try:
+                        vdb.delete_ids(stale_ids, project=s_proj, aosp_version=s_ver, collection_name=collection_name)
+                    except Exception as e:
+                        ok = False
+                        _prog_error(f"delete_stale[{s_key}]: {e}")
+                if ok and stale_other_map:
+                    for old_sk, oids in stale_other_map.items():
+                        try:
+                            op, ov = _parse_shard_key(old_sk)
+                            vdb.delete_ids(oids, project=op, aosp_version=ov, collection_name=collection_name)
+                        except Exception as e:
+                            ok = False
+                            _prog_error(f"delete_moved[{old_sk}]: {e}")
                 n_files = sum(1 for p in pending if p[2])
-                if ok:
-                    with hash_lock:
-                        for did, he, _ in pending:
+                with hash_lock:
+                    for did, he, is_file in pending:
+                        if ok:
                             current_hashes[did] = he
+                        elif is_file:
+                            current_hashes[did] = _retry_hash_entry(current_hashes.get(did), he)
+                if ok:
                     if n_files:
                         _prog_inc(files_indexed=n_files)
                 elif n_files:
                     _prog_inc(files_failed=n_files)
-                ids, docs, metas, seen, stale_ids, stale_other_map, pending = [], [], [], set(), [], {}, []
+                group.cancel()  # no-op unless the batch loop stopped early
                 checkpoint_hashes(force=False)
+
+            window = InFlightWindow(commit, max_groups=2)
+
+            def flush():
+                nonlocal ids, docs, metas, seen, stale_ids, stale_other_map, pending
+                group = EmbedGroup(ids, docs, metas, batch_size, stale_ids, stale_other_map, pending)
+                ids, docs, metas, seen, stale_ids, stale_other_map, pending = [], [], [], set(), [], {}, []
+                if embed_pool is not None and group.ids and not stopped():
+                    try:
+                        get_col = getattr(vdb, "_get_collection", None)
+                        col_handle = get_col(s_proj, s_ver, collection_name) if callable(get_col) else None
+                        group.submit(embed_pool, vdb._compute_embeddings_off_lock, col_handle)
+                        _prog_set(active_stage=f"Parallel Embedding ({len(group.ids)} chunks · {n_embed_workers} workers)")
+                        _prog_event(f"⚡ Dispatched {len(group.ids)} chunks ({len(group.sub_batches)} batches) [{s_key}]")
+                    except Exception as e:
+                        _prog_error(f"embed dispatch[{s_key}]: {e}")
+                window.push(group)
 
             sentinels = 0
             try:
@@ -2857,6 +2885,7 @@ def _run_sync_pipeline(collection_name: str, incremental: bool) -> dict:
                     except queue.Empty:
                         if stopped():
                             break
+                        window.drain()  # readers are idle: commit what is already embedding
                         continue
                     if item is SENTINEL:
                         sentinels += 1
@@ -2886,9 +2915,12 @@ def _run_sync_pipeline(collection_name: str, incremental: bool) -> dict:
                             time.sleep(0.02)
                 if not stopped():
                     flush()
+                    window.drain()
             except Exception as e:
                 _prog_error(f"writer[{s_key}]: {e}")
                 abort.set()
+            finally:
+                window.cancel()  # empty after a normal drain
 
         return writer
 
@@ -2922,6 +2954,26 @@ def _run_sync_pipeline(collection_name: str, incremental: bool) -> dict:
             f"cancelled={_SYNC_CANCEL.is_set()} indexed={p_end.get('files_indexed', 0)} "
             f"chunks={p_end.get('chunks_written', 0)} elapsed={p_end.get('elapsed_s', 0)}s freed_onnx={freed_s}",
         )
+
+    if not _SYNC_CANCEL.is_set() and not abort.is_set():
+        try:
+            from .sync_cleanup import remove_deleted_files
+        except ImportError:
+            from sync_cleanup import remove_deleted_files
+
+        def _delete_chunks(shard_k, chunk_ids):
+            proj, ver = _parse_shard_key(shard_k)
+            _wait_for_active_queries(timeout_s=5.0, should_stop=stopped)
+            vdb.delete_ids(chunk_ids, project=proj, aosp_version=ver, collection_name=collection_name)
+
+        all_ids = [str(s.get("id") or "") for s in [*(cfg.get("sources") or []), *sources]]
+        shard_of_source = {
+            str(s.get("id") or ""): _shard_key(s.get("project"), s.get("aosp_version")) for s in sources
+        }
+        n_removed = remove_deleted_files(current_hashes, seen_by_source, [i for i in all_ids if i],
+                                         shard_of_source, _delete_chunks, _prog_error)
+        if n_removed:
+            _prog_event(f"🗑️ Removed chunks of {n_removed:,} deleted file(s)")
 
     try:
         checkpoint_hashes(force=True)

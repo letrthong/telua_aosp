@@ -423,9 +423,9 @@ def wipe_vector_db_data(base_dir: Optional[Path] = None) -> dict:
 
     deleted_hashes = 0
     try:
-        ov = _vectordb_cfg_file().parent
-        if ov.is_dir():
-            for hf in ov.glob("mcp_skills_hashes*.json"):
+        # Storage folder (ChromaDB hashes) and config overlay (other backends)
+        for folder in (root_data, _vectordb_cfg_file().parent):
+            for hf in list(folder.glob("mcp_skills_hashes*.json")):
                 try:
                     hf.unlink()
                     deleted_hashes += 1

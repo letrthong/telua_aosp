@@ -1706,7 +1706,8 @@ class TestAgentToolsAndProviders(unittest.TestCase):
 
                 # Invalidating v1 via delete_ids leaves v2's bm25s folder completely untouched
                 vdb.delete_ids(["v1_b"], project="demo_bm25", aosp_version="v1")
-                self.assertFalse((Path(tmp_dir) / "shards" / "demo_bm25__v1" / "bm25s").exists())
+                self.assertTrue((Path(tmp_dir) / "shards" / "demo_bm25__v1" / "bm25s" / "stale").is_file())
+                self.assertFalse((Path(tmp_dir) / "shards" / "demo_bm25__v2" / "bm25s" / "stale").exists())
                 self.assertTrue((Path(tmp_dir) / "shards" / "demo_bm25__v2" / "bm25s" / "docs_meta.json").is_file())
             finally:
                 if hasattr(vdb, "close"):

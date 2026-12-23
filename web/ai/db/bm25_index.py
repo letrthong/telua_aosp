@@ -130,6 +130,11 @@ class ShardBM25Index:
         self.bm25_dir = self.shard_dir / "bm25s"
         self.meta_file = self.bm25_dir / "docs_meta.json"
         self.index_dir = self.bm25_dir / "index"
+        # Present while the on-disk snapshot is older than the collection
+        self.stale_file = self.bm25_dir / "stale"
+        self._generation: int = 0
+        # Bumped on every drop so an in-flight rebuild cannot republish deleted chunks
+        self._drop_generation: int = 0
         self._lock = threading.Lock()
         self._build_lock = threading.Lock()
         self._dirty: bool = True
@@ -148,18 +153,35 @@ class ShardBM25Index:
         """
         with self._lock:
             self._dirty = True
+            self._generation += 1
             if drop_snapshot:
-                self._doc_count = -1
-                self._ids = []
-                self._docs = []
-                self._metas = []
-                self._retriever = None
-                self._engine = "none"
+                self._drop_snapshot_locked()
+            elif self.bm25_dir.exists():
+                self._mark_disk_stale()
+
+    def _drop_snapshot_locked(self) -> None:
+        """Forget the snapshot in memory and on disk. The caller must hold self._lock."""
+        self._drop_generation += 1
+        self._doc_count = -1
+        self._ids, self._docs, self._metas = [], [], []
+        self._retriever = None
+        self._engine = "none"
+        shutil.rmtree(self.bm25_dir, ignore_errors=True)
+
+    def _mark_disk_stale(self) -> None:
+        """Flag the on-disk snapshot as outdated; delete it if it cannot be flagged."""
         try:
-            if self.bm25_dir.exists():
-                shutil.rmtree(self.bm25_dir, ignore_errors=True)
-        except Exception:
-            pass
+            self.bm25_dir.mkdir(parents=True, exist_ok=True)
+            self.stale_file.touch()
+        except OSError as exc:
+            print(f"[Telua BM25s] cannot flag snapshot of '{self.shard_name}' as stale: {exc}", flush=True)
+            shutil.rmtree(self.bm25_dir, ignore_errors=True)
+
+    def load_stale_snapshot(self) -> None:
+        """Load the last saved snapshot, even if outdated, when nothing is in memory."""
+        with self._lock:
+            if self._retriever is None:
+                self._try_load_from_disk(None)
 
     def _build_snapshot_off_lock(
         self,
@@ -199,9 +221,11 @@ class ShardBM25Index:
         metas: List[Dict[str, Any]],
         retriever: Any,
         engine: str,
-    ) -> None:
+    ) -> bool:
         try:
             self.bm25_dir.mkdir(parents=True, exist_ok=True)
+            # Never leave an old native index next to new metadata
+            shutil.rmtree(self.index_dir, ignore_errors=True)
             payload = {
                 "count": len(ids),
                 "engine": engine,
@@ -215,8 +239,10 @@ class ShardBM25Index:
             if retriever is not None and engine == "bm25s":
                 self.index_dir.mkdir(parents=True, exist_ok=True)
                 retriever.save(str(self.index_dir))
-        except Exception:
-            pass
+            return True
+        except Exception as exc:
+            print(f"[Telua BM25s] snapshot save failed on '{self.shard_name}': {exc}", flush=True)
+            return False
 
     def _save_meta_only(self) -> None:
         try:
@@ -244,11 +270,16 @@ class ShardBM25Index:
         except Exception:
             pass
 
-    def _try_load_from_disk(self, expected_count: int) -> bool:
+    def _try_load_from_disk(self, expected_count: Optional[int]) -> bool:
+        """Load the saved snapshot. `expected_count=None` also accepts an outdated one."""
         if not self.meta_file.is_file():
+            return False
+        if expected_count is not None and self.stale_file.exists():
             return False
         try:
             payload = json.loads(self.meta_file.read_text(encoding="utf-8"))
+            if expected_count is None:
+                expected_count = int(payload.get("count", -1))
             if int(payload.get("count", -1)) != expected_count:
                 return False
             ids = payload.get("ids") or []
@@ -289,9 +320,8 @@ class ShardBM25Index:
         with self._lock:
             has_snapshot = self._retriever is not None and self._doc_count > 0
             if cnt == 0:
+                self._drop_snapshot_locked()
                 self._doc_count = 0
-                self._retriever = None
-                self._ids, self._docs, self._metas = [], [], []
                 self._dirty = False
                 return
             if not self._dirty and has_snapshot and self._doc_count == cnt:
@@ -309,38 +339,51 @@ class ShardBM25Index:
                 if self._try_load_from_disk(cnt):
                     self._dirty = False
                     return
-            # Expensive I/O + tokenization runs OUTSIDE self._lock (readers keep serving at 0 ms)
-            # Page through the collection in bounded batches (shared VDB_SQL_BATCH_SIZE
-            # define): a single get() on a 100K+ chunk shard overflows SQLite's
-            # bind-variable limit ("too many SQL variables"), so the BM25 snapshot
-            # never persisted and every query paid a full rebuild (73s all-shard scans).
-            ids: List[str] = []
-            docs: List[str] = []
-            metas: List[Dict[str, Any]] = []
-            try:
-                for b_ids, b_docs, b_metas in iter_collection_documents(collection):
-                    ids.extend(b_ids)
-                    docs.extend(b_docs)
-                    metas.extend(b_metas)
-            except Exception:
-                # Keep serving the previous snapshot (if any); stay dirty so the
-                # next query automatically retries the rebuild.
-                self._dirty = True
-                return
-            new_ids, new_docs, new_metas, new_ret, new_eng = self._build_snapshot_off_lock(
-                ids, docs, metas, persist=True
-            )
-            # Atomic pointer swap (< 0.1 ms)
-            with self._lock:
-                self._ids = new_ids
-                self._docs = new_docs
-                self._metas = new_metas
-                self._doc_count = len(new_ids)
-                self._retriever = new_ret
-                self._engine = new_eng
-                self._dirty = False
+            self._rebuild_and_publish(collection)
         finally:
             self._build_lock.release()
+
+    def _rebuild_and_publish(self, collection: Any) -> None:
+        """Rebuild outside self._lock. The caller must hold self._build_lock."""
+        with self._lock:
+            start_generation = self._generation
+            start_drop_generation = self._drop_generation
+        # Page through the collection in bounded batches: one unpaged get() on a
+        # 100K+ chunk shard overflows SQLite's bind-variable limit.
+        ids: List[str] = []
+        docs: List[str] = []
+        metas: List[Dict[str, Any]] = []
+        try:
+            for b_ids, b_docs, b_metas in iter_collection_documents(collection):
+                ids.extend(b_ids)
+                docs.extend(b_docs)
+                metas.extend(b_metas)
+        except Exception as exc:
+            print(f"[Telua BM25s] rebuild read failed on '{self.shard_name}': {exc}", flush=True)
+            # Serve the last saved snapshot; stay dirty so the next query retries
+            self._dirty = True
+            self.load_stale_snapshot()
+            return
+        new_ids, new_docs, new_metas, new_ret, new_eng = self._build_snapshot_off_lock(
+            ids, docs, metas, persist=False
+        )
+        saved = False
+        if new_ids:
+            self._mark_disk_stale()
+            native = new_ret if new_eng == "bm25s" else None
+            saved = self._save_snapshot_to_disk(new_ids, new_docs, new_metas, native, new_eng)
+        with self._lock:
+            if self._drop_generation != start_drop_generation:
+                shutil.rmtree(self.bm25_dir, ignore_errors=True)
+                return
+            self._ids, self._docs, self._metas = new_ids, new_docs, new_metas
+            self._doc_count = len(new_ids)
+            self._retriever = new_ret
+            self._engine = new_eng
+            # An invalidation during the rebuild keeps the index and disk copy stale
+            self._dirty = self._generation != start_generation
+            if saved and not self._dirty:
+                self.stale_file.unlink(missing_ok=True)
 
     def query(
         self,
@@ -357,41 +400,56 @@ class ShardBM25Index:
         with self._lock:
             if self._retriever is None or self._doc_count <= 0:
                 return []
+            filters = {"source_id": source_id, "project": project, "aosp_version": aosp_version}
             k_fetch = min(self._doc_count, max(n_results * 4, 20))
-            raw_pairs: List[Tuple[int, float]] = []
-            if self._engine == "bm25s" and _bm25s is not None:
-                try:
-                    results, scores = self._retriever.retrieve([q_tokens], k=k_fetch, show_progress=False)
-                    doc_idxs = results[0].tolist() if hasattr(results[0], "tolist") else list(results[0])
-                    doc_scores = scores[0].tolist() if hasattr(scores[0], "tolist") else list(scores[0])
-                    for idx, sc in zip(doc_idxs, doc_scores):
-                        f_sc = float(sc)
-                        if f_sc > 0.0:
-                            raw_pairs.append((int(idx), f_sc))
-                except Exception:
-                    raw_pairs = []
-            elif isinstance(self._retriever, _PurePythonBM25):
-                raw_pairs = self._retriever.search(q_tokens, top_k=k_fetch)
+            while True:
+                raw_pairs = self._rank_locked(q_tokens, k_fetch)
+                hits = self._collect_hits_locked(raw_pairs, n_results, filters)
+                exhausted = len(raw_pairs) < k_fetch or k_fetch >= self._doc_count
+                if len(hits) >= n_results or exhausted:
+                    return hits
+                # Filters removed too many of the top hits: rank every match
+                k_fetch = self._doc_count
 
-            hits: List[dict] = []
-            for idx, score in raw_pairs:
-                if idx < 0 or idx >= self._doc_count:
-                    continue
-                meta = self._metas[idx] or {}
-                if not matches_meta_filters(meta, source_id=source_id, project=project, aosp_version=aosp_version):
-                    continue
-                hits.append({
-                    "id": self._ids[idx],
-                    "text": self._docs[idx],
-                    "meta": meta,
-                    "bm25_score": float(score),
-                    "distance": max(0.0, 1.0 / (1.0 + float(score))),
-                    "shard": self.shard_name,
-                    "search_engine": self._engine,
-                })
-                if len(hits) >= n_results:
-                    break
-            return hits
+    def _rank_locked(self, q_tokens: List[str], top_k: int) -> List[Tuple[int, float]]:
+        """Return up to `top_k` (doc_index, score) pairs with a positive score, best first."""
+        if isinstance(self._retriever, _PurePythonBM25):
+            return self._retriever.search(q_tokens, top_k=top_k)
+        if self._engine != "bm25s" or _bm25s is None:
+            return []
+        try:
+            results, scores = self._retriever.retrieve([q_tokens], k=top_k, show_progress=False)
+            return [(int(i), float(s)) for i, s in zip(results[0], scores[0]) if float(s) > 0.0]
+        except Exception as exc:
+            print(f"[Telua BM25s] retrieve failed on '{self.shard_name}': {exc}", flush=True)
+            return []
+
+    def _collect_hits_locked(
+        self,
+        raw_pairs: List[Tuple[int, float]],
+        n_results: int,
+        filters: Dict[str, str],
+    ) -> List[dict]:
+        """Turn ranked pairs into at most `n_results` hits that pass the metadata filters."""
+        hits: List[dict] = []
+        for idx, score in raw_pairs:
+            if idx < 0 or idx >= self._doc_count:
+                continue
+            meta = self._metas[idx] or {}
+            if not matches_meta_filters(meta, **filters):
+                continue
+            hits.append({
+                "id": self._ids[idx],
+                "text": self._docs[idx],
+                "meta": meta,
+                "bm25_score": float(score),
+                "distance": max(0.0, 1.0 / (1.0 + float(score))),
+                "shard": self.shard_name,
+                "search_engine": self._engine,
+            })
+            if len(hits) >= n_results:
+                break
+        return hits
 
 
 def merge_hybrid_rrf(

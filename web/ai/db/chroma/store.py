@@ -285,20 +285,15 @@ class ChromaVectorDB(VectorDB):
             return idx
 
     def _invalidate_bm25(self, db_path: Path) -> None:
-        key = str(db_path.resolve())
-        with self._lock:
-            idx = self._bm25_indices.get(key)
-        if idx is not None:
-            idx.invalidate()
-        else:
-            bm25_dir = db_path / "bm25s"
-            if bm25_dir.exists():
-                shutil.rmtree(bm25_dir, ignore_errors=True)
+        name = "legacy" if db_path.resolve() == self.base_dir.resolve() else db_path.name
+        self._get_bm25_index(db_path, name).invalidate()
 
     def _warmup_single_shard(self, key: str, path: Path, collection_name: str) -> Tuple[str, int]:
         col = self._open_collection(path, collection_name)
         cnt = int(col.count())
         if cnt <= 0:
+            # Removes any snapshot left over from before the shard was emptied
+            self._get_bm25_index(path, key).ensure_synced_with_collection(col)
             return "skipped", 0
         idx = self._get_bm25_index(path, key)
         idx.ensure_synced_with_collection(col)
@@ -316,8 +311,12 @@ class ChromaVectorDB(VectorDB):
         """
         summary: Dict[str, Any] = {"rebuilt": 0, "skipped": 0, "failed": 0, "timed_out": 0, "shards": []}
         pool = _get_bm25_pool()
-        for key, path, _is_legacy in self._iter_existing_shards():
-            fut = pool.submit(self._warmup_single_shard, key, path, collection_name)
+        # Submit every shard up front so both BM25 workers stay busy
+        futures = [
+            (key, pool.submit(self._warmup_single_shard, key, path, collection_name))
+            for key, path, _is_legacy in self._iter_existing_shards()
+        ]
+        for key, fut in futures:
             try:
                 status, cnt = fut.result(timeout=max(5.0, float(per_shard_timeout_s)))
                 if status == "skipped":
@@ -631,11 +630,11 @@ class ChromaVectorDB(VectorDB):
             for key, path, is_legacy, col, _cnt in shard_cols:
                 try:
                     bm25_idx = self._get_bm25_index(path, key)
-                    # Avoid triggering a heavy BM25s rebuild mid-sync while upsert() is writing batches,
-                    # but keep serving the existing in-memory BM25 snapshot at 0ms if already loaded.
-                    if sync_active and bm25_idx._retriever is None and not (path / "bm25s").is_dir():
-                        continue
-                    if not sync_active:
+                    # Avoid a heavy BM25s rebuild while sync is writing batches: serve the
+                    # in-memory snapshot, or load the last saved one (possibly outdated).
+                    if sync_active:
+                        bm25_idx.load_stale_snapshot()
+                    else:
                         # ShardBM25Index builds snapshots off-lock; do NOT hold _get_shard_lock here
                         # or it will serialize/block _run_vector_search() in the parallel thread.
                         bm25_idx.ensure_synced_with_collection(col)
@@ -684,21 +683,24 @@ class ChromaVectorDB(VectorDB):
         db_path = self.shards_dir / sk
         if not (db_path / "chroma.sqlite3").is_file():
             return 0
-        try:
-            with self._get_shard_lock(sk):
-                col = self._get_collection(project, aosp_version, collection_name)
-                before = int(_with_sqlite_retry(lambda: col.count()))
-                unique_ids = list(dict.fromkeys(ids))
-                # Chunked delete (shared VDB_SQL_BATCH_SIZE define): huge id lists
-                # overflow SQLite's bind-variable limit just like giant get() calls.
+        # Errors propagate so the sync writer can keep these files queued for retry
+        with self._get_shard_lock(sk):
+            col = self._get_collection(project, aosp_version, collection_name)
+            before = int(_with_sqlite_retry(lambda: col.count()))
+            unique_ids = list(dict.fromkeys(ids))
+            # Chunked delete (shared VDB_SQL_BATCH_SIZE define): huge id lists
+            # overflow SQLite's bind-variable limit just like giant get() calls.
+            try:
                 for i in range(0, len(unique_ids), VDB_SQL_BATCH_SIZE):
                     batch = unique_ids[i:i + VDB_SQL_BATCH_SIZE]
                     _with_sqlite_retry(lambda b=batch: col.delete(ids=b))
+            finally:
+                # A partial delete still changes the collection
                 self._invalidate_bm25(db_path)
-                after = int(_with_sqlite_retry(lambda: col.count()))
-                return max(0, before - after)
-        except Exception:
-            return 0
+            after = int(_with_sqlite_retry(lambda: col.count()))
+            if after == 0:
+                self._get_bm25_index(db_path, sk).invalidate(drop_snapshot=True)
+            return max(0, before - after)
 
     def delete_by_source(
         self,
@@ -717,7 +719,10 @@ class ChromaVectorDB(VectorDB):
                 before = col.count()
                 col.delete(where={"source_id": sid})
                 self._invalidate_bm25(path)
-                deleted += max(0, before - col.count())
+                after = col.count()
+                if after == 0:
+                    self._get_bm25_index(path, _key).invalidate(drop_snapshot=True)
+                deleted += max(0, before - after)
             except Exception:
                 continue
         return deleted
