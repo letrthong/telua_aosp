@@ -205,6 +205,15 @@ class TestLiveTeluaWebApiAndMcp(unittest.TestCase):
         txt = body_m["result"]["content"][0]["text"]
         self.assertIn("Mode: hybrid", txt)
 
+    def test_6_sync_status_readonly_endpoint(self):
+        """Read-only check of GET /api/ai/mcp/sync/status (never triggers sync on live server)."""
+        st, _h, body = _http_req(f"{self.base_url}/api/ai/mcp/sync/status")
+        self.assertEqual(st, 200)
+        self.assertTrue(body.get("ok"))
+        prog = body.get("progress") if isinstance(body.get("progress"), dict) else body
+        self.assertIn("running", prog)
+        self.assertIn("phase", prog)
+
 
 if __name__ == "__main__":
     unittest.main()
