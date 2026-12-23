@@ -67,7 +67,22 @@ Add a token and a Host check to the web server, and remove the * origin on /mcp.
 Check your sync once it finishes, since my test run may have started a second one.
 Fix or explain the failing tests, after isolating them from your real database.
 ----------------------------------------------------------------------------
-
+I ran python3 -m unittest discover -s tests while your web server was syncing. The test process printed its own Telua Sync progress (38463 files, while the server's log shows 38461) and didn't exit until the idle timeout stopped it.
+I can't confirm whether it wrote to /home/etr1hc/vectordb. Your server's sync was still progressing at 12:23. When it finishes, check for errors and run a few searches. Don't rerun the tests during a sync.
+Findings
+Severity	Issue	Impact
+Critical	No authentication on /api/terminal/run and /stream (web/telua_web_terminal.py:225-264)	Other users appear in this machine's process list, and any local user who can reach 127.0.0.1:8788 can run commands as you
+Critical	No Host header check	A malicious web page could reach the same endpoints through DNS rebinding
+High	/mcp allows any origin (web/ai/telua_web_ai.py:3149) and needs no token unless TELUA_MCP_TOKEN is set (:3158-3161)	A web page you visit could read private knowledge, or write false notes unless read-only mode is on
+Medium	/api/terminal/stream blocks on readline with no idle timeout (:287-290)	A silent, hung command holds its thread until you press Stop
+Medium	Test suite: 306 run, 17 failures, 5 errors, 2 skipped	Regressions can't be spotted reliably; I haven't analyzed the causes
+Low	Long output from /run keeps only the first 100 and last 1500 lines, with no marker (:167-170)	Missing log lines go unnoticed
+I found these security issues by reading the code; I didn't try to exploit them.
+Before you commit
+About 50 modified files show no line changes when end-of-line differences are ignored. They look like permission or line-ending changes, so keep them out of the commit.
+mcp_skills_config.json has local settings (auto-sync off, 64 GB cap, new UUIDs). Commit them only if intended.
+Add the new modules too: web/ai/sync_cleanup.py, hash_store.py and the other untracked files. telua_mcp_skill.py already imports sync_cleanup.
+-------------------------------------------------------------------------------------------
 Module:   web/ai/agent_tools.py
 Location: BLOCKED_CMD_PATTERNS, _cmd_is_blocked
 
