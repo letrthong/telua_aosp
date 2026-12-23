@@ -83,6 +83,9 @@ About 50 modified files show no line changes when end-of-line differences are ig
 mcp_skills_config.json has local settings (auto-sync off, 64 GB cap, new UUIDs). Commit them only if intended.
 Add the new modules too: web/ai/sync_cleanup.py, hash_store.py and the other untracked files. telua_mcp_skill.py already imports sync_cleanup.
 -------------------------------------------------------------------------------------------
+
+du -sh .
+-------------------------------------------------------------------------------------------
 Module:   web/ai/agent_tools.py
 Location: BLOCKED_CMD_PATTERNS, _cmd_is_blocked
 
