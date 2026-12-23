@@ -48,13 +48,7 @@ Suggested fix:
 BUG-005 [P3][Security-hardening] [OPEN]
 Command blacklist regex is bypassable
 --------------------------------------------------------------------------------
-Yes, there are a few more beyond what I've already listed, mostly about knowing when search is degraded. These come from reading the code, not from reproducing them.
-#	Issue	Effect	Suggested fix
-1	Search errors only go to stderr (db/chroma/store.py:573-575, 623-624, 650-651)	If a shard or one branch fails, you still get results, or an empty list, with no warning. The AI may conclude the code doesn't exist.	Return warnings with the results, e.g. vector failed on shard X
-2	No search quality test	I found tests for RRF, chunking and BM25 sync, but none measuring whether the right file comes back	Add a hit@5 benchmark with 20-30 questions
-3	Query embeddings aren't cached (store.py:585-586)	A repeated query is embedded again, which costs time, or an API call with Gemini	Add a small LRU cache keyed by model + query
-4	Shards are searched one after another within each branch (store.py:592, 630)	Latency grows with the number of shards	Parallelize only if timing shows it's slow
-Order I'd do everything in
+ 
 Search warnings (#1 above): without them, other failures are hard to spot.
 Benchmark (#2): gives a baseline.
 Filename boost and method truncation: the two clearest ranking and coverage problems.

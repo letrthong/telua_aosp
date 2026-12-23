@@ -25,6 +25,7 @@ import sqlite3
 import sys
 import threading
 import time
+from collections import OrderedDict
 from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeoutError
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -247,6 +248,17 @@ def _shutdown_bm25_pool() -> None:
             pass
 
 
+_QUERY_EMB_CACHE_LOCK = threading.Lock()
+_QUERY_EMB_CACHE: "OrderedDict[Tuple[str, str, str], List[float]]" = OrderedDict()
+_QUERY_EMB_CACHE_MAX = 256
+
+
+def clear_query_embedding_cache() -> None:
+    """Clear the in-memory LRU cache of query embeddings."""
+    with _QUERY_EMB_CACHE_LOCK:
+        _QUERY_EMB_CACHE.clear()
+
+
 class ChromaVectorDB(VectorDB):
     """Persistent, sharded ChromaDB backend."""
 
@@ -447,6 +459,46 @@ class ChromaVectorDB(VectorDB):
             matched.append((key, path, False))
         return matched
 
+    def _query_embedding_cache_key(self, query_text: str, col: Any = None) -> Tuple[str, str, str]:
+        cfg = self.config if isinstance(self.config, dict) else {}
+        emb = cfg.get("embedding") if isinstance(cfg.get("embedding"), dict) else {}
+        model = str(emb.get("model") or "").strip().lower()
+        if not model and col is not None:
+            ef = getattr(col, "_embedding_function", None)
+            if ef is not None:
+                ef_name = getattr(ef, "name", None)
+                try:
+                    model = str(ef_name() if callable(ef_name) else type(ef).__name__).strip().lower()
+                except Exception:
+                    model = type(ef).__name__.lower()
+        if not model:
+            model = "default"
+        variant = ""
+        if "gemini" in model:
+            variant = f"{emb.get('gemini_model_id') or ''}:{emb.get('gemini_dims') or ''}"
+        elif "bge" in model:
+            variant = str(emb.get("bge_runtime") or "")
+        return (model, variant, query_text)
+
+    def _get_or_compute_query_embedding(self, query_text: str, col: Any = None) -> Optional[List[float]]:
+        """Return cached query embedding for (model, variant, query_text), or compute & cache it off-lock."""
+        key = self._query_embedding_cache_key(query_text, col=col)
+        with _QUERY_EMB_CACHE_LOCK:
+            hit = _QUERY_EMB_CACHE.get(key)
+            if hit is not None:
+                _QUERY_EMB_CACHE.move_to_end(key)
+                return hit
+        pre_embs = self._compute_embeddings_off_lock([query_text], col=col)
+        if not pre_embs:
+            return None
+        vec = pre_embs[0]
+        with _QUERY_EMB_CACHE_LOCK:
+            _QUERY_EMB_CACHE[key] = vec
+            _QUERY_EMB_CACHE.move_to_end(key)
+            while len(_QUERY_EMB_CACHE) > _QUERY_EMB_CACHE_MAX:
+                _QUERY_EMB_CACHE.popitem(last=False)
+        return vec
+
     def _compute_embeddings_off_lock(self, texts: List[str], col: Any = None) -> Optional[List[List[float]]]:
         """Compute embeddings OUTSIDE per-shard RLock so CPU/API embedding never blocks concurrent queries."""
         if not texts:
@@ -604,80 +656,99 @@ class ChromaVectorDB(VectorDB):
 
         sync_active = _is_vectordb_sync_running()
 
-        # Pre-compute query embedding ONCE outside per-shard locks so multi-shard search
-        # does not re-embed per shard and never holds a shard lock during CPU/API embedding.
+        # Pre-compute query embedding ONCE outside per-shard locks (with LRU cache keyed by model + query)
+        # so repeated queries skip redundant ONNX CPU work or Gemini Embedding API calls.
         eff_query_embedding = query_embedding
         if use_vector and eff_query_embedding is None:
-            pre_embs = self._compute_embeddings_off_lock([query_text], col=shard_cols[0][3])
-            if pre_embs:
-                eff_query_embedding = pre_embs[0]
+            eff_query_embedding = self._get_or_compute_query_embedding(query_text, col=shard_cols[0][3])
+
+        def _query_one_vector_shard(entry: Tuple[str, Path, bool, Any, int]) -> List[dict]:
+            key, _path, is_legacy, col, cnt = entry
+            hits: List[dict] = []
+            try:
+                where = _chroma_where(
+                    project=project if is_legacy else "",
+                    aosp_version=aosp_version if is_legacy else "",
+                    source_id=source_id,
+                )
+                q_kwargs: Dict[str, Any] = {"n_results": min(fetch_k, cnt)}
+                if eff_query_embedding is not None:
+                    q_kwargs["query_embeddings"] = [eff_query_embedding]
+                else:
+                    q_kwargs["query_texts"] = [query_text]
+                if where:
+                    q_kwargs["where"] = where
+                with self._get_shard_lock(key):
+                    res = _with_sqlite_retry(lambda: col.query(**q_kwargs))
+                ids_out = (res.get("ids") or [[]])[0]
+                docs = (res.get("documents") or [[]])[0]
+                metas = (res.get("metadatas") or [[]])[0]
+                dists = (res.get("distances") or [[]])[0]
+                for idx, (doc, meta) in enumerate(zip(docs, metas)):
+                    dist = float(dists[idx]) if idx < len(dists) and dists[idx] is not None else 0.0
+                    doc_id = str(ids_out[idx]) if idx < len(ids_out) else ""
+                    hits.append({
+                        "id": doc_id,
+                        "text": doc,
+                        "meta": meta or {},
+                        "distance": dist,
+                        "shard": key,
+                        "search_engine": "vector",
+                    })
+            except Exception as exc:
+                w = f"vector failed on shard '{key}': {type(exc).__name__}: {exc}"
+                _record_warning(w)
+                print(f"[Telua ChromaDB] {w}", file=sys.stderr, flush=True)
+            return hits
 
         def _run_vector_search() -> List[dict]:
             v_hits: List[dict] = []
-            for key, _path, is_legacy, col, cnt in shard_cols:
-                try:
-                    where = _chroma_where(
-                        project=project if is_legacy else "",
-                        aosp_version=aosp_version if is_legacy else "",
-                        source_id=source_id,
-                    )
-                    q_kwargs: Dict[str, Any] = {"n_results": min(fetch_k, cnt)}
-                    if eff_query_embedding is not None:
-                        q_kwargs["query_embeddings"] = [eff_query_embedding]
-                    else:
-                        q_kwargs["query_texts"] = [query_text]
-                    if where:
-                        q_kwargs["where"] = where
-                    with self._get_shard_lock(key):
-                        res = _with_sqlite_retry(lambda: col.query(**q_kwargs))
-                    ids_out = (res.get("ids") or [[]])[0]
-                    docs = (res.get("documents") or [[]])[0]
-                    metas = (res.get("metadatas") or [[]])[0]
-                    dists = (res.get("distances") or [[]])[0]
-                    for idx, (doc, meta) in enumerate(zip(docs, metas)):
-                        dist = float(dists[idx]) if idx < len(dists) and dists[idx] is not None else 0.0
-                        doc_id = str(ids_out[idx]) if idx < len(ids_out) else ""
-                        v_hits.append({
-                            "id": doc_id,
-                            "text": doc,
-                            "meta": meta or {},
-                            "distance": dist,
-                            "shard": key,
-                            "search_engine": "vector",
-                        })
-                except Exception as exc:
-                    w = f"vector failed on shard '{key}': {type(exc).__name__}: {exc}"
-                    _record_warning(w)
-                    print(f"[Telua ChromaDB] {w}", file=sys.stderr, flush=True)
+            if len(shard_cols) >= 3:
+                with ThreadPoolExecutor(max_workers=min(4, len(shard_cols)), thread_name_prefix="telua-vec-sh") as vex:
+                    for part_hits in vex.map(_query_one_vector_shard, shard_cols):
+                        v_hits.extend(part_hits)
+            else:
+                for entry in shard_cols:
+                    v_hits.extend(_query_one_vector_shard(entry))
             v_hits.sort(key=lambda h: h["distance"])
             return v_hits
 
+        def _query_one_bm25_shard(entry: Tuple[str, Path, bool, Any, int]) -> List[dict]:
+            key, path, is_legacy, col, _cnt = entry
+            try:
+                bm25_idx = self._get_bm25_index(path, key)
+                # Avoid a heavy BM25s rebuild while sync is writing batches: serve the
+                # in-memory snapshot, or load the last saved one (possibly outdated).
+                if sync_active:
+                    bm25_idx.load_stale_snapshot()
+                else:
+                    # ShardBM25Index builds snapshots off-lock; do NOT hold _get_shard_lock here
+                    # or it will serialize/block _run_vector_search() in the parallel thread.
+                    bm25_idx.ensure_synced_with_collection(col)
+                return list(
+                    bm25_idx.query(
+                        query_text=query_text,
+                        n_results=fetch_k,
+                        source_id=source_id,
+                        project=project if is_legacy else "",
+                        aosp_version=aosp_version if is_legacy else "",
+                    )
+                )
+            except Exception as exc:
+                w = f"bm25 failed on shard '{key}': {type(exc).__name__}: {exc}"
+                _record_warning(w)
+                print(f"[Telua BM25s] {w}", file=sys.stderr, flush=True)
+                return []
+
         def _run_bm25_search() -> List[dict]:
             b_hits: List[dict] = []
-            for key, path, is_legacy, col, _cnt in shard_cols:
-                try:
-                    bm25_idx = self._get_bm25_index(path, key)
-                    # Avoid a heavy BM25s rebuild while sync is writing batches: serve the
-                    # in-memory snapshot, or load the last saved one (possibly outdated).
-                    if sync_active:
-                        bm25_idx.load_stale_snapshot()
-                    else:
-                        # ShardBM25Index builds snapshots off-lock; do NOT hold _get_shard_lock here
-                        # or it will serialize/block _run_vector_search() in the parallel thread.
-                        bm25_idx.ensure_synced_with_collection(col)
-                    b_hits.extend(
-                        bm25_idx.query(
-                            query_text=query_text,
-                            n_results=fetch_k,
-                            source_id=source_id,
-                            project=project if is_legacy else "",
-                            aosp_version=aosp_version if is_legacy else "",
-                        )
-                    )
-                except Exception as exc:
-                    w = f"bm25 failed on shard '{key}': {type(exc).__name__}: {exc}"
-                    _record_warning(w)
-                    print(f"[Telua BM25s] {w}", file=sys.stderr, flush=True)
+            if len(shard_cols) >= 3:
+                with ThreadPoolExecutor(max_workers=min(4, len(shard_cols)), thread_name_prefix="telua-bm25-sh") as bex:
+                    for part_hits in bex.map(_query_one_bm25_shard, shard_cols):
+                        b_hits.extend(part_hits)
+            else:
+                for entry in shard_cols:
+                    b_hits.extend(_query_one_bm25_shard(entry))
             b_hits.sort(key=lambda h: -float(h.get("bm25_score") or 0.0))
             return b_hits
 

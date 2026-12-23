@@ -3258,6 +3258,101 @@ esac
             self.assertIn("WARNING: partial/incomplete VectorDB search", out_txt)
             self.assertIn("shard open failed on 'aosp_aaos__a16'", out_txt)
 
+    def test_chroma_query_embedding_lru_cache_keyed_by_model_and_query(self):
+        """Repeated queries reuse cached query embedding for the same (model, query) and miss when model changes."""
+        web_dir = str(REPO_ROOT / "web")
+        if web_dir not in sys.path:
+            sys.path.insert(0, web_dir)
+        import importlib
+        chroma_store = importlib.import_module("ai.db.chroma.store")
+
+        chroma_store.clear_query_embedding_cache()
+        calls = []
+
+        def _fake_embed(self_vdb, texts, col=None):
+            calls.append((self_vdb.config.get("embedding", {}).get("model"), list(texts)))
+            return [[0.1, 0.2, 0.3] for _ in texts]
+
+        with tempfile.TemporaryDirectory() as td:
+            vdb_minilm = chroma_store.ChromaVectorDB(
+                base_dir=Path(td),
+                config={"embedding": {"model": "all-MiniLM-L6-v2"}},
+            )
+            vdb_bge = chroma_store.ChromaVectorDB(
+                base_dir=Path(td),
+                config={"embedding": {"model": "bge-m3", "bge_runtime": "local_onnx"}},
+            )
+            with patch.object(chroma_store.ChromaVectorDB, "_compute_embeddings_off_lock", _fake_embed):
+                v1 = vdb_minilm._get_or_compute_query_embedding("CarAudioService focus")
+                v2 = vdb_minilm._get_or_compute_query_embedding("CarAudioService focus")
+                self.assertEqual(v1, v2)
+                self.assertEqual(len(calls), 1, "Second identical query on same model must hit LRU cache")
+
+                # Different model with same query text must miss cache
+                v3 = vdb_bge._get_or_compute_query_embedding("CarAudioService focus")
+                self.assertEqual(v3, [0.1, 0.2, 0.3])
+                self.assertEqual(len(calls), 2, "Different embedding model must use separate cache key")
+        chroma_store.clear_query_embedding_cache()
+
+    def test_chroma_multi_shard_query_runs_in_parallel(self):
+        """When >=3 shards match, ChromaVectorDB searches them concurrently instead of serially."""
+        web_dir = str(REPO_ROOT / "web")
+        if web_dir not in sys.path:
+            sys.path.insert(0, web_dir)
+        import importlib
+        import time
+        chroma_store = importlib.import_module("ai.db.chroma.store")
+
+        with tempfile.TemporaryDirectory() as td:
+            vdb = chroma_store.ChromaVectorDB(base_dir=Path(td))
+            for part in range(1, 5):
+                sd = Path(td) / "shards" / f"aosp_aaos__a16__p{part}"
+                sd.mkdir(parents=True, exist_ok=True)
+                (sd / "chroma.sqlite3").write_bytes(b"ok")
+
+            import threading
+            conc_lock = threading.Lock()
+            conc = {"cur": 0, "max": 0}
+
+            class _SlowCol:
+                def __init__(self, key):
+                    self._key = key
+
+                def count(self):
+                    return 5
+
+                def query(self, **kwargs):
+                    with conc_lock:
+                        conc["cur"] += 1
+                        if conc["cur"] > conc["max"]:
+                            conc["max"] = conc["cur"]
+                    try:
+                        time.sleep(0.12)
+                    finally:
+                        with conc_lock:
+                            conc["cur"] -= 1
+                    idx = int(self._key.rsplit("__p", 1)[1])
+                    return {
+                        "ids": [[f"id_{idx}"]],
+                        "documents": [[f"doc from {self._key}"]],
+                        "metadatas": [[{"rel_path": f"File{idx}.java"}]],
+                        "distances": [[0.1 * idx]],
+                    }
+
+            with patch.object(chroma_store, "_sqlite_collection_count", return_value=5), \
+                 patch.object(vdb, "_open_collection", side_effect=lambda p, c: _SlowCol(p.name)):
+                recs, queried = vdb.query(
+                    query_text="CarAudioService",
+                    n_results=4,
+                    aosp_version="a16",
+                    search_mode="vector",
+                    query_embedding=[0.1, 0.2],
+                )
+
+            self.assertEqual(len(queried), 4)
+            self.assertEqual([r["id"] for r in recs], ["id_1", "id_2", "id_3", "id_4"])
+            self.assertGreaterEqual(conc["max"], 2, f"Expected parallel multi-shard execution, max_concurrent={conc['max']}")
+
 
 if __name__ == "__main__":
     unittest.main()
