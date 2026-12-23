@@ -1314,4 +1314,62 @@ Refer to our dedicated machine-readable LLM instruction guide:
 * Non-interactive execution rules (`-y` flag usage).
 * Tool definitions, parameters, and defensive rules for AI subagents.
 
+---
+
+## 11. Running Tests (`tests/` & `tests/integration/`)
+
+Telua includes both fast **Unit Tests** (`tests/test_*.py`) and real end-to-end **Integration & Search Quality Tests** (`tests/integration/test_*.py`).
+
+### 11.1 Run ALL Tests (Unit + Integration)
+```bash
+# Linux / macOS
+python3 -m unittest discover -s tests -p "test_*.py" -v
+
+# Windows (PowerShell / CMD)
+python -m unittest discover -s tests -p "test_*.py" -v
+```
+*(Because `tests/integration/__init__.py` is a package, `discover -s tests` runs both top-level unit tests and `tests/integration/`.)*
+
+### 11.2 Run Unit Tests Only (Fast, Offline)
+```bash
+# Run a specific unit test file
+python3 -m unittest tests/test_ai_modules.py -v
+python3 -m unittest tests/test_ai_integrations.py -v
+python3 -m unittest tests/test_telua_code_structure.py -v
+
+# Run a single test by keyword
+python3 -m unittest tests/test_ai_modules.py -k test_vectordb_mcp -v
+
+# Run Bash CLI tests (Linux)
+bash tests/test_build_apk.sh
+```
+
+### 11.3 Run Integration & Search Quality Tests (`tests/integration/`)
+Covers real HTTP `/mcp` + `stdio` MCP subprocess, 25-question `Hit@1 / Hit@3 / Hit@5 / MRR@5` benchmark, real ChromaDB + BM25s lifecycle (incremental modify/delete, Private vs Public isolation, model switch `confirm_wipe`, cancel & resume), and live server API checks:
+
+- **Windows (1-click):** double-click **`tests\integration\run_integration_tests.bat`**
+- **Linux / macOS:**
+  ```bash
+  ./tests/integration/run_integration_tests.sh
+  ```
+- **Direct Python command:**
+  ```bash
+  python3 -m unittest discover -s tests/integration -p "test_*.py" -v
+  ```
+
+### 11.4 Live Server API & MCP Test Configuration (`conf_test.py`)
+`tests/integration/test_live_api_integration.py` automatically tests your running `telua web` server (`/api/health`, `/api/ai/status`, `/api/ai/vectordb`, `/api/ai/chroma/status`, `/api/ai/mcp/config?lite=1`, `/api/ai/chroma/query`, and HTTP `/mcp` hybrid search), and safely skips if the server is offline.
+
+- On first run, `tests/integration/conf_test.py` auto-generates a git-ignored **`tests/integration/conf_test.local.py`** where you can set separate URLs for Linux vs Windows:
+  ```python
+  LINUX_BASE_URL = "http://127.0.0.1:8788"
+  WINDOWS_BASE_URL = "http://<SERVER_IP>:8788"
+  MCP_TOKEN = ""
+  ```
+- Or override via environment variable without editing any file:
+  ```bash
+  TELUA_TEST_BASE_URL=http://<SERVER_IP>:8788 ./tests/integration/run_integration_tests.sh
+  ```
+
+
 
