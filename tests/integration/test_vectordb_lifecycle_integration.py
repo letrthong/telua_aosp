@@ -66,7 +66,7 @@ class TestVectorDbLifecycleIntegration(unittest.TestCase):
         import ai.db.chroma.store as chroma_store
         import ai.telua_mcp_skill as mcp_skill
 
-        with tempfile.TemporaryDirectory() as td:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
             root = Path(td)
             src_dir = root / "repo"
             src_dir.mkdir(parents=True, exist_ok=True)
@@ -172,7 +172,7 @@ class TestVectorDbLifecycleIntegration(unittest.TestCase):
         import ai.db.chroma.store as chroma_store
         import ai.telua_vectordb_mcp as mcp_mod
 
-        with tempfile.TemporaryDirectory() as td:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
             vdb = chroma_store.ChromaVectorDB(base_dir=Path(td))
             ef = _FixedDimEF(dims=16, tag="ef_priv_test")
             try:
@@ -209,7 +209,8 @@ class TestVectorDbLifecycleIntegration(unittest.TestCase):
                             "search_mode": "keyword",
                             "include_private": False,
                         })
-                        self.assertNotIn("CONFIDENTIAL_OEM_PROPRIETARY_SECRET_KEY_XYZ", out_kw)
+                        self.assertIn("No VectorDB matches", out_kw)
+                        self.assertNotIn("SecretOemKey.java", out_kw)
 
                         out_hyb = mcp_mod._exec_search_vectordb({
                             "query": "audio calibration volume group",
@@ -241,7 +242,7 @@ class TestVectorDbLifecycleIntegration(unittest.TestCase):
         import ai.db as db_mod
         import ai.db.chroma.store as chroma_store
 
-        with tempfile.TemporaryDirectory() as td:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
             root = Path(td)
             cfg_file = root / "overlay" / "ai_vectordb.json"
             data_dir = root / "vectordb"
@@ -301,7 +302,7 @@ class TestVectorDbLifecycleIntegration(unittest.TestCase):
         import ai.db.chroma.store as chroma_store
         import ai.telua_mcp_skill as mcp_skill
 
-        with tempfile.TemporaryDirectory() as td:
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
             root = Path(td)
             src_dir = root / "repo"
             src_dir.mkdir(parents=True, exist_ok=True)

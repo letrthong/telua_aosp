@@ -259,6 +259,36 @@ def clear_query_embedding_cache() -> None:
         _QUERY_EMB_CACHE.clear()
 
 
+def _stop_chroma_client(client: Any) -> None:
+    """Stop a ChromaDB client's Rust/SQLite system AND evict it from SharedSystemClient's global cache.
+
+    In ChromaDB >= 1.0, calling ``_system.stop()`` without evicting the entry from
+    ``SharedSystemClient._identifier_to_system`` leaves a dead singleton in the global
+    registry, causing ``ValueError: Could not connect to tenant default_tenant`` when a
+    shard at the same path is recreated (e.g. after Wipe, Drop, Auto-Repair, or Model Switch).
+    """
+    if client is None:
+        return
+    sys_obj = getattr(client, "_system", None)
+    ident = getattr(client, "_identifier", None)
+    try:
+        if sys_obj is not None and hasattr(sys_obj, "stop"):
+            sys_obj.stop()
+    except Exception:
+        pass
+    try:
+        from chromadb.api.shared_system_client import SharedSystemClient
+        cache = getattr(SharedSystemClient, "_identifier_to_system", None)
+        if isinstance(cache, dict):
+            if ident is not None:
+                cache.pop(ident, None)
+            if sys_obj is not None:
+                for k in [ck for ck, cv in list(cache.items()) if cv is sys_obj]:
+                    cache.pop(k, None)
+    except Exception:
+        pass
+
+
 class ChromaVectorDB(VectorDB):
     """Persistent, sharded ChromaDB backend."""
 
@@ -847,12 +877,7 @@ class ChromaVectorDB(VectorDB):
             client = self._clients.pop(str(target), None)
             self._bm25_indices.pop(str(target), None)
         if client is not None:
-            try:
-                sys_obj = getattr(client, "_system", None)
-                if sys_obj is not None and hasattr(sys_obj, "stop"):
-                    sys_obj.stop()
-            except Exception:
-                pass
+            _stop_chroma_client(client)
             del client
             gc.collect()
         if target.is_dir():
@@ -925,10 +950,5 @@ class ChromaVectorDB(VectorDB):
             clients = list(self._clients.values())
             self._clients.clear()
         for client in clients:
-            try:
-                sys_obj = getattr(client, "_system", None)
-                if sys_obj is not None and hasattr(sys_obj, "stop"):
-                    sys_obj.stop()
-            except Exception:
-                pass
+            _stop_chroma_client(client)
         gc.collect()
