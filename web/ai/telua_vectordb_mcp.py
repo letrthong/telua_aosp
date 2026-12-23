@@ -425,9 +425,9 @@ def _exec_save_knowledge(args: Dict[str, Any]) -> str:
         "saved_at": time.strftime("%Y-%m-%d %H:%M:%S"),
     }
     shard = vdb.add(
-        ids=[doc_id],
-        documents=[content],
-        metadatas=[meta],
+        doc_id=doc_id,
+        document=content,
+        metadata=meta,
         project=project,
         aosp_version=aosp_version,
         collection_name="telua_knowledge",
