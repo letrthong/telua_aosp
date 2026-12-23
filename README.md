@@ -1207,7 +1207,15 @@ Telua exposes its sharded VectorDB (`ChromaDB` / `Weaviate` + `BM25s` hybrid sea
    | `list_skills` / `get_skill` | Browse and read indexed coding rules, skills, and reference templates. |
    | `save_knowledge` | Persist a new technical note/decision directly into Telua's VectorDB (hidden when `TELUA_MCP_READ_ONLY=1`). |
 
-5. **Quick smoke tests:**
+5. **Token-Optimization & Precision Tips (for VS Code Copilot / Cursor):**
+   | Parameter | Recommendation |
+   |---|---|
+   | `n_results` | Use `2–3` for quick reference, or `4–8` when you want deeper multi-file context (default `4`, full untruncated chunks). |
+   | `aosp_version` | Always filter (e.g. `a16` / `a12`) so results never mix across AOSP shards. |
+   | `search_mode` | Use `keyword` for exact class/method symbols (instant BM25s), `hybrid` for semantic/architecture questions. |
+   | `source_id` | Call `list_knowledge_sources` once and filter to the exact repo when known (e.g. a single service repo). |
+
+6. **Quick smoke tests:**
    ```bash
    # HTTP MCP over IP:
    curl -s http://<SERVER_IP>:8788/mcp

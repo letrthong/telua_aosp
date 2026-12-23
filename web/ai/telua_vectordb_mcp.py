@@ -43,7 +43,11 @@ def _get_tool_definitions() -> List[Dict[str, Any]]:
             "description": (
                 "Search Telua's sharded local VectorDB (ChromaDB / Weaviate + BM25s hybrid search) "
                 "across indexed AOSP/Java/C++ codebases, design docs, and engineering skills. "
-                "Returns matching chunks with source metadata, shard key, score, and real file paths."
+                "Returns full matching chunks with rich metadata (source_id, project, aosp_version, shard, score, "
+                "symbol/lines, rel_path, and real abs_path). "
+                "Token & precision tips: use n_results=2-3 for quick reference (4-6 for deep analysis); "
+                "ALWAYS filter aosp_version (e.g. 'a16', 'a12') when known; use search_mode='keyword' for exact "
+                "class/method symbols and 'hybrid' for conceptual/semantic questions; filter source_id to narrow to one repo."
             ),
             "inputSchema": {
                 "type": "object",
@@ -54,8 +58,8 @@ def _get_tool_definitions() -> List[Dict[str, Any]]:
                     },
                     "n_results": {
                         "type": "integer",
-                        "description": "Number of chunks to return (default 6, max 25).",
-                        "default": 6,
+                        "description": "Number of chunks to return (default 4, max 25). Use 2-3 for quick lookup, 4-8 for rich context.",
+                        "default": 4,
                     },
                     "project": {
                         "type": "string",
@@ -63,17 +67,22 @@ def _get_tool_definitions() -> List[Dict[str, Any]]:
                     },
                     "aosp_version": {
                         "type": "string",
-                        "description": "Optional AOSP/version shard filter (e.g. 'a16', 'a14', 'shared').",
+                        "description": "Strongly recommended: AOSP/version shard filter (e.g. 'a16', 'a12', 'a14', 'shared') to avoid mixing shards.",
                     },
                     "source_id": {
                         "type": "string",
-                        "description": "Optional Knowledge Source ID filter (see list_knowledge_sources).",
+                        "description": "Optional Knowledge Source ID filter (call list_knowledge_sources to discover exact IDs).",
                     },
                     "search_mode": {
                         "type": "string",
                         "enum": ["hybrid", "vector", "keyword"],
-                        "description": "Search mode: 'hybrid' (default, Vector + BM25s RRF), 'vector' (semantic only), or 'keyword' (instant BM25s only).",
+                        "description": "Search mode: 'hybrid' (default, Vector + BM25s RRF for semantic questions), 'keyword' (instant BM25s for exact symbols/identifiers), or 'vector' (semantic only).",
                         "default": "hybrid",
+                    },
+                    "max_chars_per_chunk": {
+                        "type": "integer",
+                        "description": "Optional max characters per returned chunk (default 0 = full untruncated chunk for maximum Copilot context).",
+                        "default": 0,
                     },
                     "include_private": {
                         "type": "boolean",
@@ -198,9 +207,13 @@ def _exec_search_vectordb(args: Dict[str, Any]) -> str:
         raise ValueError("Missing required 'query' parameter.")
 
     try:
-        n_results = max(1, min(int(args.get("n_results", 6)), 25))
+        n_results = max(1, min(int(args.get("n_results", 4)), 25))
     except (TypeError, ValueError):
-        n_results = 6
+        n_results = 4
+    try:
+        max_chars = max(0, int(args.get("max_chars_per_chunk", 0) or 0))
+    except (TypeError, ValueError):
+        max_chars = 0
 
     project = str(args.get("project") or "").strip().lower()
     aosp_version = str(args.get("aosp_version") or "").strip().lower()
@@ -251,19 +264,40 @@ def _exec_search_vectordb(args: Dict[str, Any]) -> str:
     for i, rec in enumerate(recs, 1):
         meta = rec.get("meta") or {}
         shard = rec.get("shard") or meta.get("shard") or ""
-        src_name = meta.get("source_name") or meta.get("source_id") or meta.get("source") or "unknown"
+        src_id = meta.get("source_id") or ""
+        src_name = meta.get("source_name") or src_id or meta.get("source") or "unknown"
         rel_path = meta.get("rel_path") or meta.get("file") or ""
         abs_path = meta.get("abs_path") or ""
+        proj_m = meta.get("project") or ""
+        ver_m = meta.get("aosp_version") or ""
+        symbol_m = meta.get("symbol") or meta.get("method") or meta.get("class") or ""
+        line_start = meta.get("start_line") or meta.get("line_start")
+        line_end = meta.get("end_line") or meta.get("line_end")
         dist = rec.get("distance")
         score_str = f" | dist={dist:.4f}" if isinstance(dist, (int, float)) else ""
         header = f"[{i}] ({shard or 'default'}) {src_name}"
         if rel_path:
             header += f" — {rel_path}"
+        if line_start:
+            header += f":L{line_start}" + (f"-L{line_end}" if line_end else "")
         header += score_str
         lines = [header]
+        meta_parts = []
+        if src_id:
+            meta_parts.append(f"source_id={src_id}")
+        if proj_m:
+            meta_parts.append(f"project={proj_m}")
+        if ver_m:
+            meta_parts.append(f"aosp_version={ver_m}")
+        if symbol_m:
+            meta_parts.append(f"symbol={symbol_m}")
+        if meta_parts:
+            lines.append("Meta: " + " | ".join(meta_parts))
         if abs_path:
             lines.append(f"Path: {abs_path}")
         text = str(rec.get("text") or "").strip()
+        if max_chars > 0 and len(text) > max_chars:
+            text = text[:max_chars] + f"\n... [truncated at {max_chars} chars]"
         lines.append(text)
         blocks.append("\n".join(lines))
 
@@ -299,11 +333,24 @@ def _exec_list_knowledge_sources(args: Dict[str, Any]) -> str:
     enabled_only = bool(args.get("enabled_only", False))
     by_src = get_cached_skill_counts_by_source()
     usage = get_vectordb_disk_usage(refresh=False, allow_scan=False)
-    items = [
-        serialize_mcp_source(s, by_src, disk_usage=usage)
-        for s in get_all_configured_sources()
-        if (not enabled_only) or bool(s.get("enabled", True))
-    ]
+    items = []
+    for s in get_all_configured_sources():
+        if enabled_only and not bool(s.get("enabled", True)):
+            continue
+        ser = serialize_mcp_source(s, by_src, disk_usage=usage)
+        items.append({
+            "id": ser.get("id"),
+            "name": ser.get("name"),
+            "project": ser.get("project"),
+            "aosp_version": ser.get("aosp_version"),
+            "shard_key": ser.get("shard_key"),
+            "enabled": ser.get("enabled"),
+            "visibility": ser.get("visibility"),
+            "resolved_path": ser.get("resolved_path"),
+            "indexed_chunks": ser.get("indexed_chunks"),
+            "vectordb_size": ser.get("vectordb_size_human"),
+            "bm25_size": ser.get("bm25_size_human"),
+        })
     return json.dumps({"count": len(items), "sources": items}, indent=2, ensure_ascii=False)
 
 
