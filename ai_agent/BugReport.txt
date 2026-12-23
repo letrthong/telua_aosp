@@ -86,6 +86,13 @@ Add the new modules too: web/ai/sync_cleanup.py, hash_store.py and the other unt
 
 du -sh .
 -------------------------------------------------------------------------------------------
+Mẹo tối ưu token khi dùng MCP
+Tham số	Gợi ý
+n_results	Giảm xuống 2–3 khi chỉ cần tham khảo
+aosp_version	Luôn lọc (a16/a12) để không trả kết quả từ shard khác
+search_mode	keyword cho symbol chính xác, hybrid cho câu hỏi ngữ nghĩa
+source_id	Lọc đúng repo (vd chỉ da3_a16_oemcarservice)
+-------------------------------------------------------------------------------------------
 Module:   web/ai/agent_tools.py
 Location: BLOCKED_CMD_PATTERNS, _cmd_is_blocked
 
