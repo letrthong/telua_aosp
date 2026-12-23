@@ -61,7 +61,12 @@ Filename boost and method truncation: the two clearest ranking and coverage prob
 BM25 during sync: filter out deleted chunks and detect changes from other processes.
 Tuning and speed (alpha, per-shard BM25 ranking, cache, parallel search): only where the numbers justify it.
 -----------------------------------------------------------------------------
-
+The exception is security. From the code I read, the terminal endpoints have no login, and other users appear on this machine. I'd fix that before leaving the server running or sharing it with your team. "Very good" also isn't proven yet: the review was partial, the tests showed 17 failures and 5 errors, and search quality hasn't been benchmarked.
+If you only do three things:
+Add a token and a Host check to the web server, and remove the * origin on /mcp.
+Check your sync once it finishes, since my test run may have started a second one.
+Fix or explain the failing tests, after isolating them from your real database.
+----------------------------------------------------------------------------
 
 Module:   web/ai/agent_tools.py
 Location: BLOCKED_CMD_PATTERNS, _cmd_is_blocked
