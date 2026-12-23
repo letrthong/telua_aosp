@@ -266,3 +266,6 @@ sphinx/templates/api/_build
 sphinx/templates/minimal/_build
 sphinx/templates/review/_build
 uploads/
+
+# Local integration test override (personal LAN IP / tokens)
+tests/integration/conf_test.local.py
