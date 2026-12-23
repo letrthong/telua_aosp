@@ -92,7 +92,7 @@ AI_PROVIDERS_JSON_CANDIDATES = _ai_cfg_candidates("ai_providers.json")
 AI_PROVIDERS_TEMPLATE_CANDIDATES = _ai_cfg_candidates("ai_providers.template.json")
 
 DEFAULT_PROVIDER = "anthropic"
-DEFAULT_MODEL = "claude-sonnet-5-5"
+DEFAULT_MODEL = "claude-sonnet-5-6"
 DEFAULT_MAX_ITERATIONS = 16
 DEFAULT_MAX_TOOL_OUTPUT = 100000  # ~25,000 tokens per tool result fed back to the LLM
 
@@ -265,12 +265,22 @@ def _read_providers_json() -> list:
             providers.append(cloned)
             by_name[t_name] = cloned
         else:
-            # Non-destructively merge newly shipped template models (e.g. claude-sonnet-5-5)
-            # into existing user overlay providers without touching saved apiKey or custom models.
+            # Non-destructively merge newly shipped template models (e.g. claude-sonnet-5-6 / opus-5-6)
+            # into existing user overlay providers without touching saved apiKey or custom models,
+            # while pruning retired Claude 4.x entries (claude-sonnet-4*, claude-opus-4*).
             cur_p = by_name[t_name]
             cur_models = cur_p.get("models")
             if not isinstance(cur_models, list):
                 cur_models = []
+                cur_p["models"] = cur_models
+            if str(cur_p.get("apiType") or "").lower() == "anthropic" or str(cur_p.get("vendor") or "").lower() == "anthropic":
+                cur_models = [
+                    m for m in cur_models
+                    if not (
+                        isinstance(m, dict)
+                        and str(m.get("id") or "").strip().lower().startswith(("claude-sonnet-4", "claude-opus-4"))
+                    )
+                ]
                 cur_p["models"] = cur_models
             existing_ids = {
                 str(m.get("id") or "") for m in cur_models if isinstance(m, dict)
@@ -633,7 +643,7 @@ def _call_anthropic_http(messages, provider_entry, model_entry):
             "Missing Anthropic API key. Paste your key in ⚙ Config -> API Key & Provider, "
             "or set ANTHROPIC_API_KEY / TELUA_AI_API_KEY."
         )
-    model_id = model_entry.get("id") or model_entry.get("name") or "claude-sonnet-5-5"
+    model_id = model_entry.get("id") or model_entry.get("name") or "claude-sonnet-5-6"
 
     # Convert OpenAI-style tool schemas -> Anthropic tools format
     anthropic_tools = [

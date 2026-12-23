@@ -279,9 +279,7 @@ def record_ai_token_usage(
 _MODEL_PRICING_PER_1M = (
     # (substring_match, input_usd_per_1m, output_usd_per_1m)
     ("claude-opus-5", 15.0, 75.0),
-    ("claude-opus-4", 15.0, 75.0),
     ("claude-sonnet-5", 3.0, 15.0),
-    ("claude-sonnet-4", 3.0, 15.0),
     ("claude-3", 3.0, 15.0),
     ("claude-haiku", 0.80, 4.0),
     ("flash-lite", 0.10, 0.40),

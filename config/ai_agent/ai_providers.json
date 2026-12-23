@@ -4,14 +4,26 @@
     "apiType": "anthropic",
     "models": [
       {
+        "id": "claude-sonnet-5-6",
+        "name": "Claude Sonnet 5.6 (Best for Coding ⚡)",
+        "toolCalling": true,
+        "url": "https://api.anthropic.com/v1/messages"
+      },
+      {
+        "id": "claude-opus-5-6",
+        "name": "Claude Opus 5.6 (Deep Reasoning)",
+        "toolCalling": true,
+        "url": "https://api.anthropic.com/v1/messages"
+      },
+      {
         "id": "claude-sonnet-5-5",
-        "name": "Claude Sonnet 5.5 (Best for Coding ⚡)",
+        "name": "Claude Sonnet 5.5",
         "toolCalling": true,
         "url": "https://api.anthropic.com/v1/messages"
       },
       {
         "id": "claude-opus-5-5",
-        "name": "Claude Opus 5.5 (Deep Reasoning)",
+        "name": "Claude Opus 5.5",
         "toolCalling": true,
         "url": "https://api.anthropic.com/v1/messages"
       }
