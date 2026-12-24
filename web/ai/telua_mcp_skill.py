@@ -1919,10 +1919,13 @@ def get_skill_content(rel_path: str) -> Optional[dict]:
 
         # 4. Search by filename across files in this source
         if not target_file:
-            for f in base_dir.rglob("*.*"):
-                if f.name.lower() == clean_query.lower() or f.stem.lower() == clean_query.lower():
-                    target_file = f
-                    target_rel = f.relative_to(base_dir).as_posix()
+            # Pruned walk: never descends into .git/.repo/out/... (unlike rglob)
+            wanted = clean_query.lower()
+            for full, rel, _ext, _size, _mtime in _iter_source_files(base_dir):
+                file_name = rel.rsplit("/", 1)[-1].lower()
+                if wanted in (file_name, os.path.splitext(file_name)[0]):
+                    target_file = Path(full)
+                    target_rel = rel
                     break
 
         if target_file and target_file.is_file():

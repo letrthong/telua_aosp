@@ -2692,7 +2692,38 @@ def _tool_add_task_comment(args: dict) -> str:
         return f"[ERROR] {err}"
     return f"[SUCCESS] Added AI comment ({comment['id']}) to task {tid} ('{task['title'] if task else tid}')"
 
+_SKILL_LOOKUP_TIMEOUT_S = 5.0
+_SKILL_LOOKUP_PENDING: dict = {}
+
+
 def _tool_get_telua_skill(args: dict) -> str:
+    """Timeout guard: report NOT READY instead of blocking while skill sources are still being scanned."""
+    from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
+
+    key = str(args.get("name") or args.get("rel_path") or args.get("topic") or "").strip()
+    fut = _SKILL_LOOKUP_PENDING.get(key)
+    if fut is None:
+        pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="skill-lookup")
+        fut = pool.submit(_lookup_telua_skill, dict(args))
+        pool.shutdown(wait=False)
+        _SKILL_LOOKUP_PENDING[key] = fut
+    try:
+        result = fut.result(timeout=_SKILL_LOOKUP_TIMEOUT_S)
+    except FuturesTimeoutError:
+        return (
+            f"[NOT READY] Skill data is still loading (waited {int(_SKILL_LOOKUP_TIMEOUT_S)}s). "
+            "Do NOT retry in a loop — read the rule file directly with read_file from "
+            "repos/telua_skill/Java_Android/rules/, repos/telua_skill/Java_Android/examples/ "
+            "or repos/claude-code-java/skills/<skill>/SKILL.md."
+        )
+    except Exception as exc:
+        _SKILL_LOOKUP_PENDING.pop(key, None)
+        return f"[ERROR] skill lookup failed: {exc}"
+    _SKILL_LOOKUP_PENDING.pop(key, None)
+    return result
+
+
+def _lookup_telua_skill(args: dict) -> str:
     """Retrieve raw content of a specific Telua rule/skill/template (with smart keyword fallback)."""
     name = str(args.get("name") or args.get("rel_path") or args.get("topic") or "").strip()
     if not name:
