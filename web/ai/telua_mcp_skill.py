@@ -1927,6 +1927,8 @@ def get_skill_content(rel_path: str) -> Optional[dict]:
 
         if target_file and target_file.is_file():
             try:
+                # Raises ValueError when the resolved file is outside this skill source
+                target_file.resolve().relative_to(base_dir.resolve())
                 content = target_file.read_text(encoding="utf-8", errors="replace")
                 parts = target_rel.split("/")
                 if s_id == "claude_code_java" and parts[0] == "skills" and len(parts) > 1:

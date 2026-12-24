@@ -593,6 +593,11 @@ def _tool_read_file(args: dict) -> str:
         numbered_lines.append(formatted)
         char_count += len(formatted) + 1
 
+    if hit_char_limit:
+        if not numbered_lines:  # a single line longer than the limit
+            numbered_lines.append(f"{start_line:4d} | {selected_lines[0]}"[:max_chars])
+        actual_end = start_line + len(numbered_lines) - 1
+
     header = f"=== FILE: {rel} (Lines {start_line}-{actual_end} of {total_lines} total lines){snap_note} ==="
     body = "\n".join(numbered_lines)
 
