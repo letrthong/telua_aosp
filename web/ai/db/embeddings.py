@@ -129,15 +129,17 @@ def release_sync_bge_sessions() -> int:
 
 
 def _max_sync_bge_sessions() -> int:
-    """Compute a safe upper bound on simultaneous bge-m3 ONNX sessions (~2.5 GB each).
+    """Compute a safe upper bound on simultaneous bge-m3 ONNX sessions.
 
-    Uses at most ~35% of effective RAM budget (capped at 8 sessions = ~20 GB max) so
-    multi-shard sync NEVER approaches an 80 GB Linux process/user OOM kill threshold.
+    Real-world peak is ~5 GB/session (weights ~2.5 GB + attention arena for 1024-token
+    batches), NOT the ~2.5 GB earlier estimate — 8 concurrent sessions previously
+    overflowed the BFCArena during multi-shard sync. Budget at most ~35% of effective
+    RAM with a 2.5 GB/session accounting, capped at 6 sessions.
     """
     eff_gb = _effective_bge_ram_gb()
     if eff_gb < 24.0:
         return 1
-    return max(1, min(8, int((eff_gb * 0.35) // 2.5)))
+    return max(1, min(6, int((eff_gb * 0.35) // 2.5)))
 
 
 def _detect_free_ram_gb_fast() -> float:
@@ -186,6 +188,16 @@ def _create_bge_m3_session(model_p: Path, tok_p: Path, dedicated_worker: bool = 
     sess_opts = ort.SessionOptions()
     sess_opts.graph_optimization_level = ort.GraphOptimizationLevel.ORT_ENABLE_ALL
     sess_opts.execution_mode = ort.ExecutionMode.ORT_SEQUENTIAL
+    # Cap the per-session BFCArena growth: attention buffers for a 32x1024 batch peak
+    # at 4-8 GB per session; without a cap, 8 concurrent sessions balloon to 40-60 GB
+    # and transient alloc failures kill whole sync batches. enable_cpu_mem_arena=False
+    # would hurt latency, so instead the memory pattern (best-effort reuse) + small
+    # intra_op threads keep the working set bounded.
+    try:
+        sess_opts.add_session_config_entry("session.memory.enable_memory_arena_shrinkage", "1")
+        sess_opts.add_session_config_entry("memory.arena.extend_strategy", "kSameAsRequested")
+    except Exception:
+        pass
     cpus = max(2, os.cpu_count() or 4)
     if dedicated_worker:
         # Per-worker dedicated ONNX session: keep intra_op small so 8-16 workers scale linearly across cores
