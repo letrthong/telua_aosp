@@ -135,6 +135,11 @@ da3_a16_base
 🧩 12 shards
 ---------------------------------------------------------------------------
 Vẫn chưa kết nối được. Lần thử này (filter a16) hết thời gian chờ sau 20 giây, và tìm kiếm BM25 dự phòng cũng không có kết quả nào. Tool báo trạng thái DEGRADED, nghĩa là mô hình embedding cục bộ đang khởi động lạnh hoặc VectorDB đang bận. Mình sẽ không thử lại liên tục.
+
+2026-12-24 13:28:23.314475793 [E:onnxruntime:, sequential_executor.cc:677 ExecuteKernel] Non-zero status code returned while running FusedMatMul node. Name:'/encoder/layer.0/attention/self/MatMul/MatMulScaleFusion/' Status Message: /onnxruntime_src/onnxruntime/core/framework/bfc_arena.cc:360 void* onnxruntime::BFCArena::AllocateRawInternal(size_t, bool, onnxruntime::Stream*) Failed to allocate memory for requested buffer of size 446646272
+
+2026-12-24 13:28:25.323325886 [E:onnxruntime:, sequential_executor.cc:677 ExecuteKernel] Non-zero status code returned while running Add node. Name:'/encoder/layer.2/attention/self/Add' Status Message: /onnxruntime_src/onnxruntime/core/framework/bfc_arena.cc:360 void* onnxruntime::BFCArena::AllocateRawInternal(size_t, bool, onnxruntime::Stream*) Failed to allocate memory for requested buffer of size 322783232
+
 --------------------------------------------------------------------------------
 BUG-006 [P1][Reliability] [PARTIALLY MITIGATED — watchdog / gunicorn / api() timeout still OPEN]
 Web server resilience: auto-restart watchdog & frontend fetch timeout
