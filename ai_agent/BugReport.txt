@@ -110,7 +110,29 @@ nếu source nào lớn và generate lại thì nên update vô config là IS_SY
 [11:53:44] ⚡ Dispatched 648 chunks (13 batches) [aosp_aaos__a16__p8]
 [11:54:04] ❌ upsert[aosp_aaos__a16__p1]: [ONNXRuntimeError] : 1 : FAIL : Non-zero status code returned while running FusedMatMul node. Name:'/encoder/layer.6/attention/self/MatMul/MatMulScaleFu
 [11:54:04] ⚡ Dispatched 613 chunks (13 batches) [aosp_aaos__a16__p1]
+-----------------------------------------------------------------------
+da3_a16_services
+🔒 Private
+🏷️ aosp_aaos
+🏷️ A16
+3222 skills
+/home/etr1hc/da3_a16/android/qssi/packages/services/Car
+(30.0 MB)
+🗄️ VectorDB: /home/etr1hc/vectordb/shards/aosp_aaos__a16 (~639.3 MB)
+⚡ BM25s: /home/etr1hc/vectordb/shards/aosp_aaos__a16/bm25s (~1.5 MB)
+🧩 12 shards
 
+
+da3_a16_base
+🔒 Private
+🏷️ aosp_aaos
+🏷️ A16
+33156 skills
+/home/etr1hc/da3_a16/android/qssi/frameworks/base
+(338.2 MB)
+🗄️ VectorDB: /home/etr1hc/vectordb/shards/aosp_aaos__a16 (~3.2 GB)
+⚡ BM25s: /home/etr1hc/vectordb/shards/aosp_aaos__a16/bm25s (~8.0 MB)
+🧩 12 shards
 --------------------------------------------------------------------------------
 BUG-006 [P1][Reliability] [PARTIALLY MITIGATED — watchdog / gunicorn / api() timeout still OPEN]
 Web server resilience: auto-restart watchdog & frontend fetch timeout
