@@ -133,6 +133,8 @@ da3_a16_base
 🗄️ VectorDB: /home/etr1hc/vectordb/shards/aosp_aaos__a16 (~3.2 GB)
 ⚡ BM25s: /home/etr1hc/vectordb/shards/aosp_aaos__a16/bm25s (~8.0 MB)
 🧩 12 shards
+---------------------------------------------------------------------------
+Vẫn chưa kết nối được. Lần thử này (filter a16) hết thời gian chờ sau 20 giây, và tìm kiếm BM25 dự phòng cũng không có kết quả nào. Tool báo trạng thái DEGRADED, nghĩa là mô hình embedding cục bộ đang khởi động lạnh hoặc VectorDB đang bận. Mình sẽ không thử lại liên tục.
 --------------------------------------------------------------------------------
 BUG-006 [P1][Reliability] [PARTIALLY MITIGATED — watchdog / gunicorn / api() timeout still OPEN]
 Web server resilience: auto-restart watchdog & frontend fetch timeout
