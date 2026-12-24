@@ -147,6 +147,16 @@ Please specify which branch you want to rebase against.
 See git-pull(1) for details.
 
     git pull <remote> <branch>
+---------------------------------------------------------------------------
+Log key: START model=bge-m3 sources=7 shards=16 threads=24R/12E/16W batch=50 cap=64GB eff=64.0GB
+
+Chuỗi sự kiện:
+
+_auto_sync_concurrency() thấy 64GB RAM free + 80 CPU → chọn 12 embed workers.
+Nhưng _max_sync_bge_sessions() chỉ cho phép tối đa 8 ONNX session song song (ước tính ~2.5GB/session).
+Ước tính 2.5GB/session là sai lệch nghiêm trọng: với batch 16–32 × 1024 tokens (BGE-M3, 16 heads), buffer attention FusedMatMul peak 4–8GB/session (buffer 532MB, 686MB, 440MB trong log chính là các attention score buffer này).
+8 session × peak arena + 24 readers + 16 writers + ChromaDB + bazel build đang chạy song song (547% CPU) → BFCArena của ONNX không cấp phát được buffer → ONNXRuntimeError → batch embed fail → upsert[aosp_aaos__a16__p9] fail → server thậm chí đã chết (port 8788 không còn listen).
+Điểm yếu trong code: embed_texts_local_bge_m3() không có retry khi arena allocate fail — lỗi là tạm thời (phụ thuộc tải đồng thời), chỉ cần chia nhỏ batch là
 	
 --------------------------------------------------------------------------------
 BUG-006 [P1][Reliability] [PARTIALLY MITIGATED — watchdog / gunicorn / api() timeout still OPEN]

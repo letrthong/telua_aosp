@@ -282,20 +282,23 @@ def embed_texts_local_bge_m3(texts: List[str]) -> List[List[float]]:
     try:
         n = len(texts)
         high_ram = _effective_bge_ram_gb() >= 32.0
-        # Sort indices by text length to minimize padding waste per batch, then restore original order
-        indexed = sorted(((len(str(t or "")), idx, str(t or "")) for idx, t in enumerate(texts)), key=lambda x: x[0])
-        out_vecs: List[Optional[List[float]]] = [None] * n
-        pos = 0
-        while pos < n:
-            # Larger AVX/GEMM sub-batches on high-RAM servers (>=32GB: 32 short / 16 long; <32GB: 16 short / 8 long)
-            max_len_peek = indexed[min(n - 1, pos + 7)][0]
-            if high_ram:
-                batch_size = 32 if max_len_peek < 1200 else 16
+        # Scale sub-batch down when many pooled ONNX sessions embed concurrently:
+        # each session's attention arena peaks at 4-8 GB per 1024-token batch, so
+        # 8 concurrent sessions x batch-32 overflows the BFCArena (alloc failures).
+        if is_pooled:
+            with _BGE_POOL_LOCK:
+                active_sessions = max(1, _BGE_POOL_CREATED)
+            if active_sessions >= 6:
+                short_bs, long_bs = 8, 4
+            elif active_sessions >= 3:
+                short_bs, long_bs = 16, 8
             else:
-                batch_size = 16 if max_len_peek < 1200 else 8
-            slice_items = indexed[pos : pos + batch_size]
-            pos += len(slice_items)
-            batch = [item[2] for item in slice_items]
+                short_bs, long_bs = (32, 16) if high_ram else (16, 8)
+        else:
+            short_bs, long_bs = (32, 16) if high_ram else (16, 8)
+
+        def _sess_run_rows(batch: List[str]) -> List[List[float]]:
+            """Run one ONNX batch; on transient BFCArena alloc failure retry halved."""
             encs = tok.encode_batch(batch)
             input_ids = np.array([e.ids for e in encs], dtype=np.int64)
             attn_mask = np.array([e.attention_mask for e in encs], dtype=np.int64)
@@ -306,7 +309,19 @@ def embed_texts_local_bge_m3(texts: List[str]) -> List[List[float]]:
                 feeds["attention_mask"] = attn_mask
             if "token_type_ids" in input_names:
                 feeds["token_type_ids"] = np.zeros_like(input_ids, dtype=np.int64)
-            outputs = sess.run(None, feeds)
+            try:
+                outputs = sess.run(None, feeds)
+            except Exception as exc:
+                # "Failed to allocate" (BFCArena) is transient pressure when many sync
+                # sessions embed 1024-token batches at once — retry with halved batch.
+                retryable = len(batch) > 1 and (
+                    "allocate" in str(exc).lower()
+                    or "onnxruntime" in type(exc).__name__.lower()
+                )
+                if retryable:
+                    mid = len(batch) // 2
+                    return _sess_run_rows(batch[:mid]) + _sess_run_rows(batch[mid:])
+                raise
             hidden = outputs[0]
             # CLS pooling (standard for BGE-M3 dense embeddings)
             if hidden.ndim == 3:
@@ -316,8 +331,21 @@ def embed_texts_local_bge_m3(texts: List[str]) -> List[List[float]]:
             norms = np.linalg.norm(vecs, axis=1, keepdims=True)
             norms = np.where(norms == 0, 1.0, norms)
             vecs = vecs / norms
-            for item, row in zip(slice_items, vecs):
-                out_vecs[item[1]] = row.astype(float).tolist()
+            return [row.astype(float).tolist() for row in vecs]
+
+        # Sort indices by text length to minimize padding waste per batch, then restore original order
+        indexed = sorted(((len(str(t or "")), idx, str(t or "")) for idx, t in enumerate(texts)), key=lambda x: x[0])
+        out_vecs: List[Optional[List[float]]] = [None] * n
+        pos = 0
+        while pos < n:
+            # Length-sorted batches: short chunks use larger AVX/GEMM sub-batches
+            max_len_peek = indexed[min(n - 1, pos + 7)][0]
+            batch_size = short_bs if max_len_peek < 1200 else long_bs
+            slice_items = indexed[pos : pos + batch_size]
+            pos += len(slice_items)
+            rows = _sess_run_rows([item[2] for item in slice_items])
+            for item, row in zip(slice_items, rows):
+                out_vecs[item[1]] = row
         return [v if v is not None else [] for v in out_vecs]
     finally:
         if is_pooled:
