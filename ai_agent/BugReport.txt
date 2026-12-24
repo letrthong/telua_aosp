@@ -101,7 +101,15 @@ Suggested fix:
 -----------------------------------------------------------------------------------
 skill src nên ưu tiên tạo va sync vectordb trước
 nếu source nào lớn và generate lại thì nên update vô config là IS_SYCN , hoặc xong thì READY hay SYN để AI biết và nêu sync lần đầu thì có thể trả về kiểu không hỗ trơ
-
+----------------------------------
+[11:52:20] ❌ upsert[aosp_aaos__a16__p9]: [ONNXRuntimeError] : 1 : FAIL : Non-zero status code returned while running Add node. Name:'/encoder/layer.2/attention/self/Add' Status Message: /onnxru
+[11:52:20] 💾 Checkpointed 2,398 file hashes to disk
+[11:52:20] ⚡ Dispatched 1328 chunks (27 batches) [aosp_aaos__a16__p9]
+[11:53:44] ❌ upsert[aosp_aaos__a16__p8]: [ONNXRuntimeError] : 1 : FAIL : Non-zero status code returned while running Add node. Name:'/encoder/layer.6/attention/self/Add' Status Message: /onnxru
+[11:53:44] 💾 Checkpointed 2,440 file hashes to disk
+[11:53:44] ⚡ Dispatched 648 chunks (13 batches) [aosp_aaos__a16__p8]
+[11:54:04] ❌ upsert[aosp_aaos__a16__p1]: [ONNXRuntimeError] : 1 : FAIL : Non-zero status code returned while running FusedMatMul node. Name:'/encoder/layer.6/attention/self/MatMul/MatMulScaleFu
+[11:54:04] ⚡ Dispatched 613 chunks (13 batches) [aosp_aaos__a16__p1]
 
 --------------------------------------------------------------------------------
 BUG-006 [P1][Reliability] [PARTIALLY MITIGATED — watchdog / gunicorn / api() timeout still OPEN]
