@@ -1544,6 +1544,7 @@ function vscodeWireEvents() {
     if (sEl) sEl.value = "";
     vscodeUpdateRootPathLabel();
     vscodeSaveSession();
+    vscodeSyncActiveRootToAI(true);
     await vscodeLoadDir("");
   });
 
@@ -2622,6 +2623,7 @@ function vscodeRenderSavedCustomWorkspaces() {
       vscodeState.dirCache.clear();
       await vscodeLoadInfo(chip.dataset.wsId);
       vscodeSaveSession();
+      vscodeSyncActiveRootToAI(true);
     });
   });
   list.querySelectorAll(".vscode-saved-ws-del").forEach((btn) => {
@@ -2649,6 +2651,7 @@ async function vscodeAddAndOpenFolder(dirPath, label = "") {
     vscodeState.dirCache.clear();
     await vscodeLoadInfo(res.workspace.id);
     vscodeSaveSession();
+    vscodeSyncActiveRootToAI(true);
     toast("Workspace Opened 📂", `Đã mở ${res.workspace.path}`, "ok", 3000);
   } catch (err) {
     toast("Open Folder Failed ❌", err.message, "danger", 5000);
@@ -3323,7 +3326,7 @@ function vscodeActivateTabUI() {
   vscodeUpdateButtonsAndStatus();
   vscodeUpdateCursorPos();
   vscodePrefetchSymbols(tab);
-  vscodeSyncAIContext(false);
+  vscodeSyncAIContext(false, true);
   vscodeScheduleDiagnostics(true);
 }
 
@@ -4976,8 +4979,33 @@ function vscodeInsertAutoImport(fqn) {
    ============================================================================== */
 let _vscodeAiSyncTimer = null;
 let _vscodeLastAutoTarget = "";
+const _VSCODE_AI_TARGET_KEY = "telua_web_ai_target_path";
 
-function vscodeSyncAIContext(immediate = false) {
+function vscodeSyncTargetPathToAI(newPath, force = false) {
+  const clean = String(newPath || "").trim();
+  if (!clean) return;
+  const targetInput = $("#ai-target-file");
+  if (!targetInput) return;
+  const curVal = (targetInput.value || "").trim();
+  if (force || !curVal || curVal === _vscodeLastAutoTarget) {
+    targetInput.value = clean;
+    _vscodeLastAutoTarget = clean;
+    try {
+      localStorage.setItem(_VSCODE_AI_TARGET_KEY, clean);
+    } catch { /* ignore storage errors */ }
+  }
+}
+
+function vscodeSyncActiveRootToAI(force = true) {
+  const activeRootObj = (vscodeState.roots || []).find((r) => r.id === vscodeState.activeRoot);
+  const rootPath = String(activeRootObj?.path || "").replace(/[\\/]+$/, "");
+  if (rootPath) {
+    vscodeSyncTargetPathToAI(rootPath, force);
+  }
+  vscodeSyncAIContext(true, false);
+}
+
+function vscodeSyncAIContext(immediate = false, forceTargetSync = false) {
   const tab = vscodeGetActiveTab();
   const ta = $("#vscode-textarea");
   const chip = $("#ai-vscode-link-chip");
@@ -4997,7 +5025,9 @@ function vscodeSyncAIContext(immediate = false) {
     }
   }
 
-  const rootObj = tab ? vscodeState.roots.find((r) => r.id === tab.root) : null;
+  const activeRootObj = (vscodeState.roots || []).find((r) => r.id === vscodeState.activeRoot);
+  const activeRootPath = String(activeRootObj?.path || "").replace(/[\\/]+$/, "");
+  const rootObj = tab ? vscodeState.roots.find((r) => r.id === tab.root) : activeRootObj;
   const rootBase = String(rootObj?.path || "").replace(/[\\/]+$/, "");
   const cleanRel = String(tab?.path || "").replace(/^\/+/, "");
   const fullPath = tab
@@ -5017,18 +5047,18 @@ function vscodeSyncAIContext(immediate = false) {
     }
   }
 
-  const targetInput = $("#ai-target-file");
-  if (targetInput && tab) {
-    const curVal = (targetInput.value || "").trim();
-    if (!curVal || curVal === _vscodeLastAutoTarget) {
-      targetInput.value = fullPath;
-      _vscodeLastAutoTarget = fullPath;
-    }
+  const tabMatchesActiveRoot = Boolean(tab && (!vscodeState.activeRoot || tab.root === vscodeState.activeRoot));
+  if (tabMatchesActiveRoot && fullPath) {
+    vscodeSyncTargetPathToAI(fullPath, forceTargetSync);
+  } else if (activeRootPath) {
+    vscodeSyncTargetPathToAI(activeRootPath, forceTargetSync);
   }
 
   const send = () => {
     const payload = tab
       ? {
+        active_root: vscodeState.activeRoot || tab.root,
+        active_root_path: activeRootPath || rootBase,
         active_file: {
           root: tab.root,
           root_path: rootBase,
@@ -5052,7 +5082,12 @@ function vscodeSyncAIContext(immediate = false) {
             : t.path;
         }),
       }
-      : { active_file: null, open_files: [] };
+      : {
+        active_root: vscodeState.activeRoot || "",
+        active_root_path: activeRootPath,
+        active_file: null,
+        open_files: [],
+      };
 
     fetch("/api/code/ai-context", {
       method: "POST",
