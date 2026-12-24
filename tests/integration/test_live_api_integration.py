@@ -68,6 +68,26 @@ class TestLiveTeluaWebApiAndMcp(unittest.TestCase):
         self.assertTrue(body_ai.get("ok"))
         self.assertIn("providers", body_ai)
 
+    def test_1b_api_health_payload_fields(self):
+        """GET /api/health — lightweight liveness probe with expected payload."""
+        t0 = time.monotonic()
+        st, _h, body = _http_req(f"{self.base_url}/api/health")
+        elapsed = time.monotonic() - t0
+        self.assertEqual(st, 200)
+        self.assertIsInstance(body, dict)
+        self.assertTrue(body.get("ok"))
+        self.assertEqual(body.get("status"), "healthy")
+        self.assertEqual(body.get("tool"), "telua_web")
+        self.assertIsInstance(body.get("version"), str)
+        self.assertTrue(body.get("version"))
+        self.assertIsInstance(body.get("uptime_s"), int)
+        self.assertGreaterEqual(body.get("uptime_s"), 0)
+        self.assertIsInstance(body.get("threads_active"), int)
+        self.assertGreater(body.get("threads_active"), 0)
+        self.assertIsInstance(body.get("time"), int)
+        # Lightweight probe must respond fast (non-blocking, no disk/ADB scans)
+        self.assertLess(elapsed, 3.0, f"/api/health too slow: {elapsed:.2f}s")
+
     def test_2_vectordb_config_and_chroma_status(self):
         st_vdb, _h, body_vdb = _http_req(f"{self.base_url}/api/ai/vectordb")
         self.assertEqual(st_vdb, 200)
@@ -205,6 +225,61 @@ class TestLiveTeluaWebApiAndMcp(unittest.TestCase):
         txt = body_m["result"]["content"][0]["text"]
         self.assertIn("Mode: hybrid", txt)
 
+    def test_5b_live_vectordb_vector_query_api_and_mcp(self):
+        """Verify live pure Vector (embedding) search via /api/ai/chroma/query and HTTP /mcp."""
+        # 1. Direct HTTP API: POST /api/ai/chroma/query with search_mode=vector
+        # Query targets the telua_skill knowledge source (Java/Android & AAOS examples)
+        st_q, _h, body_q = _http_req(
+            f"{self.base_url}/api/ai/chroma/query",
+            {"query": "onCarAudioUpdated CarAudioManager service connect disconnect", "n_results": 3, "search_mode": "vector"},
+            method="POST",
+            timeout=30,
+        )
+        self.assertEqual(st_q, 200)
+        self.assertTrue(body_q.get("ok"))
+        records = body_q.get("records")
+        self.assertIsInstance(records, list)
+        self.assertLessEqual(len(records), 3)
+        for rec in records:
+            self.assertIsInstance(rec, dict)
+            # Each record must carry minimal metadata for identification
+            # (metadata lives under rec["meta"], e.g. abs_path / rel_path / source)
+            meta = rec.get("meta") or {}
+            self.assertTrue(
+                meta.get("abs_path") or meta.get("rel_path") or meta.get("source"),
+                f"Record missing path metadata: {rec.get('id')}",
+            )
+            self.assertIsInstance(rec.get("text"), str)
+            self.assertTrue(rec.get("text"), f"Record has empty text: {rec.get('id')}")
+            self.assertIsInstance(rec.get("shard"), str)
+            self.assertTrue(rec.get("shard"), f"Record missing shard: {rec.get('id')}")
+        self.assertIsInstance(body_q.get("shards_queried"), list)
+
+        # 2. HTTP MCP: search_vectordb in pure vector mode (tests real embedding model end-to-end)
+        st_m, _h, body_m = _http_req(
+            self.mcp_url,
+            {
+                "jsonrpc": "2.0",
+                "id": 6,
+                "method": "tools/call",
+                "params": {
+                    "name": "search_vectordb",
+                    "arguments": {
+                        "query": "onCarAudioUpdated CarAudioManager service connect disconnect",
+                        "search_mode": "vector",
+                        "n_results": 3,
+                    },
+                },
+            },
+            method="POST",
+            headers=self.auth_headers,
+            timeout=30,
+        )
+        self.assertEqual(st_m, 200)
+        self.assertFalse(body_m["result"]["isError"], body_m["result"]["content"][0]["text"])
+        txt = body_m["result"]["content"][0]["text"]
+        self.assertIn("Mode: vector", txt)
+
     def test_6_sync_status_readonly_endpoint(self):
         """Read-only check of GET /api/ai/mcp/sync/status (never triggers sync on live server)."""
         st, _h, body = _http_req(f"{self.base_url}/api/ai/mcp/sync/status")
@@ -213,6 +288,156 @@ class TestLiveTeluaWebApiAndMcp(unittest.TestCase):
         prog = body.get("progress") if isinstance(body.get("progress"), dict) else body
         self.assertIn("running", prog)
         self.assertIn("phase", prog)
+
+    def test_7_concurrent_vector_queries_10_threads(self):
+        """Fire 10 concurrent threads mixing REST /api/ai/chroma/query and MCP search_vectordb.
+
+        Verifies the live server handles parallel vector searches without errors,
+        timeouts, or corrupted responses (thread-safety of embedding + Chroma + BM25s).
+        """
+        import concurrent.futures
+
+        n_threads = 10
+        queries = [
+            "onCarAudioUpdated CarAudioManager service connect disconnect",
+            "audio focus management in car service",
+            "telua build deploy aosp",
+        ]
+
+        def worker(i: int):
+            """Each thread alternates between REST API and MCP vector search."""
+            q = queries[i % len(queries)]
+            if i % 2 == 0:
+                # REST API vector query
+                st, _h, body = _http_req(
+                    f"{self.base_url}/api/ai/chroma/query",
+                    {"query": q, "n_results": 2, "search_mode": "vector"},
+                    method="POST",
+                    timeout=60,
+                )
+                return ("rest", i, st, body)
+            # MCP tools/call vector search
+            st, _h, body = _http_req(
+                self.mcp_url,
+                {
+                    "jsonrpc": "2.0",
+                    "id": 100 + i,
+                    "method": "tools/call",
+                    "params": {
+                        "name": "search_vectordb",
+                        "arguments": {"query": q, "search_mode": "vector", "n_results": 2},
+                    },
+                },
+                method="POST",
+                headers=self.auth_headers,
+                timeout=60,
+            )
+            return ("mcp", i, st, body)
+
+        t0 = time.monotonic()
+        with concurrent.futures.ThreadPoolExecutor(max_workers=n_threads) as pool:
+            futures = [pool.submit(worker, i) for i in range(n_threads)]
+            results = [f.result(timeout=90) for f in futures]  # raises if a thread crashed
+        elapsed = time.monotonic() - t0
+
+        self.assertEqual(len(results), n_threads)
+        for kind, i, st, body in results:
+            self.assertEqual(st, 200, f"{kind} thread {i} got status {st}")
+            if kind == "rest":
+                self.assertTrue(body.get("ok"), f"REST thread {i}: ok flag missing")
+                self.assertIsInstance(body.get("records"), list)
+                self.assertLessEqual(len(body["records"]), 2)
+            else:
+                self.assertFalse(body["result"]["isError"], f"MCP thread {i}: isError")
+                self.assertIn("Mode: vector", body["result"]["content"][0]["text"])
+
+        print(f"\n[concurrency] {n_threads} parallel vector queries done in {elapsed:.2f}s "
+              f"({elapsed / n_threads:.2f}s/thread avg)")
+
+    def test_8_concurrent_1000_threads_with_delay(self):
+        """Stress test: 1000 concurrent threads with random stagger delay (0-50ms).
+
+        Mixes REST /api/ai/chroma/query and MCP search_vectordb (vector mode).
+        Verifies the server stays stable under high concurrency: no errors,
+        no timeouts, no connection resets. Threads are staggered with a small
+        random delay to simulate realistic bursty client traffic.
+        """
+        import concurrent.futures
+        import random
+
+        n_threads = 1000
+        max_workers = 100  # cap in-flight connections; 1000 tasks queued
+        queries = [
+            "onCarAudioUpdated CarAudioManager service connect disconnect",
+            "audio focus management in car service",
+            "telua build deploy aosp",
+            "CarAudioConnectionSharingTemplate",
+        ]
+
+        def worker(i: int):
+            # Random stagger delay 0-50ms to simulate bursty real-world traffic
+            time.sleep(random.uniform(0, 0.05))
+            q = queries[i % len(queries)]
+            if i % 2 == 0:
+                st, _h, body = _http_req(
+                    f"{self.base_url}/api/ai/chroma/query",
+                    {"query": q, "n_results": 2, "search_mode": "vector"},
+                    method="POST",
+                    timeout=120,
+                )
+                return ("rest", i, st, body)
+            st, _h, body = _http_req(
+                self.mcp_url,
+                {
+                    "jsonrpc": "2.0",
+                    "id": 1000 + i,
+                    "method": "tools/call",
+                    "params": {
+                        "name": "search_vectordb",
+                        "arguments": {"query": q, "search_mode": "vector", "n_results": 2},
+                    },
+                },
+                method="POST",
+                headers=self.auth_headers,
+                timeout=120,
+            )
+            return ("mcp", i, st, body)
+
+        t0 = time.monotonic()
+        errors = []
+        with concurrent.futures.ThreadPoolExecutor(max_workers=max_workers) as pool:
+            futures = [pool.submit(worker, i) for i in range(n_threads)]
+            results = []
+            for f in concurrent.futures.as_completed(futures):
+                try:
+                    results.append(f.result(timeout=180))
+                except Exception as exc:
+                    errors.append(repr(exc))
+        elapsed = time.monotonic() - t0
+
+        # Allow a tiny failure budget (0.5%) for socket-level flakiness under
+        # extreme concurrency; anything above that means a real server problem.
+        max_allowed_errors = n_threads // 200
+        self.assertLessEqual(
+            len(errors), max_allowed_errors,
+            f"Too many thread failures ({len(errors)}): {errors[:5]}",
+        )
+        self.assertGreater(len(results), 0)
+
+        ok = sum(1 for kind, _i, st, _b in results if st == 200)
+        self.assertEqual(ok, len(results), f"Some requests returned non-200: "
+                         f"{[(k, i, st) for k, i, st, _b in results if st != 200][:5]}")
+
+        for kind, i, st, body in results:
+            if kind == "rest":
+                self.assertTrue(body.get("ok"), f"REST thread {i}: ok flag missing")
+                self.assertIsInstance(body.get("records"), list)
+            else:
+                self.assertFalse(body["result"]["isError"], f"MCP thread {i}: isError")
+
+        rps = len(results) / elapsed if elapsed > 0 else 0
+        print(f"\n[stress] {len(results)}/{n_threads} queries OK in {elapsed:.2f}s "
+              f"({rps:.1f} req/s, {len(errors)} errors)")
 
 
 if __name__ == "__main__":
