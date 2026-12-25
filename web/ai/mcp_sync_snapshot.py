@@ -164,6 +164,7 @@ def can_use_source_snapshot(
     cur_chunker_v: int,
     has_retry_entries: bool,
     source_is_ready: bool,
+    cur_exts_sig: str = "",
 ) -> bool:
     """Safety gate: allow fast-skipping unchanged sources/subfolders only when state is consistent."""
     if not source_is_ready or has_retry_entries or not isinstance(prev_snap, dict):
@@ -173,5 +174,7 @@ def can_use_source_snapshot(
     if int(prev_snap.get("parts") or 1) != int(cur_parts or 1):
         return False
     if int(prev_snap.get("cv") or 0) != int(cur_chunker_v or 0):
+        return False
+    if cur_exts_sig and str(prev_snap.get("exts_sig") or "") != cur_exts_sig:
         return False
     return bool(prev_snap.get("git_head") or isinstance(prev_snap.get("dirs"), dict))

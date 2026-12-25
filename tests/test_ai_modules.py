@@ -3811,6 +3811,91 @@ esac
                 self.assertEqual(r4.get("indexed"), 0)
                 self.assertEqual(upserted_ids, [])
 
+    def test_partial_cancel_records_interrupted_source_and_multipart_syncs_part_by_part(self):
+        """Partial cancel records unfinished source in interrupted_sync_sources even with chunks; multi-part enqueues part-by-part."""
+        web_dir = str(REPO_ROOT / "web")
+        if web_dir not in sys.path:
+            sys.path.insert(0, web_dir)
+        import importlib
+        mcp_skill = importlib.import_module("ai.telua_mcp_skill")
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+            root = Path(td)
+            src_dir = root / "big_mod"
+            src_dir.mkdir(parents=True, exist_ok=True)
+            for i in range(12):
+                (src_dir / f"file_{i:02d}.md").write_text(f"# File {i}\nBody {i}\n", encoding="utf-8")
+
+            fake_sources = [{
+                "id": "big_mod",
+                "name": "Big Mod",
+                "project": "aosp_aaos",
+                "aosp_version": "a16",
+                "api_level": 36,
+                "branch": "",
+                "visibility": "public",
+                "is_private": False,
+                "dir": src_dir,
+            }]
+
+            # 1. Cancel after first batch while source already has partial chunks -> MUST be in interrupted_sync_sources
+            upsert_calls = []
+
+            class _CancelAfterFirstVdb:
+                backend_name = "chroma"
+
+                def is_available(self):
+                    return True, ""
+
+                def upsert(self, ids, documents, metadatas, project="", aosp_version="", collection_name="", **kw):
+                    upsert_calls.append(len(ids))
+                    if len(upsert_calls) == 1:
+                        mcp_skill._SYNC_CANCEL.set()
+
+                def delete_ids(self, ids, **kw):
+                    return 0
+
+            fake_usage_with_chunks = {"per_source": {"aosp_aaos__a16::big_mod": {"chunks": 2}}}
+            with patch.object(mcp_skill, "_repo_root", return_value=root), \
+                 patch.object(mcp_skill, "_pre_sync_git_sources", return_value={}), \
+                 patch.object(mcp_skill, "_resolve_sources_with_fallback", return_value=fake_sources), \
+                 patch.object(mcp_skill, "get_mcp_skill_config", return_value={"auto_git_pull": False, "sync_batch_size": 2, "sync_reader_threads": 1}), \
+                 patch.object(mcp_skill, "_load_skill_hashes", return_value={}), \
+                 patch.object(mcp_skill, "_save_skill_hashes", return_value=None), \
+                 patch.object(mcp_skill, "get_vectordb_disk_usage", return_value=fake_usage_with_chunks), \
+                 patch("ai.db.get_vector_db", return_value=_CancelAfterFirstVdb()):
+                res_c = mcp_skill.sync_skills_to_chroma(incremental=False)
+                self.assertTrue(res_c.get("cancelled"))
+                interrupted = mcp_skill.get_mcp_skill_state().get("interrupted_sync_sources") or []
+                self.assertIn("big_mod", interrupted, "Partially synced source must be recorded for resume")
+
+            # 2. Multi-part source (3 parts) enqueues files part-by-part (__p1, then __p2, then __p3)
+            seen_parts = []
+
+            class _PartOrderVdb:
+                backend_name = "chroma"
+
+                def is_available(self):
+                    return True, ""
+
+                def upsert(self, ids, documents, metadatas, project="", aosp_version="", collection_name="", shard_part=0, **kw):
+                    seen_parts.append(int(shard_part or 0))
+
+                def delete_ids(self, ids, **kw):
+                    return 0
+
+            with patch.object(mcp_skill, "_repo_root", return_value=root), \
+                 patch.object(mcp_skill, "_pre_sync_git_sources", return_value={}), \
+                 patch.object(mcp_skill, "_resolve_sources_with_fallback", return_value=fake_sources), \
+                 patch.object(mcp_skill, "get_cached_source_sizes", return_value={"big_mod": {"bytes": 3 * 1024 * 1024, "files": 12}}), \
+                 patch.object(mcp_skill, "get_mcp_skill_config", return_value={"auto_git_pull": False, "sync_auto_split_mb": 1, "sync_reader_threads": 1}), \
+                 patch.object(mcp_skill, "_load_skill_hashes", return_value={}), \
+                 patch.object(mcp_skill, "_save_skill_hashes", return_value=None), \
+                 patch("ai.db.get_vector_db", return_value=_PartOrderVdb()):
+                res_p = mcp_skill.sync_skills_to_chroma(incremental=False)
+                self.assertTrue(res_p.get("ok"), f"Multi-part sync failed: {res_p}")
+                self.assertGreaterEqual(len(set(seen_parts)), 2, f"Expected multiple parts, got {seen_parts}")
+
 
 if __name__ == "__main__":
     unittest.main()

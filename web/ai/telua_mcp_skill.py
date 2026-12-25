@@ -2875,6 +2875,7 @@ def _run_sync_pipeline(
     prev_snapshots: Dict[str, dict] = dict(prev_st_snap.get("source_snapshots") or {}) if isinstance(prev_st_snap.get("source_snapshots"), dict) else {}
     prev_sync_statuses = get_source_sync_statuses()
     new_snapshots: Dict[str, dict] = {}
+    cur_exts_sig = hashlib.md5(",".join(sorted(SKILL_VALID_EXTS)).encode("utf-8")).hexdigest()[:12]
 
     def _source_has_retry_or_missing_hashes(sid_chk: str) -> Tuple[bool, bool]:
         pfx = f"skill_{sid_chk}_"
@@ -2966,6 +2967,7 @@ def _run_sync_pipeline(
                         cur_chunker_v=CHUNKER_VERSION,
                         has_retry_entries=has_retry_h,
                         source_is_ready=is_ready_prev,
+                        cur_exts_sig=cur_exts_sig,
                     )
                 )
 
@@ -3005,6 +3007,7 @@ def _run_sync_pipeline(
                 seen_ids: set = set()
                 skipped_dirs = 0
                 skipped_files_fast = 0
+                to_enqueue: List[Tuple[str, str, str, int, float]] = []
                 for rel_dir, d_files in files_by_dir.items():
                     if stopped():
                         return
@@ -3023,16 +3026,28 @@ def _run_sync_pipeline(
                         skipped_dirs += 1
                         skipped_files_fast += d_cnt
                         continue
-                    for full, rel, ext, size, mtime in d_files:
+                    to_enqueue.extend(d_files)
+
+                # For auto-split sources (e.g. 300 MB -> 10 shards __p1..__p10), enqueue files
+                # part-by-part (__p1 first, then __p2, ...) so each shard finishes quickly and
+                # remains immediately queryable with zero lock contention on the other parts.
+                if cur_parts > 1 and len(to_enqueue) > 1:
+                    to_enqueue.sort(key=lambda f: (_zlib.crc32(f[1].encode("utf-8")) % cur_parts) + 1)
+                    _prog_event(
+                        f"🧩 {sid}: syncing {len(to_enqueue):,} file(s) part-by-part across {cur_parts} shards "
+                        f"(__p1..__p{cur_parts})"
+                    )
+
+                for full, rel, ext, size, mtime in to_enqueue:
+                    if sid:
+                        with src_track_lock:
+                            src_pending[sid] = src_pending.get(sid, 0) + 1
+                    if not put(file_q, (src, full, rel, ext, size, mtime)):
                         if sid:
                             with src_track_lock:
-                                src_pending[sid] = src_pending.get(sid, 0) + 1
-                        if not put(file_q, (src, full, rel, ext, size, mtime)):
-                            if sid:
-                                with src_track_lock:
-                                    src_pending[sid] = max(0, src_pending.get(sid, 0) - 1)
-                            return
-                        _prog_inc(files_discovered=1, bytes_discovered=size)
+                                src_pending[sid] = max(0, src_pending.get(sid, 0) - 1)
+                        return
+                    _prog_inc(files_discovered=1, bytes_discovered=size)
 
                 if skipped_dirs > 0:
                     _prog_event(f"⚡ {sid}: skipped {skipped_dirs} unchanged subfolder(s) ({skipped_files_fast:,} files)")
@@ -3044,6 +3059,7 @@ def _run_sync_pipeline(
                             "model": embed_model_now,
                             "parts": cur_parts,
                             "cv": CHUNKER_VERSION,
+                            "exts_sig": cur_exts_sig,
                             "git_head": (git_fp["head"] if (git_fp and git_fp.get("clean")) else ""),
                             "dirs": dir_hashes,
                         }
@@ -3534,23 +3550,37 @@ def _run_sync_pipeline(
         state_payload["interrupted_sync_sources"] = []
         save_mcp_skill_state(state_payload)
     else:
-        # Mark interrupted sources clearly instead of leaving them stuck in IS_SYNC forever
+        # Mark interrupted sources clearly instead of leaving them stuck in IS_SYNC forever.
+        # Any source NOT in `src_marked_done` (e.g. stopped at 10/30 MB) is ALWAYS recorded in
+        # `interrupted_sync_sources` so the next startup sync resumes the remaining files using
+        # the checkpointed file hashes — even when partial chunks already exist on disk.
         per_src_now = (db_usage or {}).get("per_source") or {}
         end_statuses = {}
         interrupted_ids = []
+        completed_snaps = {}
         for s in sources:
             sid = str(s.get("id") or "")
             if not sid:
                 continue
+            is_fully_done = sid in src_marked_done
             has_chunks = any(k.endswith(f"::{sid}") and int((v or {}).get("chunks") or 0) > 0 for k, v in per_src_now.items())
-            end_statuses[sid] = SOURCE_SYNC_READY if has_chunks else (SOURCE_SYNC_NOT_SYNCED if cancelled else SOURCE_SYNC_ERROR)
-            if end_statuses[sid] != SOURCE_SYNC_READY:
+            if is_fully_done:
+                end_statuses[sid] = SOURCE_SYNC_READY
+                if sid in new_snapshots:
+                    completed_snaps[sid] = new_snapshots[sid]
+            else:
+                end_statuses[sid] = SOURCE_SYNC_READY if has_chunks else (SOURCE_SYNC_NOT_SYNCED if cancelled else SOURCE_SYNC_ERROR)
                 interrupted_ids.append(sid)
         set_source_sync_statuses(end_statuses)
-        # Persist the not-finished sources so the next startup sync can RESUME only
-        # these instead of re-walking the whole configured list.
+        # Persist the not-finished sources (and snapshots of any sources that DID finish cleanly)
         try:
-            save_mcp_skill_state({"interrupted_sync_sources": interrupted_ids})
+            state_upd: dict = {"interrupted_sync_sources": interrupted_ids}
+            if completed_snaps:
+                prev_st_i = get_mcp_skill_state()
+                merged_snaps_i = dict(prev_st_i.get("source_snapshots") or {}) if isinstance(prev_st_i.get("source_snapshots"), dict) else {}
+                merged_snaps_i.update(completed_snaps)
+                state_upd["source_snapshots"] = merged_snaps_i
+            save_mcp_skill_state(state_upd)
         except Exception:
             pass
     invalidate_skill_scan_cache()
