@@ -3695,6 +3695,122 @@ esac
                     root_lg.removeHandler(h)
                 ai_log._INITIALIZED = False
 
+    def test_folder_snapshot_skip_git_fast_path_and_xml_support(self):
+        """Incremental sync indexes .xml, skips unchanged subfolders via snapshot, and skips unchanged clean Git repos."""
+        web_dir = str(REPO_ROOT / "web")
+        if web_dir not in sys.path:
+            sys.path.insert(0, web_dir)
+        import importlib
+        import time as _time
+        mcp_skill = importlib.import_module("ai.telua_mcp_skill")
+        snap_mod = importlib.import_module("ai.mcp_sync_snapshot")
+
+        self.assertIn(".xml", mcp_skill.SKILL_VALID_EXTS)
+
+        upserted_ids = []
+        saved_hashes = {}
+
+        class _CountingVdb:
+            backend_name = "chroma"
+
+            def is_available(self):
+                return True, ""
+
+            def upsert(self, ids, documents, metadatas, project="", aosp_version="", collection_name="", **kw):
+                upserted_ids.extend(ids)
+
+            def delete_ids(self, ids, project="", aosp_version="", collection_name="", **kw):
+                return 0
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+            root = Path(td)
+            src_dir = root / "my_tree"
+            (src_dir / "sub_a").mkdir(parents=True, exist_ok=True)
+            (src_dir / "sub_b").mkdir(parents=True, exist_ok=True)
+            f_xml = src_dir / "sub_a" / "car_audio_configuration.xml"
+            f_md = src_dir / "sub_b" / "guide.md"
+            f_xml.write_text("<carAudioConfiguration version='2'/>\n", encoding="utf-8")
+            f_md.write_text("# Audio Guide\nInitial content.\n", encoding="utf-8")
+
+            fake_sources = [{
+                "id": "xml_snap_src",
+                "name": "XML Snap Source",
+                "project": "aosp_aaos",
+                "aosp_version": "a16",
+                "api_level": 36,
+                "branch": "",
+                "visibility": "public",
+                "is_private": False,
+                "dir": src_dir,
+            }]
+
+            def _load_h(backend="chroma", base_dir=None):
+                return dict(saved_hashes)
+
+            def _save_h(h, backend="chroma", base_dir=None):
+                saved_hashes.clear()
+                saved_hashes.update(h)
+
+            with patch.object(mcp_skill, "_repo_root", return_value=root), \
+                 patch.object(mcp_skill, "_pre_sync_git_sources", return_value={}), \
+                 patch.object(mcp_skill, "_resolve_sources_with_fallback", return_value=fake_sources), \
+                 patch.object(mcp_skill, "get_mcp_skill_config", return_value={"auto_git_pull": False}), \
+                 patch.object(mcp_skill, "_load_skill_hashes", side_effect=_load_h), \
+                 patch.object(mcp_skill, "_save_skill_hashes", side_effect=_save_h), \
+                 patch.object(mcp_skill, "_sqlite_shard_source_chunks", return_value={"xml_snap_src": 2}), \
+                 patch.object(snap_mod, "get_git_repo_fingerprint", return_value=None), \
+                 patch("ai.db.get_vector_db", return_value=_CountingVdb()):
+                # 1. Initial sync indexes both .xml and .md and persists subfolder snapshots
+                r1 = mcp_skill.sync_skills_to_chroma(incremental=True)
+                self.assertTrue(r1.get("ok"), f"Sync 1 failed: {r1}")
+                self.assertEqual(r1.get("indexed"), 2)
+                self.assertTrue(any("car_audio_configuration_xml" in uid for uid in upserted_ids))
+                snaps = mcp_skill.get_mcp_skill_state().get("source_snapshots") or {}
+                self.assertIn("xml_snap_src", snaps)
+                self.assertIn("sub_a", snaps["xml_snap_src"]["dirs"])
+                self.assertIn("sub_b", snaps["xml_snap_src"]["dirs"])
+
+                # 2. Second incremental sync with zero edits skips BOTH subfolders (0 upserts!)
+                upserted_ids.clear()
+                r2 = mcp_skill.sync_skills_to_chroma(incremental=True)
+                self.assertTrue(r2.get("ok"), f"Sync 2 failed: {r2}")
+                self.assertEqual(r2.get("indexed"), 0)
+                self.assertEqual(r2.get("skipped"), 2)
+                self.assertEqual(upserted_ids, [])
+
+                # 3. Edit ONLY sub_b/guide.md -> sub_a skipped at walker level, only 1 file re-indexed
+                _time.sleep(0.05)
+                f_md.write_text("# Audio Guide\nUpdated content for A16.\n", encoding="utf-8")
+                upserted_ids.clear()
+                r3 = mcp_skill.sync_skills_to_chroma(incremental=True)
+                self.assertTrue(r3.get("ok"), f"Sync 3 failed: {r3}")
+                self.assertEqual(r3.get("indexed"), 1)
+                self.assertEqual(r3.get("skipped"), 1)
+                self.assertEqual(len(upserted_ids), 1)
+                self.assertIn("guide_md", upserted_ids[0])
+
+            # 4. Layer 1 Git Fast-Path: clean repo with matching HEAD skips compute_subfolder_snapshots completely
+            with patch.object(mcp_skill, "_repo_root", return_value=root):
+                st_now = mcp_skill.get_mcp_skill_state()
+                st_now["source_snapshots"]["xml_snap_src"]["git_head"] = "deadbeef12345678"
+                mcp_skill.save_mcp_skill_state({"source_snapshots": st_now["source_snapshots"]})
+
+            with patch.object(mcp_skill, "_repo_root", return_value=root), \
+                 patch.object(mcp_skill, "_pre_sync_git_sources", return_value={}), \
+                 patch.object(mcp_skill, "_resolve_sources_with_fallback", return_value=fake_sources), \
+                 patch.object(mcp_skill, "get_mcp_skill_config", return_value={"auto_git_pull": False}), \
+                 patch.object(mcp_skill, "_load_skill_hashes", side_effect=_load_h), \
+                 patch.object(mcp_skill, "_save_skill_hashes", side_effect=_save_h), \
+                 patch.object(mcp_skill, "_sqlite_shard_source_chunks", return_value={"xml_snap_src": 2}), \
+                 patch.object(snap_mod, "get_git_repo_fingerprint", return_value={"head": "deadbeef12345678", "clean": True, "git_root": str(src_dir)}), \
+                 patch.object(snap_mod, "compute_subfolder_snapshots", side_effect=AssertionError("Should NOT scan dir on clean Git fast-path!")), \
+                 patch("ai.db.get_vector_db", return_value=_CountingVdb()):
+                upserted_ids.clear()
+                r4 = mcp_skill.sync_skills_to_chroma(incremental=True)
+                self.assertTrue(r4.get("ok"), f"Sync 4 (Git fast-path) failed: {r4}")
+                self.assertEqual(r4.get("indexed"), 0)
+                self.assertEqual(upserted_ids, [])
+
 
 if __name__ == "__main__":
     unittest.main()

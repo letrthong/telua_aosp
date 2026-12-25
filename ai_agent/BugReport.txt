@@ -89,8 +89,7 @@ Still remaining:
   1. Add AbortController timeout (~15s) to frontend api() helper in core.js.
   2. Add optional auto-restart watchdog polling GET /api/health in src/telua_web.sh.
 -----------------------------------------------------------------------------
- hỗ trợ  .xml trong sync db
--------------------------------------------------------------------------------
+ 
 Suggested improvement
 Split the review into two phases with a budget:
 Phase 1: Analysis (bug-focused)
@@ -116,7 +115,6 @@ Không thiếu interface. Gerrit, RTC và danh sách file đều chạy bình th
 write_file không ghi ngay. Nó đưa file vào hàng chờ và trả về [PENDING USER APPROVAL].
 Ở các lần chạy trước, agent không coi đó là kết quả cuối. Nó gọi lại write_file với đúng nội dung cũ, nên bộ bảo vệ chặn vòng lặp và dừng với thông báo "repeated the same blocked write_file".
 Lần này tôi đã dừng đúng sau khi write_file trả về PENDING.
------------------------------------------------------------------------------
  
 -----------------------------------------------------------------------------
 def get_snapshot(folder: Path) -> dict:

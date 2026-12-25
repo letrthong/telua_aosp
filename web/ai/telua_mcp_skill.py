@@ -254,27 +254,50 @@ def detect_aosp_version_from_path(dir_path: Optional[Path]) -> dict:
     return res
 
 
+_STATE_FILE_LOCK = threading.Lock()
+
+
 def get_mcp_skill_state() -> dict:
-    """Read dynamic runtime state (last_sync, indexed_count) from overlay."""
-    p = _repo_root() / STATE_FILE_PATH
-    if p.is_file():
-        try:
-            data = json.loads(p.read_text(encoding="utf-8"))
-            if isinstance(data, dict):
-                return data
-        except Exception as exc:
-            _log.warning("Failed to read MCP state file %s: %s", p, exc)
+    """Read dynamic runtime state (last_sync, indexed_count) from overlay (thread-safe)."""
+    with _STATE_FILE_LOCK:
+        p = _repo_root() / STATE_FILE_PATH
+        if p.is_file():
+            try:
+                data = json.loads(p.read_text(encoding="utf-8"))
+                if isinstance(data, dict):
+                    return data
+            except Exception as exc:
+                _log.warning("Failed to read MCP state file %s: %s", p, exc)
     return {"last_sync": "", "indexed_count": 0}
 
 
 def save_mcp_skill_state(state: dict) -> dict:
-    """Save dynamic runtime state to overlay file (never modifying tracked config)."""
-    p = _repo_root() / STATE_FILE_PATH
-    p.parent.mkdir(parents=True, exist_ok=True)
-    current = get_mcp_skill_state()
-    current.update(state)
-    p.write_text(json.dumps(current, indent=2), encoding="utf-8")
-    return current
+    """Atomically save dynamic runtime state to overlay file (thread-safe; never corrupts JSON)."""
+    with _STATE_FILE_LOCK:
+        p = _repo_root() / STATE_FILE_PATH
+        p.parent.mkdir(parents=True, exist_ok=True)
+        current: dict = {"last_sync": "", "indexed_count": 0}
+        if p.is_file():
+            try:
+                data = json.loads(p.read_text(encoding="utf-8"))
+                if isinstance(data, dict):
+                    current = data
+            except Exception:
+                pass
+        current.update(state)
+        payload = json.dumps(current, indent=2, ensure_ascii=False)
+        tmp = p.with_suffix(p.suffix + f".tmp.{os.getpid()}.{threading.get_ident()}")
+        try:
+            tmp.write_text(payload, encoding="utf-8")
+            os.replace(str(tmp), str(p))
+        except OSError:
+            try:
+                if tmp.exists():
+                    tmp.unlink()
+            except OSError:
+                pass
+            p.write_text(payload, encoding="utf-8")
+        return current
 
 
 def get_mcp_skill_config() -> dict:
@@ -1839,7 +1862,7 @@ def resolve_skill_sources() -> List[dict]:
 SKILL_VALID_EXTS = {
     ".md", ".rst", ".puml", ".plantuml", ".uml", ".mmd", ".mermaid", ".skill",
     ".java", ".kt", ".aidl", ".c", ".cpp", ".h", ".hpp", ".py",
-    ".sh", ".bat", ".config", ".json", ".template",
+    ".sh", ".bat", ".config", ".json", ".xml", ".template",
 }
 # Directories pruned while walking (never descended into). ".repo" and "out" are
 # added for AOSP trees; "_build" skips Sphinx compiled HTML output.
@@ -2835,6 +2858,36 @@ def _run_sync_pipeline(
                 _sync_ram_log("PROGRESS", f"files={fp_n}/{fd_n} chunks={cw_n} batches={bw_n}")
 
     # ---------------- walker ----------------
+    try:
+        from .mcp_sync_snapshot import (
+            can_use_source_snapshot as _can_use_source_snapshot,
+            compute_subfolder_snapshots as _compute_subfolder_snapshots,
+            get_git_repo_fingerprint as _get_git_repo_fingerprint,
+        )
+    except ImportError:
+        from mcp_sync_snapshot import (
+            can_use_source_snapshot as _can_use_source_snapshot,
+            compute_subfolder_snapshots as _compute_subfolder_snapshots,
+            get_git_repo_fingerprint as _get_git_repo_fingerprint,
+        )
+
+    prev_st_snap = get_mcp_skill_state()
+    prev_snapshots: Dict[str, dict] = dict(prev_st_snap.get("source_snapshots") or {}) if isinstance(prev_st_snap.get("source_snapshots"), dict) else {}
+    prev_sync_statuses = get_source_sync_statuses()
+    new_snapshots: Dict[str, dict] = {}
+
+    def _source_has_retry_or_missing_hashes(sid_chk: str) -> Tuple[bool, bool]:
+        pfx = f"skill_{sid_chk}_"
+        has_any = False
+        has_retry = False
+        for hk, hv in previous_hashes.items():
+            if hk.startswith(pfx):
+                has_any = True
+                if isinstance(hv, dict) and not hv.get("h"):
+                    has_retry = True
+                    break
+        return has_any, has_retry
+
     source_size_acc: Dict[str, dict] = {}
     seen_by_source: Dict[str, set] = {}   # only sources whose scan was complete
     src_track_lock = threading.Lock()
@@ -2897,26 +2950,103 @@ def _run_sync_pipeline(
                 if stopped():
                     break
                 sid = str(src.get("id") or "")
-                s_bytes = 0
-                s_files = 0
                 _prog_set(current_source=src.get("name") or sid)
+
+                has_any_h, has_retry_h = _source_has_retry_or_missing_hashes(sid) if sid else (False, False)
+                is_ready_prev = bool(sid and prev_sync_statuses.get(sid) == SOURCE_SYNC_READY and has_any_h)
+                prev_snap = prev_snapshots.get(sid) if (incremental and sid) else None
+                cur_parts = source_part_counts.get(sid, 1)
+                allow_snap = bool(
+                    incremental
+                    and sid
+                    and _can_use_source_snapshot(
+                        prev_snap,
+                        cur_model=embed_model_now,
+                        cur_parts=cur_parts,
+                        cur_chunker_v=CHUNKER_VERSION,
+                        has_retry_entries=has_retry_h,
+                        source_is_ready=is_ready_prev,
+                    )
+                )
+
+                # Layer 1: Git Fast-Path (~50 ms) — skip whole clean repo if HEAD is unchanged
+                git_fp = _get_git_repo_fingerprint(src["dir"]) if (incremental and sid) else None
+                if (
+                    allow_snap
+                    and git_fp
+                    and git_fp.get("clean")
+                    and prev_snap.get("git_head")
+                    and prev_snap.get("git_head") == git_fp.get("head")
+                ):
+                    prev_sz = cached_sizes_pre.get(sid) or {}
+                    pf = int(prev_sz.get("files") or 0)
+                    pb = int(prev_sz.get("bytes") or 0)
+                    if pf or pb:
+                        source_size_acc[sid] = {"bytes": pb, "files": pf}
+                        _prog_inc(
+                            files_discovered=pf,
+                            files_processed=pf,
+                            files_skipped=pf,
+                            bytes_discovered=pb,
+                            bytes_processed=pb,
+                        )
+                    new_snapshots[sid] = dict(prev_snap)
+                    with src_track_lock:
+                        src_scan_done[sid] = True
+                        src_marked_done.add(sid)
+                    _prog_event(f"⚡ Skipped unchanged Git source: {sid} ({git_fp['head'][:8]})")
+                    continue
+
+                # Layer 2: Per-subfolder (mtime, size) snapshot — skip unchanged subfolders
+                dir_hashes, files_by_dir, s_bytes, s_files, scan_errors = _compute_subfolder_snapshots(
+                    src["dir"], SKILL_VALID_EXTS, SKILL_IGNORE_DIRS, should_stop=stopped
+                )
+                prev_dirs = (prev_snap.get("dirs") or {}) if (allow_snap and isinstance(prev_snap, dict)) else {}
                 seen_ids: set = set()
-                scan_errors: list = []
-                for full, rel, ext, size, mtime in _iter_source_files(src["dir"], stopped, scan_errors.append):
-                    seen_ids.add(_skill_doc_id(sid, rel))
-                    if sid:
-                        with src_track_lock:
-                            src_pending[sid] = src_pending.get(sid, 0) + 1
-                    if not put(file_q, (src, full, rel, ext, size, mtime)):
+                skipped_dirs = 0
+                skipped_files_fast = 0
+                for rel_dir, d_files in files_by_dir.items():
+                    if stopped():
+                        return
+                    for _full, rel, _ext, _sz, _mt in d_files:
+                        seen_ids.add(_skill_doc_id(sid, rel))
+                    if allow_snap and prev_dirs.get(rel_dir) == dir_hashes.get(rel_dir):
+                        d_cnt = len(d_files)
+                        d_bytes = sum(f[3] for f in d_files)
+                        _prog_inc(
+                            files_discovered=d_cnt,
+                            files_processed=d_cnt,
+                            files_skipped=d_cnt,
+                            bytes_discovered=d_bytes,
+                            bytes_processed=d_bytes,
+                        )
+                        skipped_dirs += 1
+                        skipped_files_fast += d_cnt
+                        continue
+                    for full, rel, ext, size, mtime in d_files:
                         if sid:
                             with src_track_lock:
-                                src_pending[sid] = max(0, src_pending.get(sid, 0) - 1)
-                        return
-                    s_bytes += size
-                    s_files += 1
-                    _prog_inc(files_discovered=1, bytes_discovered=size)
+                                src_pending[sid] = src_pending.get(sid, 0) + 1
+                        if not put(file_q, (src, full, rel, ext, size, mtime)):
+                            if sid:
+                                with src_track_lock:
+                                    src_pending[sid] = max(0, src_pending.get(sid, 0) - 1)
+                            return
+                        _prog_inc(files_discovered=1, bytes_discovered=size)
+
+                if skipped_dirs > 0:
+                    _prog_event(f"⚡ {sid}: skipped {skipped_dirs} unchanged subfolder(s) ({skipped_files_fast:,} files)")
+
                 if sid:
                     source_size_acc[sid] = {"bytes": s_bytes, "files": s_files}
+                    if not scan_errors and not stopped():
+                        new_snapshots[sid] = {
+                            "model": embed_model_now,
+                            "parts": cur_parts,
+                            "cv": CHUNKER_VERSION,
+                            "git_head": (git_fp["head"] if (git_fp and git_fp.get("clean")) else ""),
+                            "dirs": dir_hashes,
+                        }
                     with src_track_lock:
                         src_scan_done[sid] = True
                     _maybe_finish_source(sid)
@@ -3395,6 +3525,10 @@ def _run_sync_pipeline(
             if sid:
                 merged_statuses[sid] = SOURCE_SYNC_READY
         state_payload["source_sync_status"] = merged_statuses
+        if new_snapshots:
+            merged_snaps = dict(prev_st.get("source_snapshots") or {}) if isinstance(prev_st.get("source_snapshots"), dict) else {}
+            merged_snaps.update(new_snapshots)
+            state_payload["source_snapshots"] = merged_snaps
         # Sync finished cleanly: clear any previous interrupted-resume list so the
         # next startup sync covers ALL sources again.
         state_payload["interrupted_sync_sources"] = []
@@ -3543,7 +3677,17 @@ def reindex_mcp_source(source_key: str, collection_name: str = "telua_knowledge"
         return {"ok": False, "error": f"Source directory not found on disk: {target.get('local_path') or key}"}, 400
 
     purge_res = purge_removed_sources([target], collection_name=collection_name)
+    try:
+        st_cur = get_mcp_skill_state()
+        snaps = dict(st_cur.get("source_snapshots") or {}) if isinstance(st_cur.get("source_snapshots"), dict) else {}
+        if target["id"] in snaps:
+            snaps.pop(target["id"], None)
+            save_mcp_skill_state({"source_snapshots": snaps})
+    except Exception:
+        pass
     set_source_sync_statuses({target["id"]: SOURCE_SYNC_IS_SYNC})
+    with _SYNC_STATE_LOCK:
+        _ACTIVE_SYNCING_SOURCES.add(target["id"])
     res = start_sync_job(
         collection_name=collection_name,
         incremental=False,
