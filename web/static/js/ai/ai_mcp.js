@@ -1057,24 +1057,6 @@ function renderAIMcpSourcesList() {
       ? `<button type="button" class="btn btn-xs ai-mcp-src-git-sync" data-idx="${idx}" style="padding:2px 7px;font-size:10.5px;white-space:nowrap;" title="${isOk ? 'git pull latest changes from remote (uses saved GitHub PAT for private HTTPS repos)' : 'git clone repo into local_path (uses saved GitHub PAT for private HTTPS repos)'}">${isOk ? '🔄 Pull' : '⬇ Clone'}</button>`
       : '';
 
-    const editForm = isEditing ? `
-      <div class="ai-mcp-src-edit-box" data-key="${esc(srcKey)}" style="margin-top:6px;padding:8px;border-top:1px dashed var(--border);display:grid;grid-template-columns:1fr 1fr;gap:6px;">
-        <input type="text" class="term-input ai-mcp-edit-name" value="${esc(s.name || '')}" placeholder="Source name" style="font-size:11px;padding:3px 6px;">
-        <input type="text" class="term-input mono ai-mcp-edit-path" value="${esc(s.local_path || '')}" placeholder="Local folder path" style="font-size:11px;padding:3px 6px;">
-        <select class="theme-select ai-mcp-edit-project" style="font-size:11px;padding:4px 6px;" title="Project Target">${buildEditProjectOpts(s.project)}</select>
-        <select class="theme-select ai-mcp-edit-version" style="font-size:11px;padding:4px 6px;" title="AOSP / Target Version">${buildEditVersionOpts(s.aosp_version)}</select>
-        <input type="text" class="term-input mono ai-mcp-edit-url" value="${esc(s.repo_url || '')}" placeholder="Git URL (optional)" style="font-size:11px;padding:3px 6px;">
-        <input type="text" class="term-input mono ai-mcp-edit-branch" list="ai-mcp-branch-presets" value="${esc(s.branch || '')}" placeholder="🌿 Git branch (main, release, dev)" style="font-size:11px;padding:3px 6px;">
-        <div style="grid-column:1 / -1;display:flex;justify-content:space-between;align-items:center;gap:6px;">
-          <span class="meta mono" style="font-size:9.5px;opacity:0.75;">${s.uuid ? `uuid: ${esc(s.uuid)}` : `id: ${esc(s.id)}`}</span>
-          <div style="display:flex;gap:6px;">
-            <button type="button" class="btn btn-xs ai-mcp-edit-cancel">Cancel</button>
-            <button type="button" class="btn btn-xs primary ai-mcp-edit-save" data-key="${esc(srcKey)}">💾 Save</button>
-          </div>
-        </div>
-      </div>
-    ` : "";
-
     return `
       <div style="padding:6px 8px;background:var(--bg);border:1px solid ${s.enabled ? 'var(--border)' : 'rgba(255,255,255,0.06)'};border-radius:6px;opacity:${s.enabled ? '1' : '0.6'};">
         <div style="display:flex;align-items:center;gap:8px;">
@@ -1132,7 +1114,6 @@ function renderAIMcpSourcesList() {
           <button type="button" class="btn btn-xs ghost ai-mcp-src-edit" data-key="${esc(srcKey)}" style="padding:2px 7px;font-size:11px;" title="Edit this source">✏️</button>
           <button type="button" class="btn danger ai-mcp-src-del" data-idx="${idx}" style="padding:2px 7px;font-size:11px;" title="Delete this source">🗑</button>
         </div>
-        ${editForm}
       </div>
     `;
   }).join("");
@@ -1183,54 +1164,142 @@ function renderAIMcpSourcesList() {
     });
   });
 
-  container.querySelectorAll(".ai-mcp-src-edit").forEach(btn => {
-    btn.addEventListener("click", (e) => {
-      const skey = e.currentTarget.dataset.key || "";
-      _aiMcpEditingSourceId = (_aiMcpEditingSourceId === skey) ? "" : skey;
-      renderAIMcpSourcesList();
-    });
-  });
+  const openEditSourceDialog = (skey) => {
+    const src = (_aiMcpSources || []).find(item => (item.uuid || item.id) === skey);
+    if (!src) return;
+    document.getElementById("ai-mcp-edit-source-modal")?.remove();
+    const isPriv = (src.visibility === "private" || src.is_private === true);
+    const hasGit = Boolean((src.repo_url || "").trim() || (src.branch || "").trim());
 
-  container.querySelectorAll(".ai-mcp-edit-cancel").forEach(btn => {
-    btn.addEventListener("click", () => {
-      _aiMcpEditingSourceId = "";
-      renderAIMcpSourcesList();
-    });
-  });
+    const backdrop = document.createElement("div");
+    backdrop.id = "ai-mcp-edit-source-modal";
+    backdrop.style.cssText = "position:fixed;inset:0;z-index:10050;background:rgba(0,0,0,0.62);display:flex;align-items:center;justify-content:center;padding:16px;";
+    backdrop.innerHTML = `
+      <div style="width:100%;max-width:560px;background:var(--surface, #161b22);border:1px solid var(--border);border-radius:10px;box-shadow:0 18px 48px rgba(0,0,0,0.55);overflow:hidden;">
+        <div style="display:flex;align-items:center;justify-content:space-between;padding:12px 16px;border-bottom:1px solid var(--border);">
+          <div style="display:flex;align-items:center;gap:8px;">
+            <span style="font-size:15px;">✏️</span>
+            <strong style="font-size:13.5px;color:var(--text);">Edit Knowledge Source</strong>
+          </div>
+          <button type="button" class="btn btn-xs ghost ai-mcp-dlg-close" title="Close">✕</button>
+        </div>
+        <div style="padding:14px 16px;display:flex;flex-direction:column;gap:10px;">
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+            <label style="display:flex;flex-direction:column;gap:4px;">
+              <span class="meta" style="font-size:11px;">Source Name</span>
+              <input type="text" class="term-input ai-mcp-dlg-name" value="${esc(src.name || '')}" placeholder="e.g. AAOS Car Service" style="font-size:12px;padding:6px 8px;">
+            </label>
+            <label style="display:flex;flex-direction:column;gap:4px;">
+              <span class="meta" style="font-size:11px;">Visibility</span>
+              <select class="theme-select ai-mcp-dlg-vis" style="font-size:12px;padding:6px 8px;">
+                <option value="public" ${!isPriv ? "selected" : ""}>🌐 Public (Shared)</option>
+                <option value="private" ${isPriv ? "selected" : ""}>🔒 Private (Local Overlay)</option>
+              </select>
+            </label>
+          </div>
+          <label style="display:flex;flex-direction:column;gap:4px;">
+            <span class="meta" style="font-size:11px;">Local Folder Path</span>
+            <input type="text" class="term-input mono ai-mcp-dlg-path" value="${esc(src.local_path || '')}" placeholder="/abs/path/to/repo or repos/..." style="font-size:12px;padding:6px 8px;">
+          </label>
+          <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
+            <label style="display:flex;flex-direction:column;gap:4px;">
+              <span class="meta" style="font-size:11px;">Project Target</span>
+              <select class="theme-select ai-mcp-dlg-project" style="font-size:12px;padding:6px 8px;">${buildEditProjectOpts(src.project)}</select>
+            </label>
+            <label style="display:flex;flex-direction:column;gap:4px;">
+              <span class="meta" style="font-size:11px;">AOSP / Target Version</span>
+              <select class="theme-select ai-mcp-dlg-version" style="font-size:12px;padding:6px 8px;">${buildEditVersionOpts(src.aosp_version)}</select>
+            </label>
+          </div>
+          <label style="display:flex;flex-direction:column;gap:4px;">
+            <span class="meta" style="font-size:11px;">Git Repository URL <span style="opacity:0.65;">(optional — leave empty for local folder)</span></span>
+            <input type="text" class="term-input mono ai-mcp-dlg-url" value="${esc(src.repo_url || '')}" placeholder="https://github.com/org/repo.git or git@..." style="font-size:12px;padding:6px 8px;">
+          </label>
+          <div class="ai-mcp-dlg-branch-row" style="display:${hasGit ? 'flex' : 'none'};flex-direction:column;gap:4px;padding:8px 10px;border-radius:6px;background:rgba(163,113,247,0.08);border:1px solid rgba(163,113,247,0.28);">
+            <span class="meta" style="font-size:11px;color:#d2a8ff;">🌿 Git Branch <span style="opacity:0.75;">(used for <code>git pull --ff-only origin &lt;branch&gt;</code>)</span></span>
+            <input type="text" class="term-input mono ai-mcp-dlg-branch" list="ai-mcp-branch-presets" value="${esc(src.branch || '')}" placeholder="main, master, release, dev..." style="font-size:12px;padding:6px 8px;">
+          </div>
+          <label style="display:flex;align-items:center;gap:8px;margin-top:2px;cursor:pointer;">
+            <input type="checkbox" class="ai-mcp-dlg-enabled" ${src.enabled !== false ? "checked" : ""}>
+            <span style="font-size:12px;color:var(--text);">Enabled for VectorDB sync &amp; search</span>
+          </label>
+        </div>
+        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:10px 16px;border-top:1px solid var(--border);background:rgba(255,255,255,0.02);">
+          <span class="meta mono" style="font-size:10px;opacity:0.7;">${src.uuid ? `uuid: ${esc(src.uuid)}` : `id: ${esc(src.id)}`}</span>
+          <div style="display:flex;gap:8px;">
+            <button type="button" class="btn btn-xs ai-mcp-dlg-cancel">Cancel</button>
+            <button type="button" class="btn btn-xs primary ai-mcp-dlg-save">💾 Save Changes</button>
+          </div>
+        </div>
+      </div>
+    `;
 
-  container.querySelectorAll(".ai-mcp-edit-save").forEach(btn => {
-    btn.addEventListener("click", async (e) => {
-      const b = e.currentTarget;
-      const skey = b.dataset.key || "";
-      const box = b.closest(".ai-mcp-src-edit-box");
-      if (!skey || !box) return;
+    const closeDlg = () => {
+      document.removeEventListener("keydown", onEsc);
+      backdrop.remove();
+    };
+    const onEsc = (ev) => {
+      if (ev.key === "Escape") closeDlg();
+    };
+    document.addEventListener("keydown", onEsc);
+    backdrop.addEventListener("click", (ev) => {
+      if (ev.target === backdrop) closeDlg();
+    });
+    backdrop.querySelector(".ai-mcp-dlg-close")?.addEventListener("click", closeDlg);
+    backdrop.querySelector(".ai-mcp-dlg-cancel")?.addEventListener("click", closeDlg);
+
+    const urlInp = backdrop.querySelector(".ai-mcp-dlg-url");
+    const branchRow = backdrop.querySelector(".ai-mcp-dlg-branch-row");
+    const branchInp = backdrop.querySelector(".ai-mcp-dlg-branch");
+    const syncBranchVisibility = () => {
+      const show = Boolean((urlInp?.value || "").trim() || (branchInp?.value || "").trim());
+      if (branchRow) branchRow.style.display = show ? "flex" : "none";
+    };
+    urlInp?.addEventListener("input", syncBranchVisibility);
+
+    backdrop.querySelector(".ai-mcp-dlg-save")?.addEventListener("click", async (ev) => {
+      const saveBtn = ev.currentTarget;
+      const vis = backdrop.querySelector(".ai-mcp-dlg-vis")?.value || "public";
       const payload = {
-        name: (box.querySelector(".ai-mcp-edit-name")?.value || "").trim(),
-        local_path: (box.querySelector(".ai-mcp-edit-path")?.value || "").trim(),
-        project: (box.querySelector(".ai-mcp-edit-project")?.value || "").trim(),
-        aosp_version: (box.querySelector(".ai-mcp-edit-version")?.value || "").trim(),
-        repo_url: (box.querySelector(".ai-mcp-edit-url")?.value || "").trim(),
-        branch: (box.querySelector(".ai-mcp-edit-branch")?.value || "").trim(),
+        name: (backdrop.querySelector(".ai-mcp-dlg-name")?.value || "").trim(),
+        local_path: (backdrop.querySelector(".ai-mcp-dlg-path")?.value || "").trim(),
+        project: (backdrop.querySelector(".ai-mcp-dlg-project")?.value || "").trim(),
+        aosp_version: (backdrop.querySelector(".ai-mcp-dlg-version")?.value || "").trim(),
+        repo_url: (urlInp?.value || "").trim(),
+        branch: (branchInp?.value || "").trim(),
+        visibility: vis,
+        is_private: vis === "private",
+        enabled: Boolean(backdrop.querySelector(".ai-mcp-dlg-enabled")?.checked),
       };
       if (!payload.local_path) {
         toast("Missing Path", "Local folder path cannot be empty.", "err");
         return;
       }
-      b.disabled = true;
-      b.textContent = "⏳…";
+      saveBtn.disabled = true;
+      saveBtn.textContent = "⏳ Saving…";
       try {
         await api(`/api/ai/mcp/sources/${encodeURIComponent(skey)}`, {
           method: "PUT",
           body: JSON.stringify(payload),
         });
-        _aiMcpEditingSourceId = "";
+        closeDlg();
         toast("Source Updated 💾", `Saved changes to "${payload.name || skey}".`, "ok", 2800);
         await loadAIMcpStatus();
       } catch (err) {
         toast("Edit Source Failed", err.message, "err");
-        b.disabled = false;
-        b.textContent = "💾 Save";
+        saveBtn.disabled = false;
+        saveBtn.textContent = "💾 Save Changes";
       }
+    });
+
+    document.body.appendChild(backdrop);
+    backdrop.querySelector(".ai-mcp-dlg-name")?.focus();
+  };
+
+  container.querySelectorAll(".ai-mcp-src-edit").forEach(btn => {
+    btn.addEventListener("click", (e) => {
+      const skey = e.currentTarget.dataset.key || "";
+      if (skey) openEditSourceDialog(skey);
     });
   });
 
