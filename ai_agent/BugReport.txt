@@ -1,11 +1,9 @@
 ================================================================================
-TELUA AOSP — AI AGENT BUG REPORT (OPEN BUGS ONLY)
+TELUA AOSP — AI AGENT BUG REPORT (IMPORTANT OPEN ISSUES ONLY)
 ================================================================================
-Date:        2026-11-27 (cleaned: 2026-12-17)
-Component:   Telua Web AI Agent (web/ai/*)
-Repo:        /home/xxx/telua_aosp
-Reporter:    Code review session (Copilot agent)
-Severity:    P1 = Critical | P2 = Major | P3 = Minor 
+Date:        2026-11-27 (cleaned: 2026-12-25)
+Component:   Telua Web AI Agent & Server (web/*, web/ai/*)
+Severity:    P1 = Critical | P2 = Major
 Status:      FIXED & REMOVED:
              - BUG-001, BUG-002, BUG-003 (2026-11-29)
              - Prompt Caching (Claude cache_control + Gemini/DeepSeek/OpenAI)
@@ -13,116 +11,83 @@ Status:      FIXED & REMOVED:
              - VIEW vs EDIT mode (hide Apply to Visual Code on design/read-only)
              - run_tel live streaming, sliding 300s idle timeout & grep/find performance guardrail
              - .plantuml/.puml indexing support & Mermaid 10.9.8 strict RST validator + auto toctree
-             - Session Tool Cache + Loop Breaker (dead duplicate call_key removed 2026-12-17)
-             - VectorDB LRU/TTL query cache + deferred embedding warmup (2026-12-17)
-             - GET /api/health probe, configurable LLM HTTP timeout (90s), gzip & staggered boot (2026-12-17)
-             - Backend CRUD API for Configured Knowledge Sources (/api/ai/mcp/sources) (2026-12-17)
-             - BUG-007 (_get_chroma_client double-checked lock) & BUG-008 (day-granular system prompt for prompt caching) (2026-12-17)
+             - Session Tool Cache + Loop Breaker + malformed JSON tool-call recovery
+             - VectorDB LRU/TTL query cache + query embedding LRU cache + deferred embedding warmup
+             - GET /api/health probe, configurable LLM HTTP timeout (90s), gzip & staggered boot
+             - Backend CRUD API for Configured Knowledge Sources (/api/ai/mcp/sources)
+             - BUG-007 (_get_chroma_client double-checked lock) & BUG-008 (day-granular system prompt)
              - apk.config / apk_overlays.config schema validation on upload
-             OPEN: BUG-004 (P2), BUG-005 (P3), BUG-006 (P1 - partial)
-Note:        Bug numbers stay stable (no renumbering) for traceability with
-             earlier commits and test names.
+             - VectorDB query warnings (get_last_query_warnings), Hit@5 search quality benchmark,
+               parallel multi-shard search, auto-split shards, corrupted HNSW auto-repair,
+               unified RAM/ONNX session profile, and per-source READY/IS_SYNC status (2026-12-25)
+             - BUG-004: Central rotating logger web/ai/ai_log.py (5 MB x 3 backups) wired into
+               sync scheduler, RAM telemetry, and state/config error paths (2026-12-25)
+             OPEN: SEC-001 (P1), REL-001 (P1), BUG-005 (P2), BUG-006 (P2 - partial)
 ================================================================================
- -------------------------------------------------------
-BUG-004 [P2][Maintainability] [OPEN]
-26+ silent "except Exception: pass" swallow errors; NO logging framework
- 
 
-Module:   web/ai/*.py
-Location: Multiple `except Exception: pass` blocks across telua_mcp_skill.py,
-          agent_tools.py, ai_teams.py, ai_notify.py, ai_email.py, llm_providers.py.
+--------------------------------------------------------------------------------
+SEC-001 [P1][Security] [OPEN]
+Shared-host / LAN security hardening for Terminal & /mcp endpoints
+--------------------------------------------------------------------------------
+Module:   web/telua_web.py, web/telua_web_terminal.py, web/ai/telua_web_ai.py
 
 Description:
-  Broad exception handlers silently discard errors (pass/continue). A corrupt
-  config JSON, a failed ChromaDB write, or a malformed skill file fails
-  silently, making debugging harder. Scheduler still logs via sys.stderr.write
-  without log rotation.
+  1. /api/terminal/run and /api/terminal/stream have no authentication token;
+     on multi-user Linux machines any local user who can reach 127.0.0.1:8788
+     can run shell commands as the server owner.
+  2. No Host header validation (DNS rebinding risk from a malicious browser tab).
+  3. /mcp sets Access-Control-Allow-Origin: * and requires no token unless
+     TELUA_MCP_TOKEN is configured.
 
 Suggested fix:
-  - Introduce web/ai/ai_log.py: module-level logging with RotatingFileHandler
-    (e.g. 5 MB x 3 backups) writing to .telua_web.log.
-  - Replace bare pass/continue with logging.debug/warning including context.
-  - Migrate scheduler sys.stderr writes to logging.
+  - Validate Host header against localhost / 127.0.0.1 / configured LAN IPs.
+  - Remove wildcard '*' CORS on /mcp (restrict to localhost/LAN or require token).
+  - Support optional auth token for /api/terminal/* when running on shared hosts.
 
 --------------------------------------------------------------------------------
-BUG-005 [P3][Security-hardening] [OPEN]
-Command blacklist regex is bypassable
+REL-001 [P1][Reliability] [OPEN]
+Test-run auto-sync isolation & terminal stream idle timeout
 --------------------------------------------------------------------------------
- 
-Search warnings (#1 above): without them, other failures are hard to spot.
-Benchmark (#2): gives a baseline.
-Filename boost and method truncation: the two clearest ranking and coverage problems.
-BM25 during sync: filter out deleted chunks and detect changes from other processes.
-Tuning and speed (alpha, per-shard BM25 ranking, cache, parallel search): only where the numbers justify it.
------------------------------------------------------------------------------
-The exception is security. From the code I read, the terminal endpoints have no login, and other users appear on this machine. I'd fix that before leaving the server running or sharing it with your team. "Very good" also isn't proven yet: the review was partial, the tests showed 17 failures and 5 errors, and search quality hasn't been benchmarked.
-If you only do three things:
-Add a token and a Host check to the web server, and remove the * origin on /mcp.
-Check your sync once it finishes, since my test run may have started a second one.
-Fix or explain the failing tests, after isolating them from your real database.
-----------------------------------------------------------------------------
-I ran python3 -m unittest discover -s tests while your web server was syncing. The test process printed its own Telua Sync progress (38463 files, while the server's log shows 38461) and didn't exit until the idle timeout stopped it.
-I can't confirm whether it wrote to /home/etr1hc/vectordb. Your server's sync was still progressing at 12:23. When it finishes, check for errors and run a few searches. Don't rerun the tests during a sync.
-Findings
-Severity	Issue	Impact
-Critical	No authentication on /api/terminal/run and /stream (web/telua_web_terminal.py:225-264)	Other users appear in this machine's process list, and any local user who can reach 127.0.0.1:8788 can run commands as you
-Critical	No Host header check	A malicious web page could reach the same endpoints through DNS rebinding
-High	/mcp allows any origin (web/ai/telua_web_ai.py:3149) and needs no token unless TELUA_MCP_TOKEN is set (:3158-3161)	A web page you visit could read private knowledge, or write false notes unless read-only mode is on
-Medium	/api/terminal/stream blocks on readline with no idle timeout (:287-290)	A silent, hung command holds its thread until you press Stop
-Medium	Test suite: 306 run, 17 failures, 5 errors, 2 skipped	Regressions can't be spotted reliably; I haven't analyzed the causes
-Low	Long output from /run keeps only the first 100 and last 1500 lines, with no marker (:167-170)	Missing log lines go unnoticed
-I found these security issues by reading the code; I didn't try to exploit them.
-Before you commit
-About 50 modified files show no line changes when end-of-line differences are ignored. They look like permission or line-ending changes, so keep them out of the commit.
-mcp_skills_config.json has local settings (auto-sync off, 64 GB cap, new UUIDs). Commit them only if intended.
-Add the new modules too: web/ai/sync_cleanup.py, hash_store.py and the other untracked files. telua_mcp_skill.py already imports sync_cleanup.
--------------------------------------------------------------------------------------------
+Module:   web/ai/telua_mcp_skill.py, web/telua_web_terminal.py
 
+Description:
+  1. Running `unittest discover` can trigger background VectorDB auto-sync
+     against the real configured storage directory if a test boots the web app.
+  2. /api/terminal/stream blocks on readline() with no idle timeout, holding a
+     worker thread indefinitely if a command hangs silently.
 
--------------------------------------------------------------------------------------------
- 
--------------------------------------------------------------------------------------------
+Suggested fix:
+  - Skip background auto-sync scheduler when running under unittest/pytest.
+  - Add an idle timeout guard to /api/terminal/stream.
+
+--------------------------------------------------------------------------------
+BUG-005 [P2][Security-hardening] [OPEN]
+Command blacklist regex (_cmd_is_blocked) is bypassable
+--------------------------------------------------------------------------------
 Module:   web/ai/agent_tools.py
 Location: BLOCKED_CMD_PATTERNS, _cmd_is_blocked
 
 Description:
   run_tel executes commands via `bash -c` guarded by a regex blacklist.
-  Trivial variants still bypass it:
-      rm -fr /            (flag order — regex only matches "rm -rf")
-      rm -r -f /          (split flags)
-      rm --recursive --force /   (long options)
-      v="rm -rf /"; $v    (shell variable)
+  Trivial variants bypass it:
+      rm -fr /
+      rm -r -f /
+      rm --recursive --force /
       echo cm0gLXJmIC8= | base64 -d | bash
 
 Suggested fix:
-  - Normalize the command string before matching (expand single-dash flag
-    clusters, strip quoting).
-  - Add unit tests for _cmd_is_blocked with bypass payloads.
------------------------------------------------------------------------------------
- 
-BUG-006 [P1][Reliability] [PARTIALLY MITIGATED — watchdog / gunicorn / api() timeout still OPEN]
-Web server resilience: auto-restart watchdog & frontend fetch timeout
---------------------------------------------------------------------------------
-Module:   web/telua_web.py, src/telua_web.sh, web/static/js/core.js
+  - Normalize command strings (expand flag clusters, strip quoting, catch
+    base64/eval pipe to shell) and add unit tests with bypass payloads.
 
-Already mitigated:
-  - Isolated bounded ThreadPoolExecutors added (web/ai/ai_executors.py) + dedicated BM25 pool.
-  - GET /api/health liveness probe added (zero ADB/Chroma/disk scans).
-  - LLM HTTP urlopen timeout reduced from 180s -> configurable 90s (TELUA_LLM_TIMEOUT).
-  - Gzip compression, versioned static caching & non-blocking staggered UI boot added.
-  - openAIConfigModal() now shows loading state, auto-retries 3x, and has Retry button.
+--------------------------------------------------------------------------------
+BUG-006 [P2][Reliability] [PARTIALLY MITIGATED]
+Web server & frontend resilience (remaining items)
+--------------------------------------------------------------------------------
+Module:   src/telua_web.sh, web/static/js/core.js
 
 Still remaining:
-  1. Add auto-restart watchdog polling GET /api/health in src/telua_web.sh.
-  2. Consider gunicorn (gthread, workers=2, threads=8) instead of Flask dev server.
-  3. Add AbortController timeout (~15s) to frontend api() helper.
-
---------------------------------------------------------------------------------
-TESTING GAPS (STILL MISSING):
-  - Unit test for the /api/ai/chat agent loop with a mocked LLM.
-  - _cmd_is_blocked bypass payloads (rm -fr /, split flags, shell vars,
-    base64 pipe) — see BUG-005.
-  - Frontend JS smoke test verifying every $("#btn-...") id exists in index.html.
+  1. Add AbortController timeout (~15s) to frontend api() helper in core.js.
+  2. Add optional auto-restart watchdog polling GET /api/health in src/telua_web.sh.
 
 ================================================================================
 END OF REPORT

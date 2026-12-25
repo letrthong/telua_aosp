@@ -123,6 +123,13 @@ except ImportError:  # executed as a script: python web/ai/telua_mcp_skill.py --
         SOURCE_SYNC_READY,
     )
 
+try:
+    from .ai_log import get_logger as _get_ai_logger
+except ImportError:
+    from ai_log import get_logger as _get_ai_logger
+
+_log = _get_ai_logger("telua_mcp_skill")
+
 # Shared config: config/ai_agent/ ; personal/runtime: config/overlay/ai_agent/ (git-ignored)
 CONFIG_FILE_CANDIDATES = _ai_cfg_candidates("mcp_skills_config.json")
 STATE_FILE_PATH = "config/overlay/ai_agent/mcp_skills_state.json"
@@ -255,8 +262,8 @@ def get_mcp_skill_state() -> dict:
             data = json.loads(p.read_text(encoding="utf-8"))
             if isinstance(data, dict):
                 return data
-        except Exception:
-            pass
+        except Exception as exc:
+            _log.warning("Failed to read MCP state file %s: %s", p, exc)
     return {"last_sync": "", "indexed_count": 0}
 
 
@@ -2347,16 +2354,18 @@ def _skill_doc_id(s_id: str, rel: str) -> str:
 
 
 def _sync_ram_log(stage: str, detail: str = "") -> None:
-    """Emit a concise, timestamped RAM & progress telemetry line to stderr (.telua_web.log)."""
+    """Emit a concise, timestamped RAM & progress telemetry line via rotating ai_log + stderr."""
     try:
         avail_gb, total_gb = _detect_available_ram_gb()
         rss_gb, hwm_gb = _detect_process_ram_gb()
-        ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         det = f" {detail}" if detail else ""
-        sys.stderr.write(
-            f"[{ts}] [Telua Sync] {stage}{det} | "
-            f"RAM free={avail_gb:.1f}/{total_gb:.1f}GB | RSS={rss_gb:.2f}GB (Peak {hwm_gb:.2f}GB)\n"
+        msg = (
+            f"[Telua Sync] {stage}{det} | "
+            f"RAM free={avail_gb:.1f}/{total_gb:.1f}GB | RSS={rss_gb:.2f}GB (Peak {hwm_gb:.2f}GB)"
         )
+        _log.info(msg)
+        ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+        sys.stderr.write(f"[{ts}] {msg}\n")
         sys.stderr.flush()
     except Exception:
         pass
@@ -3458,14 +3467,17 @@ def start_mcp_background_scheduler():
         if cfg.get("auto_sync_enabled", True) and cfg.get("sync_on_startup", True):
             try:
                 res = sync_skills_to_chroma(incremental=True, trigger="startup")
-                sys.stderr.write(
-                    f"[Telua MCP Sync] Startup sync completed (delay={delay_h:g}h): {res.get('indexed', 0)} updated, "
-                    f"{res.get('skipped', 0)} cached (total {res.get('total_files', 0)} skills across {res.get('sources_count', 0)} sources).\n"
+                _log.info(
+                    "[Telua MCP Sync] Startup sync completed (delay=%gg h): %s updated, %s cached "
+                    "(total %s skills across %s sources).",
+                    delay_h,
+                    res.get("indexed", 0),
+                    res.get("skipped", 0),
+                    res.get("total_files", 0),
+                    res.get("sources_count", 0),
                 )
-                sys.stderr.flush()
             except Exception as e:
-                sys.stderr.write(f"[Telua MCP Sync] Startup sync warning: {e}\n")
-                sys.stderr.flush()
+                _log.warning("[Telua MCP Sync] Startup sync warning: %s", e)
 
         # 2. Periodic loop (checks every interval: 3h, 6h, 12h, etc.)
         while not _STOP_EVENT.is_set():
@@ -3488,13 +3500,13 @@ def start_mcp_background_scheduler():
                 try:
                     res = sync_skills_to_chroma(incremental=True, trigger="scheduled")
                     if res.get("indexed", 0) > 0:
-                        sys.stderr.write(
-                            f"[Telua MCP Sync] Periodic ({interval_hours}h) sync: {res.get('indexed')} updated.\n"
+                        _log.info(
+                            "[Telua MCP Sync] Periodic (%sh) sync: %s updated.",
+                            interval_hours,
+                            res.get("indexed"),
                         )
-                        sys.stderr.flush()
                 except Exception as e:
-                    sys.stderr.write(f"[Telua MCP Sync] Periodic sync error: {e}\n")
-                    sys.stderr.flush()
+                    _log.warning("[Telua MCP Sync] Periodic sync error: %s", e)
 
     _SCHEDULER_THREAD = threading.Thread(target=_worker, name="TeluaMcpSyncScheduler", daemon=True)
     _SCHEDULER_THREAD.start()

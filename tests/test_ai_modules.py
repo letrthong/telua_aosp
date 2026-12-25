@@ -3631,6 +3631,38 @@ esac
         self.assertGreater(p_mini["embed_workers"], p64["embed_workers"])
         self.assertEqual(p_mini["batch_size"], 50)
 
+    def test_ai_log_rotating_file_handler_and_rotation(self):
+        """web/ai/ai_log.py writes structured logs and rotates backups when max_bytes is exceeded."""
+        web_dir = str(REPO_ROOT / "web")
+        if web_dir not in sys.path:
+            sys.path.insert(0, web_dir)
+        import importlib
+        ai_log = importlib.import_module("ai.ai_log")
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+            log_path = Path(td) / "test_telua.log"
+            ai_log.configure_ai_logging(log_file=log_path, max_bytes=1024, backup_count=2, force=True)
+            try:
+                lg = ai_log.get_logger("unit_test_mod")
+                for i in range(40):
+                    lg.info("Rotation check line %02d %s", i, "x" * 60)
+                for h in ai_log.logging.getLogger("telua.ai").handlers:
+                    h.flush()
+                self.assertTrue(log_path.is_file())
+                self.assertTrue((Path(td) / "test_telua.log.1").is_file(), "Expected rotated backup .log.1")
+                txt = log_path.read_text(encoding="utf-8", errors="replace")
+                self.assertIn("[telua.ai.unit_test_mod]", txt)
+            finally:
+                # Close handlers so TemporaryDirectory can clean up cleanly on Windows
+                root_lg = ai_log.logging.getLogger("telua.ai")
+                for h in list(root_lg.handlers):
+                    try:
+                        h.close()
+                    except Exception:
+                        pass
+                    root_lg.removeHandler(h)
+                ai_log._INITIALIZED = False
+
 
 if __name__ == "__main__":
     unittest.main()
