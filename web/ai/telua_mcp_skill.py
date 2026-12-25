@@ -1436,6 +1436,30 @@ def _source_sync_priority_key(src: dict, cached_sizes: Dict[str, dict]) -> Tuple
     return (2, est_b if est_b > 0 else 10**12, sid)
 
 
+def _resolve_effective_source_sync_status(
+    sid: str,
+    saved_status: Optional[str],
+    has_data: bool,
+) -> str:
+    """Compute live per-source sync status, never showing stale IS_SYNC for non-active sources.
+
+    - Only sources currently in `_ACTIVE_SYNCING_SOURCES` (while `_SYNC_PROGRESS['running']` is True)
+      are reported as `IS_SYNC`.
+    - Stale `IS_SYNC` left on disk from an earlier crash/restart or queued/already-finished source
+      self-heals to `READY` (if indexed data exists) or `NOT_SYNCED`.
+    """
+    with _SYNC_STATE_LOCK:
+        is_running = bool(_SYNC_PROGRESS.get("running"))
+        active_now = set(_ACTIVE_SYNCING_SOURCES)
+    if is_running and sid in active_now:
+        return SOURCE_SYNC_IS_SYNC
+    if saved_status == SOURCE_SYNC_IS_SYNC:
+        return SOURCE_SYNC_READY if has_data else SOURCE_SYNC_NOT_SYNCED
+    if saved_status:
+        return saved_status
+    return SOURCE_SYNC_READY if has_data else SOURCE_SYNC_NOT_SYNCED
+
+
 def check_matching_sources_sync_status(
     project: str = "",
     aosp_version: str = "",
@@ -1462,13 +1486,11 @@ def check_matching_sources_sync_status(
                 continue
             if v_f and sv and sv != v_f:
                 continue
-            st = statuses.get(sid)
-            if not st:
-                has_chunks = any(
-                    k.endswith(f"::{sid}") and int((v or {}).get("chunks") or 0) > 0
-                    for k, v in per_source.items()
-                )
-                st = SOURCE_SYNC_READY if has_chunks else SOURCE_SYNC_NOT_SYNCED
+            has_chunks = any(
+                k.endswith(f"::{sid}") and int((v or {}).get("chunks") or 0) > 0
+                for k, v in per_source.items()
+            )
+            st = _resolve_effective_source_sync_status(sid, statuses.get(sid), has_chunks)
             entry = {"id": sid, "name": str(s.get("name") or sid), "status": st}
             if st == SOURCE_SYNC_IS_SYNC:
                 out["syncing"].append(entry)
@@ -1573,9 +1595,11 @@ def serialize_mcp_source(s: dict, count_map: dict = None, disk_usage: dict = Non
     eff_count = (count_map or {}).get(s["id"], 0) or int(src_sz.get("files") or 0)
 
     saved_statuses = get_source_sync_statuses()
-    eff_sync_status = saved_statuses.get(s["id"])
-    if not eff_sync_status:
-        eff_sync_status = SOURCE_SYNC_READY if (indexed_chunks > 0 or any_vdb_exists) else SOURCE_SYNC_NOT_SYNCED
+    eff_sync_status = _resolve_effective_source_sync_status(
+        s["id"],
+        saved_statuses.get(s["id"]),
+        bool(indexed_chunks > 0 or any_vdb_exists),
+    )
 
     return {
         "uuid": str(s.get("uuid") or "").strip(),
@@ -2270,6 +2294,7 @@ _CHROMA_LOCK = threading.Lock()
 _SYNC_STATE_LOCK = threading.Lock()
 _SYNC_CANCEL = threading.Event()
 _SYNC_PROGRESS: dict = {}
+_ACTIVE_SYNCING_SOURCES: set = set()
 _HASH_CHECKPOINT_S = 30.0
 
 
@@ -2812,6 +2837,52 @@ def _run_sync_pipeline(
     # ---------------- walker ----------------
     source_size_acc: Dict[str, dict] = {}
     seen_by_source: Dict[str, set] = {}   # only sources whose scan was complete
+    src_track_lock = threading.Lock()
+    src_pending: Dict[str, int] = {}
+    src_scan_done: Dict[str, bool] = {}
+    src_marked_active: set = set()
+    src_marked_done: set = set()
+    with _SYNC_STATE_LOCK:
+        _ACTIVE_SYNCING_SOURCES.clear()
+
+    def _mark_source_active(sid: str) -> None:
+        if not sid:
+            return
+        newly = False
+        with src_track_lock:
+            if sid not in src_marked_active and sid not in src_marked_done:
+                src_marked_active.add(sid)
+                newly = True
+        if newly:
+            with _SYNC_STATE_LOCK:
+                _ACTIVE_SYNCING_SOURCES.add(sid)
+            set_source_sync_statuses({sid: SOURCE_SYNC_IS_SYNC})
+
+    def _maybe_finish_source(sid: str) -> None:
+        if not sid:
+            return
+        finished = False
+        with src_track_lock:
+            if (
+                sid not in src_marked_done
+                and src_scan_done.get(sid)
+                and src_pending.get(sid, 0) <= 0
+            ):
+                src_marked_done.add(sid)
+                finished = True
+        if finished:
+            with _SYNC_STATE_LOCK:
+                _ACTIVE_SYNCING_SOURCES.discard(sid)
+            if not stopped():
+                set_source_sync_statuses({sid: SOURCE_SYNC_READY})
+                _prog_event(f"✅ Source READY: {sid}")
+
+    def _mark_source_file_done(sid: str) -> None:
+        if not sid:
+            return
+        with src_track_lock:
+            src_pending[sid] = max(0, src_pending.get(sid, 0) - 1)
+        _maybe_finish_source(sid)
 
     def walker():
         try:
@@ -2826,10 +2897,6 @@ def _run_sync_pipeline(
                 if stopped():
                     break
                 sid = str(src.get("id") or "")
-                # Mark IS_SYNC only when this source's scan actually starts (lazy):
-                # queued sources keep their previous READY / NOT_SYNCED status.
-                if sid:
-                    set_source_sync_statuses({sid: SOURCE_SYNC_IS_SYNC})
                 s_bytes = 0
                 s_files = 0
                 _prog_set(current_source=src.get("name") or sid)
@@ -2837,13 +2904,22 @@ def _run_sync_pipeline(
                 scan_errors: list = []
                 for full, rel, ext, size, mtime in _iter_source_files(src["dir"], stopped, scan_errors.append):
                     seen_ids.add(_skill_doc_id(sid, rel))
+                    if sid:
+                        with src_track_lock:
+                            src_pending[sid] = src_pending.get(sid, 0) + 1
                     if not put(file_q, (src, full, rel, ext, size, mtime)):
+                        if sid:
+                            with src_track_lock:
+                                src_pending[sid] = max(0, src_pending.get(sid, 0) - 1)
                         return
                     s_bytes += size
                     s_files += 1
                     _prog_inc(files_discovered=1, bytes_discovered=size)
                 if sid:
                     source_size_acc[sid] = {"bytes": s_bytes, "files": s_files}
+                    with src_track_lock:
+                        src_scan_done[sid] = True
+                    _maybe_finish_source(sid)
                 # An empty or partly unreadable scan (e.g. unmounted tree) must never trigger deletes
                 if sid and s_files and not scan_errors and not stopped():
                     seen_by_source[sid] = seen_ids
@@ -2938,14 +3014,17 @@ def _run_sync_pipeline(
                 if item is SENTINEL or stopped():
                     return
                 src, full, rel, ext, size, mtime = item
+                s_id = str(src.get("id") or "")
+                _mark_source_active(s_id)
                 doc_id = _skill_doc_id(src["id"], rel)
-                n_parts_src = source_part_counts.get(str(src.get("id") or ""), 1)
+                n_parts_src = source_part_counts.get(s_id, 1)
                 part_idx = (_zlib.crc32(rel.encode("utf-8")) % n_parts_src) + 1 if n_parts_src > 1 else 0
                 s_key = _shard_key(src.get("project"), src.get("aosp_version"), part=part_idx)
                 target_q = shard_queues[s_key]
                 try:
                     if size > max_file_bytes:
                         _prog_inc(files_processed=1, files_too_large=1, bytes_processed=size)
+                        _mark_source_file_done(s_id)
                         continue
                     prev = previous_hashes.get(doc_id) if incremental else None
                     mtime_r = round(mtime, 3)
@@ -2957,11 +3036,13 @@ def _run_sync_pipeline(
                             and prev.get("k") == s_key
                             and (not need_cv or prev.get("cv") == need_cv)):
                         _prog_inc(files_processed=1, files_skipped=1, bytes_processed=size)
+                        _mark_source_file_done(s_id)
                         continue
                     with open(full, "r", encoding="utf-8", errors="replace") as fh:
                         content = fh.read()
                     if not content.strip():
                         _prog_inc(files_processed=1, files_skipped=1, bytes_processed=size)
+                        _mark_source_file_done(s_id)
                         continue
                     file_hash = hashlib.md5(content.encode("utf-8")).hexdigest()
                     prev_h = prev.get("h") if isinstance(prev, dict) else prev
@@ -2973,7 +3054,7 @@ def _run_sync_pipeline(
                         hash_entry = {"h": file_hash, "m": mtime_r, "s": size, "k": s_key, "ids": prev_ids}
                         if need_cv:
                             hash_entry["cv"] = need_cv
-                        put(target_q, ("hash", doc_id, hash_entry, None, None, None))
+                        put(target_q, ("hash", doc_id, hash_entry, None, None, None, s_id))
                         _prog_inc(files_processed=1, files_skipped=1, bytes_processed=size)
                         continue
                     records = build_records(src, rel, ext, size, content)
@@ -2989,11 +3070,12 @@ def _run_sync_pipeline(
                         current_source=f"{src.get('name') or src['id']} [{s_key}]",
                         current_file=f"[{s_key}] {src['id']}/{rel}",
                     )
-                    put(target_q, ("docs", doc_id, hash_entry, records, stale_same, stale_other))
+                    put(target_q, ("docs", doc_id, hash_entry, records, stale_same, stale_other, s_id))
                     _prog_inc(files_processed=1, bytes_processed=size)
                 except Exception as e:
                     _prog_inc(files_processed=1, files_failed=1, bytes_processed=size)
                     _prog_error(f"{src['id']}/{rel}: {e}")
+                    _mark_source_file_done(s_id)
         finally:
             for q in shard_queues.values():
                 put(q, SENTINEL)
@@ -3120,11 +3202,13 @@ def _run_sync_pipeline(
                             _prog_error(f"delete_moved[{old_sk}]: {e}")
                 n_files = sum(1 for p in pending if p[2])
                 with hash_lock:
-                    for did, he, is_file in pending:
+                    for did, he, is_file, _psid in pending:
                         if ok:
                             current_hashes[did] = he
                         elif is_file:
                             current_hashes[did] = _retry_hash_entry(current_hashes.get(did), he)
+                for _did, _he, _is_file, psid in pending:
+                    _mark_source_file_done(psid)
                 if ok:
                     if n_files:
                         _prog_inc(files_indexed=n_files)
@@ -3169,7 +3253,7 @@ def _run_sync_pipeline(
                     if item is SENTINEL:
                         sentinels += 1
                         continue
-                    kind, did, he, records, s_same, s_other = item
+                    kind, did, he, records, s_same, s_other, item_sid = item
                     if kind == "docs":
                         if s_same:
                             stale_ids.extend(s_same)
@@ -3183,9 +3267,9 @@ def _run_sync_pipeline(
                             ids.append(rid)
                             docs.append(doc)
                             metas.append(meta)
-                        pending.append((did, he, True))
+                        pending.append((did, he, True, item_sid))
                     else:
-                        pending.append((did, he, False))
+                        pending.append((did, he, False, item_sid))
                     if len(ids) >= flush_trigger or len(pending) >= 2000:
                         flush()
                         # Cooperative GIL/IO yield between batches so 100GB+ syncs never starve
@@ -3215,6 +3299,8 @@ def _run_sync_pipeline(
         for t in threads:
             t.join()
     finally:
+        with _SYNC_STATE_LOCK:
+            _ACTIVE_SYNCING_SOURCES.clear()
         if shared_embed_pool is not None:
             shared_embed_pool.shutdown(wait=True)
         # Release all pooled sync ONNX sessions and return freed glibc heap arenas to Linux OS

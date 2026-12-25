@@ -3484,11 +3484,43 @@ esac
                 res = mcp_skill.sync_skills_to_chroma(incremental=False)
                 self.assertTrue(res.get("ok"), f"Sync failed: {res}")
                 self.assertGreaterEqual(len(observed_during_upsert), 1)
-                self.assertEqual(observed_during_upsert[0].get("telua_skill"), mcp_skill.SOURCE_SYNC_IS_SYNC)
-                self.assertEqual(observed_during_upsert[0].get("big_repo"), mcp_skill.SOURCE_SYNC_IS_SYNC)
+                self.assertTrue(
+                    any(mcp_skill.SOURCE_SYNC_IS_SYNC in snap.values() for snap in observed_during_upsert),
+                    f"Expected at least one source marked IS_SYNC during upsert: {observed_during_upsert}",
+                )
                 final_statuses = mcp_skill.get_source_sync_statuses()
                 self.assertEqual(final_statuses.get("telua_skill"), mcp_skill.SOURCE_SYNC_READY)
                 self.assertEqual(final_statuses.get("big_repo"), mcp_skill.SOURCE_SYNC_READY)
+
+        # 2b. Stale IS_SYNC self-heals when not actively syncing; only active source shows IS_SYNC
+        with mcp_skill._SYNC_STATE_LOCK:
+            mcp_skill._SYNC_PROGRESS["running"] = False
+            mcp_skill._ACTIVE_SYNCING_SOURCES.clear()
+        self.assertEqual(
+            mcp_skill._resolve_effective_source_sync_status("telua_skill", mcp_skill.SOURCE_SYNC_IS_SYNC, True),
+            mcp_skill.SOURCE_SYNC_READY,
+        )
+        self.assertEqual(
+            mcp_skill._resolve_effective_source_sync_status("fresh_src", mcp_skill.SOURCE_SYNC_IS_SYNC, False),
+            mcp_skill.SOURCE_SYNC_NOT_SYNCED,
+        )
+        with mcp_skill._SYNC_STATE_LOCK:
+            mcp_skill._SYNC_PROGRESS["running"] = True
+            mcp_skill._ACTIVE_SYNCING_SOURCES.clear()
+            mcp_skill._ACTIVE_SYNCING_SOURCES.add("big_repo")
+        try:
+            self.assertEqual(
+                mcp_skill._resolve_effective_source_sync_status("big_repo", mcp_skill.SOURCE_SYNC_READY, True),
+                mcp_skill.SOURCE_SYNC_IS_SYNC,
+            )
+            self.assertEqual(
+                mcp_skill._resolve_effective_source_sync_status("telua_skill", mcp_skill.SOURCE_SYNC_IS_SYNC, True),
+                mcp_skill.SOURCE_SYNC_READY,
+            )
+        finally:
+            with mcp_skill._SYNC_STATE_LOCK:
+                mcp_skill._SYNC_PROGRESS["running"] = False
+                mcp_skill._ACTIVE_SYNCING_SOURCES.clear()
 
         # 3. MCP & AI Agent surface IS_SYNC / NOT_SYNCED when 0 results exist
         class _EmptyVdb:
