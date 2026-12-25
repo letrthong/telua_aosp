@@ -27,7 +27,14 @@ import urllib.request
 from pathlib import Path
 from typing import List, Optional, Tuple
 
-DEFAULT_EMBEDDING_MODEL = "all-MiniLM-L6-v2"
+from ..ai_defaults import (
+    DEFAULT_BGE_RUNTIME,
+    DEFAULT_EMBEDDING_MODEL,
+    DEFAULT_GEMINI_EMBED_DIMS,
+    DEFAULT_GEMINI_EMBED_MODEL,
+    DEFAULT_OLLAMA_URL,
+)
+
 SUPPORTED_EMBEDDING_MODELS = {
     "all-MiniLM-L6-v2": {
         "name": "all-MiniLM-L6-v2 (Default — Local ONNX)",
@@ -504,13 +511,13 @@ def embed_texts_local_bge_m3(texts: List[str]) -> List[List[float]]:
 
 def embed_texts_ollama(
     texts: List[str],
-    ollama_url: str = "http://localhost:11434",
+    ollama_url: str = DEFAULT_OLLAMA_URL,
     model_name: str = "bge-m3",
 ) -> List[List[float]]:
     """Compute embeddings via Ollama HTTP API (/api/embed)."""
     if not texts:
         return []
-    base = (ollama_url or "http://localhost:11434").strip().rstrip("/")
+    base = (ollama_url or DEFAULT_OLLAMA_URL).strip().rstrip("/")
     url = f"{base}/api/embed"
     payload = json.dumps({"model": model_name, "input": [str(t or "") for t in texts]}).encode("utf-8")
     req = urllib.request.Request(
@@ -555,8 +562,8 @@ def _resolve_google_api_key(explicit_key: str = "") -> str:
 def embed_texts_gemini(
     texts: List[str],
     api_key: str = "",
-    model_id: str = "gemini-embedding-2",
-    output_dimensionality: int = 1536,
+    model_id: str = DEFAULT_GEMINI_EMBED_MODEL,
+    output_dimensionality: int = DEFAULT_GEMINI_EMBED_DIMS,
 ) -> List[List[float]]:
     """Compute embeddings via Google Gemini REST API (:batchEmbedContents)."""
     if not texts:

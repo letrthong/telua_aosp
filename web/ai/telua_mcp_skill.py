@@ -89,9 +89,39 @@ DEFAULT_PROJECTS = [
 try:
     from .ai_config_paths import candidates as _ai_cfg_candidates, overlay_file as _ai_overlay_file, \
         shared_file as _ai_shared_file
+    from .ai_defaults import (
+        DEFAULT_BGE_RUNTIME,
+        DEFAULT_COLLECTION_NAME,
+        DEFAULT_EMBEDDING_MODEL,
+        DEFAULT_PROJECT_ID,
+        DEFAULT_STARTUP_DELAY_HOURS,
+        DEFAULT_SYNC_AUTO_SPLIT_MB,
+        DEFAULT_SYNC_INTERVAL_HOURS,
+        DEFAULT_SYNC_MAX_FILE_KB,
+        DEFAULT_SYNC_MAX_RAM_GB,
+        SOURCE_SYNC_ERROR,
+        SOURCE_SYNC_IS_SYNC,
+        SOURCE_SYNC_NOT_SYNCED,
+        SOURCE_SYNC_READY,
+    )
 except ImportError:  # executed as a script: python web/ai/telua_mcp_skill.py --mcp
     from ai_config_paths import candidates as _ai_cfg_candidates, overlay_file as _ai_overlay_file, \
         shared_file as _ai_shared_file
+    from ai_defaults import (
+        DEFAULT_BGE_RUNTIME,
+        DEFAULT_COLLECTION_NAME,
+        DEFAULT_EMBEDDING_MODEL,
+        DEFAULT_PROJECT_ID,
+        DEFAULT_STARTUP_DELAY_HOURS,
+        DEFAULT_SYNC_AUTO_SPLIT_MB,
+        DEFAULT_SYNC_INTERVAL_HOURS,
+        DEFAULT_SYNC_MAX_FILE_KB,
+        DEFAULT_SYNC_MAX_RAM_GB,
+        SOURCE_SYNC_ERROR,
+        SOURCE_SYNC_IS_SYNC,
+        SOURCE_SYNC_NOT_SYNCED,
+        SOURCE_SYNC_READY,
+    )
 
 # Shared config: config/ai_agent/ ; personal/runtime: config/overlay/ai_agent/ (git-ignored)
 CONFIG_FILE_CANDIDATES = _ai_cfg_candidates("mcp_skills_config.json")
@@ -247,13 +277,13 @@ def get_mcp_skill_config() -> dict:
         "enabled": True,
         "auto_sync_enabled": True,
         "sync_on_startup": True,
-        "startup_delay_hours": 1,
-        "sync_interval_hours": 3,
-        "sync_max_ram_gb": 64,
-        "sync_auto_split_mb": 30,
+        "startup_delay_hours": DEFAULT_STARTUP_DELAY_HOURS,
+        "sync_interval_hours": DEFAULT_SYNC_INTERVAL_HOURS,
+        "sync_max_ram_gb": DEFAULT_SYNC_MAX_RAM_GB,
+        "sync_auto_split_mb": DEFAULT_SYNC_AUTO_SPLIT_MB,
         "repo_url": DEFAULT_SKILL_REPO_URL,
         "local_path": DEFAULT_SKILL_LOCAL_PATH,
-        "collection_name": "telua_knowledge",
+        "collection_name": DEFAULT_COLLECTION_NAME,
         "sources": [dict(s) for s in DEFAULT_SOURCES],
         "aosp_versions": [dict(v) for v in DEFAULT_AOSP_VERSIONS],
         "projects": [dict(p) for p in DEFAULT_PROJECTS],
@@ -1265,10 +1295,7 @@ def get_vectordb_disk_usage(refresh: bool = False, allow_scan: bool = True) -> d
     return usage
 
 
-SOURCE_SYNC_NOT_SYNCED = "NOT_SYNCED"
-SOURCE_SYNC_IS_SYNC = "IS_SYNC"
-SOURCE_SYNC_READY = "READY"
-SOURCE_SYNC_ERROR = "ERROR"
+# SOURCE_SYNC_* constants are imported from ai_defaults (Single Source of Truth)
 
 
 def get_source_sync_statuses() -> Dict[str, str]:
@@ -2506,12 +2533,12 @@ def _run_sync_pipeline(
         from db import get_vector_db, get_vector_db_config, shard_key as _shard_key
 
     avail_ram_gb, total_ram_gb = _detect_available_ram_gb()
-    ram_limit_gb = _cfg_int(cfg, "sync_max_ram_gb", 64, 0, 2048)  # 0 = unlimited; default 64 GB
+    ram_limit_gb = _cfg_int(cfg, "sync_max_ram_gb", DEFAULT_SYNC_MAX_RAM_GB, 0, 2048)  # 0 = unlimited
     eff_ram_gb = min(avail_ram_gb, float(ram_limit_gb)) if ram_limit_gb > 0 else avail_ram_gb
     vdb_cfg_pre = get_vector_db_config()
     embed_cfg_pre = (vdb_cfg_pre.get("embedding") or {}) if isinstance(vdb_cfg_pre, dict) else {}
-    embed_model_pre = str(embed_cfg_pre.get("model") or "all-MiniLM-L6-v2").strip()
-    bge_runtime_pre = str(embed_cfg_pre.get("bge_runtime") or "local_onnx").strip()
+    embed_model_pre = str(embed_cfg_pre.get("model") or DEFAULT_EMBEDDING_MODEL).strip()
+    bge_runtime_pre = str(embed_cfg_pre.get("bge_runtime") or DEFAULT_BGE_RUNTIME).strip()
     auto_conc = _auto_sync_concurrency(
         avail_gb=eff_ram_gb,
         model=embed_model_pre,
@@ -2525,7 +2552,7 @@ def _run_sync_pipeline(
     n_readers = _cfg_int(cfg, "sync_reader_threads", auto_conc["readers"], 1, 32)
     n_embed_workers = _cfg_int(cfg, "sync_embed_workers", auto_conc["embed_workers"], 1, 16)
     batch_size = _cfg_int(cfg, "sync_batch_size", auto_conc["batch_size"], 10, 1000)
-    max_file_bytes = _cfg_int(cfg, "sync_max_file_kb", 2048, 16, 102400) * 1024
+    max_file_bytes = _cfg_int(cfg, "sync_max_file_kb", DEFAULT_SYNC_MAX_FILE_KB, 16, 102400) * 1024
 
     chroma_base = _vectordb_base_dir()
     chroma_base.mkdir(parents=True, exist_ok=True)
@@ -2549,7 +2576,7 @@ def _run_sync_pipeline(
     # Sharded VectorDB: 1 dedicated writer thread per shard (auto-splits sources > sync_auto_split_mb into __p1..__pN)
     import math as _math
     import zlib as _zlib
-    auto_split_mb = _cfg_int(cfg, "sync_auto_split_mb", 30, 0, 2000)
+    auto_split_mb = _cfg_int(cfg, "sync_auto_split_mb", DEFAULT_SYNC_AUTO_SPLIT_MB, 0, 2000)
     auto_split_bytes = auto_split_mb * 1024 * 1024
     source_part_counts: Dict[str, int] = {}
     shard_specs: Dict[str, Tuple[str, str, int]] = {}

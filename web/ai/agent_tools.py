@@ -1575,9 +1575,13 @@ def _filter_rag_records(records: list, allow_private: bool, limit: int, query: s
     return unique[:limit]
 
 
+from .ai_defaults import (
+    SEARCH_DEGRADED_COOLDOWN_S as _SEARCH_DEGRADED_COOLDOWN_S,
+    SEARCH_TIMEOUT_COLD_S as _SEARCH_TIMEOUT_COLD_S,
+    SEARCH_TIMEOUT_WARM_S as _SEARCH_TIMEOUT_WARM_S,
+)
+
 _SEARCH_WARMED_UP = False
-_SEARCH_TIMEOUT_WARM_S = 12.0
-_SEARCH_TIMEOUT_COLD_S = 20.0
 _VDB_QUERY_CACHE_LOCK = threading.Lock()
 _VDB_QUERY_CACHE: "dict" = {}  # insertion-ordered dict used as LRU + TTL cache: key -> (ts, result_str, refs_list, chunk_keys)
 _VDB_QUERY_CACHE_TTL = 600.0   # 10 minutes
@@ -1616,7 +1620,6 @@ def _get_session_vdb_state() -> dict:
 
 
 _SEARCH_DEGRADED_UNTIL = 0.0
-_SEARCH_DEGRADED_COOLDOWN_S = 15.0
 
 
 def invalidate_search_knowledge_cache() -> None:

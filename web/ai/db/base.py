@@ -21,9 +21,12 @@ from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
-REPO_ROOT = Path(__file__).resolve().parent.parent.parent.parent
-DEFAULT_DATA_DIR = REPO_ROOT / "ai_agent" / "data"
-DEFAULT_COLLECTION_NAME = "telua_knowledge"
+from ..ai_defaults import (
+    DEFAULT_COLLECTION_NAME,
+    DEFAULT_DATA_DIR,
+    DEFAULT_PROJECT_ID,
+    REPO_ROOT,
+)
 
 
 def clean_tag(val, default: str = "") -> str:
@@ -36,7 +39,7 @@ def clean_tag(val, default: str = "") -> str:
 
 def shard_key(project: str = "", aosp_version: str = "", part: int = 0) -> str:
     """Canonical shard / tenant identifier: '<project>__<aosp_version|shared>[__p<N>]'."""
-    p = clean_tag(project, "aosp_aaos")
+    p = clean_tag(project, DEFAULT_PROJECT_ID)
     v = clean_tag(aosp_version, "shared")
     p_num = int(part or 0)
     return f"{p}__{v}__p{p_num}" if p_num > 0 else f"{p}__{v}"

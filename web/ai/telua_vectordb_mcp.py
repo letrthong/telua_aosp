@@ -31,6 +31,16 @@ MCP_PROTOCOL_VERSION = "2024-11-05"
 SERVER_NAME = "telua-vectordb-mcp"
 SERVER_VERSION = "1.0.0"
 
+from ai.ai_defaults import (
+    DEFAULT_COLLECTION_NAME,
+    DEFAULT_EMBEDDING_MODEL,
+    DEFAULT_PROJECT_ID,
+    SOURCE_SYNC_ERROR,
+    SOURCE_SYNC_IS_SYNC,
+    SOURCE_SYNC_NOT_SYNCED,
+    SOURCE_SYNC_READY,
+)
+
 
 def _is_read_only_mode() -> bool:
     return str(os.environ.get("TELUA_MCP_READ_ONLY") or "").strip().lower() in ("1", "true", "yes")
@@ -243,7 +253,7 @@ def _exec_search_vectordb(args: Dict[str, Any]) -> str:
         project=project,
         aosp_version=aosp_version,
         source_id=source_id,
-        collection_name="telua_knowledge",
+        collection_name=DEFAULT_COLLECTION_NAME,
         search_mode=search_mode,
     )
     get_warns = getattr(vdb, "get_last_query_warnings", None)
@@ -259,7 +269,7 @@ def _exec_search_vectordb(args: Dict[str, Any]) -> str:
         recs = recs[:n_results]
 
     cfg = get_vector_db_config()
-    embed_model = str((cfg.get("embedding") or {}).get("model") or "all-MiniLM-L6-v2")
+    embed_model = str((cfg.get("embedding") or {}).get("model") or DEFAULT_EMBEDDING_MODEL)
     shard_str = ", ".join(queried_shards) if queried_shards else "none"
     try:
         from ai.telua_mcp_skill import check_matching_sources_sync_status
@@ -373,10 +383,10 @@ def _collect_sources_readiness(
     for s in get_all_configured_sources():
         ser = serialize_mcp_source(s, by_src, disk_usage=usage)
         is_enabled = bool(ser.get("enabled", True))
-        sync_status = str(ser.get("sync_status") or "NOT_SYNCED")
+        sync_status = str(ser.get("sync_status") or SOURCE_SYNC_NOT_SYNCED)
         indexed_chunks = int(ser.get("indexed_chunks") or 0)
         has_indexed_code = bool(indexed_chunks > 0 or ser.get("vectordb_exists"))
-        is_ready = bool(is_enabled and sync_status == "READY" and has_indexed_code)
+        is_ready = bool(is_enabled and sync_status == SOURCE_SYNC_READY and has_indexed_code)
 
         entry = {
             "id": ser.get("id"),
@@ -405,9 +415,9 @@ def _collect_sources_readiness(
                     "indexed_chunks": indexed_chunks,
                     "vectordb_size": entry["vectordb_size"],
                 })
-            elif sync_status == "IS_SYNC":
+            elif sync_status == SOURCE_SYNC_IS_SYNC:
                 syncing_ids.append(str(entry["id"] or ""))
-            elif sync_status == "ERROR":
+            elif sync_status == SOURCE_SYNC_ERROR:
                 error_ids.append(str(entry["id"] or ""))
             else:
                 not_synced_ids.append(str(entry["id"] or ""))
@@ -439,7 +449,7 @@ def _exec_vectordb_status() -> str:
 
     pub_cfg = get_vector_db_public_config()
     vdb = get_vector_db()
-    st = vdb.status(collection_name="telua_knowledge")
+    st = vdb.status(collection_name=DEFAULT_COLLECTION_NAME)
     readiness = _collect_sources_readiness(enabled_only=False, ready_only=False)
     summary = readiness["summary"]
     ready_shards = [
@@ -530,7 +540,7 @@ def _exec_save_knowledge(args: Dict[str, Any]) -> str:
     if not content:
         raise ValueError("Missing required 'content' parameter.")
     topic = str(args.get("topic") or "general").strip()
-    project = str(args.get("project") or "aosp_aaos").strip().lower() or "aosp_aaos"
+    project = str(args.get("project") or DEFAULT_PROJECT_ID).strip().lower() or DEFAULT_PROJECT_ID
     aosp_version = str(args.get("aosp_version") or "").strip().lower()
     source = str(args.get("source") or "vscode_mcp").strip() or "vscode_mcp"
 

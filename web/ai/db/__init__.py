@@ -21,6 +21,15 @@ from pathlib import Path
 from typing import Any, Dict, Optional, Tuple, Type
 
 from ..ai_config_paths import overlay_file as _ai_overlay_file
+from ..ai_defaults import (
+    DEFAULT_BGE_RUNTIME,
+    DEFAULT_GEMINI_EMBED_DIMS,
+    DEFAULT_GEMINI_EMBED_MODEL,
+    DEFAULT_OLLAMA_URL,
+    DEFAULT_VECTOR_BACKEND,
+    DEFAULT_WEAVIATE_GRPC_PORT,
+    DEFAULT_WEAVIATE_URL,
+)
 from ..ai_notify import _mask_secret
 from .base import (
     DEFAULT_COLLECTION_NAME,
@@ -58,22 +67,22 @@ _INSTANCES: Dict[Tuple[str, str], VectorDB] = {}
 _CFG_LOCK = threading.Lock()
 
 _DEFAULT_VDB_CFG = {
-    "backend": "chroma",
+    "backend": DEFAULT_VECTOR_BACKEND,
     "chroma": {
         "storage_dir": "",  # empty = repo default (ai_agent/data)
     },
     "weaviate": {
-        "url": "http://localhost:8080",
-        "grpc_port": 50051,
+        "url": DEFAULT_WEAVIATE_URL,
+        "grpc_port": DEFAULT_WEAVIATE_GRPC_PORT,
         "api_key": "",
     },
     "embedding": {
         "model": DEFAULT_EMBEDDING_MODEL,  # "all-MiniLM-L6-v2" | "bge-m3" | "gemini-embedding-2"
-        "bge_runtime": "local_onnx",       # "local_onnx" | "ollama_docker"
-        "ollama_url": "http://localhost:11434",
+        "bge_runtime": DEFAULT_BGE_RUNTIME,  # "local_onnx" | "ollama_docker"
+        "ollama_url": DEFAULT_OLLAMA_URL,
         "gemini_api_key": "",
-        "gemini_model_id": "gemini-embedding-2",
-        "gemini_dims": 1536,
+        "gemini_model_id": DEFAULT_GEMINI_EMBED_MODEL,
+        "gemini_dims": DEFAULT_GEMINI_EMBED_DIMS,
     },
 }
 
