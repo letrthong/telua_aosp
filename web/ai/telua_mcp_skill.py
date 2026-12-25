@@ -3309,18 +3309,30 @@ def _run_sync_pipeline(
             if sid:
                 merged_statuses[sid] = SOURCE_SYNC_READY
         state_payload["source_sync_status"] = merged_statuses
+        # Sync finished cleanly: clear any previous interrupted-resume list so the
+        # next startup sync covers ALL sources again.
+        state_payload["interrupted_sync_sources"] = []
         save_mcp_skill_state(state_payload)
     else:
         # Mark interrupted sources clearly instead of leaving them stuck in IS_SYNC forever
         per_src_now = (db_usage or {}).get("per_source") or {}
         end_statuses = {}
+        interrupted_ids = []
         for s in sources:
             sid = str(s.get("id") or "")
             if not sid:
                 continue
             has_chunks = any(k.endswith(f"::{sid}") and int((v or {}).get("chunks") or 0) > 0 for k, v in per_src_now.items())
             end_statuses[sid] = SOURCE_SYNC_READY if has_chunks else (SOURCE_SYNC_NOT_SYNCED if cancelled else SOURCE_SYNC_ERROR)
+            if end_statuses[sid] != SOURCE_SYNC_READY:
+                interrupted_ids.append(sid)
         set_source_sync_statuses(end_statuses)
+        # Persist the not-finished sources so the next startup sync can RESUME only
+        # these instead of re-walking the whole configured list.
+        try:
+            save_mcp_skill_state({"interrupted_sync_sources": interrupted_ids})
+        except Exception:
+            pass
     invalidate_skill_scan_cache()
 
     return {
@@ -3535,7 +3547,21 @@ def start_mcp_background_scheduler():
         cfg = get_mcp_skill_config()
         if cfg.get("auto_sync_enabled", True) and cfg.get("sync_on_startup", True):
             try:
-                res = sync_skills_to_chroma(incremental=True, trigger="startup")
+                # Resume-after-interrupt: when the previous sync ended abnormally
+                # (cancel / error / crash), only the unfinished sources are re-synced.
+                # Missing/empty key (first run, clean previous sync, hard kill before
+                # the state write) falls back to a full sync of ALL sources — safe.
+                resume_ids: Optional[List[str]] = None
+                try:
+                    raw_interrupted = get_mcp_skill_state().get("interrupted_sync_sources")
+                    if isinstance(raw_interrupted, list) and raw_interrupted:
+                        resume_ids = [str(x).strip() for x in raw_interrupted if str(x).strip()]
+                except Exception:
+                    resume_ids = None
+                if resume_ids:
+                    _log.info("[Telua MCP Sync] Startup sync resuming %d interrupted source(s): %s",
+                              len(resume_ids), ", ".join(resume_ids))
+                res = sync_skills_to_chroma(incremental=True, trigger="startup", source_ids=resume_ids)
                 _log.info(
                     "[Telua MCP Sync] Startup sync completed (delay=%gg h): %s updated, %s cached "
                     "(total %s skills across %s sources).",
