@@ -1264,6 +1264,105 @@ def get_vectordb_disk_usage(refresh: bool = False, allow_scan: bool = True) -> d
     return usage
 
 
+SOURCE_SYNC_NOT_SYNCED = "NOT_SYNCED"
+SOURCE_SYNC_IS_SYNC = "IS_SYNC"
+SOURCE_SYNC_READY = "READY"
+SOURCE_SYNC_ERROR = "ERROR"
+
+
+def get_source_sync_statuses() -> Dict[str, str]:
+    """Return persisted per-source sync status map (`NOT_SYNCED` | `IS_SYNC` | `READY` | `ERROR`)."""
+    try:
+        raw = get_mcp_skill_state().get("source_sync_status")
+        if isinstance(raw, dict):
+            return {str(k): str(v) for k, v in raw.items() if k and v}
+    except Exception:
+        pass
+    return {}
+
+
+def set_source_sync_statuses(updates: Dict[str, str]) -> None:
+    """Persist per-source sync status updates into mcp_skills_state.json."""
+    if not updates:
+        return
+    try:
+        cur = get_source_sync_statuses()
+        cur.update({str(k): str(v) for k, v in updates.items() if k and v})
+        save_mcp_skill_state({"source_sync_status": cur})
+    except Exception:
+        pass
+
+
+def _is_skill_priority_source(src: dict) -> bool:
+    sid = str(src.get("id") or "").strip().lower()
+    name = str(src.get("name") or "").strip().lower()
+    lpath = str(src.get("local_path") or "").strip().lower()
+    if sid in ("telua_skill", "claude_code_java", "telua_cli_ref"):
+        return True
+    return ("skill" in sid) or ("skill" in name) or ("telua_skill" in lpath)
+
+
+def _source_sync_priority_key(src: dict, cached_sizes: Dict[str, dict]) -> Tuple[int, int, str]:
+    """Sort key prioritizing skill sources first, then docs/small sources, then large codebases."""
+    sid = str(src.get("id") or "").strip()
+    est_b = int((cached_sizes.get(sid) or {}).get("bytes") or 0)
+    if _is_skill_priority_source(src):
+        return (0, est_b, sid)
+    if 0 < est_b <= 10 * 1024 * 1024:
+        return (1, est_b, sid)
+    low = f"{sid} {src.get('name', '')}".lower()
+    if any(k in low for k in ("doc", "guide", "rule", "confluence", "wiki")):
+        return (1, est_b, sid)
+    return (2, est_b if est_b > 0 else 10**12, sid)
+
+
+def check_matching_sources_sync_status(
+    project: str = "",
+    aosp_version: str = "",
+    source_id: str = "",
+) -> Dict[str, List[dict]]:
+    """Inspect sync statuses (`IS_SYNC`, `NOT_SYNCED`, `READY`, `ERROR`) of enabled sources matching a query filter."""
+    out: Dict[str, List[dict]] = {"syncing": [], "not_synced": [], "ready": [], "error": []}
+    try:
+        p_f = str(project or "").strip().lower()
+        v_f = str(aosp_version or "").strip().lower()
+        s_f = str(source_id or "").strip().lower()
+        statuses = get_source_sync_statuses()
+        usage = get_vectordb_disk_usage(refresh=False, allow_scan=False)
+        per_source = (usage or {}).get("per_source") or {}
+        for s in get_all_configured_sources():
+            if not bool(s.get("enabled", True)):
+                continue
+            sid = str(s.get("id") or "").strip()
+            sp = str(s.get("project") or "aosp_aaos").strip().lower()
+            sv = str(s.get("aosp_version") or "").strip().lower()
+            if s_f and sid.lower() != s_f:
+                continue
+            if p_f and sp != p_f:
+                continue
+            if v_f and sv and sv != v_f:
+                continue
+            st = statuses.get(sid)
+            if not st:
+                has_chunks = any(
+                    k.endswith(f"::{sid}") and int((v or {}).get("chunks") or 0) > 0
+                    for k, v in per_source.items()
+                )
+                st = SOURCE_SYNC_READY if has_chunks else SOURCE_SYNC_NOT_SYNCED
+            entry = {"id": sid, "name": str(s.get("name") or sid), "status": st}
+            if st == SOURCE_SYNC_IS_SYNC:
+                out["syncing"].append(entry)
+            elif st == SOURCE_SYNC_NOT_SYNCED:
+                out["not_synced"].append(entry)
+            elif st == SOURCE_SYNC_ERROR:
+                out["error"].append(entry)
+            else:
+                out["ready"].append(entry)
+    except Exception:
+        pass
+    return out
+
+
 def serialize_mcp_source(s: dict, count_map: dict = None, disk_usage: dict = None) -> dict:
     """Serialize a configured source dict for JSON API responses (including VectorDB & BM25s paths and per-source disk sizes)."""
     try:
@@ -1353,10 +1452,16 @@ def serialize_mcp_source(s: dict, count_map: dict = None, disk_usage: dict = Non
     src_size_h = _format_bytes(src_size_b) if src_size_b > 0 else ""
     eff_count = (count_map or {}).get(s["id"], 0) or int(src_sz.get("files") or 0)
 
+    saved_statuses = get_source_sync_statuses()
+    eff_sync_status = saved_statuses.get(s["id"])
+    if not eff_sync_status:
+        eff_sync_status = SOURCE_SYNC_READY if (indexed_chunks > 0 or any_vdb_exists) else SOURCE_SYNC_NOT_SYNCED
+
     return {
         "uuid": str(s.get("uuid") or "").strip(),
         "id": s["id"],
         "name": s["name"],
+        "sync_status": eff_sync_status,
         "repo_url": s.get("repo_url", ""),
         "local_path": s.get("local_path", ""),
         "project": proj,
@@ -2447,12 +2552,23 @@ def _run_sync_pipeline(
     if not db_ok:
         return {"ok": False, "error": db_err or "VectorDB backend not available.", "indexed": 0}
 
+    # Prioritize skill & small/doc sources FIRST so coding rules/skills become READY in seconds
+    # before large 100-300 MB codebases start indexing.
+    cached_sizes_pre = get_cached_source_sizes()
+    sources = sorted(sources, key=lambda s: _source_sync_priority_key(s, cached_sizes_pre))
+
+    # Mark all target sources as IS_SYNC immediately so AI Agent / MCP / UI know they are syncing
+    set_source_sync_statuses({
+        str(s.get("id") or ""): SOURCE_SYNC_IS_SYNC
+        for s in sources
+        if str(s.get("id") or "")
+    })
+
     # Sharded VectorDB: 1 dedicated writer thread per shard (auto-splits sources > sync_auto_split_mb into __p1..__pN)
     import math as _math
     import zlib as _zlib
     auto_split_mb = _cfg_int(cfg, "sync_auto_split_mb", 30, 0, 2000)
     auto_split_bytes = auto_split_mb * 1024 * 1024
-    cached_sizes_pre = get_cached_source_sizes()
     source_part_counts: Dict[str, int] = {}
     shard_specs: Dict[str, Tuple[str, str, int]] = {}
     for src in sources:
@@ -3129,7 +3245,24 @@ def _run_sync_pipeline(
             merged_parts = dict(prev_st.get("source_shard_parts") or {}) if target_id_set else {}
             merged_parts.update(source_part_counts)
             state_payload["source_shard_parts"] = merged_parts
+        merged_statuses = dict(prev_st.get("source_sync_status") or {})
+        for s in sources:
+            sid = str(s.get("id") or "")
+            if sid:
+                merged_statuses[sid] = SOURCE_SYNC_READY
+        state_payload["source_sync_status"] = merged_statuses
         save_mcp_skill_state(state_payload)
+    else:
+        # Mark interrupted sources clearly instead of leaving them stuck in IS_SYNC forever
+        per_src_now = (db_usage or {}).get("per_source") or {}
+        end_statuses = {}
+        for s in sources:
+            sid = str(s.get("id") or "")
+            if not sid:
+                continue
+            has_chunks = any(k.endswith(f"::{sid}") and int((v or {}).get("chunks") or 0) > 0 for k, v in per_src_now.items())
+            end_statuses[sid] = SOURCE_SYNC_READY if has_chunks else (SOURCE_SYNC_NOT_SYNCED if cancelled else SOURCE_SYNC_ERROR)
+        set_source_sync_statuses(end_statuses)
     invalidate_skill_scan_cache()
 
     return {
@@ -3254,6 +3387,7 @@ def reindex_mcp_source(source_key: str, collection_name: str = "telua_knowledge"
         return {"ok": False, "error": f"Source directory not found on disk: {target.get('local_path') or key}"}, 400
 
     purge_res = purge_removed_sources([target], collection_name=collection_name)
+    set_source_sync_statuses({target["id"]: SOURCE_SYNC_IS_SYNC})
     res = start_sync_job(
         collection_name=collection_name,
         incremental=False,
@@ -3697,7 +3831,27 @@ def sync_git_source(
 
     if git_root is not None:
         action = "pull"
+        pull_branch = eff_branch
+        if not pull_branch:
+            # Check if repo is on detached HEAD (common in AOSP / `repo` checkouts).
+            # If detached, try to resolve origin's default branch (main / master / release / dev).
+            try:
+                head_chk = subprocess.run(
+                    ["git", "-C", str(git_root), "symbolic-ref", "-q", "HEAD"],
+                    capture_output=True, text=True, timeout=5, encoding="utf-8", errors="replace",
+                )
+                if head_chk.returncode != 0:
+                    ref_chk = subprocess.run(
+                        ["git", "-C", str(git_root), "symbolic-ref", "--short", "refs/remotes/origin/HEAD"],
+                        capture_output=True, text=True, timeout=5, encoding="utf-8", errors="replace",
+                    )
+                    if ref_chk.returncode == 0 and ref_chk.stdout.strip():
+                        pull_branch = ref_chk.stdout.strip().split("/", 1)[-1]
+            except Exception:
+                pass
         cmd = ["git"] + auth_args + ["-C", str(git_root), "pull", "--ff-only"]
+        if pull_branch:
+            cmd.extend(["origin", pull_branch])
     else:
         action = "clone"
         target_dir.parent.mkdir(parents=True, exist_ok=True)

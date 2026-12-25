@@ -139,14 +139,7 @@ Vẫn chưa kết nối được. Lần thử này (filter a16) hết thời gia
 2026-12-24 13:28:23.314475793 [E:onnxruntime:, sequential_executor.cc:677 ExecuteKernel] Non-zero status code returned while running FusedMatMul node. Name:'/encoder/layer.0/attention/self/MatMul/MatMulScaleFusion/' Status Message: /onnxruntime_src/onnxruntime/core/framework/bfc_arena.cc:360 void* onnxruntime::BFCArena::AllocateRawInternal(size_t, bool, onnxruntime::Stream*) Failed to allocate memory for requested buffer of size 446646272
 
 2026-12-24 13:28:25.323325886 [E:onnxruntime:, sequential_executor.cc:677 ExecuteKernel] Non-zero status code returned while running Add node. Name:'/encoder/layer.2/attention/self/Add' Status Message: /onnxruntime_src/onnxruntime/core/framework/bfc_arena.cc:360 void* onnxruntime::BFCArena::AllocateRawInternal(size_t, bool, onnxruntime::Stream*) Failed to allocate memory for requested buffer of size 322783232
--------------------------------------------------------------------------------
-Git Sync Failed ❌
-✕
-git pull failed: You are not currently on a branch.
-Please specify which branch you want to rebase against.
-See git-pull(1) for details.
-
-    git pull <remote> <branch>
+ 
 ---------------------------------------------------------------------------
 Log key: START model=bge-m3 sources=7 shards=16 threads=24R/12E/16W batch=50 cap=64GB eff=64.0GB
 

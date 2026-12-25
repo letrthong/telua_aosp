@@ -3353,6 +3353,49 @@ esac
             self.assertEqual([r["id"] for r in recs], ["id_1", "id_2", "id_3", "id_4"])
             self.assertGreaterEqual(conc["max"], 2, f"Expected parallel multi-shard execution, max_concurrent={conc['max']}")
 
+    def test_sync_git_source_passes_branch_on_pull_and_handles_detached_head(self):
+        """sync_git_source must pass `origin <branch>` on pull and auto-detect origin/HEAD when detached."""
+        web_dir = str(REPO_ROOT / "web")
+        if web_dir not in sys.path:
+            sys.path.insert(0, web_dir)
+        import importlib
+        import subprocess
+        mcp_skill = importlib.import_module("ai.telua_mcp_skill")
+
+        with tempfile.TemporaryDirectory() as td:
+            repo_dir = Path(td) / "my_repo"
+            (repo_dir / ".git").mkdir(parents=True, exist_ok=True)
+            recorded_cmds = []
+
+            def _fake_run(cmd, **kwargs):
+                recorded_cmds.append(list(cmd))
+                if "symbolic-ref" in cmd and "-q" in cmd:
+                    # Simulate detached HEAD
+                    return subprocess.CompletedProcess(cmd, 1, "", "")
+                if "symbolic-ref" in cmd and "--short" in cmd:
+                    return subprocess.CompletedProcess(cmd, 0, "origin/main\n", "")
+                return subprocess.CompletedProcess(cmd, 0, "Already up to date.\n", "")
+
+            with patch.object(subprocess, "run", side_effect=_fake_run):
+                # 1. Explicit branch='release' -> git pull --ff-only origin release
+                ok1, _m1, _meta1 = mcp_skill.sync_git_source(
+                    repo_url="https://github.com/org/repo.git",
+                    local_path=str(repo_dir),
+                    branch="release",
+                )
+                self.assertTrue(ok1)
+                self.assertEqual(recorded_cmds[-1][-4:], ["pull", "--ff-only", "origin", "release"])
+
+                # 2. Empty branch + detached HEAD -> auto-resolves origin/HEAD -> origin main
+                recorded_cmds.clear()
+                ok2, _m2, _meta2 = mcp_skill.sync_git_source(
+                    repo_url="https://github.com/org/repo.git",
+                    local_path=str(repo_dir),
+                    branch="",
+                )
+                self.assertTrue(ok2)
+                self.assertEqual(recorded_cmds[-1][-4:], ["pull", "--ff-only", "origin", "main"])
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -542,11 +542,15 @@ async function initAI() {
         return;
       }
 
+      const branchInput = $("#ai-mcp-new-branch");
+      const branch = (branchInput?.value || "").trim();
+
       const newSrc = {
         id: cleanId,
         name: name,
         local_path: path,
         repo_url: url,
+        branch: branch,
         project: project,
         aosp_version: aospVer,
         enabled: true,
@@ -566,6 +570,7 @@ async function initAI() {
         if (nameInput) nameInput.value = "";
         if (pathInput) pathInput.value = "";
         if (urlInput) urlInput.value = "";
+        if (branchInput) branchInput.value = "";
         toast(
           `Added ${isPrivate ? '🔒 Private' : '🌐 Public'} source 💾`,
           `"${name}" saved on backend (${isPrivate ? 'config/overlay/ai_agent' : 'config/ai_agent'}).`,

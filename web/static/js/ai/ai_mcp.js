@@ -1055,7 +1055,8 @@ function renderAIMcpSourcesList() {
         <input type="text" class="term-input mono ai-mcp-edit-path" value="${esc(s.local_path || '')}" placeholder="Local folder path" style="font-size:11px;padding:3px 6px;">
         <select class="theme-select ai-mcp-edit-project" style="font-size:11px;padding:4px 6px;" title="Project Target">${buildEditProjectOpts(s.project)}</select>
         <select class="theme-select ai-mcp-edit-version" style="font-size:11px;padding:4px 6px;" title="AOSP / Target Version">${buildEditVersionOpts(s.aosp_version)}</select>
-        <input type="text" class="term-input mono ai-mcp-edit-url" value="${esc(s.repo_url || '')}" placeholder="Git URL (optional)" style="grid-column:1 / -1;font-size:11px;padding:3px 6px;">
+        <input type="text" class="term-input mono ai-mcp-edit-url" value="${esc(s.repo_url || '')}" placeholder="Git URL (optional)" style="font-size:11px;padding:3px 6px;">
+        <input type="text" class="term-input mono ai-mcp-edit-branch" list="ai-mcp-branch-presets" value="${esc(s.branch || '')}" placeholder="🌿 Git branch (main, release, dev)" style="font-size:11px;padding:3px 6px;">
         <div style="grid-column:1 / -1;display:flex;justify-content:space-between;align-items:center;gap:6px;">
           <span class="meta mono" style="font-size:9.5px;opacity:0.75;">${s.uuid ? `uuid: ${esc(s.uuid)}` : `id: ${esc(s.id)}`}</span>
           <div style="display:flex;gap:6px;">
@@ -1076,6 +1077,7 @@ function renderAIMcpSourcesList() {
               ${visBadge}
               ${s.project ? `<span class="chip" style="font-size:10px;padding:1px 6px;background:rgba(255,255,255,0.06);color:var(--accent);" title="Project: ${esc(s.project)}">🏷️ ${esc(s.project)}</span>` : ''}
               ${s.aosp_version ? `<span class="chip" style="font-size:10px;padding:1px 6px;background:rgba(74,222,128,0.12);color:#4ade80;border:1px solid rgba(74,222,128,0.3);" title="Version / Target: ${esc(s.aosp_version.toUpperCase())}">🏷️ ${esc(s.aosp_version.toUpperCase())}</span>` : ''}
+              ${s.branch ? `<span class="chip mono" style="font-size:10px;padding:1px 6px;background:rgba(163,113,247,0.12);color:#d2a8ff;border:1px solid rgba(163,113,247,0.3);" title="Git Branch: ${esc(s.branch)}">🌿 ${esc(s.branch)}</span>` : ''}
               ${statusChip}
               ${gitLink}
             </div>
@@ -1199,6 +1201,7 @@ function renderAIMcpSourcesList() {
         project: (box.querySelector(".ai-mcp-edit-project")?.value || "").trim(),
         aosp_version: (box.querySelector(".ai-mcp-edit-version")?.value || "").trim(),
         repo_url: (box.querySelector(".ai-mcp-edit-url")?.value || "").trim(),
+        branch: (box.querySelector(".ai-mcp-edit-branch")?.value || "").trim(),
       };
       if (!payload.local_path) {
         toast("Missing Path", "Local folder path cannot be empty.", "err");

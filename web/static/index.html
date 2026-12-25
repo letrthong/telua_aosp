@@ -3501,7 +3501,7 @@
                   placeholder="Git URL (e.g. https://github.com/org/repo.git or Gerrit HTTPS URL)">
               </div>
               <div
-                style="display:grid;grid-template-columns:1fr 1.3fr 130px;gap:6px;align-items:center;margin-bottom:8px;">
+                style="display:grid;grid-template-columns:1fr 1.2fr 125px 125px;gap:6px;align-items:center;margin-bottom:8px;">
                 <div style="display:flex;gap:4px;align-items:center;min-width:0;">
                   <select id="ai-mcp-new-project" class="theme-select"
                     style="flex:1;min-width:0;font-size:11px;padding:4px 6px;" title="Project Target"></select>
@@ -3517,6 +3517,17 @@
                     title="Manage / Add custom AOSP versions"
                     style="padding:4px 7px;font-size:11px;white-space:nowrap;">⚙️</button>
                 </div>
+                <input type="text" id="ai-mcp-new-branch" list="ai-mcp-branch-presets" class="term-input mono"
+                  style="font-size:11px;padding:4px 6px;"
+                  placeholder="🌿 Branch (main)"
+                  title="Optional Git branch for clone & detached-HEAD pull (e.g. main, release, dev)">
+                <datalist id="ai-mcp-branch-presets">
+                  <option value="main"></option>
+                  <option value="release"></option>
+                  <option value="dev"></option>
+                  <option value="master"></option>
+                  <option value="develop"></option>
+                </datalist>
                 <select id="ai-mcp-new-visibility" class="theme-select" style="font-size:11px;padding:4px 6px;"
                   title="Data Visibility: Private (stored in local overlay, protected by Private RAG Shield) vs Public (shared config)">
                   <option value="private" selected>🔒 Private</option>
