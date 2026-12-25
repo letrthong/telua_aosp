@@ -83,12 +83,149 @@ _BGE_POOL_MAX: int = 1
 _BGE_POOL_CREATED: int = 0
 _BGE_POOL_Q: "queue.LifoQueue" = queue.LifoQueue()
 _SYNC_RAM_BUDGET_GB: Optional[float] = None
+_ACTIVE_SYNC_PROFILE: Optional[dict] = None
+
+# Single Source of Truth for sync RAM & concurrency across telua_mcp_skill.py and embeddings.py.
+# Prevents thread-count / ONNX-session / sub-batch drift when scaling from 8 GB to 320 GB machines.
+MODEL_SYNC_SPECS = {
+    "bge-m3:local_onnx": {
+        "ram_per_session_gb": 5.0,    # weights (~2.5 GB) + attention arena (~2.5 GB peak)
+        "ram_budget_ratio": 0.35,     # cap ONNX pool at <=35% of effective RAM budget
+        "min_ram_for_multi_gb": 24.0, # <24 GB effective RAM -> strictly 1 ONNX session
+        "max_sessions_cap": 6,        # hard ceiling even on 128-320 GB servers
+        "default_batch_size": 32,
+        "low_ram_batch_size": 24,
+    },
+    "bge-m3:ollama_docker": {
+        "ram_per_session_gb": 0.5,    # HTTP client only; Ollama server manages model RAM
+        "ram_budget_ratio": 0.50,
+        "min_ram_for_multi_gb": 8.0,
+        "max_sessions_cap": 8,
+        "default_batch_size": 50,
+        "low_ram_batch_size": 32,
+    },
+    "gemini-embedding-2": {
+        "ram_per_session_gb": 0.25,   # remote REST API
+        "ram_budget_ratio": 0.50,
+        "min_ram_for_multi_gb": 4.0,
+        "max_sessions_cap": 8,
+        "default_batch_size": 50,
+        "low_ram_batch_size": 32,
+    },
+    "all-MiniLM-L6-v2": {
+        "ram_per_session_gb": 0.5,    # lightweight 384-dim ONNX
+        "ram_budget_ratio": 0.40,
+        "min_ram_for_multi_gb": 6.0,
+        "max_sessions_cap": 12,
+        "default_batch_size": 50,
+        "low_ram_batch_size": 32,
+    },
+}
+
+
+def _resolve_model_sync_spec(model: str = DEFAULT_EMBEDDING_MODEL, bge_runtime: str = "local_onnx") -> Tuple[str, dict]:
+    m = str(model or DEFAULT_EMBEDDING_MODEL).strip()
+    if m == "bge-m3":
+        rt = str(bge_runtime or "local_onnx").strip()
+        key = "bge-m3:ollama_docker" if rt == "ollama_docker" else "bge-m3:local_onnx"
+    elif m in MODEL_SYNC_SPECS:
+        key = m
+    else:
+        key = DEFAULT_EMBEDDING_MODEL
+    return key, MODEL_SYNC_SPECS[key]
+
+
+def compute_sync_runtime_profile(
+    eff_ram_gb: Optional[float] = None,
+    cpu_count: Optional[int] = None,
+    model: str = DEFAULT_EMBEDDING_MODEL,
+    bge_runtime: str = "local_onnx",
+) -> dict:
+    """Unified RAM-aware sync concurrency & ONNX session profile (Single Source of Truth).
+
+    Used by both `telua_mcp_skill.py` (readers, embed_workers, batch_size) and
+    `embeddings.py` (ONNX session pool cap, sub-batch sizes, intra_op threads).
+    """
+    eff_gb = float(eff_ram_gb) if (eff_ram_gb is not None and float(eff_ram_gb) > 0) else _effective_bge_ram_gb()
+    cpus = max(2, int(cpu_count or os.cpu_count() or 4))
+    spec_key, spec = _resolve_model_sync_spec(model=model, bge_runtime=bge_runtime)
+
+    if eff_gb < float(spec["min_ram_for_multi_gb"]):
+        max_sessions = 1
+    else:
+        raw_sess = int((eff_gb * float(spec["ram_budget_ratio"])) // float(spec["ram_per_session_gb"]))
+        max_sessions = max(1, min(int(spec["max_sessions_cap"]), raw_sess))
+
+    if spec_key == "bge-m3:local_onnx":
+        # Match embed_workers 1:1 with ONNX session pool so idle workers don't hoard queued chunk buffers
+        embed_workers = max_sessions
+        readers = min(16, max(4, min(cpus, max_sessions * 3)))
+        batch_size = int(spec["low_ram_batch_size"]) if eff_gb < 16.0 else int(spec["default_batch_size"])
+        if max_sessions >= 5:
+            short_bs, long_bs = 8, 4
+        elif max_sessions >= 3:
+            short_bs, long_bs = 16, 8
+        elif eff_gb >= 32.0:
+            short_bs, long_bs = 24, 12
+        else:
+            short_bs, long_bs = 16, 8
+        intra_op = max(1, min(4, cpus // max(2, max_sessions * 2))) if max_sessions > 1 else max(2, min(8, cpus // 2))
+    else:
+        # Lightweight ONNX (MiniLM) or HTTP-backed (Ollama / Gemini)
+        if eff_gb >= 96.0:
+            embed_workers = min(int(spec["max_sessions_cap"]), max(4, cpus // 2))
+            readers = min(24, max(8, cpus))
+        elif eff_gb >= 48.0:
+            embed_workers = min(int(spec["max_sessions_cap"]), max(4, cpus // 2))
+            readers = min(20, max(6, cpus))
+        elif eff_gb >= 24.0:
+            embed_workers = min(int(spec["max_sessions_cap"]), max(3, cpus // 2))
+            readers = min(16, max(6, cpus))
+        elif eff_gb >= 12.0:
+            embed_workers = min(4, max(2, cpus // 2))
+            readers = min(12, max(4, cpus))
+        elif eff_gb >= 6.0:
+            embed_workers = min(2, max(1, cpus // 2))
+            readers = min(8, max(2, cpus))
+        else:
+            embed_workers = 1
+            readers = min(4, max(2, cpus))
+        batch_size = int(spec["low_ram_batch_size"]) if eff_gb < 6.0 else int(spec["default_batch_size"])
+        short_bs, long_bs = (32, 16) if eff_gb >= 32.0 else (16, 8)
+        intra_op = max(2, min(8, cpus // 4 if cpus >= 12 else cpus // 2))
+
+    return {
+        "spec_key": spec_key,
+        "eff_ram_gb": round(eff_gb, 2),
+        "cpu_count": cpus,
+        "max_onnx_sessions": max_sessions,
+        "embed_workers": embed_workers,
+        "readers": readers,
+        "batch_size": batch_size,
+        "short_sub_batch": short_bs,
+        "long_sub_batch": long_bs,
+        "intra_op_threads": intra_op,
+    }
+
+
+def set_active_sync_profile(profile: Optional[dict]) -> None:
+    """Publish the active sync runtime profile so embeddings.py stays 100% in sync with telua_mcp_skill.py."""
+    global _ACTIVE_SYNC_PROFILE, _SYNC_RAM_BUDGET_GB
+    _ACTIVE_SYNC_PROFILE = dict(profile) if isinstance(profile, dict) else None
+    if isinstance(profile, dict) and profile.get("eff_ram_gb"):
+        _SYNC_RAM_BUDGET_GB = float(profile["eff_ram_gb"])
+
+
+def get_active_sync_profile() -> Optional[dict]:
+    return dict(_ACTIVE_SYNC_PROFILE) if isinstance(_ACTIVE_SYNC_PROFILE, dict) else None
 
 
 def set_sync_ram_budget_gb(budget_gb: Optional[float]) -> None:
     """Set effective RAM budget (min(configured limit, actual free RAM)) for sync ONNX sessions."""
-    global _SYNC_RAM_BUDGET_GB
+    global _SYNC_RAM_BUDGET_GB, _ACTIVE_SYNC_PROFILE
     _SYNC_RAM_BUDGET_GB = float(budget_gb) if (budget_gb is not None and float(budget_gb) > 0) else None
+    if _SYNC_RAM_BUDGET_GB is None:
+        _ACTIVE_SYNC_PROFILE = None
 
 
 def _effective_bge_ram_gb() -> float:
@@ -112,7 +249,7 @@ def _linux_malloc_trim() -> None:
 
 def release_sync_bge_sessions() -> int:
     """Destroy all pooled sync bge-m3 ONNX sessions after sync completes and trim OS heap."""
-    global _BGE_POOL_CREATED, _BGE_POOL_KEY
+    global _BGE_POOL_CREATED, _BGE_POOL_KEY, _ACTIVE_SYNC_PROFILE
     freed = 0
     with _BGE_POOL_LOCK:
         while True:
@@ -123,23 +260,24 @@ def release_sync_bge_sessions() -> int:
                 break
         _BGE_POOL_CREATED = 0
         _BGE_POOL_KEY = ""
+    _ACTIVE_SYNC_PROFILE = None
     gc.collect()
     _linux_malloc_trim()
     return freed
 
 
 def _max_sync_bge_sessions() -> int:
-    """Compute a safe upper bound on simultaneous bge-m3 ONNX sessions.
-
-    Real-world peak is ~5 GB/session (weights ~2.5 GB + attention arena for 1024-token
-    batches), NOT the ~2.5 GB earlier estimate — 8 concurrent sessions previously
-    overflowed the BFCArena during multi-shard sync. Budget at most ~35% of effective
-    RAM with a 2.5 GB/session accounting, capped at 6 sessions.
-    """
-    eff_gb = _effective_bge_ram_gb()
-    if eff_gb < 24.0:
-        return 1
-    return max(1, min(6, int((eff_gb * 0.35) // 2.5)))
+    """Compute a safe upper bound on simultaneous bge-m3 ONNX sessions from the unified sync profile."""
+    prof = _ACTIVE_SYNC_PROFILE
+    if isinstance(prof, dict) and prof.get("spec_key") == "bge-m3:local_onnx":
+        return max(1, int(prof.get("max_onnx_sessions") or 1))
+    return int(
+        compute_sync_runtime_profile(
+            eff_ram_gb=_effective_bge_ram_gb(),
+            model="bge-m3",
+            bge_runtime="local_onnx",
+        )["max_onnx_sessions"]
+    )
 
 
 def _detect_free_ram_gb_fast() -> float:
@@ -199,9 +337,12 @@ def _create_bge_m3_session(model_p: Path, tok_p: Path, dedicated_worker: bool = 
     except Exception:
         pass
     cpus = max(2, os.cpu_count() or 4)
+    prof = _ACTIVE_SYNC_PROFILE
     if dedicated_worker:
-        # Per-worker dedicated ONNX session: keep intra_op small so 8-16 workers scale linearly across cores
-        sess_opts.intra_op_num_threads = max(1, min(4, cpus // 8 if cpus >= 16 else 2))
+        if isinstance(prof, dict) and prof.get("intra_op_threads"):
+            sess_opts.intra_op_num_threads = max(1, int(prof["intra_op_threads"]))
+        else:
+            sess_opts.intra_op_num_threads = max(1, min(4, cpus // 8 if cpus >= 16 else 2))
     else:
         sess_opts.intra_op_num_threads = max(2, min(8, cpus // 4 if cpus >= 12 else cpus // 2))
     sess_opts.inter_op_num_threads = 1
@@ -293,21 +434,18 @@ def embed_texts_local_bge_m3(texts: List[str]) -> List[List[float]]:
     sess, tok, input_names = pair
     try:
         n = len(texts)
-        high_ram = _effective_bge_ram_gb() >= 32.0
-        # Scale sub-batch down when many pooled ONNX sessions embed concurrently:
-        # each session's attention arena peaks at 4-8 GB per 1024-token batch, so
-        # 8 concurrent sessions x batch-32 overflows the BFCArena (alloc failures).
-        if is_pooled:
-            with _BGE_POOL_LOCK:
-                active_sessions = max(1, _BGE_POOL_CREATED)
-            if active_sessions >= 6:
-                short_bs, long_bs = 8, 4
-            elif active_sessions >= 3:
-                short_bs, long_bs = 16, 8
-            else:
-                short_bs, long_bs = (32, 16) if high_ram else (16, 8)
+        prof = _ACTIVE_SYNC_PROFILE
+        if is_pooled and isinstance(prof, dict) and prof.get("short_sub_batch") and prof.get("long_sub_batch"):
+            short_bs = max(2, int(prof["short_sub_batch"]))
+            long_bs = max(1, int(prof["long_sub_batch"]))
         else:
-            short_bs, long_bs = (32, 16) if high_ram else (16, 8)
+            calc = compute_sync_runtime_profile(
+                eff_ram_gb=_effective_bge_ram_gb(),
+                model="bge-m3",
+                bge_runtime="local_onnx",
+            )
+            short_bs = int(calc["short_sub_batch"])
+            long_bs = int(calc["long_sub_batch"])
 
         def _sess_run_rows(batch: List[str]) -> List[List[float]]:
             """Run one ONNX batch; on transient BFCArena alloc failure retry halved."""

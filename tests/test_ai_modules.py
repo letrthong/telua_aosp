@@ -3532,11 +3532,104 @@ esac
         agent_tools._CHAT_CTX.vdb_session_state = None
         with patch("ai.db.get_vector_db", return_value=_EmptyVdb()), \
              patch.object(mcp_skill, "check_matching_sources_sync_status", return_value=syncing_info):
-            out_agent_sync, _refs = agent_tools._tool_search_knowledge_impl_with_refs(
-                query="CarAudioService", aosp_version="a16", project="aosp_aaos"
+            out_agent_sync, _refs, _srcs = agent_tools._tool_search_knowledge_impl_with_refs(
+                {"query": "CarAudioService", "aosp_version": "a16", "project": "aosp_aaos"}
             )
             self.assertIn("STATUS: IS_SYNC", out_agent_sync)
             self.assertIn("DEGRADED: true", out_agent_sync)
+
+        # 4. MCP vectordb_status & list_knowledge_sources(ready_only=True) return READY sources with indexed code
+        mock_sources = [
+            {"id": "telua_skill", "name": "Telua Skill", "project": "code_skill", "aosp_version": "", "enabled": True},
+            {"id": "big_a16", "name": "Big A16", "project": "aosp_aaos", "aosp_version": "a16", "enabled": True},
+            {"id": "unindexed_src", "name": "Unindexed", "project": "aosp_aaos", "aosp_version": "a14", "enabled": True},
+        ]
+        mock_ser = {
+            "telua_skill": {
+                "id": "telua_skill", "name": "Telua Skill", "project": "code_skill", "aosp_version": "",
+                "shard_key": "code_skill__shared", "enabled": True, "sync_status": "READY",
+                "visibility": "public", "resolved_path": "/repos/telua_skill",
+                "indexed_chunks": 42, "vectordb_exists": True, "vectordb_size_human": "1.2 MB", "bm25_size_human": "200 KB",
+            },
+            "big_a16": {
+                "id": "big_a16", "name": "Big A16", "project": "aosp_aaos", "aosp_version": "a16",
+                "shard_key": "aosp_aaos__a16", "enabled": True, "sync_status": "IS_SYNC",
+                "visibility": "public", "resolved_path": "/aosp/a16",
+                "indexed_chunks": 0, "vectordb_exists": False, "vectordb_size_human": "0 B", "bm25_size_human": "0 B",
+            },
+            "unindexed_src": {
+                "id": "unindexed_src", "name": "Unindexed", "project": "aosp_aaos", "aosp_version": "a14",
+                "shard_key": "aosp_aaos__a14", "enabled": True, "sync_status": "NOT_SYNCED",
+                "visibility": "public", "resolved_path": "/aosp/a14",
+                "indexed_chunks": 0, "vectordb_exists": False, "vectordb_size_human": "0 B", "bm25_size_human": "0 B",
+            },
+        }
+
+        class _StatusVdb(_EmptyVdb):
+            def status(self, collection_name="telua_knowledge"):
+                return {
+                    "ok": True,
+                    "shards": [
+                        {"key": "code_skill__shared", "doc_count": 42, "corrupted": False},
+                        {"key": "aosp_aaos__a16", "doc_count": 0, "corrupted": False},
+                    ],
+                }
+
+        with patch("ai.db.get_vector_db", return_value=_StatusVdb()), \
+             patch.object(mcp_skill, "get_all_configured_sources", return_value=mock_sources), \
+             patch.object(mcp_skill, "get_cached_skill_counts_by_source", return_value={}), \
+             patch.object(mcp_skill, "get_vectordb_disk_usage", return_value={}), \
+             patch.object(mcp_skill, "serialize_mcp_source", side_effect=lambda s, *a, **kw: mock_ser[s["id"]]):
+            ready_list = json.loads(mcp_server._exec_list_knowledge_sources({"ready_only": True}))
+            self.assertEqual(ready_list["count"], 1)
+            self.assertEqual(ready_list["sources"][0]["id"], "telua_skill")
+            self.assertTrue(ready_list["sources"][0]["ready"])
+            self.assertTrue(ready_list["sources"][0]["has_indexed_code"])
+            self.assertEqual(ready_list["summary"]["syncing_source_ids"], ["big_a16"])
+            self.assertEqual(ready_list["summary"]["not_synced_source_ids"], ["unindexed_src"])
+
+            st_payload = json.loads(mcp_server._exec_vectordb_status())
+            self.assertEqual([x["id"] for x in st_payload["ready_sources"]], ["telua_skill"])
+            self.assertEqual([x["key"] for x in st_payload["ready_shards"]], ["code_skill__shared"])
+            self.assertEqual(st_payload["syncing_source_ids"], ["big_a16"])
+            self.assertEqual(st_payload["not_synced_source_ids"], ["unindexed_src"])
+
+    def test_unified_sync_runtime_profile_ram_and_onnx_sessions(self):
+        """embeddings.py and telua_mcp_skill.py must share one RAM/thread/ONNX-session profile."""
+        web_dir = str(REPO_ROOT / "web")
+        if web_dir not in sys.path:
+            sys.path.insert(0, web_dir)
+        import importlib
+        embeddings = importlib.import_module("ai.db.embeddings")
+        mcp_skill = importlib.import_module("ai.telua_mcp_skill")
+
+        # 64 GB + 80 CPU + bge-m3 local ONNX: 4 sessions == 4 embed_workers (no 12W/8S mismatch!)
+        p64 = mcp_skill._auto_sync_concurrency(avail_gb=64.0, cpu_count=80, model="bge-m3", bge_runtime="local_onnx")
+        self.assertEqual(p64["max_onnx_sessions"], 4)
+        self.assertEqual(p64["embed_workers"], 4)
+        self.assertEqual(p64["batch_size"], 32)
+        self.assertLessEqual(p64["readers"], 16)
+
+        # 32 GB -> 2 sessions; 16 GB -> 1 session; 128 GB -> capped at 6 sessions
+        p32 = embeddings.compute_sync_runtime_profile(eff_ram_gb=32.0, cpu_count=32, model="bge-m3", bge_runtime="local_onnx")
+        p16 = embeddings.compute_sync_runtime_profile(eff_ram_gb=16.0, cpu_count=16, model="bge-m3", bge_runtime="local_onnx")
+        p128 = embeddings.compute_sync_runtime_profile(eff_ram_gb=128.0, cpu_count=80, model="bge-m3", bge_runtime="local_onnx")
+        self.assertEqual(p32["max_onnx_sessions"], 2)
+        self.assertEqual(p16["max_onnx_sessions"], 1)
+        self.assertEqual(p128["max_onnx_sessions"], 6)
+        self.assertEqual(p128["embed_workers"], 6)
+
+        # Active profile propagated to _max_sync_bge_sessions()
+        embeddings.set_active_sync_profile(p64)
+        try:
+            self.assertEqual(embeddings._max_sync_bge_sessions(), 4)
+        finally:
+            embeddings.set_active_sync_profile(None)
+
+        # Lightweight MiniLM scales higher than bge-m3 on 64 GB
+        p_mini = embeddings.compute_sync_runtime_profile(eff_ram_gb=64.0, cpu_count=32, model="all-MiniLM-L6-v2")
+        self.assertGreater(p_mini["embed_workers"], p64["embed_workers"])
+        self.assertEqual(p_mini["batch_size"], 50)
 
 
 if __name__ == "__main__":

@@ -96,7 +96,8 @@ def _get_tool_definitions() -> List[Dict[str, Any]]:
         {
             "name": "vectordb_status",
             "description": (
-                "Return Telua VectorDB status: active backend (ChromaDB/Weaviate), embedding model, "
+                "Return Telua VectorDB status: which VectorDB sources & shards already have indexed code and are READY "
+                "vs currently syncing (IS_SYNC) or NOT_SYNCED, plus active backend (ChromaDB/Weaviate), embedding model, "
                 "storage directory, total document count, per-shard stats, and disk usage."
             ),
             "inputSchema": {
@@ -107,8 +108,10 @@ def _get_tool_definitions() -> List[Dict[str, Any]]:
         {
             "name": "list_knowledge_sources",
             "description": (
-                "List all configured Knowledge Sources in Telua (ID, name, project, AOSP version, "
-                "shard key, enabled state, local path, indexed chunks, and DB size)."
+                "List configured Knowledge Sources in Telua with readiness flags (ready, has_indexed_code, sync_status: "
+                "READY | IS_SYNC | NOT_SYNCED | ERROR), ID, name, project, AOSP version, shard key, enabled state, "
+                "local path, indexed chunks, and DB size. Pass ready_only=true to see only VectorDB sources that "
+                "already have indexed code and are READY to query."
             ),
             "inputSchema": {
                 "type": "object",
@@ -116,6 +119,11 @@ def _get_tool_definitions() -> List[Dict[str, Any]]:
                     "enabled_only": {
                         "type": "boolean",
                         "description": "If true, return only enabled sources (default false).",
+                        "default": False,
+                    },
+                    "ready_only": {
+                        "type": "boolean",
+                        "description": "If true, return only enabled sources that already have indexed code and sync_status=READY (default false).",
                         "default": False,
                     },
                 },
@@ -342,25 +350,11 @@ def _exec_search_vectordb(args: Dict[str, Any]) -> str:
     return "\n\n---\n\n".join(blocks)
 
 
-def _exec_vectordb_status() -> str:
-    from ai.db import get_vector_db, get_vector_db_public_config
-    from ai.telua_mcp_skill import get_vectordb_disk_usage
-
-    pub_cfg = get_vector_db_public_config()
-    vdb = get_vector_db()
-    st = vdb.status(collection_name="telua_knowledge")
-    usage = get_vectordb_disk_usage(refresh=False, allow_scan=False)
-    payload = {
-        "backend": pub_cfg.get("backend"),
-        "embedding_model": (pub_cfg.get("embedding") or {}).get("model"),
-        "chroma": pub_cfg.get("chroma"),
-        "status": st,
-        "disk_usage": usage,
-    }
-    return json.dumps(payload, indent=2, ensure_ascii=False)
-
-
-def _exec_list_knowledge_sources(args: Dict[str, Any]) -> str:
+def _collect_sources_readiness(
+    enabled_only: bool = False,
+    ready_only: bool = False,
+) -> Dict[str, Any]:
+    """Collect configured sources with explicit `ready` and `has_indexed_code` flags and summary."""
     from ai.telua_mcp_skill import (
         get_all_configured_sources,
         get_cached_skill_counts_by_source,
@@ -368,29 +362,131 @@ def _exec_list_knowledge_sources(args: Dict[str, Any]) -> str:
         serialize_mcp_source,
     )
 
-    enabled_only = bool(args.get("enabled_only", False))
     by_src = get_cached_skill_counts_by_source()
     usage = get_vectordb_disk_usage(refresh=False, allow_scan=False)
-    items = []
+    all_items: List[Dict[str, Any]] = []
+    ready_sources: List[Dict[str, Any]] = []
+    syncing_ids: List[str] = []
+    not_synced_ids: List[str] = []
+    error_ids: List[str] = []
+
     for s in get_all_configured_sources():
-        if enabled_only and not bool(s.get("enabled", True)):
-            continue
         ser = serialize_mcp_source(s, by_src, disk_usage=usage)
-        items.append({
+        is_enabled = bool(ser.get("enabled", True))
+        sync_status = str(ser.get("sync_status") or "NOT_SYNCED")
+        indexed_chunks = int(ser.get("indexed_chunks") or 0)
+        has_indexed_code = bool(indexed_chunks > 0 or ser.get("vectordb_exists"))
+        is_ready = bool(is_enabled and sync_status == "READY" and has_indexed_code)
+
+        entry = {
             "id": ser.get("id"),
             "name": ser.get("name"),
             "project": ser.get("project"),
             "aosp_version": ser.get("aosp_version"),
             "shard_key": ser.get("shard_key"),
-            "enabled": ser.get("enabled"),
-            "sync_status": ser.get("sync_status"),
+            "enabled": is_enabled,
+            "sync_status": sync_status,
+            "ready": is_ready,
+            "has_indexed_code": has_indexed_code,
             "visibility": ser.get("visibility"),
             "resolved_path": ser.get("resolved_path"),
-            "indexed_chunks": ser.get("indexed_chunks"),
+            "indexed_chunks": indexed_chunks,
             "vectordb_size": ser.get("vectordb_size_human"),
             "bm25_size": ser.get("bm25_size_human"),
-        })
-    return json.dumps({"count": len(items), "sources": items}, indent=2, ensure_ascii=False)
+        }
+        if is_enabled:
+            if is_ready:
+                ready_sources.append({
+                    "id": entry["id"],
+                    "name": entry["name"],
+                    "project": entry["project"],
+                    "aosp_version": entry["aosp_version"],
+                    "shard_key": entry["shard_key"],
+                    "indexed_chunks": indexed_chunks,
+                    "vectordb_size": entry["vectordb_size"],
+                })
+            elif sync_status == "IS_SYNC":
+                syncing_ids.append(str(entry["id"] or ""))
+            elif sync_status == "ERROR":
+                error_ids.append(str(entry["id"] or ""))
+            else:
+                not_synced_ids.append(str(entry["id"] or ""))
+
+        if enabled_only and not is_enabled:
+            continue
+        if ready_only and not is_ready:
+            continue
+        all_items.append(entry)
+
+    return {
+        "items": all_items,
+        "usage": usage,
+        "summary": {
+            "ready_count": len(ready_sources),
+            "syncing_count": len(syncing_ids),
+            "not_synced_count": len(not_synced_ids),
+            "error_count": len(error_ids),
+            "ready_sources": ready_sources,
+            "syncing_source_ids": syncing_ids,
+            "not_synced_source_ids": not_synced_ids,
+            "error_source_ids": error_ids,
+        },
+    }
+
+
+def _exec_vectordb_status() -> str:
+    from ai.db import get_vector_db, get_vector_db_public_config
+
+    pub_cfg = get_vector_db_public_config()
+    vdb = get_vector_db()
+    st = vdb.status(collection_name="telua_knowledge")
+    readiness = _collect_sources_readiness(enabled_only=False, ready_only=False)
+    summary = readiness["summary"]
+    ready_shards = [
+        {
+            "key": sh.get("key"),
+            "doc_count": int(sh.get("doc_count") or 0),
+        }
+        for sh in (st.get("shards") or [])
+        if isinstance(sh, dict)
+        and int(sh.get("doc_count") or 0) > 0
+        and not bool(sh.get("corrupted"))
+    ]
+    payload = {
+        "backend": pub_cfg.get("backend"),
+        "embedding_model": (pub_cfg.get("embedding") or {}).get("model"),
+        "ready_sources": summary["ready_sources"],
+        "ready_shards": ready_shards,
+        "syncing_source_ids": summary["syncing_source_ids"],
+        "not_synced_source_ids": summary["not_synced_source_ids"],
+        "readiness_summary": {
+            "ready_count": summary["ready_count"],
+            "syncing_count": summary["syncing_count"],
+            "not_synced_count": summary["not_synced_count"],
+            "error_count": summary["error_count"],
+        },
+        "chroma": pub_cfg.get("chroma"),
+        "status": st,
+        "disk_usage": readiness["usage"],
+    }
+    return json.dumps(payload, indent=2, ensure_ascii=False)
+
+
+def _exec_list_knowledge_sources(args: Dict[str, Any]) -> str:
+    enabled_only = bool(args.get("enabled_only", False))
+    ready_only = bool(args.get("ready_only", False))
+    readiness = _collect_sources_readiness(enabled_only=enabled_only, ready_only=ready_only)
+    items = readiness["items"]
+    return json.dumps(
+        {
+            "count": len(items),
+            "ready_only": ready_only,
+            "summary": readiness["summary"],
+            "sources": items,
+        },
+        indent=2,
+        ensure_ascii=False,
+    )
 
 
 def _exec_list_skills(args: Dict[str, Any]) -> str:

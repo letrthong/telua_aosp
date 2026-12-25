@@ -83,6 +83,7 @@ DEFAULT_AOSP_VERSIONS = [
 DEFAULT_PROJECTS = [
     {"id": "code_skill", "name": "Code Skills (Java / Android / Best Practices)", "enabled": True, "docs_path": ""},
     {"id": "aosp_aaos", "name": "AOSP AAOS (Android Automotive)", "enabled": True, "docs_path": ""},
+    {"id": "work_experience", "name": "Work Experience (Lessons Learned / Debugging / Playbook)", "enabled": True, "docs_path": ""},
 ]
 
 try:
@@ -306,7 +307,7 @@ def get_mcp_skill_config() -> dict:
                                 seen_pids.add(pid)
                     for dp in DEFAULT_PROJECTS:
                         if dp["id"] not in seen_pids:
-                            merged_projs.insert(0, dict(dp))
+                            merged_projs.append(dict(dp))
                     default_cfg["projects"] = merged_projs
         except Exception:
             pass
@@ -1310,8 +1311,8 @@ def _source_sync_priority_key(src: dict, cached_sizes: Dict[str, dict]) -> Tuple
         return (0, est_b, sid)
     if 0 < est_b <= 10 * 1024 * 1024:
         return (1, est_b, sid)
-    low = f"{sid} {src.get('name', '')}".lower()
-    if any(k in low for k in ("doc", "guide", "rule", "confluence", "wiki")):
+    low = f"{sid} {src.get('name', '')} {src.get('project', '')}".lower()
+    if any(k in low for k in ("doc", "guide", "rule", "confluence", "wiki", "work_experience", "playbook", "lesson")):
         return (1, est_b, sid)
     return (2, est_b if est_b > 0 else 10**12, sid)
 
@@ -2455,52 +2456,25 @@ def _detect_available_ram_gb() -> Tuple[float, float]:
     return 8.0, 8.0
 
 
-def _auto_sync_concurrency(avail_gb: Optional[float] = None, cpu_count: Optional[int] = None) -> Dict[str, int]:
-    """Auto-scale reader threads, parallel embed workers, and batch size based on free RAM (8/16/32/64/128GB+) & CPU."""
+def _auto_sync_concurrency(
+    avail_gb: Optional[float] = None,
+    cpu_count: Optional[int] = None,
+    model: str = "all-MiniLM-L6-v2",
+    bge_runtime: str = "local_onnx",
+) -> Dict[str, int]:
+    """Auto-scale reader threads, parallel embed workers, ONNX sessions, and batch size via shared profile."""
     if avail_gb is None:
         avail_gb, _tot = _detect_available_ram_gb()
-    cpus = max(2, int(cpu_count or os.cpu_count() or 4))
-    if avail_gb >= 96.0:
-        # 128 GB - 320 GB+ AOSP build server
-        return {
-            "readers": min(32, max(8, cpus)),
-            "embed_workers": min(16, max(6, cpus // 2)),
-            "batch_size": 50,
-        }
-    if avail_gb >= 48.0:
-        # 64 GB workstation / server
-        return {
-            "readers": min(24, max(6, cpus)),
-            "embed_workers": min(12, max(4, cpus // 2)),
-            "batch_size": 50,
-        }
-    if avail_gb >= 24.0:
-        # 32 GB class machine
-        return {
-            "readers": min(16, max(6, cpus)),
-            "embed_workers": min(8, max(4, cpus // 2)),
-            "batch_size": 50,
-        }
-    if avail_gb >= 12.0:
-        # 16 GB class machine
-        return {
-            "readers": min(12, max(4, cpus)),
-            "embed_workers": min(4, max(2, cpus // 2)),
-            "batch_size": 50,
-        }
-    if avail_gb >= 6.0:
-        # 8 GB class machine
-        return {
-            "readers": min(8, max(2, cpus)),
-            "embed_workers": min(2, max(1, cpus // 2)),
-            "batch_size": 50,
-        }
-    # < 6 GB free RAM: conservative to avoid OOM
-    return {
-        "readers": min(4, max(2, cpus)),
-        "embed_workers": 1,
-        "batch_size": 32,
-    }
+    try:
+        from .db.embeddings import compute_sync_runtime_profile
+    except ImportError:
+        from db.embeddings import compute_sync_runtime_profile
+    return compute_sync_runtime_profile(
+        eff_ram_gb=avail_gb,
+        cpu_count=cpu_count,
+        model=model,
+        bge_runtime=bge_runtime,
+    )
 
 
 def _run_sync_pipeline(
@@ -2534,12 +2508,20 @@ def _run_sync_pipeline(
     avail_ram_gb, total_ram_gb = _detect_available_ram_gb()
     ram_limit_gb = _cfg_int(cfg, "sync_max_ram_gb", 64, 0, 2048)  # 0 = unlimited; default 64 GB
     eff_ram_gb = min(avail_ram_gb, float(ram_limit_gb)) if ram_limit_gb > 0 else avail_ram_gb
+    vdb_cfg_pre = get_vector_db_config()
+    embed_cfg_pre = (vdb_cfg_pre.get("embedding") or {}) if isinstance(vdb_cfg_pre, dict) else {}
+    embed_model_pre = str(embed_cfg_pre.get("model") or "all-MiniLM-L6-v2").strip()
+    bge_runtime_pre = str(embed_cfg_pre.get("bge_runtime") or "local_onnx").strip()
+    auto_conc = _auto_sync_concurrency(
+        avail_gb=eff_ram_gb,
+        model=embed_model_pre,
+        bge_runtime=bge_runtime_pre,
+    )
     try:
-        from .db.embeddings import set_sync_ram_budget_gb
-        set_sync_ram_budget_gb(eff_ram_gb)
+        from .db.embeddings import set_active_sync_profile
+        set_active_sync_profile(auto_conc)
     except Exception:
         pass
-    auto_conc = _auto_sync_concurrency(avail_gb=eff_ram_gb)
     n_readers = _cfg_int(cfg, "sync_reader_threads", auto_conc["readers"], 1, 32)
     n_embed_workers = _cfg_int(cfg, "sync_embed_workers", auto_conc["embed_workers"], 1, 16)
     batch_size = _cfg_int(cfg, "sync_batch_size", auto_conc["batch_size"], 10, 1000)
