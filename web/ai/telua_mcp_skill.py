@@ -2614,12 +2614,9 @@ def _run_sync_pipeline(
     cached_sizes_pre = get_cached_source_sizes()
     sources = sorted(sources, key=lambda s: _source_sync_priority_key(s, cached_sizes_pre))
 
-    # Mark all target sources as IS_SYNC immediately so AI Agent / MCP / UI know they are syncing
-    set_source_sync_statuses({
-        str(s.get("id") or ""): SOURCE_SYNC_IS_SYNC
-        for s in sources
-        if str(s.get("id") or "")
-    })
+    # NOTE: sources are marked IS_SYNC lazily in the walker (when their scan actually
+    # starts), NOT here — pre-marking everything made the UI show IS_SYNC for sources
+    # that were still queued behind large codebases.
 
     # Sharded VectorDB: 1 dedicated writer thread per shard (auto-splits sources > sync_auto_split_mb into __p1..__pN)
     import math as _math
@@ -2829,6 +2826,10 @@ def _run_sync_pipeline(
                 if stopped():
                     break
                 sid = str(src.get("id") or "")
+                # Mark IS_SYNC only when this source's scan actually starts (lazy):
+                # queued sources keep their previous READY / NOT_SYNCED status.
+                if sid:
+                    set_source_sync_statuses({sid: SOURCE_SYNC_IS_SYNC})
                 s_bytes = 0
                 s_files = 0
                 _prog_set(current_source=src.get("name") or sid)
