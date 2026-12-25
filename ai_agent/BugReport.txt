@@ -99,9 +99,6 @@ Suggested fix:
     clusters, strip quoting).
   - Add unit tests for _cmd_is_blocked with bypass payloads.
 -----------------------------------------------------------------------------------
-skill src nên ưu tiên tạo va sync vectordb trước
-nếu source nào lớn và generate lại thì nên update vô config là IS_SYCN , hoặc xong thì READY hay SYN để AI biết và nêu sync lần đầu thì có thể trả về kiểu không hỗ trơ
-----------------------------------
 [11:52:20] ❌ upsert[aosp_aaos__a16__p9]: [ONNXRuntimeError] : 1 : FAIL : Non-zero status code returned while running Add node. Name:'/encoder/layer.2/attention/self/Add' Status Message: /onnxru
 [11:52:20] 💾 Checkpointed 2,398 file hashes to disk
 [11:52:20] ⚡ Dispatched 1328 chunks (27 batches) [aosp_aaos__a16__p9]

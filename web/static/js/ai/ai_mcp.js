@@ -1042,6 +1042,14 @@ function renderAIMcpSourcesList() {
     const statusChip = isOk
       ? `<span class="chip ok" style="font-size:10px;padding:1px 6px;">${s.count || 0} skills</span>`
       : `<span class="chip err" style="font-size:10px;padding:1px 6px;" title="${esc(s.resolved_path || 'Directory not found on disk')}">⚠️ Directory not found</span>`;
+    const syncSt = String(s.sync_status || (s.vectordb_exists ? "READY" : "NOT_SYNCED")).toUpperCase();
+    const syncBadge = syncSt === "IS_SYNC"
+      ? `<span class="chip mono" style="font-size:9.5px;padding:1px 6px;color:#e3b341;background:rgba(227,179,65,0.14);border:1px solid rgba(227,179,65,0.4);" title="Currently syncing / regenerating into VectorDB">🔄 IS_SYNC</span>`
+      : (syncSt === "READY"
+        ? `<span class="chip mono" style="font-size:9.5px;padding:1px 6px;color:#3fb950;background:rgba(63,185,80,0.12);border:1px solid rgba(63,185,80,0.35);" title="Synced and ready for VectorDB & MCP queries">🟢 READY</span>`
+        : (syncSt === "ERROR"
+          ? `<span class="chip mono" style="font-size:9.5px;padding:1px 6px;color:#f85149;background:rgba(248,81,73,0.12);border:1px solid rgba(248,81,73,0.35);" title="Last sync failed — click 🔄 to regenerate">🔴 ERROR</span>`
+          : `<span class="chip mono" style="font-size:9.5px;padding:1px 6px;opacity:0.75;" title="Not yet synced into VectorDB">⚪ NOT_SYNCED</span>`));
     const gitLink = s.repo_url
       ? `<a href="${esc(s.repo_url)}" target="_blank" style="color:var(--accent);font-size:11px;text-decoration:none;" title="Open Git repo">↗ Git</a>`
       : '';
@@ -1078,6 +1086,7 @@ function renderAIMcpSourcesList() {
               ${s.project ? `<span class="chip" style="font-size:10px;padding:1px 6px;background:rgba(255,255,255,0.06);color:var(--accent);" title="Project: ${esc(s.project)}">🏷️ ${esc(s.project)}</span>` : ''}
               ${s.aosp_version ? `<span class="chip" style="font-size:10px;padding:1px 6px;background:rgba(74,222,128,0.12);color:#4ade80;border:1px solid rgba(74,222,128,0.3);" title="Version / Target: ${esc(s.aosp_version.toUpperCase())}">🏷️ ${esc(s.aosp_version.toUpperCase())}</span>` : ''}
               ${s.branch ? `<span class="chip mono" style="font-size:10px;padding:1px 6px;background:rgba(163,113,247,0.12);color:#d2a8ff;border:1px solid rgba(163,113,247,0.3);" title="Git Branch: ${esc(s.branch)}">🌿 ${esc(s.branch)}</span>` : ''}
+              ${syncBadge}
               ${statusChip}
               ${gitLink}
             </div>

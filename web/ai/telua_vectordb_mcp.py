@@ -253,13 +253,41 @@ def _exec_search_vectordb(args: Dict[str, Any]) -> str:
     cfg = get_vector_db_config()
     embed_model = str((cfg.get("embedding") or {}).get("model") or "all-MiniLM-L6-v2")
     shard_str = ", ".join(queried_shards) if queried_shards else "none"
-    warn_banner = ""
+    try:
+        from ai.telua_mcp_skill import check_matching_sources_sync_status
+        sync_info = check_matching_sources_sync_status(
+            project=project, aosp_version=aosp_version, source_id=source_id
+        )
+    except Exception:
+        sync_info = {"syncing": [], "not_synced": [], "ready": [], "error": []}
+    syncing_names = [x["name"] for x in sync_info.get("syncing") or []]
+    not_synced_names = [x["name"] for x in sync_info.get("not_synced") or []]
+    ready_names = [x["name"] for x in sync_info.get("ready") or []]
+
+    banners = []
     if q_warnings:
         warn_lines = "\n".join(f"- {w}" for w in q_warnings[:8])
-        warn_banner = (
+        banners.append(
             "[WARNING: partial/incomplete VectorDB search — do NOT conclude code does not exist]\n"
-            f"{warn_lines}\n\n"
+            f"{warn_lines}"
         )
+    if syncing_names:
+        if not recs and not ready_names:
+            banners.append(
+                f"[STATUS: IS_SYNC — NOT READY YET] Source(s) {', '.join(syncing_names[:5])} are currently syncing/regenerating "
+                "into VectorDB for the first time. VectorDB search is temporarily unavailable for these sources until status=READY."
+            )
+        else:
+            banners.append(
+                f"[STATUS: IS_SYNC] Source(s) {', '.join(syncing_names[:5])} are currently syncing/regenerating — "
+                "results may be partial until status=READY."
+            )
+    elif not recs and not_synced_names and not ready_names:
+        banners.append(
+            f"[STATUS: NOT_SYNCED] Source(s) {', '.join(not_synced_names[:5])} have not been synced to VectorDB yet. "
+            "Run 'Sync to ChromaDB' in Telua Web first."
+        )
+    warn_banner = ("\n\n".join(banners) + "\n\n") if banners else ""
 
     if not recs:
         return (
@@ -355,6 +383,7 @@ def _exec_list_knowledge_sources(args: Dict[str, Any]) -> str:
             "aosp_version": ser.get("aosp_version"),
             "shard_key": ser.get("shard_key"),
             "enabled": ser.get("enabled"),
+            "sync_status": ser.get("sync_status"),
             "visibility": ser.get("visibility"),
             "resolved_path": ser.get("resolved_path"),
             "indexed_chunks": ser.get("indexed_chunks"),

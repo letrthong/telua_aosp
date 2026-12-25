@@ -1897,6 +1897,17 @@ def _tool_search_knowledge_impl_with_refs(
         )
         get_warns = getattr(vdb, "get_last_query_warnings", None)
         q_warnings = list(get_warns()) if callable(get_warns) else []
+        try:
+            from .telua_mcp_skill import check_matching_sources_sync_status
+            src_sync_info = check_matching_sources_sync_status(
+                project=project, aosp_version=aosp_version, source_id=source_id
+            )
+        except Exception:
+            src_sync_info = {"syncing": [], "not_synced": [], "ready": [], "error": []}
+        syncing_names = [x["name"] for x in src_sync_info.get("syncing") or []]
+        not_synced_names = [x["name"] for x in src_sync_info.get("not_synced") or []]
+        ready_names = [x["name"] for x in src_sync_info.get("ready") or []]
+
         records = _filter_rag_records(raw_records, allow_private, n_results, query=query)
         if not records:
             filt_str = f" with filter {where}" if where else ""
@@ -1908,19 +1919,34 @@ def _tool_search_knowledge_impl_with_refs(
                     f"{warn_lines}\n"
                     "Inspect the file directly (read_file / gerrit_get_file_content) or repair/re-sync the affected shard."
                 ), [], []
+            if syncing_names and not ready_names:
+                return (
+                    f"[DEGRADED: true | STATUS: IS_SYNC] Source(s) {', '.join(syncing_names[:5])} are currently syncing/regenerating "
+                    "into VectorDB for the first time (status=IS_SYNC — not ready yet). "
+                    "Do NOT conclude the code does not exist; use read_file / list_files / gerrit_get_file_content or retry once status is READY."
+                ), [], []
+            if not_synced_names and not ready_names:
+                return (
+                    f"[DEGRADED: true | STATUS: NOT_SYNCED] Source(s) {', '.join(not_synced_names[:5])} have not been synced "
+                    "to VectorDB yet (status=NOT_SYNCED). Please run 'Sync to ChromaDB' first, or inspect files directly with read_file / list_files."
+                ), [], []
             return (
                 f"[NO MATCHES] 0 knowledge records matched query: '{query}'{filt_str}. "
                 "Do NOT retry similar VectorDB queries in a loop — stop searching and ask the user for missing code/docs "
                 "or inspect the exact file directly (gerrit_get_file_content / read_file)."
             ), [], []
         body, refs, ckeys = _render_records(records)
+        banners = []
         if q_warnings:
             warn_lines = "\n".join(f"- {w}" for w in q_warnings[:6])
-            body = (
-                f"[SEARCH WARNINGS — partial results; some shard(s)/branch(es) failed]:\n"
-                f"{warn_lines}\n\n"
-                f"{body}"
+            banners.append(f"[SEARCH WARNINGS — partial results; some shard(s)/branch(es) failed]:\n{warn_lines}")
+        if syncing_names:
+            banners.append(
+                f"[SYNC_STATUS: IS_SYNC] Source(s) {', '.join(syncing_names[:5])} are currently syncing/regenerating; "
+                "results may be partial until status becomes READY."
             )
+        if banners:
+            body = "\n\n".join(banners) + "\n\n" + body
         return body, refs, ckeys
     except Exception as exc:
         return f"[ERROR querying VectorDB] {exc}", [], []

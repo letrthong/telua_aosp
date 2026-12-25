@@ -3396,6 +3396,148 @@ esac
                 self.assertTrue(ok2)
                 self.assertEqual(recorded_cmds[-1][-4:], ["pull", "--ff-only", "origin", "main"])
 
+    def test_skill_priority_and_source_sync_status(self):
+        """Skill sources sync before large repos, status transitions IS_SYNC -> READY, and AI/MCP report IS_SYNC/NOT_SYNCED."""
+        web_dir = str(REPO_ROOT / "web")
+        if web_dir not in sys.path:
+            sys.path.insert(0, web_dir)
+        import importlib
+        mcp_skill = importlib.import_module("ai.telua_mcp_skill")
+        mcp_server = importlib.import_module("ai.telua_vectordb_mcp")
+        agent_tools = importlib.import_module("ai.agent_tools")
+
+        # 1. Priority ordering: skill sources (0) -> docs/small <=10MB (1) -> large codebases (2)
+        sources_unsorted = [
+            {"id": "aosp_frameworks_base", "name": "Frameworks Base", "local_path": "/aosp/frameworks/base"},
+            {"id": "small_doc", "name": "Architecture Guide", "local_path": "/docs/arch"},
+            {"id": "claude_code_java", "name": "Claude Code Java Agent Skills", "local_path": "repos/claude-code-java"},
+            {"id": "telua_skill", "name": "Telua Java/Android & AAOS", "local_path": "repos/telua_skill/Java_Android"},
+        ]
+        cached_sizes = {
+            "aosp_frameworks_base": {"bytes": 338 * 1024 * 1024},
+            "small_doc": {"bytes": 2 * 1024 * 1024},
+            "claude_code_java": {"bytes": 1 * 1024 * 1024},
+            "telua_skill": {"bytes": 500 * 1024},
+        }
+        ordered_ids = [
+            s["id"] for s in sorted(sources_unsorted, key=lambda s: mcp_skill._source_sync_priority_key(s, cached_sizes))
+        ]
+        self.assertEqual(ordered_ids[:2], ["telua_skill", "claude_code_java"])
+        self.assertEqual(ordered_ids[2], "small_doc")
+        self.assertEqual(ordered_ids[3], "aosp_frameworks_base")
+
+        # 2. End-to-end sync_skills_to_chroma: marks IS_SYNC during upsert, then READY on completion
+        observed_during_upsert = []
+
+        class _RecordingVdb:
+            backend_name = "chroma"
+
+            def is_available(self):
+                return True, ""
+
+            def upsert(self, ids, documents, metadatas, project="", aosp_version="", collection_name=""):
+                observed_during_upsert.append(dict(mcp_skill.get_source_sync_statuses()))
+
+            def delete_ids(self, ids, project="", aosp_version="", collection_name=""):
+                return 0
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+            root = Path(td)
+            skill_dir = root / "telua_skill"
+            big_dir = root / "big_repo"
+            skill_dir.mkdir(parents=True, exist_ok=True)
+            big_dir.mkdir(parents=True, exist_ok=True)
+            (skill_dir / "rule.md").write_text("# Java Rule\nAlways close resources.\n", encoding="utf-8")
+            (big_dir / "Main.java").write_text("public class Main { void run() {} }\n", encoding="utf-8")
+
+            fake_sources = [
+                {
+                    "id": "big_repo",
+                    "name": "Big Repo",
+                    "project": "aosp_aaos",
+                    "aosp_version": "a16",
+                    "api_level": 36,
+                    "branch": "",
+                    "visibility": "public",
+                    "is_private": False,
+                    "dir": big_dir,
+                },
+                {
+                    "id": "telua_skill",
+                    "name": "Telua Skill",
+                    "project": "code_skill",
+                    "aosp_version": "",
+                    "api_level": None,
+                    "branch": "",
+                    "visibility": "public",
+                    "is_private": False,
+                    "dir": skill_dir,
+                },
+            ]
+            with patch.object(mcp_skill, "_repo_root", return_value=root), \
+                 patch.object(mcp_skill, "_pre_sync_git_sources", return_value={}), \
+                 patch.object(mcp_skill, "_resolve_sources_with_fallback", return_value=fake_sources), \
+                 patch.object(mcp_skill, "get_mcp_skill_config", return_value={"auto_git_pull": False}), \
+                 patch.object(mcp_skill, "_load_skill_hashes", return_value={}), \
+                 patch.object(mcp_skill, "_save_skill_hashes", return_value=None), \
+                 patch("ai.db.get_vector_db", return_value=_RecordingVdb()):
+                res = mcp_skill.sync_skills_to_chroma(incremental=False)
+                self.assertTrue(res.get("ok"), f"Sync failed: {res}")
+                self.assertGreaterEqual(len(observed_during_upsert), 1)
+                self.assertEqual(observed_during_upsert[0].get("telua_skill"), mcp_skill.SOURCE_SYNC_IS_SYNC)
+                self.assertEqual(observed_during_upsert[0].get("big_repo"), mcp_skill.SOURCE_SYNC_IS_SYNC)
+                final_statuses = mcp_skill.get_source_sync_statuses()
+                self.assertEqual(final_statuses.get("telua_skill"), mcp_skill.SOURCE_SYNC_READY)
+                self.assertEqual(final_statuses.get("big_repo"), mcp_skill.SOURCE_SYNC_READY)
+
+        # 3. MCP & AI Agent surface IS_SYNC / NOT_SYNCED when 0 results exist
+        class _EmptyVdb:
+            backend_name = "chroma"
+
+            def is_available(self):
+                return True, ""
+
+            def query(self, **kwargs):
+                return [], ["aosp_aaos__a16"]
+
+            def get_last_query_warnings(self):
+                return []
+
+        syncing_info = {
+            "syncing": [{"id": "big_repo", "name": "Big Repo", "status": "IS_SYNC"}],
+            "not_synced": [],
+            "ready": [],
+            "error": [],
+        }
+        not_synced_info = {
+            "syncing": [],
+            "not_synced": [{"id": "big_repo", "name": "Big Repo", "status": "NOT_SYNCED"}],
+            "ready": [],
+            "error": [],
+        }
+
+        with patch("ai.db.get_vector_db", return_value=_EmptyVdb()), \
+             patch.object(mcp_skill, "check_matching_sources_sync_status", return_value=syncing_info):
+            out_mcp_sync = mcp_server._exec_search_vectordb({"query": "CarAudioService", "source_id": "big_repo"})
+            self.assertIn("STATUS: IS_SYNC", out_mcp_sync)
+            self.assertIn("NOT READY YET", out_mcp_sync)
+
+        with patch("ai.db.get_vector_db", return_value=_EmptyVdb()), \
+             patch.object(mcp_skill, "check_matching_sources_sync_status", return_value=not_synced_info):
+            out_mcp_ns = mcp_server._exec_search_vectordb({"query": "CarAudioService", "source_id": "big_repo"})
+            self.assertIn("STATUS: NOT_SYNCED", out_mcp_ns)
+
+        agent_tools.invalidate_search_knowledge_cache()
+        agent_tools._CHAT_CTX.session_id = "sess_sync_status_test"
+        agent_tools._CHAT_CTX.vdb_session_state = None
+        with patch("ai.db.get_vector_db", return_value=_EmptyVdb()), \
+             patch.object(mcp_skill, "check_matching_sources_sync_status", return_value=syncing_info):
+            out_agent_sync, _refs = agent_tools._tool_search_knowledge_impl_with_refs(
+                query="CarAudioService", aosp_version="a16", project="aosp_aaos"
+            )
+            self.assertIn("STATUS: IS_SYNC", out_agent_sync)
+            self.assertIn("DEGRADED: true", out_agent_sync)
+
 
 if __name__ == "__main__":
     unittest.main()
