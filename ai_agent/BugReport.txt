@@ -88,6 +88,8 @@ Module:   src/telua_web.sh, web/static/js/core.js
 Still remaining:
   1. Add AbortController timeout (~15s) to frontend api() helper in core.js.
   2. Add optional auto-restart watchdog polling GET /api/health in src/telua_web.sh.
+-----------------------------------------------------------------------------
+ hỗ trợ  .xml trong sync db
 -------------------------------------------------------------------------------
 Suggested improvement
 Split the review into two phases with a budget:
