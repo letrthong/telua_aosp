@@ -78,7 +78,7 @@ mcp_skills_config.json has local settings (auto-sync off, 64 GB cap, new UUIDs).
 Add the new modules too: web/ai/sync_cleanup.py, hash_store.py and the other untracked files. telua_mcp_skill.py already imports sync_cleanup.
 -------------------------------------------------------------------------------------------
 
-du -sh .
+
 -------------------------------------------------------------------------------------------
  
 -------------------------------------------------------------------------------------------
