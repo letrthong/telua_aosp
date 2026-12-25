@@ -216,6 +216,10 @@ repos/claude-code-java
 (316.2 KB)
 🗄️ VectorDB: /home/etr1hc/vectordb/shards/code_skill__shared (~1.7 MB)
 ⚡ BM25s: /home/etr1hc/vectordb/shards/code_skill__shared/bm25s (~199.2 KB)
+
+
+VectorDB is connected but still syncing, and it returned nothing relevant
+VectorDB answered this time, but its status was IS_SYNC. The sources da3_a16_oemcarservice, da3_a16_services and da3_a16_base are still regenerating. Both queries returned only the skill template CarAudioConnectionSharingTemplate and AI.md, with no oemcarservice code. I therefore used grep_search and read_file on the module directly.
 ================================================================================
 END OF REPORT
 ================================================================================
