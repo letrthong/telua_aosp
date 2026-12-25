@@ -87,12 +87,8 @@ def save_ai_notify_config(updates: dict) -> dict:
 
 
 def _mask_secret(token: str) -> str:
-    t = str(token or "").strip()
-    if not t:
-        return ""
-    if len(t) <= 10:
-        return "*" * len(t)
-    return t[:6] + "..." + t[-4:]
+    from .ai_utils import mask_secret
+    return mask_secret(token, show_prefix=6, show_suffix=4)
 
 
 def _send_telegram_message(text: str, bot_token: Optional[str] = None, chat_id: Optional[str] = None) -> Tuple[bool, str]:

@@ -123,7 +123,7 @@ MODEL_SYNC_SPECS = {
         "ram_per_session_gb": 0.5,    # lightweight 384-dim ONNX
         "ram_budget_ratio": 0.40,
         "min_ram_for_multi_gb": 6.0,
-        "max_sessions_cap": 12,
+        "max_sessions_cap": 16,
         "default_batch_size": 50,
         "low_ram_batch_size": 32,
     },
@@ -180,13 +180,13 @@ def compute_sync_runtime_profile(
     else:
         # Lightweight ONNX (MiniLM) or HTTP-backed (Ollama / Gemini)
         if eff_gb >= 96.0:
-            embed_workers = min(int(spec["max_sessions_cap"]), max(4, cpus // 2))
-            readers = min(24, max(8, cpus))
+            embed_workers = min(int(spec["max_sessions_cap"]), max(6, cpus // 2))
+            readers = min(32, max(8, cpus))
         elif eff_gb >= 48.0:
-            embed_workers = min(int(spec["max_sessions_cap"]), max(4, cpus // 2))
-            readers = min(20, max(6, cpus))
+            embed_workers = min(12, int(spec["max_sessions_cap"]), max(4, cpus // 2))
+            readers = min(24, max(6, cpus))
         elif eff_gb >= 24.0:
-            embed_workers = min(int(spec["max_sessions_cap"]), max(3, cpus // 2))
+            embed_workers = min(8, int(spec["max_sessions_cap"]), max(4, cpus // 2))
             readers = min(16, max(6, cpus))
         elif eff_gb >= 12.0:
             embed_workers = min(4, max(2, cpus // 2))
@@ -288,39 +288,9 @@ def _max_sync_bge_sessions() -> int:
 
 
 def _detect_free_ram_gb_fast() -> float:
-    """Quick best-effort free RAM check (GB) for choosing shared vs per-worker ONNX sessions."""
-    try:
-        meminfo = Path("/proc/meminfo")
-        if meminfo.is_file():
-            for line in meminfo.read_text(encoding="utf-8", errors="ignore").splitlines():
-                if line.startswith("MemAvailable:"):
-                    return int(line.split()[1]) / (1024.0 * 1024.0)
-    except Exception:
-        pass
-    if os.name == "nt":
-        try:
-            import ctypes
-
-            class _MS(ctypes.Structure):
-                _fields_ = [
-                    ("dwLength", ctypes.c_ulong),
-                    ("dwMemoryLoad", ctypes.c_ulong),
-                    ("ullTotalPhys", ctypes.c_ulonglong),
-                    ("ullAvailPhys", ctypes.c_ulonglong),
-                    ("ullTotalPageFile", ctypes.c_ulonglong),
-                    ("ullAvailPageFile", ctypes.c_ulonglong),
-                    ("ullTotalVirtual", ctypes.c_ulonglong),
-                    ("ullAvailVirtual", ctypes.c_ulonglong),
-                    ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
-                ]
-
-            ms = _MS()
-            ms.dwLength = ctypes.sizeof(_MS)
-            if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(ms)):
-                return ms.ullAvailPhys / (1024.0 ** 3)
-        except Exception:
-            pass
-    return 8.0
+    """Quick best-effort free RAM check (GB) via shared ai_utils helper."""
+    from ..ai_utils import detect_free_ram_gb
+    return detect_free_ram_gb(default_gb=8.0)
 
 
 def _create_bge_m3_session(model_p: Path, tok_p: Path, dedicated_worker: bool = False):

@@ -73,7 +73,8 @@ def _archive_file(ym: str) -> Path:
 
 
 def _now_iso() -> str:
-    return datetime.now().isoformat(timespec="seconds")
+    from .ai_utils import now_iso
+    return now_iso(utc=False)
 
 
 def _current_ym() -> str:

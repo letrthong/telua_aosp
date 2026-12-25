@@ -102,7 +102,8 @@ def _speckit_dir() -> Path:
 
 
 def _now_iso() -> str:
-    return datetime.now(timezone.utc).strftime("%Y-%m-%dT%H:%M:%SZ")
+    from .ai_utils import now_iso
+    return now_iso(utc=True)
 
 
 def _sha1_short(text: str) -> str:
@@ -110,10 +111,8 @@ def _sha1_short(text: str) -> str:
 
 
 def _slugify(raw: str) -> str:
-    s = re.sub(r"[^a-zA-Z0-9_-]+", "_", str(raw or "").strip().lower()).strip("_-")
-    if not s:
-        s = "feature_" + datetime.now().strftime("%Y%m%d_%H%M%S")
-    return s[:64]
+    from .ai_utils import slugify
+    return slugify(raw, sep="_", fallback_prefix="feature", max_len=64)
 
 
 def _safe_feature_dir(slug: str) -> Tuple[Optional[Path], str]:

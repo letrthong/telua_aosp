@@ -223,9 +223,8 @@ def _teams_graph_request(method: str, path: str, token: str, payload: Optional[d
 
 
 def _strip_html(raw_html: str) -> str:
-    txt = re.sub(r"(?is)<(script|style).*?>.*?</\1>", " ", raw_html or "")
-    txt = re.sub(r"(?s)<[^>]+>", " ", txt)
-    return re.sub(r"\s+", " ", txt).strip()
+    from .ai_utils import strip_html
+    return strip_html(raw_html, preserve_newlines=False)
 
 
 def send_teams_webhook(

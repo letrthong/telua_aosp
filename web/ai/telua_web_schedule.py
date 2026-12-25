@@ -54,7 +54,8 @@ def _schedules_file() -> Path:
 
 
 def _now_iso() -> str:
-    return datetime.now().isoformat(timespec="seconds")
+    from .ai_utils import now_iso
+    return now_iso(utc=False)
 
 
 def _load_schedules_unlocked() -> List[dict]:

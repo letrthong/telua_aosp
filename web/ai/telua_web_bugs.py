@@ -140,10 +140,8 @@ def _bugs_dir() -> Path:
 
 
 def _slugify(text: str) -> str:
-    s = re.sub(r"[^a-zA-Z0-9]+", "-", str(text or "").strip().lower()).strip("-")
-    if not s:
-        s = f"bug-{datetime.now().strftime('%Y%m%d-%H%M%S')}"
-    return s[:64].strip("-") or "bug"
+    from .ai_utils import slugify
+    return slugify(text, sep="-", fallback_prefix="bug", max_len=64)
 
 
 def _bug_dir(slug: str) -> Path:

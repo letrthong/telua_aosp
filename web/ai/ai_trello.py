@@ -50,10 +50,8 @@ def _trello_cfg_file() -> Path:
 
 
 def _mask_secret(val: str) -> str:
-    s = str(val or "").strip()
-    if not s:
-        return ""
-    return ("*" * min(len(s), 8) + s[-4:]) if len(s) > 6 else "****"
+    from .ai_utils import mask_secret
+    return mask_secret(val, show_prefix=0, show_suffix=4)
 
 
 def get_ai_trello_config() -> dict:

@@ -419,12 +419,8 @@ def _rtc_request_json(
 
 
 def _strip_html(val: str) -> str:
-    txt = re.sub(r"<br\s*/?>", "\n", str(val or ""), flags=re.IGNORECASE)
-    txt = re.sub(r"</p\s*>", "\n", txt, flags=re.IGNORECASE)
-    txt = re.sub(r"<[^>]+>", " ", txt)
-    txt = html.unescape(txt)
-    lines = [re.sub(r"[ \t]+", " ", ln).strip() for ln in txt.splitlines()]
-    return "\n".join(ln for ln in lines if ln).strip()
+    from .ai_utils import strip_html
+    return strip_html(val, preserve_newlines=True)
 
 
 def _extract_oslc_label(val) -> str:

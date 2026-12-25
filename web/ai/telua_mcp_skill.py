@@ -927,6 +927,21 @@ def discover_aosp_subfolders(
                 _add_candidate(rel, recommended=True, heavy=False, reason=desc)
                 covered_tops.add(rel.split("/")[0])
 
+        # 1b. Expand vendor/<oem_dir> children as recommended OEM vendor subfolders
+        vendor_dir = p / "vendor"
+        if vendor_dir.is_dir():
+            try:
+                v_children = sorted(
+                    e.name for e in os.scandir(str(vendor_dir))
+                    if not e.name.startswith(".") and e.is_dir(follow_symlinks=False)
+                )
+            except OSError:
+                v_children = []
+            if v_children:
+                for vc in v_children:
+                    _add_candidate(f"vendor/{vc}", recommended=True, heavy=False, reason="OEM / vendor implementation")
+                covered_tops.add("vendor")
+
         # 2. Remaining top-level directories (mark heavy/noisy AOSP dirs clearly)
         for td_name in sorted(top_dirs):
             if td_name in covered_tops:
@@ -2431,56 +2446,12 @@ def _detect_process_ram_gb() -> Tuple[float, float]:
 
 
 def _detect_available_ram_gb() -> Tuple[float, float]:
-    """Return (available_gb, total_gb) without requiring psutil (works on Linux /proc/meminfo & Windows)."""
-    # 1. Linux /proc/meminfo (fast, zero deps)
+    """Return (available_gb, total_gb) via shared ai_utils helper."""
     try:
-        meminfo = Path("/proc/meminfo")
-        if meminfo.is_file():
-            vals: Dict[str, int] = {}
-            for line in meminfo.read_text(encoding="utf-8", errors="ignore").splitlines():
-                parts = line.split()
-                if len(parts) >= 2 and parts[0].rstrip(":") in ("MemTotal", "MemAvailable", "MemFree"):
-                    vals[parts[0].rstrip(":")] = int(parts[1])  # kB
-            tot_kb = vals.get("MemTotal", 0)
-            avail_kb = vals.get("MemAvailable") or vals.get("MemFree", 0)
-            if tot_kb > 0:
-                return round(avail_kb / (1024.0 * 1024.0), 1), round(tot_kb / (1024.0 * 1024.0), 1)
-    except Exception:
-        pass
-    # 2. Windows GlobalMemoryStatusEx
-    if os.name == "nt":
-        try:
-            import ctypes
-
-            class _MEMORYSTATUSEX(ctypes.Structure):
-                _fields_ = [
-                    ("dwLength", ctypes.c_ulong),
-                    ("dwMemoryLoad", ctypes.c_ulong),
-                    ("ullTotalPhys", ctypes.c_ulonglong),
-                    ("ullAvailPhys", ctypes.c_ulonglong),
-                    ("ullTotalPageFile", ctypes.c_ulonglong),
-                    ("ullAvailPageFile", ctypes.c_ulonglong),
-                    ("ullTotalVirtual", ctypes.c_ulonglong),
-                    ("ullAvailVirtual", ctypes.c_ulonglong),
-                    ("ullAvailExtendedVirtual", ctypes.c_ulonglong),
-                ]
-
-            ms = _MEMORYSTATUSEX()
-            ms.dwLength = ctypes.sizeof(_MEMORYSTATUSEX)
-            if ctypes.windll.kernel32.GlobalMemoryStatusEx(ctypes.byref(ms)):
-                gb = 1024.0 ** 3
-                return round(ms.ullAvailPhys / gb, 1), round(ms.ullTotalPhys / gb, 1)
-        except Exception:
-            pass
-    # 3. Optional psutil fallback
-    try:
-        import psutil
-        vm = psutil.virtual_memory()
-        gb = 1024.0 ** 3
-        return round(vm.available / gb, 1), round(vm.total / gb, 1)
-    except Exception:
-        pass
-    return 8.0, 8.0
+        from .ai_utils import detect_available_ram_gb
+    except ImportError:
+        from ai_utils import detect_available_ram_gb
+    return detect_available_ram_gb(default_avail_gb=8.0, default_total_gb=8.0)
 
 
 def _auto_sync_concurrency(
