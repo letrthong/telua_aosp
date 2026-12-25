@@ -3896,6 +3896,53 @@ esac
                 self.assertTrue(res_p.get("ok"), f"Multi-part sync failed: {res_p}")
                 self.assertGreaterEqual(len(set(seen_parts)), 2, f"Expected multiple parts, got {seen_parts}")
 
+    def test_embed_group_and_cancel_sync_unblock_immediately(self):
+        """EmbedGroup.batches(should_stop=...) aborts promptly on Cancel instead of waiting for slow futures."""
+        web_dir = str(REPO_ROOT / "web")
+        if web_dir not in sys.path:
+            sys.path.insert(0, web_dir)
+        import importlib
+        import threading
+        import time
+        from concurrent.futures import ThreadPoolExecutor
+        sew = importlib.import_module("ai.sync_embed_window")
+        embeddings = importlib.import_module("ai.db.embeddings")
+
+        release = threading.Event()
+        stop_flag = threading.Event()
+
+        def _slow_embed(docs, col=None):
+            release.wait(timeout=8.0)
+            return [[0.1, 0.2] for _ in docs]
+
+        pool = ThreadPoolExecutor(max_workers=2)
+        try:
+            grp = sew.EmbedGroup(
+                ids=["a", "b", "c", "d"],
+                docs=["d1", "d2", "d3", "d4"],
+                metas=[{}, {}, {}, {}],
+                batch_size=1,
+                stale_ids=[],
+                stale_other={},
+                pending=[],
+            )
+            grp.submit(pool, _slow_embed, None)
+            threading.Timer(0.15, stop_flag.set).start()
+            t0 = time.monotonic()
+            yielded = list(grp.batches(should_stop=stop_flag.is_set))
+            elapsed = time.monotonic() - t0
+            self.assertLess(elapsed, 1.5, f"EmbedGroup.batches took too long to abort on cancel: {elapsed:.2f}s")
+            self.assertEqual(yielded, [])
+        finally:
+            release.set()
+            pool.shutdown(wait=False, cancel_futures=True)
+
+        # Verify embeddings cancel flag toggles cleanly
+        embeddings.set_sync_cancel_flag(True)
+        self.assertTrue(embeddings.is_sync_cancelled())
+        embeddings.set_sync_cancel_flag(False)
+        self.assertFalse(embeddings.is_sync_cancelled())
+
 
 if __name__ == "__main__":
     unittest.main()

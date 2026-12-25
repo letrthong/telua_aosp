@@ -5,7 +5,7 @@ so embed workers are not left idle behind the slowest batch of a group.
 """
 
 from collections import deque
-from concurrent.futures import as_completed
+from concurrent.futures import FIRST_COMPLETED, wait as _futures_wait
 
 
 class EmbedGroup:
@@ -29,19 +29,37 @@ class EmbedGroup:
         for batch in self.sub_batches:
             self._futures[pool.submit(embed_fn, batch[1], col_handle)] = batch
 
-    def batches(self):
-        """Yield (ids, docs, metas, embeddings); embeddings is None if not precomputed."""
+    def batches(self, should_stop=None):
+        """Yield (ids, docs, metas, embeddings); embeddings is None if not precomputed.
+
+        When `should_stop` is supplied, polls futures with a short timeout so Cancel
+        unblocks immediately instead of waiting for every queued ONNX batch to finish.
+        """
         if not self._futures:
             for b_ids, b_docs, b_metas in self.sub_batches:
+                if callable(should_stop) and should_stop():
+                    return
                 yield b_ids, b_docs, b_metas, None
             return
-        for future in as_completed(self._futures):
-            b_ids, b_docs, b_metas = self._futures[future]
-            try:
-                embeddings = future.result()
-            except Exception:
-                embeddings = None  # upsert() embeds these itself and reports real errors
-            yield b_ids, b_docs, b_metas, embeddings
+        pending = set(self._futures.keys())
+        while pending:
+            if callable(should_stop) and should_stop():
+                self.cancel()
+                return
+            done, pending = _futures_wait(pending, timeout=0.35, return_when=FIRST_COMPLETED)
+            for future in done:
+                if callable(should_stop) and should_stop():
+                    self.cancel()
+                    return
+                b_ids, b_docs, b_metas = self._futures[future]
+                try:
+                    embeddings = future.result()
+                except Exception:
+                    if callable(should_stop) and should_stop():
+                        self.cancel()
+                        return
+                    embeddings = None  # upsert() embeds these itself and reports real errors
+                yield b_ids, b_docs, b_metas, embeddings
 
     def cancel(self):
         """Cancel embeddings that have not started yet."""

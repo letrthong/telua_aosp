@@ -3317,8 +3317,8 @@ def _run_sync_pipeline(
                                 _prog_event(f"✓ Batch #{b_num} (+{len(b_ids)} chunks) → [{s_key}] {b_file or ''}")
                             return True
 
-                        # Commit each batch as soon as its embedding is ready
-                        for b_ids, b_docs, b_metas, b_embs in group.batches():
+                        # Commit each batch as soon as its embedding is ready (poll with stopped() so Cancel is instant)
+                        for b_ids, b_docs, b_metas, b_embs in group.batches(should_stop=stopped):
                             if not _commit_one_batch(b_ids, b_docs, b_metas, b_embs):
                                 break
                     except Exception as e:
@@ -3448,7 +3448,16 @@ def _run_sync_pipeline(
         with _SYNC_STATE_LOCK:
             _ACTIVE_SYNCING_SOURCES.clear()
         if shared_embed_pool is not None:
-            shared_embed_pool.shutdown(wait=True)
+            if stopped():
+                # Cancel all queued ONNX futures immediately instead of waiting for the entire backlog
+                shared_embed_pool.shutdown(wait=False, cancel_futures=True)
+            else:
+                shared_embed_pool.shutdown(wait=True)
+        try:
+            from .db.embeddings import set_sync_cancel_flag
+            set_sync_cancel_flag(False)
+        except Exception:
+            pass
         # Release all pooled sync ONNX sessions and return freed glibc heap arenas to Linux OS
         freed_s = 0
         try:
@@ -3632,6 +3641,11 @@ def _run_sync_job(
 
 def _reset_progress(trigger: str) -> None:
     _SYNC_CANCEL.clear()
+    try:
+        from .db.embeddings import set_sync_cancel_flag
+        set_sync_cancel_flag(False)
+    except Exception:
+        pass
     with _SYNC_STATE_LOCK:
         _SYNC_PROGRESS.clear()
         _SYNC_PROGRESS.update(_new_progress(trigger))
@@ -3731,11 +3745,17 @@ def reindex_mcp_source(source_key: str, collection_name: str = "telua_knowledge"
 
 
 def cancel_sync_job() -> dict:
-    """Request cancellation of the running sync (already-written batches are kept)."""
-    if not get_sync_progress().get("running"):
+    """Request immediate cancellation of the running sync (already-written batches are kept)."""
+    if not get_sync_progress().get("running") and not _CHROMA_LOCK.locked():
         return {"ok": False, "error": "No sync is running."}
     _SYNC_CANCEL.set()
-    _prog_set(cancel_requested=True, phase="cancelling")
+    try:
+        from .db.embeddings import set_sync_cancel_flag
+        set_sync_cancel_flag(True)
+    except Exception:
+        pass
+    _prog_set(cancel_requested=True, phase="cancelling", active_stage="⏹ Cancelling sync…")
+    _prog_event("⏹ Cancel requested by user — stopping queued batches")
     return {"ok": True}
 
 

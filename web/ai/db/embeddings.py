@@ -91,6 +91,19 @@ _BGE_POOL_CREATED: int = 0
 _BGE_POOL_Q: "queue.LifoQueue" = queue.LifoQueue()
 _SYNC_RAM_BUDGET_GB: Optional[float] = None
 _ACTIVE_SYNC_PROFILE: Optional[dict] = None
+_SYNC_CANCEL_EVENT = threading.Event()
+
+
+def set_sync_cancel_flag(cancelled: bool) -> None:
+    """Signal background SyncEmbed-* ONNX workers to abort cleanly between sub-batches."""
+    if cancelled:
+        _SYNC_CANCEL_EVENT.set()
+    else:
+        _SYNC_CANCEL_EVENT.clear()
+
+
+def is_sync_cancelled() -> bool:
+    return _SYNC_CANCEL_EVENT.is_set()
 
 # Single Source of Truth for sync RAM & concurrency across telua_mcp_skill.py and embeddings.py.
 # Prevents thread-count / ONNX-session / sub-batch drift when scaling from 8 GB to 320 GB machines.
@@ -378,9 +391,15 @@ def _acquire_bge_m3_session():
                 with _BGE_POOL_LOCK:
                     _BGE_POOL_CREATED = max(0, _BGE_POOL_CREATED - 1)
                 raise
-        # Pool at cap: wait cleanly for the next free session (blocks briefly, zero extra RAM!)
-        pair = _BGE_POOL_Q.get()
-        return pair, True
+        # Pool at cap: wait cleanly for the next free session (poll briefly so Cancel unblocks immediately)
+        while True:
+            if is_sync_cancelled():
+                raise RuntimeError("Sync embedding cancelled")
+            try:
+                pair = _BGE_POOL_Q.get(timeout=0.4)
+                return pair, True
+            except queue.Empty:
+                continue
 
     with _EMBED_LOCK:
         cached = _ONNX_BGE_CACHE.get(cache_key)
@@ -464,7 +483,10 @@ def embed_texts_local_bge_m3(texts: List[str]) -> List[List[float]]:
         indexed = sorted(((len(str(t or "")), idx, str(t or "")) for idx, t in enumerate(texts)), key=lambda x: x[0])
         out_vecs: List[Optional[List[float]]] = [None] * n
         pos = 0
+        is_sync_worker = threading.current_thread().name.startswith("SyncEmbed-")
         while pos < n:
+            if is_sync_worker and is_sync_cancelled():
+                raise RuntimeError("Sync embedding cancelled")
             # Length-sorted batches: short chunks use larger AVX/GEMM sub-batches
             max_len_peek = indexed[min(n - 1, pos + 7)][0]
             batch_size = short_bs if max_len_peek < 1200 else long_bs
