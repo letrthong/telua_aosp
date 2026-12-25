@@ -1189,6 +1189,38 @@ _DB_USAGE_BG_LOCK = threading.Lock()
 _DB_USAGE_BG_RUNNING = False
 
 
+def _disk_shard_count(base_dir: Optional[Path] = None) -> int:
+    """O(1) count of shard folders containing chroma.sqlite3 (single-level scandir, <1ms)."""
+    shards_dir = (base_dir or _vectordb_base_dir()) / "shards"
+    if not shards_dir.is_dir():
+        return 0
+    try:
+        return sum(1 for c in shards_dir.iterdir() if c.is_dir() and (c / "chroma.sqlite3").is_file())
+    except OSError:
+        return -1
+
+
+def _start_bg_usage_refresh() -> None:
+    """Trigger a single background db_usage refresh so callers never block on disk scan."""
+    global _DB_USAGE_BG_RUNNING
+    with _DB_USAGE_BG_LOCK:
+        if _DB_USAGE_BG_RUNNING:
+            return
+        _DB_USAGE_BG_RUNNING = True
+
+        def _bg_refresh_usage():
+            global _DB_USAGE_BG_RUNNING
+            try:
+                get_vectordb_disk_usage(refresh=True, allow_scan=True)
+            except Exception:
+                pass
+            finally:
+                with _DB_USAGE_BG_LOCK:
+                    _DB_USAGE_BG_RUNNING = False
+
+        threading.Thread(target=_bg_refresh_usage, name="telua-db-usage-bg", daemon=True).start()
+
+
 def get_vectordb_disk_usage(refresh: bool = False, allow_scan: bool = True) -> dict:
     """Return disk usage of local VectorDB shards, BM25s sidecars, and per-source proportional share.
 
@@ -1210,25 +1242,24 @@ def get_vectordb_disk_usage(refresh: bool = False, allow_scan: bool = True) -> d
                 and isinstance(cached.get("per_shard"), dict)
                 and isinstance(cached.get("per_source"), dict)
             ):
+                # Stale-shard detection: a hard-killed sync (OOM / crash / Ctrl-C) never
+                # reaches the end-of-sync refresh, leaving the cached snapshot blind to
+                # newly created shard folders. Compare cached shard_count against a <1ms
+                # single-level scandir; on mismatch serve the stale snapshot with
+                # pending_scan=True and refresh it in the background.
+                disk_shards = _disk_shard_count()
+                cached_shards = int(cached.get("shard_count") or 0)
+                if disk_shards >= 0 and disk_shards != cached_shards:
+                    out = dict(cached)
+                    out["pending_scan"] = True
+                    out["stale_cache"] = True
+                    _start_bg_usage_refresh()
+                    return out
                 return cached
         except Exception:
             pass
         if not allow_scan:
-            with _DB_USAGE_BG_LOCK:
-                if not _DB_USAGE_BG_RUNNING:
-                    _DB_USAGE_BG_RUNNING = True
-
-                    def _bg_refresh_usage():
-                        global _DB_USAGE_BG_RUNNING
-                        try:
-                            get_vectordb_disk_usage(refresh=True, allow_scan=True)
-                        except Exception:
-                            pass
-                        finally:
-                            with _DB_USAGE_BG_LOCK:
-                                _DB_USAGE_BG_RUNNING = False
-
-                    threading.Thread(target=_bg_refresh_usage, name="telua-db-usage-bg", daemon=True).start()
+            _start_bg_usage_refresh()
             return {
                 "total_bytes": 0,
                 "total_human": "0 B",
@@ -1320,12 +1351,51 @@ def get_vectordb_disk_usage(refresh: bool = False, allow_scan: bool = True) -> d
 # SOURCE_SYNC_* constants are imported from ai_defaults (Single Source of Truth)
 
 
+def _recover_stale_sync_statuses() -> None:
+    """Clear IS_SYNC flags left behind by a hard-killed sync (OOM / crash / Ctrl-C).
+
+    A sync that never reaches its end-of-run status update leaves every source stuck
+    in IS_SYNC forever. When no sync is actually running, recompute each stuck source
+    from real chunk counts in the shards (same logic as the cancel path).
+    """
+    try:
+        raw = get_mcp_skill_state().get("source_sync_status")
+        if not isinstance(raw, dict) or not raw:
+            return
+        stuck = {str(k): str(v) for k, v in raw.items() if v == SOURCE_SYNC_IS_SYNC}
+        if not stuck:
+            return
+        # A live sync owns these flags — never touch them while it is running.
+        if _CHROMA_LOCK.locked() or bool(get_sync_progress().get("running")):
+            return
+        usage = get_vectordb_disk_usage(refresh=False, allow_scan=False)
+        per_source = (usage or {}).get("per_source") or {}
+        recovered = {}
+        for sid in stuck:
+            has_chunks = any(
+                k.endswith(f"::{sid}") and int((v or {}).get("chunks") or 0) > 0
+                for k, v in per_source.items()
+            )
+            recovered[sid] = SOURCE_SYNC_READY if has_chunks else SOURCE_SYNC_NOT_SYNCED
+        set_source_sync_statuses(recovered)
+        _log.info("Recovered %d stale IS_SYNC status(es) after interrupted sync: %s",
+                  len(recovered), ", ".join(sorted(recovered)))
+    except Exception:
+        pass
+
+
 def get_source_sync_statuses() -> Dict[str, str]:
     """Return persisted per-source sync status map (`NOT_SYNCED` | `IS_SYNC` | `READY` | `ERROR`)."""
     try:
         raw = get_mcp_skill_state().get("source_sync_status")
         if isinstance(raw, dict):
-            return {str(k): str(v) for k, v in raw.items() if k and v}
+            out = {str(k): str(v) for k, v in raw.items() if k and v}
+            if any(v == SOURCE_SYNC_IS_SYNC for v in out.values()):
+                _recover_stale_sync_statuses()
+                raw = get_mcp_skill_state().get("source_sync_status")
+                if isinstance(raw, dict):
+                    out = {str(k): str(v) for k, v in raw.items() if k and v}
+            return out
     except Exception:
         pass
     return {}
@@ -2166,9 +2236,6 @@ def _save_skill_hashes(hashes: dict, backend: str = "chroma", base_dir: Optional
     save_hashes(hashes, path)
 
 
-_CHROMA_LOCK = threading.Lock()
-
-
 def _retry_hash_entry(prev, new_entry: dict) -> dict:
     """Hash entry for a file whose write/delete failed.
 
@@ -2199,6 +2266,7 @@ def _retry_hash_entry(prev, new_entry: dict) -> dict:
 # - Progress lives in _SYNC_PROGRESS; Flask only reads a snapshot of it.
 # ------------------------------------------------------------------------------
 
+_CHROMA_LOCK = threading.Lock()
 _SYNC_STATE_LOCK = threading.Lock()
 _SYNC_CANCEL = threading.Event()
 _SYNC_PROGRESS: dict = {}
