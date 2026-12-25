@@ -220,6 +220,19 @@ repos/claude-code-java
 
 VectorDB is connected but still syncing, and it returned nothing relevant
 VectorDB answered this time, but its status was IS_SYNC. The sources da3_a16_oemcarservice, da3_a16_services and da3_a16_base are still regenerating. Both queries returned only the skill template CarAudioConnectionSharingTemplate and AI.md, with no oemcarservice code. I therefore used grep_search and read_file on the module directly.
+-----------------------------------------------------------------------------
+def get_snapshot(folder: Path) -> dict:
+
+snapshot = {}
+
+for p in folder.rglob("*"):
+
+if p.is_file():
+
+stat = p.stat()
+
+snapshot[str(p.relative_to(folder))] = [stat.st_mtime, stat.st_size]
+
 ================================================================================
 END OF REPORT
 ================================================================================
