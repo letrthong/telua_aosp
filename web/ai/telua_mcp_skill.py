@@ -1546,6 +1546,33 @@ def set_source_sync_status(source_id: str, status: str) -> None:
         set_source_sync_statuses({sid: st})
 
 
+def get_source_last_synced_map() -> Dict[str, str]:
+    """Return persisted per-source last VectorDB sync timestamp map (`{source_id: 'YYYY-MM-DD HH:MM:SS'}`)."""
+    try:
+        raw = get_mcp_skill_state().get("source_last_synced")
+        if isinstance(raw, dict):
+            return {str(k): str(v) for k, v in raw.items() if k and v}
+    except Exception:
+        pass
+    return {}
+
+
+def set_source_last_synced(updates: Dict[str, str]) -> None:
+    """Persist per-source last VectorDB sync timestamps."""
+    if not updates:
+        return
+    clean = {str(k).strip(): str(v).strip() for k, v in updates.items() if k and v}
+    if not clean:
+        return
+    try:
+        raw_cur = get_mcp_skill_state().get("source_last_synced")
+        cur = {str(k): str(v) for k, v in raw_cur.items() if k and v} if isinstance(raw_cur, dict) else {}
+        cur.update(clean)
+        save_mcp_skill_state({"source_last_synced": cur})
+    except Exception:
+        pass
+
+
 def _is_skill_priority_source(src: dict) -> bool:
     sid = str(src.get("id") or "").strip().lower()
     name = str(src.get("name") or "").strip().lower()
@@ -1746,6 +1773,18 @@ def serialize_mcp_source(s: dict, count_map: dict = None, disk_usage: dict = Non
         has_data=bool(indexed_chunks > 0 or any_vdb_exists),
     )
 
+    last_synced_at = get_source_last_synced_map().get(s["id"], "")
+    if not last_synced_at and any_vdb_exists and not is_shared_shard:
+        try:
+            sq_candidates = [vdb_dir / "chroma.sqlite3"] + [
+                _vectordb_base_dir() / "shards" / pk / "chroma.sqlite3" for pk in part_keys
+            ]
+            mtimes = [p.stat().st_mtime for p in sq_candidates if p.is_file()]
+            if mtimes:
+                last_synced_at = datetime.fromtimestamp(max(mtimes)).strftime("%Y-%m-%d %H:%M:%S")
+        except OSError:
+            pass
+
     is_git_repo = bool(str(s.get("repo_url") or "").strip())
     if not is_git_repo:
         rp_str = str(s.get("resolved_path") or "").strip()
@@ -1769,6 +1808,7 @@ def serialize_mcp_source(s: dict, count_map: dict = None, disk_usage: dict = Non
         "name": s["name"],
         "sync_status": eff_sync_status,
         "sync_interrupted": is_sync_interrupted,
+        "last_synced_at": last_synced_at,
         "is_git_repo": is_git_repo,
         "repo_url": s.get("repo_url", ""),
         "local_path": s.get("local_path", ""),
@@ -2648,6 +2688,7 @@ def get_sync_progress() -> dict:
         p["source_statuses"] = st_map
     except Exception:
         p["source_statuses"] = {sid: SOURCE_SYNC_IS_SYNC for sid in active_now}
+    p["source_last_synced"] = get_source_last_synced_map()
     return p
 
 
@@ -3162,6 +3203,7 @@ def _run_sync_pipeline(
     src_marked_active: set = set()
     src_marked_done: set = set()
     src_written_shards: Dict[str, set] = {}
+    src_synced_at: Dict[str, str] = {}
     # Per-part (__p1..__pN) tracking for parallel BM25s warmup as soon as each shard part finishes
     part_pending: Dict[str, int] = {}
     part_enqueue_done: Dict[str, bool] = {}
@@ -3200,6 +3242,10 @@ def _run_sync_pipeline(
         if finished:
             if not stopped():
                 set_source_sync_status(sid, SOURCE_SYNC_READY)
+                if written_sh or not incremental or not get_source_last_synced_map().get(sid):
+                    ts_done = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
+                    src_synced_at[sid] = ts_done
+                    set_source_last_synced({sid: ts_done})
                 if sid in new_snapshots:
                     try:
                         snaps_cur = get_source_snapshots()
@@ -3907,11 +3953,17 @@ def _run_sync_pipeline(
             merged_parts.update(source_part_counts)
             state_payload["source_shard_parts"] = merged_parts
         merged_statuses = dict(prev_st.get("source_sync_status") or {})
+        merged_last_synced = dict(prev_st.get("source_last_synced") or {})
         for s in sources:
             sid = str(s.get("id") or "")
             if sid:
                 merged_statuses[sid] = SOURCE_SYNC_READY
+                if sid in src_synced_at:
+                    merged_last_synced[sid] = src_synced_at[sid]
+                elif src_written_shards.get(sid) or not incremental or not merged_last_synced.get(sid):
+                    merged_last_synced[sid] = timestamp
         state_payload["source_sync_status"] = merged_statuses
+        state_payload["source_last_synced"] = merged_last_synced
         if new_snapshots:
             merged_snaps = get_source_snapshots()
             merged_snaps.update(new_snapshots)

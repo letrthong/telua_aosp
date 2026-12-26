@@ -1057,6 +1057,11 @@ function renderAIMcpSourcesList() {
           : (syncSt === "ERROR"
             ? `<span class="chip mono" style="font-size:9.5px;padding:1px 6px;color:#f85149;background:rgba(248,81,73,0.12);border:1px solid rgba(248,81,73,0.35);" title="Last sync failed — click 🔄 to regenerate">🔴 ERROR</span>`
             : `<span class="chip mono" style="font-size:9.5px;padding:1px 6px;opacity:0.75;" title="Not yet synced into VectorDB">⚪ NOT_SYNCED</span>`)));
+    const syncDateRaw = String(s.last_synced_at || "").trim();
+    const syncDateShort = syncDateRaw.length >= 16 ? syncDateRaw.slice(0, 16) : syncDateRaw;
+    const syncDateChip = syncDateShort
+      ? `<span class="chip mono" style="font-size:9.5px;padding:1px 6px;opacity:0.8;background:rgba(255,255,255,0.04);" title="Last VectorDB sync: ${esc(syncDateRaw)}">🕒 ${esc(syncDateShort)}</span>`
+      : '';
     const gitLink = s.repo_url
       ? `<a href="${esc(s.repo_url)}" target="_blank" style="color:var(--accent);font-size:11px;text-decoration:none;" title="Open Git repo">↗ Git</a>`
       : '';
@@ -1076,6 +1081,7 @@ function renderAIMcpSourcesList() {
               ${s.aosp_version ? `<span class="chip" style="font-size:10px;padding:1px 6px;background:rgba(74,222,128,0.12);color:#4ade80;border:1px solid rgba(74,222,128,0.3);" title="Version / Target: ${esc(s.aosp_version.toUpperCase())}">🏷️ ${esc(s.aosp_version.toUpperCase())}</span>` : ''}
               ${s.branch ? `<span class="chip mono" style="font-size:10px;padding:1px 6px;background:rgba(163,113,247,0.12);color:#d2a8ff;border:1px solid rgba(163,113,247,0.3);" title="Git Branch: ${esc(s.branch)}">🌿 ${esc(s.branch)}</span>` : ''}
               ${syncBadge}
+              ${syncDateChip}
               ${statusChip}
               ${gitLink}
             </div>
@@ -1710,8 +1716,9 @@ function setAIMcpSyncButtons(running) {
 function _applyBackendSourceStatuses(p) {
   if (!p || !Array.isArray(_aiMcpSources) || !_aiMcpSources.length) return;
   const statusMap = (p.source_statuses && typeof p.source_statuses === "object") ? p.source_statuses : null;
+  const syncedMap = (p.source_last_synced && typeof p.source_last_synced === "object") ? p.source_last_synced : null;
   const activeSet = new Set(Array.isArray(p.active_syncing_sources) ? p.active_syncing_sources : []);
-  if (!statusMap && !activeSet.size) return;
+  if (!statusMap && !syncedMap && !activeSet.size) return;
   let changed = false;
   for (const s of _aiMcpSources) {
     const sid = s.id || "";
@@ -1726,6 +1733,13 @@ function _applyBackendSourceStatuses(p) {
     if (nextSt && s.sync_status !== nextSt) {
       s.sync_status = nextSt;
       changed = true;
+    }
+    if (syncedMap) {
+      const nextTs = (sid && syncedMap[sid]) || (suuid && syncedMap[suuid]) || "";
+      if (nextTs && s.last_synced_at !== nextTs) {
+        s.last_synced_at = nextTs;
+        changed = true;
+      }
     }
   }
   if (changed) {
