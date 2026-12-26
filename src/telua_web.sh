@@ -286,7 +286,7 @@ web_cmd_start() {
     (
         cd "$root" || exit 1
         mkdir -p "$(dirname "$WEB_LOG_FILE")"
-        nohup "$py_cmd" "$server_py" --host "$host" --port "$port" \
+        PYTHONUNBUFFERED=1 nohup "$py_cmd" -u "$server_py" --host "$host" --port "$port" \
             > "$WEB_LOG_FILE" 2>&1 &
         echo $! > "$WEB_PID_FILE"
     )

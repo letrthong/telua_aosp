@@ -2780,6 +2780,7 @@ def trigger_bm25s_sync(
     shard_keys: Optional[List[str]] = None,
     async_mode: bool = True,
     label: str = "",
+    is_final: Optional[bool] = None,
 ) -> dict:
     """Single clean entry point to trigger BM25s index build for specific shards or all shards.
 
@@ -2793,7 +2794,10 @@ def trigger_bm25s_sync(
         if async_mode:
             warm_async = getattr(vdb, "warmup_bm25_snapshots_async", None)
             if callable(warm_async):
-                ok = bool(warm_async(collection_name=collection_name, shard_keys=keys))
+                try:
+                    ok = bool(warm_async(collection_name=collection_name, shard_keys=keys, is_final=is_final))
+                except TypeError:
+                    ok = bool(warm_async(collection_name=collection_name, shard_keys=keys))
                 if ok and label:
                     _prog_event(f"⚡ BM25s sync started in parallel: {label}")
                 return {"scheduled": ok, "mode": "async", "shards": keys or ["all"]}
@@ -3104,19 +3108,20 @@ def _run_sync_pipeline(
                 if stopped():
                     return False
 
-    def checkpoint_hashes(force: bool = False) -> None:
+    def checkpoint_hashes(force: bool = False, log_progress: bool = True) -> None:
         with hash_lock:
             now = time.time()
             if force or (now - last_hash_save[0] > _HASH_CHECKPOINT_S):
                 _save_skill_hashes(current_hashes, backend=db_backend, base_dir=chroma_base)
                 last_hash_save[0] = now
                 _prog_event(f"💾 Checkpointed {len(current_hashes):,} file hashes to disk")
-                with _SYNC_STATE_LOCK:
-                    fp_n = _SYNC_PROGRESS.get("files_processed", 0)
-                    fd_n = _SYNC_PROGRESS.get("files_discovered", 0)
-                    cw_n = _SYNC_PROGRESS.get("chunks_written", 0)
-                    bw_n = _SYNC_PROGRESS.get("batches_written", 0)
-                _sync_ram_log("PROGRESS", f"files={fp_n}/{fd_n} chunks={cw_n} batches={bw_n}")
+                if log_progress:
+                    with _SYNC_STATE_LOCK:
+                        fp_n = _SYNC_PROGRESS.get("files_processed", 0)
+                        fd_n = _SYNC_PROGRESS.get("files_discovered", 0)
+                        cw_n = _SYNC_PROGRESS.get("chunks_written", 0)
+                        bw_n = _SYNC_PROGRESS.get("batches_written", 0)
+                    _sync_ram_log("PROGRESS", f"files={fp_n}/{fd_n} chunks={cw_n} batches={bw_n}")
 
     # ---------------- walker ----------------
     try:
@@ -3853,7 +3858,7 @@ def _run_sync_pipeline(
             _prog_event(f"🗑️ Removed chunks of {n_removed:,} deleted file(s)")
 
     try:
-        checkpoint_hashes(force=True)
+        checkpoint_hashes(force=True, log_progress=False)
     except Exception as e:
         _prog_error(f"save hashes: {e}")
 
@@ -3861,15 +3866,26 @@ def _run_sync_pipeline(
 
     # BM25 warmup: schedule asynchronously on the dedicated bounded BM25 thread pool
     # right after VectorDB sync finishes so sync completion is never blocked and
-    # each shard is protected by a per-shard timeout. Skip on cancel/abort (e.g. shutdown drain).
+    # each shard is protected by a per-shard timeout. For targeted single-source / subset
+    # syncs (e.g. Regenerate), only rebuild the shards belonging to those sources.
     bm25_warmup = {"scheduled": False}
     if not cancelled and not abort.is_set():
+        post_shards: Optional[List[str]] = None
+        post_label = "post-sync (all shards)"
+        if target_id_set:
+            touched = {k for shs in src_written_shards.values() for k in shs}
+            for s in sources:
+                touched.add(_shard_key(s.get("project"), s.get("aosp_version")))
+            post_shards = sorted(k for k in touched if k) or None
+            if post_shards:
+                post_label = f"post-sync ({','.join(post_shards[:3])})"
         bm25_warmup = trigger_bm25s_sync(
             vdb,
             collection_name=collection_name,
-            shard_keys=None,
+            shard_keys=post_shards,
             async_mode=True,
-            label="post-sync (all shards)",
+            label=post_label,
+            is_final=True,
         )
 
     p = get_sync_progress()
@@ -4085,6 +4101,8 @@ def reindex_mcp_source(source_key: str, collection_name: str = "telua_knowledge"
     sname = str(target.get("name") or sid)
 
     def _purge_before_sync():
+        t_purge = time.monotonic()
+        _log.info("[Telua Purge] START source=%s (%s)", sid, sname)
         _prog_set(current_source=sname, active_stage=f"🧹 Purging old chunks for {sname}…")
         _prog_event(f"🧹 Purging old VectorDB chunks & hashes for '{sname}'…", stage="Purging old chunks…")
         purge_res = purge_removed_sources([target], collection_name=collection_name)
@@ -4095,9 +4113,14 @@ def reindex_mcp_source(source_key: str, collection_name: str = "telua_knowledge"
                 save_source_snapshots(snaps)
         except Exception:
             pass
+        purge_s = round(time.monotonic() - t_purge, 1)
+        _log.info(
+            "[Telua Purge] DONE source=%s elapsed=%.1fs deleted_docs=%d purged_hashes=%d",
+            sid, purge_s, int(purge_res.get("deleted_docs") or 0), int(purge_res.get("purged_hashes") or 0),
+        )
         _prog_event(
             f"✓ Purged {int(purge_res.get('deleted_docs') or 0):,} old chunk(s), "
-            f"{int(purge_res.get('purged_hashes') or 0):,} hash(es) for '{sname}' — starting fresh sync…"
+            f"{int(purge_res.get('purged_hashes') or 0):,} hash(es) for '{sname}' in {purge_s}s — starting fresh sync…"
         )
 
     res = start_sync_job(

@@ -397,14 +397,17 @@ class ChromaVectorDB(VectorDB):
         collection_name: str = DEFAULT_COLLECTION_NAME,
         per_shard_timeout_s: float = 120.0,
         shard_keys: Optional[List[str]] = None,
+        is_final: Optional[bool] = None,
     ) -> bool:
         """Schedule BM25 warmup asynchronously on the dedicated BM25 thread pool.
 
-        Targeted per-source calls (`shard_keys=[...]`) run immediately on the BM25 pool
-        without blocking the final full post-sync warmup.
+        Targeted per-source calls (`shard_keys=[...]`, `is_final=False`) run immediately on
+        the BM25 pool without blocking the final post-sync warmup. Final post-sync calls
+        (`is_final=True`, or `shard_keys=None`) clear `bm25_running=False` when done.
         """
         targeted = bool(shard_keys)
-        if not targeted:
+        final_run = (not targeted) if is_final is None else bool(is_final)
+        if final_run:
             with _BM25_WARMUP_LOCK:
                 if _BM25_WARMUP_STATE["running"]:
                     return False
@@ -413,16 +416,29 @@ class ChromaVectorDB(VectorDB):
         # until BM25s finishes writing to disk and refreshes db_usage sizes.
         tag_start = f"({','.join(shard_keys[:3])})" if targeted else "(all shards)"
         self._emit_bm25_ui_event(f"⚡ BM25s warmup queued {tag_start}…", running=True)
+        try:
+            from ...ai_log import get_logger as _get_ai_logger
+            _bm25_log = _get_ai_logger("bm25s")
+        except Exception:
+            _bm25_log = None
+        if _bm25_log is not None:
+            _bm25_log.info("[Telua BM25s] START %s final=%s", tag_start, final_run)
 
         def _bg() -> None:
+            t0 = time.monotonic()
             try:
                 res = self.warmup_bm25_snapshots(
                     collection_name=collection_name,
                     per_shard_timeout_s=per_shard_timeout_s,
                     shard_keys=shard_keys,
                 )
-                tag = f"per-source({','.join(shard_keys[:3])})" if targeted else "post-sync"
-                print(f"[Telua BM25s] {tag} warmup done: {res}", flush=True)
+                elapsed_s = round(time.monotonic() - t0, 1)
+                tag = f"post-sync({','.join(shard_keys[:3])})" if (targeted and final_run) else (
+                    f"per-source({','.join(shard_keys[:3])})" if targeted else "post-sync"
+                )
+                print(f"[Telua BM25s] {tag} warmup done ({elapsed_s}s): {res}", flush=True)
+                if _bm25_log is not None:
+                    _bm25_log.info("[Telua BM25s] DONE %s elapsed=%.1fs res=%s", tag, elapsed_s, res)
                 # Refresh & persist disk usage BEFORE flipping bm25_running=False so the
                 # frontend's post-warmup loadAIMcpStatus() immediately sees real BM25s sizes.
                 try:
@@ -433,13 +449,15 @@ class ChromaVectorDB(VectorDB):
                 self._emit_bm25_ui_event(
                     f"✅ BM25s {tag} done: {res.get('rebuilt', 0)} rebuilt, {res.get('skipped', 0)} skipped"
                     + (f", {res.get('failed', 0)} failed" if res.get("failed") else ""),
-                    running=False if not targeted else None,
+                    running=False if final_run else None,
                 )
             except Exception as exc:
                 print(f"[Telua BM25s] warmup error: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
-                self._emit_bm25_ui_event(f"❌ BM25s warmup error: {str(exc)[:140]}", running=False if not targeted else None)
+                if _bm25_log is not None:
+                    _bm25_log.error("[Telua BM25s] ERROR %s: %s", type(exc).__name__, exc)
+                self._emit_bm25_ui_event(f"❌ BM25s warmup error: {str(exc)[:140]}", running=False if final_run else None)
             finally:
-                if not targeted:
+                if final_run:
                     with _BM25_WARMUP_LOCK:
                         _BM25_WARMUP_STATE["running"] = False
 
