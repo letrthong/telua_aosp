@@ -17,6 +17,7 @@
 # ==============================================================================
 
 import re
+import zlib
 from abc import ABC, abstractmethod
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
@@ -45,8 +46,13 @@ def shard_key(project: str = "", aosp_version: str = "", part: int = 0) -> str:
     return f"{p}__{v}__p{p_num}" if p_num > 0 else f"{p}__{v}"
 
 
+def strip_shard_part(key: str) -> str:
+    """Remove optional '__p<N>' suffix from a shard key."""
+    return re.sub(r"__p\d+$", "", str(key or ""))
+
+
 def parse_shard_key(key: str) -> Tuple[str, str]:
-    base = re.sub(r"__p\d+$", "", str(key or ""))
+    base = strip_shard_part(key)
     if "__" in base:
         p, v = base.split("__", 1)
         return p, ("" if v == "shared" else v)
@@ -57,6 +63,14 @@ def parse_shard_part(key: str) -> int:
     """Extract optional 1-based shard part index from '<project>__<ver>__p<N>' (0 if unsplit)."""
     m = re.search(r"__p(\d+)$", str(key or ""))
     return int(m.group(1)) if m else 0
+
+
+def shard_part_for_path(rel_path: str, n_parts: int) -> int:
+    """Deterministically map a relative file path to a 1-based shard part index (0 if unsplit)."""
+    parts = int(n_parts or 0)
+    if parts <= 1:
+        return 0
+    return (zlib.crc32(str(rel_path or "").encode("utf-8")) % parts) + 1
 
 
 class VectorDB(ABC):

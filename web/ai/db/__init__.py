@@ -39,6 +39,8 @@ from .base import (
     parse_shard_key,
     parse_shard_part,
     shard_key,
+    shard_part_for_path,
+    strip_shard_part,
 )
 from .chroma import ChromaVectorDB
 from .embeddings import (
@@ -582,6 +584,8 @@ __all__ = [
     "shard_key",
     "parse_shard_key",
     "parse_shard_part",
+    "shard_part_for_path",
+    "strip_shard_part",
     "register_vector_db",
     "get_vector_db",
     "get_chroma_storage_dir",

@@ -593,9 +593,19 @@ def purge_removed_sources(removed_sources: List[dict], collection_name: str = "t
     if not removed_sources:
         return {"deleted_docs": 0, "dropped_shards": [], "purged_hashes": 0}
     try:
-        from .db import get_vector_db, get_vector_db_config, shard_key as _shard_key
+        from .db import (
+            get_vector_db,
+            get_vector_db_config,
+            shard_key as _shard_key,
+            shard_part_for_path as _shard_part_for_path,
+        )
     except ImportError:
-        from db import get_vector_db, get_vector_db_config, shard_key as _shard_key
+        from db import (
+            get_vector_db,
+            get_vector_db_config,
+            shard_key as _shard_key,
+            shard_part_for_path as _shard_part_for_path,
+        )
 
     vdb = get_vector_db(base_dir=_vectordb_base_dir())
     backend = vdb.backend_name
@@ -670,6 +680,7 @@ def prune_unused_vectordb_shards(collection_name: str = "telua_knowledge") -> di
             parse_shard_key as _parse_shard_key,
             parse_shard_part as _parse_shard_part,
             shard_key as _shard_key,
+            strip_shard_part as _strip_shard_part,
         )
     except ImportError:
         from db import (
@@ -677,6 +688,7 @@ def prune_unused_vectordb_shards(collection_name: str = "telua_knowledge") -> di
             parse_shard_key as _parse_shard_key,
             parse_shard_part as _parse_shard_part,
             shard_key as _shard_key,
+            strip_shard_part as _strip_shard_part,
         )
 
     sources = get_all_configured_sources()
@@ -706,7 +718,7 @@ def prune_unused_vectordb_shards(collection_name: str = "telua_knowledge") -> di
             if not child.is_dir():
                 continue
             sk = child.name
-            base_sk = re.sub(r"__p\d+$", "", sk)
+            base_sk = _strip_shard_part(sk)
             if sk in active_shards or base_sk in active_shards:
                 continue
             sp, sv = _parse_shard_key(sk)
@@ -2696,9 +2708,19 @@ def _run_sync_pipeline(
 
     from .code_structure_engine import CodeStructureEngine
     try:
-        from .db import get_vector_db, get_vector_db_config, shard_key as _shard_key
+        from .db import (
+            get_vector_db,
+            get_vector_db_config,
+            shard_key as _shard_key,
+            shard_part_for_path as _shard_part_for_path,
+        )
     except ImportError:
-        from db import get_vector_db, get_vector_db_config, shard_key as _shard_key
+        from db import (
+            get_vector_db,
+            get_vector_db_config,
+            shard_key as _shard_key,
+            shard_part_for_path as _shard_part_for_path,
+        )
 
     avail_ram_gb, total_ram_gb = _detect_available_ram_gb()
     ram_limit_gb = _cfg_int(cfg, "sync_max_ram_gb", DEFAULT_SYNC_MAX_RAM_GB, 0, 2048)  # 0 = unlimited
@@ -3160,7 +3182,7 @@ def _run_sync_pipeline(
                 # part-by-part (__p1 first, then __p2, ...) so each shard finishes quickly and
                 # remains immediately queryable with zero lock contention on the other parts.
                 if cur_parts > 1 and len(to_enqueue) > 1:
-                    to_enqueue.sort(key=lambda f: (_zlib.crc32(f[1].encode("utf-8")) % cur_parts) + 1)
+                    to_enqueue.sort(key=lambda f: _shard_part_for_path(f[1], cur_parts))
                     _prog_event(
                         f"🧩 {sid}: syncing {len(to_enqueue):,} file(s) part-by-part across {cur_parts} shards "
                         f"(__p1..__p{cur_parts})"
@@ -3170,7 +3192,7 @@ def _run_sync_pipeline(
                 for full, rel, ext, size, mtime in to_enqueue:
                     cur_part_key = ""
                     if cur_parts > 1:
-                        p_idx_w = (_zlib.crc32(rel.encode("utf-8")) % cur_parts) + 1
+                        p_idx_w = _shard_part_for_path(rel, cur_parts)
                         cur_part_key = _shard_key(src.get("project"), src.get("aosp_version"), part=p_idx_w)
                         if prev_part_key and cur_part_key != prev_part_key:
                             with src_track_lock:
@@ -3314,7 +3336,7 @@ def _run_sync_pipeline(
                 _mark_source_active(s_id)
                 doc_id = _skill_doc_id(src["id"], rel)
                 n_parts_src = source_part_counts.get(s_id, 1)
-                part_idx = (_zlib.crc32(rel.encode("utf-8")) % n_parts_src) + 1 if n_parts_src > 1 else 0
+                part_idx = _shard_part_for_path(rel, n_parts_src)
                 s_key = _shard_key(src.get("project"), src.get("aosp_version"), part=part_idx)
                 part_sk_track = s_key if part_idx > 0 else ""
                 target_q = shard_queues[s_key]
