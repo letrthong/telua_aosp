@@ -1623,9 +1623,12 @@ def check_matching_sources_sync_status(
                 for k, v in per_source.items()
             )
             st = get_source_sync_status(sid, has_data=has_chunks)
-            entry = {"id": sid, "name": str(s.get("name") or sid), "status": st}
+            entry = {"id": sid, "name": str(s.get("name") or sid), "status": st, "has_data": has_chunks}
             if st == SOURCE_SYNC_IS_SYNC:
                 out["syncing"].append(entry)
+                if has_chunks:
+                    # Completed shard parts are already queryable even while remaining parts sync
+                    out["ready"].append(entry)
             elif st == SOURCE_SYNC_NOT_SYNCED:
                 out["not_synced"].append(entry)
             elif st == SOURCE_SYNC_ERROR:
@@ -1712,6 +1715,11 @@ def serialize_mcp_source(s: dict, count_map: dict = None, disk_usage: dict = Non
     saved_parts_map = get_mcp_skill_state().get("source_shard_parts") or {}
     saved_parts = int(saved_parts_map.get(s["id"]) or 0) if isinstance(saved_parts_map, dict) else 0
     shard_parts_count = len(part_keys) if len(part_keys) > 1 else (saved_parts if saved_parts > 1 else 1)
+    ready_parts_count = sum(
+        1 for pk in part_keys
+        if (_vectordb_base_dir() / "shards" / pk / "chroma.sqlite3").is_file()
+        and int((per_shard_map.get(pk) or {}).get("total_chunks") or 0) > 0
+    ) if part_keys else (1 if (indexed_chunks > 0 or ((vdb_dir / "chroma.sqlite3").is_file() and eff_vdb_b > 0)) else 0)
     any_vdb_exists = (vdb_dir / "chroma.sqlite3").is_file() or any(
         (_vectordb_base_dir() / "shards" / pk / "chroma.sqlite3").is_file() for pk in part_keys
     )
@@ -1770,6 +1778,8 @@ def serialize_mcp_source(s: dict, count_map: dict = None, disk_usage: dict = Non
         "source_size_human": src_size_h,
         "shard_key": sk,
         "shard_parts": shard_parts_count,
+        "ready_parts": ready_parts_count,
+        "queryable": bool(indexed_chunks > 0 or ready_parts_count > 0 or any_vdb_exists),
         "shard_keys": matched_shard_keys or [sk],
         "vectordb_path": str(vdb_dir),
         "vectordb_rel_path": vdb_rel,

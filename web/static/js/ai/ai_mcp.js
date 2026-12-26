@@ -1088,6 +1088,7 @@ function renderAIMcpSourcesList() {
         const isCorrupt = corruptShards.length > 0;
         const shardBytes = Number(s.vectordb_size_bytes || 0) + Number(s.bm25_size_bytes || 0);
         const partsCount = Number(s.shard_parts || 1);
+        const readyParts = Number(s.ready_parts || 0);
         // Evaluate per-shard size severity when auto-split into multiple small shards
         const perShardBytes = partsCount > 1 ? Math.round(shardBytes / partsCount) : shardBytes;
         const sev = _getDbSizeSeverity(perShardBytes, isCorrupt);
@@ -1098,8 +1099,11 @@ function renderAIMcpSourcesList() {
         const shareNote = s.is_shared_shard && s.shard_total_size_human
           ? ` · ${s.indexed_chunks || 0} chunks (shared shard total: ${s.shard_total_size_human})`
           : (s.indexed_chunks ? ` · ${s.indexed_chunks} chunks` : "");
+        const partsLabel = (syncSt === "IS_SYNC" && partsCount > 1 && readyParts > 0 && readyParts < partsCount)
+          ? `🧩 ${readyParts}/${partsCount} ready`
+          : `🧩 ${partsCount} shards`;
         const partsPill = partsCount > 1
-          ? `<span class="chip" style="font-size:9px;padding:0px 5px;color:#58a6ff;background:rgba(56,139,253,0.12);border:1px solid rgba(56,139,253,0.35);" title="Auto-split into ${partsCount} isolated VectorDB shards (${(s.shard_keys || []).join(', ')})">🧩 ${partsCount} shards</span>`
+          ? `<span class="chip" style="font-size:9px;padding:0px 5px;color:#58a6ff;background:rgba(56,139,253,0.12);border:1px solid rgba(56,139,253,0.35);" title="Auto-split into ${partsCount} isolated VectorDB shards (${readyParts}/${partsCount} queryable: ${(s.shard_keys || []).join(', ')})">${partsLabel}</span>`
           : "";
         const warnPill = sev.level !== "ok"
           ? `<span class="chip" style="font-size:9px;padding:0px 5px;color:${sev.color};background:${sev.bg};border:1px solid ${sev.border};font-weight:${sev.bold ? 700 : 600};" title="${esc(shardMeta?.warning || `Shard size threshold: ${sev.label}`)}">${sev.icon} ${esc(sev.label)}</span>`

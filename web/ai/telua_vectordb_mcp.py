@@ -386,6 +386,9 @@ def _collect_sources_readiness(
         sync_status = str(ser.get("sync_status") or SOURCE_SYNC_NOT_SYNCED)
         indexed_chunks = int(ser.get("indexed_chunks") or 0)
         has_indexed_code = bool(indexed_chunks > 0 or ser.get("vectordb_exists"))
+        ready_parts = int(ser.get("ready_parts") or 0)
+        total_parts = int(ser.get("shard_parts") or 1)
+        is_queryable = bool(is_enabled and has_indexed_code and sync_status in (SOURCE_SYNC_READY, SOURCE_SYNC_IS_SYNC))
         is_ready = bool(is_enabled and sync_status == SOURCE_SYNC_READY and has_indexed_code)
 
         entry = {
@@ -394,9 +397,12 @@ def _collect_sources_readiness(
             "project": ser.get("project"),
             "aosp_version": ser.get("aosp_version"),
             "shard_key": ser.get("shard_key"),
+            "shard_parts": total_parts,
+            "ready_parts": ready_parts,
             "enabled": is_enabled,
             "sync_status": sync_status,
             "ready": is_ready,
+            "queryable": is_queryable,
             "has_indexed_code": has_indexed_code,
             "visibility": ser.get("visibility"),
             "resolved_path": ser.get("resolved_path"),
@@ -405,26 +411,29 @@ def _collect_sources_readiness(
             "bm25_size": ser.get("bm25_size_human"),
         }
         if is_enabled:
-            if is_ready:
+            if is_ready or is_queryable:
                 ready_sources.append({
                     "id": entry["id"],
                     "name": entry["name"],
                     "project": entry["project"],
                     "aosp_version": entry["aosp_version"],
                     "shard_key": entry["shard_key"],
+                    "sync_status": sync_status,
+                    "ready_parts": ready_parts,
+                    "shard_parts": total_parts,
                     "indexed_chunks": indexed_chunks,
                     "vectordb_size": entry["vectordb_size"],
                 })
-            elif sync_status == SOURCE_SYNC_IS_SYNC:
+            if sync_status == SOURCE_SYNC_IS_SYNC:
                 syncing_ids.append(str(entry["id"] or ""))
             elif sync_status == SOURCE_SYNC_ERROR:
                 error_ids.append(str(entry["id"] or ""))
-            else:
+            elif not is_ready:
                 not_synced_ids.append(str(entry["id"] or ""))
 
         if enabled_only and not is_enabled:
             continue
-        if ready_only and not is_ready:
+        if ready_only and not is_queryable:
             continue
         all_items.append(entry)
 
