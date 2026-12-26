@@ -3765,7 +3765,7 @@ esac
                 self.assertTrue(r1.get("ok"), f"Sync 1 failed: {r1}")
                 self.assertEqual(r1.get("indexed"), 2)
                 self.assertTrue(any("car_audio_configuration_xml" in uid for uid in upserted_ids))
-                snaps = mcp_skill.get_mcp_skill_state().get("source_snapshots") or {}
+                snaps = mcp_skill.get_source_snapshots()
                 self.assertIn("xml_snap_src", snaps)
                 self.assertIn("sub_a", snaps["xml_snap_src"]["dirs"])
                 self.assertIn("sub_b", snaps["xml_snap_src"]["dirs"])
@@ -3791,9 +3791,9 @@ esac
 
             # 4. Layer 1 Git Fast-Path: clean repo with matching HEAD skips compute_subfolder_snapshots completely
             with patch.object(mcp_skill, "_repo_root", return_value=root):
-                st_now = mcp_skill.get_mcp_skill_state()
-                st_now["source_snapshots"]["xml_snap_src"]["git_head"] = "deadbeef12345678"
-                mcp_skill.save_mcp_skill_state({"source_snapshots": st_now["source_snapshots"]})
+                snaps_now = mcp_skill.get_source_snapshots()
+                snaps_now["xml_snap_src"]["git_head"] = "deadbeef12345678"
+                mcp_skill.save_source_snapshots(snaps_now)
 
             with patch.object(mcp_skill, "_repo_root", return_value=root), \
                  patch.object(mcp_skill, "_pre_sync_git_sources", return_value={}), \
