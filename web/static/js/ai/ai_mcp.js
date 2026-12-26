@@ -1187,11 +1187,11 @@ function renderAIMcpSourcesList() {
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
             <label style="display:flex;flex-direction:column;gap:4px;">
               <span class="meta" style="font-size:11px;">Source Name</span>
-              <input type="text" class="term-input ai-mcp-dlg-name" value="${esc(src.name || '')}" placeholder="e.g. AAOS Car Service" style="font-size:12px;padding:6px 8px;">
+              <input type="text" class="term-input ai-mcp-dlg-name" value="${esc(src.name || '')}" placeholder="e.g. AAOS Car Service" style="font-size:12.5px;padding:6px 10px;height:36px;box-sizing:border-box;width:100%;">
             </label>
             <label style="display:flex;flex-direction:column;gap:4px;">
               <span class="meta" style="font-size:11px;">Visibility</span>
-              <select class="theme-select ai-mcp-dlg-vis" style="font-size:12px;padding:6px 8px;">
+              <select class="theme-select ai-mcp-dlg-vis" style="font-size:12.5px;padding:6px 10px;height:36px;line-height:1.4;box-sizing:border-box;width:100%;">
                 <option value="public" ${!isPriv ? "selected" : ""}>🌐 Public (Shared)</option>
                 <option value="private" ${isPriv ? "selected" : ""}>🔒 Private (Local Overlay)</option>
               </select>
@@ -1199,25 +1199,25 @@ function renderAIMcpSourcesList() {
           </div>
           <label style="display:flex;flex-direction:column;gap:4px;">
             <span class="meta" style="font-size:11px;">Local Folder Path</span>
-            <input type="text" class="term-input mono ai-mcp-dlg-path" value="${esc(src.local_path || '')}" placeholder="/abs/path/to/repo or repos/..." style="font-size:12px;padding:6px 8px;">
+            <input type="text" class="term-input mono ai-mcp-dlg-path" value="${esc(src.local_path || '')}" placeholder="/abs/path/to/repo or repos/..." style="font-size:12.5px;padding:6px 10px;height:36px;box-sizing:border-box;width:100%;">
           </label>
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
             <label style="display:flex;flex-direction:column;gap:4px;">
               <span class="meta" style="font-size:11px;">Project Target</span>
-              <select class="theme-select ai-mcp-dlg-project" style="font-size:12px;padding:6px 8px;">${buildEditProjectOpts(src.project)}</select>
+              <select class="theme-select ai-mcp-dlg-project" style="font-size:12.5px;padding:6px 10px;height:36px;line-height:1.4;box-sizing:border-box;width:100%;">${buildEditProjectOpts(src.project)}</select>
             </label>
             <label style="display:flex;flex-direction:column;gap:4px;">
               <span class="meta" style="font-size:11px;">AOSP / Target Version</span>
-              <select class="theme-select ai-mcp-dlg-version" style="font-size:12px;padding:6px 8px;">${buildEditVersionOpts(src.aosp_version)}</select>
+              <select class="theme-select ai-mcp-dlg-version" style="font-size:12.5px;padding:6px 10px;height:36px;line-height:1.4;box-sizing:border-box;width:100%;">${buildEditVersionOpts(src.aosp_version)}</select>
             </label>
           </div>
           <label style="display:flex;flex-direction:column;gap:4px;">
             <span class="meta" style="font-size:11px;">Git Repository URL <span style="opacity:0.65;">(optional — leave empty for local folder)</span></span>
-            <input type="text" class="term-input mono ai-mcp-dlg-url" value="${esc(src.repo_url || '')}" placeholder="https://github.com/org/repo.git or git@..." style="font-size:12px;padding:6px 8px;">
+            <input type="text" class="term-input mono ai-mcp-dlg-url" value="${esc(src.repo_url || '')}" placeholder="https://github.com/org/repo.git or git@..." style="font-size:12.5px;padding:6px 10px;height:36px;box-sizing:border-box;width:100%;">
           </label>
           <div class="ai-mcp-dlg-branch-row" style="display:${hasGit ? 'flex' : 'none'};flex-direction:column;gap:4px;padding:8px 10px;border-radius:6px;background:rgba(163,113,247,0.08);border:1px solid rgba(163,113,247,0.28);">
             <span class="meta" style="font-size:11px;color:#d2a8ff;">🌿 Git Branch <span style="opacity:0.75;">(used for <code>git pull --ff-only origin &lt;branch&gt;</code>)</span></span>
-            <input type="text" class="term-input mono ai-mcp-dlg-branch" list="ai-mcp-branch-presets" value="${esc(src.branch || '')}" placeholder="main, master, release, dev..." style="font-size:12px;padding:6px 8px;">
+            <input type="text" class="term-input mono ai-mcp-dlg-branch" list="ai-mcp-branch-presets" value="${esc(src.branch || '')}" placeholder="main, master, release, dev..." style="font-size:12.5px;padding:6px 10px;height:36px;box-sizing:border-box;width:100%;">
           </div>
           <label style="display:flex;align-items:center;gap:8px;margin-top:2px;cursor:pointer;">
             <input type="checkbox" class="ai-mcp-dlg-enabled" ${src.enabled !== false ? "checked" : ""}>
