@@ -2749,6 +2749,57 @@ def _detect_available_ram_gb() -> Tuple[float, float]:
     return detect_available_ram_gb(default_avail_gb=8.0, default_total_gb=8.0)
 
 
+def trigger_bm25s_sync(
+    vdb,
+    *,
+    collection_name: str = DEFAULT_COLLECTION_NAME,
+    shard_keys: Optional[List[str]] = None,
+    async_mode: bool = True,
+    label: str = "",
+) -> dict:
+    """Single clean entry point to trigger BM25s index build for specific shards or all shards.
+
+    Runs on the dedicated BM25s thread pool when `async_mode=True` so VectorDB embedding
+    never blocks waiting for BM25s. Never raises.
+    """
+    if vdb is None:
+        return {"scheduled": False, "mode": "none"}
+    keys = [str(k).strip() for k in (shard_keys or []) if str(k).strip()] or None
+    try:
+        if async_mode:
+            warm_async = getattr(vdb, "warmup_bm25_snapshots_async", None)
+            if callable(warm_async):
+                ok = bool(warm_async(collection_name=collection_name, shard_keys=keys))
+                if ok and label:
+                    _prog_event(f"⚡ BM25s sync started in parallel: {label}")
+                return {"scheduled": ok, "mode": "async", "shards": keys or ["all"]}
+        warm_sync = getattr(vdb, "warmup_bm25_snapshots", None)
+        if callable(warm_sync):
+            res = warm_sync(collection_name=collection_name, shard_keys=keys)
+            return {"scheduled": True, "mode": "sync", "result": res, "shards": keys or ["all"]}
+    except Exception as exc:
+        _prog_error(f"bm25s sync ({label or 'all'}): {exc}")
+        return {"scheduled": False, "mode": "error", "error": str(exc)}
+    return {"scheduled": False, "mode": "unsupported"}
+
+
+def sync_vector_and_bm25s_for_source(
+    source_id: str = "",
+    *,
+    incremental: bool = True,
+    collection_name: str = DEFAULT_COLLECTION_NAME,
+    trigger: str = "api",
+) -> dict:
+    """Explicit high-level entry point: run VectorDB indexing + parallel BM25s sync for one source (or all)."""
+    sid = str(source_id or "").strip()
+    return sync_skills_to_chroma(
+        collection_name=collection_name,
+        incremental=incremental,
+        trigger=trigger,
+        source_ids=[sid] if sid else None,
+    )
+
+
 def _auto_sync_concurrency(
     avail_gb: Optional[float] = None,
     cpu_count: Optional[int] = None,
@@ -3130,13 +3181,13 @@ def _run_sync_pipeline(
                     _ACTIVE_SYNCING_SOURCES.discard(sid)
                 # Build BM25s immediately for this source's shards instead of waiting for remaining large sources
                 if written_sh:
-                    warm_async = getattr(vdb, "warmup_bm25_snapshots_async", None)
-                    if callable(warm_async):
-                        try:
-                            warm_async(collection_name=collection_name, shard_keys=written_sh)
-                            _prog_event(f"⚡ BM25s warmup started for {sid} ({len(written_sh)} shard(s))")
-                        except Exception:
-                            pass
+                    trigger_bm25s_sync(
+                        vdb,
+                        collection_name=collection_name,
+                        shard_keys=written_sh,
+                        async_mode=True,
+                        label=f"{sid} ({len(written_sh)} shard(s))",
+                    )
 
     def _maybe_warm_finished_part(part_s_key: str) -> None:
         if not part_s_key:
@@ -3155,13 +3206,13 @@ def _run_sync_pipeline(
                 for wset in src_written_shards.values():
                     wset.discard(part_s_key)
         if should_warm and not stopped():
-            warm_async = getattr(vdb, "warmup_bm25_snapshots_async", None)
-            if callable(warm_async):
-                try:
-                    warm_async(collection_name=collection_name, shard_keys=[part_s_key])
-                    _prog_event(f"⚡ Shard part READY + BM25s warming in parallel: [{part_s_key}]")
-                except Exception:
-                    pass
+            trigger_bm25s_sync(
+                vdb,
+                collection_name=collection_name,
+                shard_keys=[part_s_key],
+                async_mode=True,
+                label=f"[{part_s_key}]",
+            )
 
     def _mark_source_file_done(sid: str, part_s_key: str = "") -> None:
         if sid:
@@ -3781,16 +3832,13 @@ def _run_sync_pipeline(
     # each shard is protected by a per-shard timeout. Skip on cancel/abort (e.g. shutdown drain).
     bm25_warmup = {"scheduled": False}
     if not cancelled and not abort.is_set():
-        try:
-            warm_async = getattr(vdb, "warmup_bm25_snapshots_async", None)
-            if callable(warm_async):
-                bm25_warmup = {"scheduled": bool(warm_async(collection_name=collection_name))}
-            else:
-                warm = getattr(vdb, "warmup_bm25_snapshots", None)
-                if callable(warm):
-                    bm25_warmup = warm(collection_name=collection_name)
-        except Exception as e:
-            _prog_error(f"bm25 warmup: {e}")
+        bm25_warmup = trigger_bm25s_sync(
+            vdb,
+            collection_name=collection_name,
+            shard_keys=None,
+            async_mode=True,
+            label="post-sync (all shards)",
+        )
 
     p = get_sync_progress()
     timestamp = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
