@@ -1880,7 +1880,7 @@ def resolve_skill_sources() -> List[dict]:
 SKILL_VALID_EXTS = {
     ".md", ".rst", ".puml", ".plantuml", ".uml", ".mmd", ".mermaid", ".skill",
     ".java", ".kt", ".aidl", ".c", ".cpp", ".h", ".hpp", ".py",
-    ".sh", ".bat", ".config", ".json", ".xml", ".template",
+    ".sh", ".bat", ".config", ".json", ".xml", ".bp", ".mk", ".rc", ".te", ".template",
 }
 # Directories pruned while walking (never descended into). ".repo" and "out" are
 # added for AOSP trees; "_build" skips Sphinx compiled HTML output.
