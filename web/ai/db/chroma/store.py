@@ -409,6 +409,10 @@ class ChromaVectorDB(VectorDB):
                 if _BM25_WARMUP_STATE["running"]:
                     return False
                 _BM25_WARMUP_STATE["running"] = True
+        # Mark bm25_running=True synchronously BEFORE returning so frontend keeps polling
+        # until BM25s finishes writing to disk and refreshes db_usage sizes.
+        tag_start = f"({','.join(shard_keys[:3])})" if targeted else "(all shards)"
+        self._emit_bm25_ui_event(f"⚡ BM25s warmup queued {tag_start}…", running=True)
 
         def _bg() -> None:
             try:
@@ -419,16 +423,18 @@ class ChromaVectorDB(VectorDB):
                 )
                 tag = f"per-source({','.join(shard_keys[:3])})" if targeted else "post-sync"
                 print(f"[Telua BM25s] {tag} warmup done: {res}", flush=True)
-                self._emit_bm25_ui_event(
-                    f"✅ BM25s {tag} done: {res.get('rebuilt', 0)} rebuilt, {res.get('skipped', 0)} skipped"
-                    + (f", {res.get('failed', 0)} failed" if res.get("failed") else ""),
-                    running=False if not targeted else None,
-                )
+                # Refresh & persist disk usage BEFORE flipping bm25_running=False so the
+                # frontend's post-warmup loadAIMcpStatus() immediately sees real BM25s sizes.
                 try:
                     from ...telua_mcp_skill import get_vectordb_disk_usage
                     get_vectordb_disk_usage(refresh=True)
                 except Exception:
                     pass
+                self._emit_bm25_ui_event(
+                    f"✅ BM25s {tag} done: {res.get('rebuilt', 0)} rebuilt, {res.get('skipped', 0)} skipped"
+                    + (f", {res.get('failed', 0)} failed" if res.get("failed") else ""),
+                    running=False if not targeted else None,
+                )
             except Exception as exc:
                 print(f"[Telua BM25s] warmup error: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
                 self._emit_bm25_ui_event(f"❌ BM25s warmup error: {str(exc)[:140]}", running=False if not targeted else None)
