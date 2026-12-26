@@ -1393,7 +1393,7 @@ function renderAIMcpSourcesList() {
         if (res.progress) {
           renderAIMcpSyncProgress(res.progress);
         }
-        startAIMcpSyncPolling();
+        startAIMcpSyncPolling(true);
         $("#ai-mcp-sync-progress")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
       } catch (err) {
         e.currentTarget.disabled = false;
@@ -1848,8 +1848,12 @@ function renderAIMcpSyncProgress(p) {
   }
 }
 
-function startAIMcpSyncPolling() {
-  if (_aiMcpSyncTimer) return;
+function startAIMcpSyncPolling(forceRestart = false) {
+  if (_aiMcpSyncTimer) {
+    if (!forceRestart) return;
+    clearTimeout(_aiMcpSyncTimer);
+    _aiMcpSyncTimer = null;
+  }
   let _announcedDone = false;
   const tick = async () => {
     let p = null;

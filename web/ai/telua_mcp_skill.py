@@ -4081,7 +4081,6 @@ def reindex_mcp_source(source_key: str, collection_name: str = "telua_knowledge"
             f"{int(purge_res.get('purged_hashes') or 0):,} hash(es) for '{sname}' — starting fresh sync…"
         )
 
-    set_source_sync_status(sid, SOURCE_SYNC_IS_SYNC)
     res = start_sync_job(
         collection_name=collection_name,
         incremental=False,
@@ -4089,6 +4088,8 @@ def reindex_mcp_source(source_key: str, collection_name: str = "telua_knowledge"
         source_ids=[sid],
         pre_hook=_purge_before_sync,
     )
+    if res.get("started"):
+        set_source_sync_status(sid, SOURCE_SYNC_IS_SYNC)
     res["source_id"] = sid
     res["source_name"] = sname
     return res, 202
