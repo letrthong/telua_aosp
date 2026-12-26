@@ -2462,8 +2462,8 @@ def _prog_event(msg: str, stage: Optional[str] = None) -> None:
             evts = []
             _SYNC_PROGRESS["recent_events"] = evts
         evts.append(line)
-        if len(evts) > 8:
-            del evts[:-8]
+        if len(evts) > 12:
+            del evts[:-12]
 
 
 def get_sync_progress() -> dict:

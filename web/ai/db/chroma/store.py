@@ -330,6 +330,14 @@ class ChromaVectorDB(VectorDB):
         name = "legacy" if db_path.resolve() == self.base_dir.resolve() else db_path.name
         self._get_bm25_index(db_path, name).invalidate()
 
+    def _emit_bm25_ui_event(self, msg: str) -> None:
+        """Push a concise BM25s progress line into the Web UI live sync activity feed."""
+        try:
+            from ...telua_mcp_skill import _prog_event
+            _prog_event(msg)
+        except Exception:
+            pass
+
     def _warmup_single_shard(self, key: str, path: Path, collection_name: str) -> Tuple[str, int]:
         col = self._open_collection(path, collection_name)
         cnt = int(col.count())
@@ -337,8 +345,10 @@ class ChromaVectorDB(VectorDB):
             # Removes any snapshot left over from before the shard was emptied
             self._get_bm25_index(path, key).ensure_synced_with_collection(col)
             return "skipped", 0
+        self._emit_bm25_ui_event(f"⚡ BM25s building [{key}] ({cnt:,} docs)…")
         idx = self._get_bm25_index(path, key)
         idx.ensure_synced_with_collection(col)
+        self._emit_bm25_ui_event(f"⚡ BM25s READY [{key}] ({cnt:,} docs)")
         return "rebuilt", cnt
 
     def warmup_bm25_snapshots(
@@ -373,12 +383,13 @@ class ChromaVectorDB(VectorDB):
             except FutureTimeoutError:
                 summary["failed"] += 1
                 summary["timed_out"] += 1
-                summary.setdefault("errors", []).append(
-                    f"{key}: TimeoutError: exceeded {int(per_shard_timeout_s)}s per-shard BM25 warmup limit"
-                )
+                msg = f"{key}: TimeoutError: exceeded {int(per_shard_timeout_s)}s per-shard BM25 warmup limit"
+                summary.setdefault("errors", []).append(msg)
+                self._emit_bm25_ui_event(f"⚠️ BM25s timeout [{key}] (>{int(per_shard_timeout_s)}s)")
             except Exception as exc:
                 summary["failed"] += 1
                 summary.setdefault("errors", []).append(f"{key}: {type(exc).__name__}: {exc}")
+                self._emit_bm25_ui_event(f"❌ BM25s failed [{key}]: {str(exc)[:120]}")
         return summary
 
     def warmup_bm25_snapshots_async(
