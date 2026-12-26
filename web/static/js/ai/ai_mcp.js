@@ -33,12 +33,18 @@ function switchAIMcpSubtab(sub = "sources") {
 function _syncAIMcpNewSourceTypeUI() {
   const isGit = ($("#ai-mcp-new-type")?.value || "folder") === "git";
   const row1 = $("#ai-mcp-new-row1");
+  const row2 = $("#ai-mcp-new-row2");
   const urlInput = $("#ai-mcp-new-url");
   const pathInput = $("#ai-mcp-new-path");
+  const branchWrap = $("#ai-mcp-new-branch-wrap");
   if (urlInput) urlInput.classList.toggle("hidden", !isGit);
   if (pathInput) pathInput.classList.toggle("hidden", isGit);
+  if (branchWrap) branchWrap.classList.toggle("hidden", !isGit);
   if (row1) {
     row1.style.gridTemplateColumns = "1fr 1.8fr";
+  }
+  if (row2) {
+    row2.style.gridTemplateColumns = isGit ? "1fr 1.15fr 180px 150px" : "1fr 1.15fr 150px";
   }
 }
 
@@ -1167,7 +1173,17 @@ function renderAIMcpSourcesList() {
     if (!src) return;
     document.getElementById("ai-mcp-edit-source-modal")?.remove();
     const isPriv = (src.visibility === "private" || src.is_private === true);
-    const hasGit = Boolean(src.is_git_repo || (src.repo_url || "").trim() || (src.branch || "").trim());
+    const hasRepoUrl = Boolean((src.repo_url || "").trim());
+    const hasGit = Boolean(hasRepoUrl || src.is_git_repo || (src.branch || "").trim());
+    const curBranch = (src.branch || "").trim();
+    const branchPresets = ["main", "master", "release", "dev", "develop"];
+    const isCustomBranch = Boolean(curBranch && !branchPresets.includes(curBranch));
+    const branchSelectOpts = [
+      `<option value="" ${!curBranch ? "selected" : ""}>(Auto / Default branch)</option>`,
+      ...(isCustomBranch ? [`<option value="${esc(curBranch)}" selected>🌿 ${esc(curBranch)}</option>`] : []),
+      ...branchPresets.map(b => `<option value="${b}" ${curBranch === b ? "selected" : ""}>🌿 ${b}</option>`),
+      `<option value="__custom__">✏️ Custom branch…</option>`,
+    ].join("");
 
     const backdrop = document.createElement("div");
     backdrop.id = "ai-mcp-edit-source-modal";
@@ -1178,10 +1194,11 @@ function renderAIMcpSourcesList() {
           <div style="display:flex;align-items:center;gap:8px;">
             <span style="font-size:15px;">✏️</span>
             <strong style="font-size:13.5px;color:var(--text);">Edit Knowledge Source</strong>
+            <span class="chip" style="font-size:10px;padding:1px 7px;opacity:0.85;">${hasRepoUrl ? "🔗 Git Repository" : "📁 Local Folder"}</span>
           </div>
           <button type="button" class="btn btn-xs ghost ai-mcp-dlg-close" title="Close">✕</button>
         </div>
-        <div style="padding:14px 16px;display:flex;flex-direction:column;gap:10px;">
+        <div style="padding:16px 18px;display:flex;flex-direction:column;gap:12px;">
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
             <label style="display:flex;flex-direction:column;gap:4px;">
               <span class="meta" style="font-size:11px;">Source Name</span>
@@ -1196,9 +1213,15 @@ function renderAIMcpSourcesList() {
             </label>
           </div>
           <label style="display:flex;flex-direction:column;gap:4px;">
-            <span class="meta" style="font-size:11px;">Local Folder Path</span>
-            <input type="text" class="term-input mono ai-mcp-dlg-path" value="${esc(src.local_path || '')}" placeholder="/abs/path/to/repo or repos/..." style="font-size:12.5px;padding:6px 10px;height:36px;box-sizing:border-box;width:100%;">
+            <span class="meta" style="font-size:11px;">Local Folder Path <span style="opacity:0.65;">(🔒 locked — delete &amp; add new source to change path)</span></span>
+            <input type="text" class="term-input mono ai-mcp-dlg-path" value="${esc(src.local_path || '')}" readonly disabled style="font-size:12.5px;padding:6px 10px;height:36px;box-sizing:border-box;width:100%;opacity:0.68;cursor:not-allowed;">
           </label>
+          ${hasRepoUrl ? `
+          <label style="display:flex;flex-direction:column;gap:4px;">
+            <span class="meta" style="font-size:11px;">Git Repository URL <span style="opacity:0.65;">(🔒 locked)</span></span>
+            <input type="text" class="term-input mono ai-mcp-dlg-url" value="${esc(src.repo_url || '')}" readonly disabled style="font-size:12.5px;padding:6px 10px;height:36px;box-sizing:border-box;width:100%;opacity:0.68;cursor:not-allowed;">
+          </label>
+          ` : ""}
           <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
             <label style="display:flex;flex-direction:column;gap:4px;">
               <span class="meta" style="font-size:11px;">Project Target</span>
@@ -1209,14 +1232,15 @@ function renderAIMcpSourcesList() {
               <select class="theme-select ai-mcp-dlg-version" style="font-size:12.5px;padding:6px 10px;height:36px;line-height:1.4;box-sizing:border-box;width:100%;">${buildEditVersionOpts(src.aosp_version)}</select>
             </label>
           </div>
-          <label style="display:flex;flex-direction:column;gap:4px;">
-            <span class="meta" style="font-size:11px;">Git Repository URL <span style="opacity:0.65;">(optional — leave empty for local folder)</span></span>
-            <input type="text" class="term-input mono ai-mcp-dlg-url" value="${esc(src.repo_url || '')}" placeholder="https://github.com/org/repo.git or git@..." style="font-size:12.5px;padding:6px 10px;height:36px;box-sizing:border-box;width:100%;">
-          </label>
-          <div class="ai-mcp-dlg-branch-row" style="display:${hasGit ? 'flex' : 'none'};flex-direction:column;gap:4px;padding:8px 10px;border-radius:6px;background:rgba(163,113,247,0.08);border:1px solid rgba(163,113,247,0.28);">
+          ${hasGit ? `
+          <div class="ai-mcp-dlg-branch-row" style="display:flex;flex-direction:column;gap:4px;padding:8px 10px;border-radius:6px;background:rgba(163,113,247,0.08);border:1px solid rgba(163,113,247,0.28);">
             <span class="meta" style="font-size:11px;color:#d2a8ff;">🌿 Git Branch <span style="opacity:0.75;">(used for <code>git pull --ff-only origin &lt;branch&gt;</code>)</span></span>
-            <input type="text" class="term-input mono ai-mcp-dlg-branch" list="ai-mcp-branch-presets" value="${esc(src.branch || '')}" placeholder="main, master, release, dev..." style="font-size:12.5px;padding:6px 10px;height:36px;box-sizing:border-box;width:100%;">
+            <div style="display:flex;gap:8px;align-items:center;width:100%;">
+              <select class="theme-select ai-mcp-dlg-branch-sel" style="flex:1;font-size:12.5px;padding:6px 10px;height:36px;line-height:1.4;box-sizing:border-box;width:100%;">${branchSelectOpts}</select>
+              <input type="text" class="term-input mono ai-mcp-dlg-branch-custom hidden" value="" placeholder="Type custom branch name..." style="flex:1;font-size:12.5px;padding:6px 10px;height:36px;box-sizing:border-box;width:100%;">
+            </div>
           </div>
+          ` : ""}
           <label style="display:flex;align-items:center;gap:8px;margin-top:2px;cursor:pointer;">
             <input type="checkbox" class="ai-mcp-dlg-enabled" ${src.enabled !== false ? "checked" : ""}>
             <span style="font-size:12px;color:var(--text);">Enabled for VectorDB sync &amp; search</span>
@@ -1246,25 +1270,29 @@ function renderAIMcpSourcesList() {
     backdrop.querySelector(".ai-mcp-dlg-close")?.addEventListener("click", closeDlg);
     backdrop.querySelector(".ai-mcp-dlg-cancel")?.addEventListener("click", closeDlg);
 
-    const urlInp = backdrop.querySelector(".ai-mcp-dlg-url");
-    const branchRow = backdrop.querySelector(".ai-mcp-dlg-branch-row");
-    const branchInp = backdrop.querySelector(".ai-mcp-dlg-branch");
-    const syncBranchVisibility = () => {
-      const show = Boolean(src.is_git_repo || (urlInp?.value || "").trim() || (branchInp?.value || "").trim());
-      if (branchRow) branchRow.style.display = show ? "flex" : "none";
+    const branchSel = backdrop.querySelector(".ai-mcp-dlg-branch-sel");
+    const branchCustomInp = backdrop.querySelector(".ai-mcp-dlg-branch-custom");
+    const getSelectedBranch = () => {
+      if (!hasGit || !branchSel) return (src.branch || "").trim();
+      const sv = (branchSel.value || "").trim();
+      return sv === "__custom__" ? (branchCustomInp?.value || "").trim() : sv;
     };
-    urlInp?.addEventListener("input", syncBranchVisibility);
+    branchSel?.addEventListener("change", () => {
+      const isCust = branchSel.value === "__custom__";
+      branchCustomInp?.classList.toggle("hidden", !isCust);
+      if (isCust) branchCustomInp?.focus();
+    });
 
     backdrop.querySelector(".ai-mcp-dlg-save")?.addEventListener("click", async (ev) => {
       const saveBtn = ev.currentTarget;
       const vis = backdrop.querySelector(".ai-mcp-dlg-vis")?.value || "public";
       const payload = {
         name: (backdrop.querySelector(".ai-mcp-dlg-name")?.value || "").trim(),
-        local_path: (backdrop.querySelector(".ai-mcp-dlg-path")?.value || "").trim(),
+        local_path: (src.local_path || "").trim(),
         project: (backdrop.querySelector(".ai-mcp-dlg-project")?.value || "").trim(),
         aosp_version: (backdrop.querySelector(".ai-mcp-dlg-version")?.value || "").trim(),
-        repo_url: (urlInp?.value || "").trim(),
-        branch: (branchInp?.value || "").trim(),
+        repo_url: (src.repo_url || "").trim(),
+        branch: getSelectedBranch(),
         visibility: vis,
         is_private: vis === "private",
         enabled: Boolean(backdrop.querySelector(".ai-mcp-dlg-enabled")?.checked),
@@ -1342,14 +1370,14 @@ function renderAIMcpSourcesList() {
       const splitLbl = splitSel === "0" ? "Off (single shard)" : `> ${splitSel} MB`;
       const ok = typeof confirmDialog === "function"
         ? await confirmDialog({
-            title: `🔄 Regenerate VectorDB for "${name}"?`,
-            icon: "🔄",
-            message: `Clear existing VectorDB chunks & hashes for ONLY "${name}" and re-index it from scratch?`,
-            detail: `Path: ${src.local_path || ""}\nAuto-Split threshold: ${splitLbl}\nOther Knowledge Sources will NOT be affected.`,
-            hint: "💡 Use this after changing Auto-Split MB or repairing a stale/corrupted source without deleting it.",
-            confirmText: "🔄 Regenerate Source",
-            cancelText: "Cancel",
-          })
+          title: `🔄 Regenerate VectorDB for "${name}"?`,
+          icon: "🔄",
+          message: `Clear existing VectorDB chunks & hashes for ONLY "${name}" and re-index it from scratch?`,
+          detail: `Path: ${src.local_path || ""}\nAuto-Split threshold: ${splitLbl}\nOther Knowledge Sources will NOT be affected.`,
+          hint: "💡 Use this after changing Auto-Split MB or repairing a stale/corrupted source without deleting it.",
+          confirmText: "🔄 Regenerate Source",
+          cancelText: "Cancel",
+        })
         : window.confirm(`Regenerate VectorDB for "${name}"?`);
       if (!ok) return;
       e.currentTarget.disabled = true;
