@@ -1387,19 +1387,25 @@ function renderAIMcpSourcesList() {
         })
         : window.confirm(`Regenerate VectorDB for "${name}"?`);
       if (!ok) return;
-      e.currentTarget.disabled = true;
+      const prevStatus = src.sync_status;
+      src.sync_status = "IS_SYNC";
+      setAIMcpSyncButtons(true);
+      renderAIMcpSourcesList();
       try {
         const res = await api(`/api/ai/mcp/sources/${encodeURIComponent(srcKey)}/reindex`, { method: "POST" });
-        src.sync_status = "IS_SYNC";
-        renderAIMcpSourcesList();
-        toast("Regenerating Source 🔄", `Started full re-index for "${res.source_name || name}".`, "ok", 4000);
+        if (res.sync_status) src.sync_status = res.sync_status;
         if (res.progress) {
           renderAIMcpSyncProgress(res.progress);
+        } else {
+          renderAIMcpSourcesList();
         }
+        toast("Regenerating Source 🔄", `Started full re-index for "${res.source_name || name}".`, "ok", 4000);
         startAIMcpSyncPolling(true);
         $("#ai-mcp-sync-progress")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
       } catch (err) {
-        e.currentTarget.disabled = false;
+        src.sync_status = prevStatus;
+        setAIMcpSyncButtons(false);
+        renderAIMcpSourcesList();
         toast("Regenerate Failed ❌", err.message, "err", 5000);
       }
     });
@@ -1683,12 +1689,48 @@ function _fmtDuration(s) {
 }
 
 function setAIMcpSyncButtons(running) {
+  const isRun = !!running;
   const btn = $("#btn-ai-mcp-sync");
   if (btn) {
-    btn.disabled = !!running;
-    btn.textContent = running ? "⏳ Syncing..." : "🔄 Sync to ChromaDB";
+    btn.disabled = isRun;
+    btn.textContent = isRun ? "⏳ Syncing..." : "🔄 Sync to ChromaDB";
   }
-  $("#btn-ai-mcp-sync-cancel")?.classList.toggle("hidden", !running);
+  $("#btn-ai-mcp-sync-cancel")?.classList.toggle("hidden", !isRun);
+  document.querySelectorAll(".ai-mcp-src-reindex").forEach(b => {
+    if (isRun) {
+      b.disabled = true;
+    } else {
+      const idx = parseInt(b.dataset.idx, 10);
+      const s = _aiMcpSources[idx];
+      b.disabled = !(s && s.enabled && s.exists !== false);
+    }
+  });
+}
+
+function _applyBackendSourceStatuses(p) {
+  if (!p || !Array.isArray(_aiMcpSources) || !_aiMcpSources.length) return;
+  const statusMap = (p.source_statuses && typeof p.source_statuses === "object") ? p.source_statuses : null;
+  const activeSet = new Set(Array.isArray(p.active_syncing_sources) ? p.active_syncing_sources : []);
+  if (!statusMap && !activeSet.size) return;
+  let changed = false;
+  for (const s of _aiMcpSources) {
+    const sid = s.id || "";
+    const suuid = s.uuid || "";
+    let nextSt = null;
+    if (p.running && (activeSet.has(sid) || (suuid && activeSet.has(suuid)))) {
+      nextSt = "IS_SYNC";
+    } else if (statusMap) {
+      if (sid && statusMap[sid]) nextSt = statusMap[sid];
+      else if (suuid && statusMap[suuid]) nextSt = statusMap[suuid];
+    }
+    if (nextSt && s.sync_status !== nextSt) {
+      s.sync_status = nextSt;
+      changed = true;
+    }
+  }
+  if (changed) {
+    renderAIMcpSourcesList();
+  }
 }
 
 function renderAIMcpSyncProgress(p) {
@@ -1696,6 +1738,7 @@ function renderAIMcpSyncProgress(p) {
   if (!box || !p || p.phase === "idle") return;
   box.classList.remove("hidden");
   setAIMcpSyncButtons(p.running);
+  _applyBackendSourceStatuses(p);
 
   const n = (v) => Number(v || 0).toLocaleString();
   const titles = {

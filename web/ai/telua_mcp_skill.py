@@ -2580,12 +2580,15 @@ def get_sync_progress() -> dict:
     """
     with _SYNC_STATE_LOCK:
         p = dict(_SYNC_PROGRESS)
+        active_now = sorted(_ACTIVE_SYNCING_SOURCES) if p.get("running") else []
     if not p:
         try:
             saved = get_mcp_skill_state().get("last_sync_progress")
             if isinstance(saved, dict) and saved.get("phase") not in (None, "", "idle"):
                 out = dict(saved)
                 out["running"] = False
+                out["active_syncing_sources"] = []
+                out["source_statuses"] = get_source_sync_statuses()
                 if not out.get("ram_total_gb"):
                     try:
                         out["ram_avail_gb"], out["ram_total_gb"] = _detect_available_ram_gb()
@@ -2594,7 +2597,7 @@ def get_sync_progress() -> dict:
                 return out
         except Exception:
             pass
-        return {"running": False, "phase": "idle"}
+        return {"running": False, "phase": "idle", "active_syncing_sources": [], "source_statuses": get_source_sync_statuses()}
     end = p.get("finished_at") or time.time()
     started_at = p.get("started_at") or end
     elapsed = max(0.001, end - started_at)
@@ -2636,6 +2639,15 @@ def get_sync_progress() -> dict:
             p["percent"] = round(min(100.0, 100.0 * files_proc / files_disc), 1)
             if p.get("running") and fps > 0:
                 p["eta_s"] = round((files_disc - files_proc) / fps)
+    p["active_syncing_sources"] = active_now
+    try:
+        st_map = dict(get_source_sync_statuses())
+        if p.get("running"):
+            for sid in active_now:
+                st_map[sid] = SOURCE_SYNC_IS_SYNC
+        p["source_statuses"] = st_map
+    except Exception:
+        p["source_statuses"] = {sid: SOURCE_SYNC_IS_SYNC for sid in active_now}
     return p
 
 
@@ -4097,8 +4109,16 @@ def reindex_mcp_source(source_key: str, collection_name: str = "telua_knowledge"
     )
     if res.get("started"):
         set_source_sync_status(sid, SOURCE_SYNC_IS_SYNC)
+        _prog_set(
+            current_source=sname,
+            active_stage=f"🧹 Purging old chunks for {sname}…",
+            sources_total=1,
+        )
+        res["progress"] = get_sync_progress()
     res["source_id"] = sid
     res["source_name"] = sname
+    res["sync_status"] = SOURCE_SYNC_IS_SYNC if res.get("started") else get_source_sync_status(sid)
+    res["source_statuses"] = (res.get("progress") or {}).get("source_statuses") or {sid: res["sync_status"]}
     return res, 202
 
 

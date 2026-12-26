@@ -269,3 +269,7 @@ uploads/
 
 # Local integration test override (personal LAN IP / tokens)
 tests/integration/conf_test.local.py
+
+# Runtime debug logs
+logs/
+log/

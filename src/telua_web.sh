@@ -35,7 +35,7 @@
 # Frontend      : web/static/ (index.html + app.js + style.css, vanilla JS)
 # Default port  : 8788 (override via CLI arg or TELUA_WEB_PORT)
 # Default host  : 127.0.0.1 (override via -public/--public, --host, or TELUA_WEB_HOST)
-# PID / log file: .telua_web.pid / .telua_web.log (in the toolkit root)
+# PID / log file: .telua_web.pid / logs/telua_web.log (in the toolkit root)
 #
 # Usage (source, never execute):
 #   source "$(dirname "${BASH_SOURCE[0]}")/src/telua_web.sh"
@@ -62,7 +62,7 @@ WEB_SERVER_PY="telua_web.py"
 WEB_DEFAULT_PORT="${TELUA_WEB_PORT:-8788}"
 WEB_DEFAULT_HOST="${TELUA_WEB_HOST:-127.0.0.1}"
 WEB_PID_FILE=".telua_web.pid"
-WEB_LOG_FILE=".telua_web.log"
+WEB_LOG_FILE="logs/telua_web.log"
 
 # Resolve the toolkit root (dir containing web/), preferring MASTER_SCRIPT_DIR
 # so softlinked workspaces all reuse the same master web UI.
@@ -285,6 +285,7 @@ web_cmd_start() {
 
     (
         cd "$root" || exit 1
+        mkdir -p "$(dirname "$WEB_LOG_FILE")"
         nohup "$py_cmd" "$server_py" --host "$host" --port "$port" \
             > "$WEB_LOG_FILE" 2>&1 &
         echo $! > "$WEB_PID_FILE"

@@ -3207,21 +3207,31 @@ esac
 
         def _fake_start(**kwargs):
             started_kw.update(kwargs)
+            telua_mcp_skill._reset_progress(kwargs.get("trigger") or "reindex")
             if callable(kwargs.get("pre_hook")):
                 kwargs["pre_hook"]()
-            return {"ok": True, "started": True}
+            return {"ok": True, "started": True, "progress": telua_mcp_skill.get_sync_progress()}
 
         with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
             with patch.object(telua_mcp_skill, "_repo_root", return_value=Path(td)), \
                  patch.object(telua_mcp_skill, "get_all_configured_sources", return_value=[src_a, src_b]), \
                  patch.object(telua_mcp_skill, "purge_removed_sources", side_effect=_fake_purge), \
                  patch.object(telua_mcp_skill, "start_sync_job", side_effect=_fake_start):
-                res, code = telua_mcp_skill.reindex_mcp_source("u-a")
-                self.assertEqual(code, 202)
-                self.assertTrue(res["ok"])
-                self.assertEqual([s["id"] for s in purged_arg], ["src_a"])
-                self.assertEqual(started_kw["source_ids"], ["src_a"])
-                self.assertFalse(started_kw["incremental"])
+                try:
+                    res, code = telua_mcp_skill.reindex_mcp_source("u-a")
+                    self.assertEqual(code, 202)
+                    self.assertTrue(res["ok"])
+                    self.assertEqual(res.get("sync_status"), "IS_SYNC")
+                    self.assertEqual((res.get("source_statuses") or {}).get("src_a"), "IS_SYNC")
+                    self.assertIn("src_a", (res.get("progress") or {}).get("active_syncing_sources") or [])
+                    self.assertEqual((res.get("progress") or {}).get("current_source"), "Source A")
+                    self.assertEqual([s["id"] for s in purged_arg], ["src_a"])
+                    self.assertEqual(started_kw["source_ids"], ["src_a"])
+                    self.assertFalse(started_kw["incremental"])
+                finally:
+                    with telua_mcp_skill._SYNC_STATE_LOCK:
+                        telua_mcp_skill._SYNC_PROGRESS.clear()
+                        telua_mcp_skill._ACTIVE_SYNCING_SOURCES.clear()
 
                 res404, code404 = telua_mcp_skill.reindex_mcp_source("missing_key")
                 self.assertEqual(code404, 404)

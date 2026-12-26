@@ -8,7 +8,7 @@
 # ==============================================================================
 # web/ai/ai_log.py — Central rotating logger for Telua Web AI & MCP modules.
 #
-# - Writes structured logs to `<repo>/.telua_web.log` (or TELUA_AI_LOG_FILE)
+# - Writes structured logs to `<repo>/logs/telua_ai_debug.log` (or TELUA_AI_LOG_FILE)
 #   using RotatingFileHandler (5 MB x 3 backups) so long-running servers and
 #   large AOSP VectorDB syncs never grow log files unboundedly.
 # - Controlled via TELUA_LOG_LEVEL (DEBUG | INFO | WARNING | ERROR, default INFO).
@@ -29,6 +29,7 @@ try:
 except ImportError:
     from ai_defaults import REPO_ROOT
 
+DEFAULT_LOG_DIR = REPO_ROOT / "logs"
 DEFAULT_LOG_MAX_BYTES = 5 * 1024 * 1024  # 5 MB
 DEFAULT_LOG_BACKUP_COUNT = 3
 _LOG_FORMAT = "%(asctime)s [%(levelname)s] [%(name)s] %(message)s"
@@ -45,14 +46,22 @@ def _resolve_log_level() -> int:
     return getattr(logging, raw, logging.INFO)
 
 
+def resolve_log_dir() -> Path:
+    """Return the debug logs directory (`<repo>/logs`, created on demand)."""
+    env_d = str(os.environ.get("TELUA_LOG_DIR") or "").strip()
+    if env_d:
+        return Path(env_d).expanduser()
+    return DEFAULT_LOG_DIR
+
+
 def resolve_log_file(explicit_path: Optional[Path] = None) -> Path:
-    """Return the target rotating log file path."""
+    """Return the target rotating log file path (`<repo>/logs/telua_ai_debug.log`)."""
     if explicit_path is not None:
         return Path(explicit_path)
     env_p = str(os.environ.get("TELUA_AI_LOG_FILE") or "").strip()
     if env_p:
         return Path(env_p).expanduser()
-    return REPO_ROOT / ".telua_web.log"
+    return resolve_log_dir() / "telua_ai_debug.log"
 
 
 def configure_ai_logging(
