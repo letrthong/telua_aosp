@@ -1494,16 +1494,55 @@ def get_source_sync_statuses() -> Dict[str, str]:
     return {}
 
 
+def get_source_sync_status(source_id: str, *, has_data: bool = False) -> str:
+    """Single canonical getter for one source's live sync status (shared by GUI, AI Agent, and MCP)."""
+    sid = str(source_id or "").strip()
+    if not sid:
+        return SOURCE_SYNC_NOT_SYNCED
+    saved = get_source_sync_statuses().get(sid)
+    return _resolve_effective_source_sync_status(sid, saved, has_data)
+
+
 def set_source_sync_statuses(updates: Dict[str, str]) -> None:
-    """Persist per-source sync status updates into mcp_skills_state.json."""
+    """Single canonical setter for per-source sync statuses.
+
+    Keeps in-memory `_ACTIVE_SYNCING_SOURCES`, persisted `mcp_skills_state.json`,
+    and AI Agent search cache 100% synchronized.
+    """
     if not updates:
         return
+    clean = {str(k).strip(): str(v).strip() for k, v in updates.items() if k and v}
+    if not clean:
+        return
+    any_became_ready = False
+    with _SYNC_STATE_LOCK:
+        for sid, st in clean.items():
+            if st == SOURCE_SYNC_IS_SYNC:
+                _ACTIVE_SYNCING_SOURCES.add(sid)
+            else:
+                _ACTIVE_SYNCING_SOURCES.discard(sid)
+                if st == SOURCE_SYNC_READY:
+                    any_became_ready = True
     try:
         cur = get_source_sync_statuses()
-        cur.update({str(k): str(v) for k, v in updates.items() if k and v})
+        cur.update(clean)
         save_mcp_skill_state({"source_sync_status": cur})
     except Exception:
         pass
+    if any_became_ready:
+        try:
+            from .agent_tools import invalidate_search_knowledge_cache
+            invalidate_search_knowledge_cache()
+        except Exception:
+            pass
+
+
+def set_source_sync_status(source_id: str, status: str) -> None:
+    """Single canonical setter for one source's sync status (`IS_SYNC` | `READY` | `NOT_SYNCED` | `ERROR`)."""
+    sid = str(source_id or "").strip()
+    st = str(status or "").strip()
+    if sid and st:
+        set_source_sync_statuses({sid: st})
 
 
 def _is_skill_priority_source(src: dict) -> bool:
