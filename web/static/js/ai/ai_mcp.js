@@ -1169,13 +1169,13 @@ function renderAIMcpSourcesList() {
     if (!src) return;
     document.getElementById("ai-mcp-edit-source-modal")?.remove();
     const isPriv = (src.visibility === "private" || src.is_private === true);
-    const hasGit = Boolean((src.repo_url || "").trim() || (src.branch || "").trim());
+    const hasGit = Boolean(src.is_git_repo || (src.repo_url || "").trim() || (src.branch || "").trim());
 
     const backdrop = document.createElement("div");
     backdrop.id = "ai-mcp-edit-source-modal";
     backdrop.style.cssText = "position:fixed;inset:0;z-index:10050;background:rgba(0,0,0,0.62);display:flex;align-items:center;justify-content:center;padding:16px;";
     backdrop.innerHTML = `
-      <div style="width:100%;max-width:560px;background:var(--surface, #161b22);border:1px solid var(--border);border-radius:10px;box-shadow:0 18px 48px rgba(0,0,0,0.55);overflow:hidden;">
+      <div style="width:96vw;max-width:1200px;background:var(--surface, #161b22);border:1px solid var(--border);border-radius:10px;box-shadow:0 18px 48px rgba(0,0,0,0.55);overflow:hidden;">
         <div style="display:flex;align-items:center;justify-content:space-between;padding:12px 16px;border-bottom:1px solid var(--border);">
           <div style="display:flex;align-items:center;gap:8px;">
             <span style="font-size:15px;">✏️</span>
@@ -1252,7 +1252,7 @@ function renderAIMcpSourcesList() {
     const branchRow = backdrop.querySelector(".ai-mcp-dlg-branch-row");
     const branchInp = backdrop.querySelector(".ai-mcp-dlg-branch");
     const syncBranchVisibility = () => {
-      const show = Boolean((urlInp?.value || "").trim() || (branchInp?.value || "").trim());
+      const show = Boolean(src.is_git_repo || (urlInp?.value || "").trim() || (branchInp?.value || "").trim());
       if (branchRow) branchRow.style.display = show ? "flex" : "none";
     };
     urlInp?.addEventListener("input", syncBranchVisibility);

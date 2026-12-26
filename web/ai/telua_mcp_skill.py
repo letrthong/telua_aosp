@@ -1624,11 +1624,29 @@ def serialize_mcp_source(s: dict, count_map: dict = None, disk_usage: dict = Non
         bool(indexed_chunks > 0 or any_vdb_exists),
     )
 
+    is_git_repo = bool(str(s.get("repo_url") or "").strip())
+    if not is_git_repo:
+        rp_str = str(s.get("resolved_path") or "").strip()
+        if rp_str:
+            try:
+                cur_g = Path(rp_str)
+                if cur_g.is_dir():
+                    for _ in range(3):
+                        if (cur_g / ".git").exists():
+                            is_git_repo = True
+                            break
+                        if cur_g.parent == cur_g:
+                            break
+                        cur_g = cur_g.parent
+            except OSError:
+                pass
+
     return {
         "uuid": str(s.get("uuid") or "").strip(),
         "id": s["id"],
         "name": s["name"],
         "sync_status": eff_sync_status,
+        "is_git_repo": is_git_repo,
         "repo_url": s.get("repo_url", ""),
         "local_path": s.get("local_path", ""),
         "project": proj,
