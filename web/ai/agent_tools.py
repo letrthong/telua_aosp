@@ -1786,7 +1786,7 @@ def _tool_search_knowledge(args: dict) -> str:
         out = out or "(No knowledge results.)"
         _SEARCH_WARMED_UP = True
         _SEARCH_DEGRADED_UNTIL = 0.0
-        if not out.startswith(("[ERROR", "[TIMEOUT", "[BLOCKED", "[DEGRADED")):
+        if not out.startswith(("[ERROR", "[TIMEOUT", "[BLOCKED", "[DEGRADED", "[SYNC_STATUS:", "[SEARCH WARNINGS")):
             sess_state["queries"][cache_key] = list(refs)
             if ckeys:
                 sess_state["chunks"].update(ckeys)

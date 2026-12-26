@@ -763,6 +763,11 @@ def prune_unused_vectordb_shards(collection_name: str = "telua_knowledge") -> di
         pass
 
     invalidate_skill_scan_cache()
+    try:
+        from .agent_tools import invalidate_search_knowledge_cache
+        invalidate_search_knowledge_cache()
+    except Exception:
+        pass
     db_usage = {}
     try:
         db_usage = get_vectordb_disk_usage(refresh=True)
@@ -1816,6 +1821,11 @@ def add_mcp_source(payload: dict) -> Tuple[Optional[dict], List[dict], str]:
     merged = [_strip_source_runtime_fields(s) for s in existing] + [new_entry]
     save_mcp_skill_config({"sources": merged})
     invalidate_skill_scan_cache()
+    try:
+        from .agent_tools import invalidate_search_knowledge_cache
+        invalidate_search_knowledge_cache()
+    except Exception:
+        pass
     fresh = get_all_configured_sources()
     created = next((s for s in fresh if str(s.get("id") or "").lower() == raw_id.lower()), None)
     return (serialize_mcp_source(created) if created else new_entry), [serialize_mcp_source(s) for s in fresh], ""
@@ -1898,6 +1908,11 @@ def update_mcp_source(source_id: str, updates: dict) -> Tuple[Optional[dict], Li
                     pass
 
     invalidate_skill_scan_cache()
+    try:
+        from .agent_tools import invalidate_search_knowledge_cache
+        invalidate_search_knowledge_cache()
+    except Exception:
+        pass
     fresh = get_all_configured_sources()
     updated = next(
         (
@@ -1932,6 +1947,11 @@ def delete_mcp_source(source_id: str) -> Tuple[Optional[dict], List[dict], str]:
 
     save_mcp_skill_config({"sources": remaining})
     invalidate_skill_scan_cache()
+    try:
+        from .agent_tools import invalidate_search_knowledge_cache
+        invalidate_search_knowledge_cache()
+    except Exception:
+        pass
     fresh = get_all_configured_sources()
     return removed, [serialize_mcp_source(s) for s in fresh], ""
 
@@ -3061,6 +3081,11 @@ def _run_sync_pipeline(
                         checkpoint_hashes(force=True)
                     except Exception:
                         pass
+                try:
+                    from .agent_tools import invalidate_search_knowledge_cache
+                    invalidate_search_knowledge_cache()
+                except Exception:
+                    pass
                 _prog_event(f"✅ Source READY: {sid}")
                 # Build BM25s immediately for this source's shards instead of waiting for remaining large sources
                 if written_sh:
@@ -3794,6 +3819,11 @@ def _run_sync_pipeline(
         except Exception:
             pass
     invalidate_skill_scan_cache()
+    try:
+        from .agent_tools import invalidate_search_knowledge_cache
+        invalidate_search_knowledge_cache()
+    except Exception:
+        pass
 
     return {
         "ok": not cancelled and not abort.is_set(),
