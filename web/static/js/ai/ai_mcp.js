@@ -1498,8 +1498,13 @@ async function loadAIMcpStatus() {
 
   try {
     // Phase 1 (instant, <20ms): single lightweight /api/ai/mcp/config?lite=1 call
-    // (already includes sources, db_usage, projects, aosp_versions — zero disk walk!)
-    const cfgRes = await api("/api/ai/mcp/config?lite=1", _withTimeout(15000));
+    // Retry once silently if a heavy background sync momentarily saturated the server GIL.
+    let cfgRes = null;
+    try {
+      cfgRes = await api("/api/ai/mcp/config?lite=1", _withTimeout(25000));
+    } catch (_firstErr) {
+      cfgRes = await api("/api/ai/mcp/config?lite=1", _withTimeout(25000));
+    }
     if (!cfgRes) {
       throw new Error("Failed to fetch /api/ai/mcp/config");
     }

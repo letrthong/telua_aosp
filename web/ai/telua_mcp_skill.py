@@ -255,17 +255,25 @@ def detect_aosp_version_from_path(dir_path: Optional[Path]) -> dict:
 
 
 _STATE_FILE_LOCK = threading.Lock()
+_STATE_MEM_CACHE: dict = {"key": None, "data": None}
+SNAPSHOTS_FILE_PATH = "config/overlay/ai_agent/mcp_skills_snapshots.json"
 
 
 def get_mcp_skill_state() -> dict:
-    """Read dynamic runtime state (last_sync, indexed_count) from overlay (thread-safe)."""
+    """Read dynamic runtime state (last_sync, indexed_count) from overlay (thread-safe + mtime-cached)."""
     with _STATE_FILE_LOCK:
         p = _repo_root() / STATE_FILE_PATH
         if p.is_file():
             try:
+                st = p.stat()
+                ckey = (str(p), st.st_mtime_ns, st.st_size)
+                if _STATE_MEM_CACHE["key"] == ckey and isinstance(_STATE_MEM_CACHE["data"], dict):
+                    return dict(_STATE_MEM_CACHE["data"])
                 data = json.loads(p.read_text(encoding="utf-8"))
                 if isinstance(data, dict):
-                    return data
+                    _STATE_MEM_CACHE["key"] = ckey
+                    _STATE_MEM_CACHE["data"] = data
+                    return dict(data)
             except Exception as exc:
                 _log.warning("Failed to read MCP state file %s: %s", p, exc)
     return {"last_sync": "", "indexed_count": 0}
@@ -279,9 +287,14 @@ def save_mcp_skill_state(state: dict) -> dict:
         current: dict = {"last_sync": "", "indexed_count": 0}
         if p.is_file():
             try:
-                data = json.loads(p.read_text(encoding="utf-8"))
-                if isinstance(data, dict):
-                    current = data
+                st = p.stat()
+                ckey = (str(p), st.st_mtime_ns, st.st_size)
+                if _STATE_MEM_CACHE["key"] == ckey and isinstance(_STATE_MEM_CACHE["data"], dict):
+                    current = dict(_STATE_MEM_CACHE["data"])
+                else:
+                    data = json.loads(p.read_text(encoding="utf-8"))
+                    if isinstance(data, dict):
+                        current = data
             except Exception:
                 pass
         current.update(state)
@@ -297,7 +310,47 @@ def save_mcp_skill_state(state: dict) -> dict:
             except OSError:
                 pass
             p.write_text(payload, encoding="utf-8")
-        return current
+        try:
+            st_after = p.stat()
+            _STATE_MEM_CACHE["key"] = (str(p), st_after.st_mtime_ns, st_after.st_size)
+            _STATE_MEM_CACHE["data"] = dict(current)
+        except OSError:
+            _STATE_MEM_CACHE["key"] = None
+            _STATE_MEM_CACHE["data"] = None
+        return dict(current)
+
+
+def get_source_snapshots() -> Dict[str, dict]:
+    """Load per-source subfolder snapshots from dedicated mcp_skills_snapshots.json (keeps state file tiny)."""
+    p = _repo_root() / SNAPSHOTS_FILE_PATH
+    if p.is_file():
+        try:
+            data = json.loads(p.read_text(encoding="utf-8"))
+            if isinstance(data, dict):
+                return data
+        except Exception as exc:
+            _log.warning("Failed to read MCP snapshots file %s: %s", p, exc)
+    # Fallback: legacy snapshots stored inside mcp_skills_state.json
+    legacy = get_mcp_skill_state().get("source_snapshots")
+    return dict(legacy) if isinstance(legacy, dict) else {}
+
+
+def save_source_snapshots(snapshots: Dict[str, dict]) -> None:
+    """Atomically persist per-source subfolder snapshots into dedicated mcp_skills_snapshots.json."""
+    p = _repo_root() / SNAPSHOTS_FILE_PATH
+    p.parent.mkdir(parents=True, exist_ok=True)
+    payload = json.dumps(snapshots or {}, indent=2, ensure_ascii=False)
+    tmp = p.with_suffix(p.suffix + f".tmp.{os.getpid()}.{threading.get_ident()}")
+    try:
+        tmp.write_text(payload, encoding="utf-8")
+        os.replace(str(tmp), str(p))
+    except OSError:
+        try:
+            if tmp.exists():
+                tmp.unlink()
+        except OSError:
+            pass
+        p.write_text(payload, encoding="utf-8")
 
 
 def get_mcp_skill_config() -> dict:
@@ -2890,8 +2943,7 @@ def _run_sync_pipeline(
             get_git_repo_fingerprint as _get_git_repo_fingerprint,
         )
 
-    prev_st_snap = get_mcp_skill_state()
-    prev_snapshots: Dict[str, dict] = dict(prev_st_snap.get("source_snapshots") or {}) if isinstance(prev_st_snap.get("source_snapshots"), dict) else {}
+    prev_snapshots: Dict[str, dict] = get_source_snapshots()
     prev_sync_statuses = get_source_sync_statuses()
     new_snapshots: Dict[str, dict] = {}
     cur_exts_sig = hashlib.md5(",".join(sorted(SKILL_VALID_EXTS)).encode("utf-8")).hexdigest()[:12]
@@ -3574,9 +3626,12 @@ def _run_sync_pipeline(
                 merged_statuses[sid] = SOURCE_SYNC_READY
         state_payload["source_sync_status"] = merged_statuses
         if new_snapshots:
-            merged_snaps = dict(prev_st.get("source_snapshots") or {}) if isinstance(prev_st.get("source_snapshots"), dict) else {}
+            merged_snaps = get_source_snapshots()
             merged_snaps.update(new_snapshots)
-            state_payload["source_snapshots"] = merged_snaps
+            save_source_snapshots(merged_snaps)
+        # Keep mcp_skills_state.json tiny (strip any legacy inline source_snapshots)
+        if "source_snapshots" in prev_st:
+            state_payload["source_snapshots"] = {}
         # Sync finished cleanly: clear any previous interrupted-resume list so the
         # next startup sync covers ALL sources again.
         state_payload["interrupted_sync_sources"] = []
@@ -3606,13 +3661,11 @@ def _run_sync_pipeline(
         set_source_sync_statuses(end_statuses)
         # Persist the not-finished sources (and snapshots of any sources that DID finish cleanly)
         try:
-            state_upd: dict = {"interrupted_sync_sources": interrupted_ids}
             if completed_snaps:
-                prev_st_i = get_mcp_skill_state()
-                merged_snaps_i = dict(prev_st_i.get("source_snapshots") or {}) if isinstance(prev_st_i.get("source_snapshots"), dict) else {}
+                merged_snaps_i = get_source_snapshots()
                 merged_snaps_i.update(completed_snaps)
-                state_upd["source_snapshots"] = merged_snaps_i
-            save_mcp_skill_state(state_upd)
+                save_source_snapshots(merged_snaps_i)
+            save_mcp_skill_state({"interrupted_sync_sources": interrupted_ids})
         except Exception:
             pass
     invalidate_skill_scan_cache()
@@ -3745,11 +3798,10 @@ def reindex_mcp_source(source_key: str, collection_name: str = "telua_knowledge"
 
     purge_res = purge_removed_sources([target], collection_name=collection_name)
     try:
-        st_cur = get_mcp_skill_state()
-        snaps = dict(st_cur.get("source_snapshots") or {}) if isinstance(st_cur.get("source_snapshots"), dict) else {}
+        snaps = get_source_snapshots()
         if target["id"] in snaps:
             snaps.pop(target["id"], None)
-            save_mcp_skill_state({"source_snapshots": snaps})
+            save_source_snapshots(snaps)
     except Exception:
         pass
     set_source_sync_statuses({target["id"]: SOURCE_SYNC_IS_SYNC})
