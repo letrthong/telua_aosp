@@ -3058,6 +3058,12 @@ def _run_sync_pipeline(
         f"threads={n_readers}R/{n_embed_workers}E/{len(shard_specs)}W batch={batch_size} "
         f"cap={cap_str} eff={eff_ram_gb:.1f}GB incremental={incremental}",
     )
+    _prog_event(
+        f"🚀 Sync started: {', '.join(str(s.get('name') or s.get('id') or '') for s in sources[:4])}"
+        + (f" (+{len(sources) - 4} more)" if len(sources) > 4 else "")
+        + f" · {embed_model_now} · {len(shard_specs)} shard(s)",
+        stage="Scanning & Indexing…",
+    )
 
     file_q: "queue.Queue" = queue.Queue(maxsize=50000)
     abort = threading.Event()
@@ -3135,6 +3141,8 @@ def _run_sync_pipeline(
     part_warmed: set = set()
     with _SYNC_STATE_LOCK:
         _ACTIVE_SYNCING_SOURCES.clear()
+        if target_id_set:
+            _ACTIVE_SYNCING_SOURCES.update(target_id_set)
 
     def _mark_source_active(sid: str) -> None:
         if not sid:

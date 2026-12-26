@@ -1387,8 +1387,14 @@ function renderAIMcpSourcesList() {
       e.currentTarget.disabled = true;
       try {
         const res = await api(`/api/ai/mcp/sources/${encodeURIComponent(srcKey)}/reindex`, { method: "POST" });
+        src.sync_status = "IS_SYNC";
+        renderAIMcpSourcesList();
         toast("Regenerating Source 🔄", `Started full re-index for "${res.source_name || name}".`, "ok", 4000);
-        resumeAIMcpSyncProgress();
+        if (res.progress) {
+          renderAIMcpSyncProgress(res.progress);
+        }
+        startAIMcpSyncPolling();
+        $("#ai-mcp-sync-progress")?.scrollIntoView({ behavior: "smooth", block: "nearest" });
       } catch (err) {
         e.currentTarget.disabled = false;
         toast("Regenerate Failed ❌", err.message, "err", 5000);
