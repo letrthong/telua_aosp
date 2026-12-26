@@ -882,7 +882,7 @@ class CodeStructureEngine:
         Keeps chunks within ~3500 chars (~900-1000 tokens for bge-m3) so vector embeddings never
         silently truncate the lower half of large Android.bp or car_audio_configuration.xml files.
         """
-        ext = os.path.splitext(rel_path)[1].lower()
+        ext = Path(rel_path).suffix.lower()
         source_id = metadata_base.get("source_id", "unknown")
         project = metadata_base.get("project", "aosp_aaos")
         aosp_ver = metadata_base.get("aosp_version", "")
