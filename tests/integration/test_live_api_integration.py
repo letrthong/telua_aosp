@@ -162,7 +162,7 @@ class TestLiveTeluaWebApiAndMcp(unittest.TestCase):
         self.assertEqual(st_src, 200)
         self.assertFalse(body_src["result"]["isError"])
 
-        # tools/call -> search_vectordb (fast keyword mode)
+        # tools/call -> search_vectordb (fast keyword mode; allow extra timeout on cold-start)
         st_q, _h, body_q = _http_req(
             self.mcp_url,
             {
@@ -176,6 +176,7 @@ class TestLiveTeluaWebApiAndMcp(unittest.TestCase):
             },
             method="POST",
             headers=req_hdrs,
+            timeout=45,
         )
         self.assertEqual(st_q, 200)
         self.assertFalse(body_q["result"]["isError"])
@@ -438,6 +439,143 @@ class TestLiveTeluaWebApiAndMcp(unittest.TestCase):
         rps = len(results) / elapsed if elapsed > 0 else 0
         print(f"\n[stress] {len(results)}/{n_threads} queries OK in {elapsed:.2f}s "
               f"({rps:.1f} req/s, {len(errors)} errors)")
+
+    def test_9_regenerate_single_small_source_end_to_end(self):
+        """End-to-end live test for regenerating a single small Knowledge Source.
+
+        Verifies:
+        1. POST /api/ai/mcp/sources/<key>/reindex returns 202 promptly (non-blocking purge).
+        2. Progress resets cleanly (not stuck on stale 'cancelled' state).
+        3. Background VectorDB sync + parallel BM25s build complete with phase='done'.
+        4. Regenerated source transitions cleanly back to sync_status='READY' with non-zero DB size.
+        """
+        st_pre, _h, pre_body = _http_req(f"{self.base_url}/api/ai/mcp/sync/status", timeout=20)
+        self.assertEqual(st_pre, 200)
+        pre = pre_body.get("progress") or pre_body
+        if pre.get("running") or pre.get("bm25_running"):
+            self.skipTest("A VectorDB/BM25s sync is already running on the live server")
+
+        st_src, _h, src_body = _http_req(f"{self.base_url}/api/ai/mcp/sources", timeout=30)
+        self.assertEqual(st_src, 200)
+        sources = src_body.get("sources") or []
+        max_bytes = 5 * 1024 * 1024  # <= 5 MB so the live test stays fast
+
+        candidates = [
+            s for s in sources
+            if s.get("enabled", True)
+            and s.get("exists", True)
+            and 0 < int(s.get("source_size_bytes") or 0) <= max_bytes
+        ]
+        if not candidates:
+            self.skipTest("No enabled small (<= 5 MB) Knowledge Source available to regenerate")
+
+        # Pick the smallest source (e.g. claude-code-java or telua_skill)
+        candidates.sort(key=lambda s: int(s.get("source_size_bytes") or 0))
+        target = candidates[0]
+        source_key = str(target.get("uuid") or target.get("id") or "")
+        source_name = str(target.get("name") or source_key)
+        self.assertTrue(source_key, "Selected source has no uuid/id")
+
+        # Trigger single-source regenerate and verify non-blocking 202 response
+        t_req = time.monotonic()
+        st_re, _h, re_body = _http_req(
+            f"{self.base_url}/api/ai/mcp/sources/{source_key}/reindex",
+            {},
+            method="POST",
+            timeout=20,
+        )
+        post_elapsed = time.monotonic() - t_req
+        self.assertEqual(st_re, 202, f"Expected 202 from reindex, got {st_re}: {re_body}")
+        self.assertTrue(re_body.get("ok"), f"reindex ok=False: {re_body}")
+        self.assertTrue(re_body.get("started"), f"reindex started=False: {re_body}")
+        self.assertLess(
+            post_elapsed, 8.0,
+            f"POST /reindex took {post_elapsed:.2f}s (purge should run in background, not block HTTP)",
+        )
+        init_prog = re_body.get("progress") or {}
+        self.assertNotEqual(
+            init_prog.get("phase"), "cancelled",
+            f"Progress was not reset on reindex start: {init_prog}",
+        )
+
+        # Poll /api/ai/mcp/sync/status until both VectorDB sync and BM25s build finish
+        t_start = time.monotonic()
+        timeout_sec = 180.0
+        final_prog = init_prog
+        saw_activity = False
+        while time.monotonic() - t_start < timeout_sec:
+            time.sleep(1.0)
+            st_p, _h, p_body = _http_req(f"{self.base_url}/api/ai/mcp/sync/status", timeout=20)
+            self.assertEqual(st_p, 200)
+            prog = p_body.get("progress") or p_body
+            final_prog = prog
+            running = bool(prog.get("running"))
+            bm25_running = bool(prog.get("bm25_running"))
+            if running or bm25_running:
+                saw_activity = True
+            if not running and not bm25_running:
+                # Wait briefly on the very first poll if thread hasn't flipped phase yet
+                if saw_activity or prog.get("phase") in ("done", "error", "cancelled"):
+                    break
+        total_elapsed = time.monotonic() - t_start
+
+        self.assertFalse(final_prog.get("running"), f"Sync still running after {timeout_sec}s: {final_prog}")
+        self.assertFalse(final_prog.get("bm25_running"), f"BM25s still running after {timeout_sec}s: {final_prog}")
+        self.assertEqual(
+            final_prog.get("phase"), "done",
+            f"Expected phase='done', got {final_prog.get('phase')!r} (last_error={final_prog.get('last_error')!r})",
+        )
+        self.assertFalse(final_prog.get("last_error"), f"Unexpected sync error: {final_prog.get('last_error')}")
+        indexed_count = int(final_prog.get("files_indexed") or (final_prog.get("result") or {}).get("indexed") or 0)
+        self.assertGreaterEqual(
+            indexed_count, 1,
+            f"Expected at least 1 indexed file after purge+regen, got: {final_prog}",
+        )
+        self.assertTrue(
+            final_prog.get("recent_events"),
+            "Expected live VectorDB sync recent_events to be populated",
+        )
+        self.assertTrue(
+            final_prog.get("bm25_events"),
+            "Expected live BM25s bm25_events to be populated",
+        )
+
+        # Verify source status returned to READY in /api/ai/mcp/sources
+        st_after, _h, after_body = _http_req(f"{self.base_url}/api/ai/mcp/sources", timeout=30)
+        self.assertEqual(st_after, 200)
+        after_src = next(
+            (
+                s for s in (after_body.get("sources") or [])
+                if str(s.get("uuid") or "") == source_key or str(s.get("id") or "") == source_key
+            ),
+            None,
+        )
+        self.assertIsNotNone(after_src, f"Source '{source_name}' disappeared after reindex")
+        self.assertEqual(
+            after_src.get("sync_status"), "READY",
+            f"Expected source '{source_name}' sync_status='READY', got {after_src.get('sync_status')!r}",
+        )
+        self.assertTrue(
+            after_src.get("vectordb_exists"),
+            f"Expected vectordb_exists=True for '{source_name}' after reindex",
+        )
+        self.assertTrue(
+            after_src.get("bm25_exists"),
+            f"Expected bm25_exists=True for '{source_name}' after reindex",
+        )
+        self.assertGreater(
+            int(after_src.get("bm25_size_bytes") or 0), 0,
+            f"Expected bm25_size_bytes > 0 for '{source_name}' after reindex",
+        )
+
+        print(
+            f"\n[regen] '{source_name}' ({source_key}) reindexed in {total_elapsed:.2f}s "
+            f"(POST {post_elapsed:.2f}s, indexed={indexed_count}, "
+            f"status={after_src.get('sync_status')}, "
+            f"vectordb={after_src.get('vectordb_size_human')}, "
+            f"bm25={after_src.get('bm25_size_human')}, "
+            f"bm25_events={len(final_prog.get('bm25_events') or [])})"
+        )
 
 
 if __name__ == "__main__":
