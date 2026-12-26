@@ -345,18 +345,22 @@ class ChromaVectorDB(VectorDB):
         self,
         collection_name: str = DEFAULT_COLLECTION_NAME,
         per_shard_timeout_s: float = 120.0,
+        shard_keys: Optional[List[str]] = None,
     ) -> Dict[str, Any]:
-        """Rebuild/verify the BM25 sidecar snapshot of every existing shard on a dedicated bounded thread pool.
+        """Rebuild/verify the BM25 sidecar snapshot of existing shards on a dedicated bounded thread pool.
 
-        Runs each shard with a per-shard timeout so a single huge/stalled shard can never
-        hang the sync job or starve Flask HTTP threads. Never raises.
+        When `shard_keys` is provided, warms only those matching shards (used right after each
+        individual source finishes syncing so BM25s is ready immediately without waiting for
+        remaining large sources). Never raises.
         """
         summary: Dict[str, Any] = {"rebuilt": 0, "skipped": 0, "failed": 0, "timed_out": 0, "shards": []}
+        key_filter = {str(k).strip() for k in (shard_keys or []) if str(k).strip()}
         pool = _get_bm25_pool()
-        # Submit every shard up front so both BM25 workers stay busy
+        # Submit matching shards up front so both BM25 workers stay busy
         futures = [
             (key, pool.submit(self._warmup_single_shard, key, path, collection_name))
             for key, path, _is_legacy in self._iter_existing_shards()
+            if not key_filter or key in key_filter
         ]
         for key, fut in futures:
             try:
@@ -381,30 +385,40 @@ class ChromaVectorDB(VectorDB):
         self,
         collection_name: str = DEFAULT_COLLECTION_NAME,
         per_shard_timeout_s: float = 120.0,
+        shard_keys: Optional[List[str]] = None,
     ) -> bool:
-        """Schedule BM25 warmup asynchronously on the dedicated BM25 thread pool (deduplicated)."""
-        with _BM25_WARMUP_LOCK:
-            if _BM25_WARMUP_STATE["running"]:
-                return False
-            _BM25_WARMUP_STATE["running"] = True
+        """Schedule BM25 warmup asynchronously on the dedicated BM25 thread pool.
+
+        Targeted per-source calls (`shard_keys=[...]`) run immediately on the BM25 pool
+        without blocking the final full post-sync warmup.
+        """
+        targeted = bool(shard_keys)
+        if not targeted:
+            with _BM25_WARMUP_LOCK:
+                if _BM25_WARMUP_STATE["running"]:
+                    return False
+                _BM25_WARMUP_STATE["running"] = True
 
         def _bg() -> None:
             try:
                 res = self.warmup_bm25_snapshots(
                     collection_name=collection_name,
                     per_shard_timeout_s=per_shard_timeout_s,
+                    shard_keys=shard_keys,
                 )
-                print(f"[Telua BM25s] post-sync warmup done: {res}", flush=True)
+                tag = f"per-source({','.join(shard_keys[:3])})" if targeted else "post-sync"
+                print(f"[Telua BM25s] {tag} warmup done: {res}", flush=True)
                 try:
                     from ...telua_mcp_skill import get_vectordb_disk_usage
                     get_vectordb_disk_usage(refresh=True)
                 except Exception:
                     pass
             except Exception as exc:
-                print(f"[Telua BM25s] post-sync warmup error: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
+                print(f"[Telua BM25s] warmup error: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
             finally:
-                with _BM25_WARMUP_LOCK:
-                    _BM25_WARMUP_STATE["running"] = False
+                if not targeted:
+                    with _BM25_WARMUP_LOCK:
+                        _BM25_WARMUP_STATE["running"] = False
 
         threading.Thread(target=_bg, name="telua-bm25-coord", daemon=True).start()
         return True

@@ -2967,6 +2967,12 @@ def _run_sync_pipeline(
     src_scan_done: Dict[str, bool] = {}
     src_marked_active: set = set()
     src_marked_done: set = set()
+    src_written_shards: Dict[str, set] = {}
+    # Per-part (__p1..__pN) tracking for parallel BM25s warmup as soon as each shard part finishes
+    part_pending: Dict[str, int] = {}
+    part_enqueue_done: Dict[str, bool] = {}
+    part_had_writes: set = set()
+    part_warmed: set = set()
     with _SYNC_STATE_LOCK:
         _ACTIVE_SYNCING_SOURCES.clear()
 
@@ -2987,6 +2993,7 @@ def _run_sync_pipeline(
         if not sid:
             return
         finished = False
+        written_sh: List[str] = []
         with src_track_lock:
             if (
                 sid not in src_marked_done
@@ -2995,19 +3002,69 @@ def _run_sync_pipeline(
             ):
                 src_marked_done.add(sid)
                 finished = True
+                written_sh = sorted(src_written_shards.get(sid) or ())
         if finished:
             with _SYNC_STATE_LOCK:
                 _ACTIVE_SYNCING_SOURCES.discard(sid)
             if not stopped():
                 set_source_sync_statuses({sid: SOURCE_SYNC_READY})
+                if sid in new_snapshots:
+                    try:
+                        snaps_cur = get_source_snapshots()
+                        snaps_cur[sid] = new_snapshots[sid]
+                        save_source_snapshots(snaps_cur)
+                    except Exception:
+                        pass
+                if written_sh:
+                    try:
+                        checkpoint_hashes(force=True)
+                    except Exception:
+                        pass
                 _prog_event(f"✅ Source READY: {sid}")
+                # Build BM25s immediately for this source's shards instead of waiting for remaining large sources
+                if written_sh:
+                    warm_async = getattr(vdb, "warmup_bm25_snapshots_async", None)
+                    if callable(warm_async):
+                        try:
+                            warm_async(collection_name=collection_name, shard_keys=written_sh)
+                            _prog_event(f"⚡ BM25s warmup started for {sid} ({len(written_sh)} shard(s))")
+                        except Exception:
+                            pass
 
-    def _mark_source_file_done(sid: str) -> None:
-        if not sid:
+    def _maybe_warm_finished_part(part_s_key: str) -> None:
+        if not part_s_key:
             return
+        should_warm = False
         with src_track_lock:
-            src_pending[sid] = max(0, src_pending.get(sid, 0) - 1)
-        _maybe_finish_source(sid)
+            if (
+                part_s_key not in part_warmed
+                and part_enqueue_done.get(part_s_key)
+                and part_pending.get(part_s_key, 0) <= 0
+                and part_s_key in part_had_writes
+            ):
+                part_warmed.add(part_s_key)
+                should_warm = True
+                # Avoid redundant duplicate warmup when the whole parent source later finishes
+                for wset in src_written_shards.values():
+                    wset.discard(part_s_key)
+        if should_warm and not stopped():
+            warm_async = getattr(vdb, "warmup_bm25_snapshots_async", None)
+            if callable(warm_async):
+                try:
+                    warm_async(collection_name=collection_name, shard_keys=[part_s_key])
+                    _prog_event(f"⚡ Shard part READY + BM25s warming in parallel: [{part_s_key}]")
+                except Exception:
+                    pass
+
+    def _mark_source_file_done(sid: str, part_s_key: str = "") -> None:
+        if sid:
+            with src_track_lock:
+                src_pending[sid] = max(0, src_pending.get(sid, 0) - 1)
+                if part_s_key:
+                    part_pending[part_s_key] = max(0, part_pending.get(part_s_key, 0) - 1)
+            if part_s_key:
+                _maybe_warm_finished_part(part_s_key)
+            _maybe_finish_source(sid)
 
     def walker():
         try:
@@ -3109,16 +3166,34 @@ def _run_sync_pipeline(
                         f"(__p1..__p{cur_parts})"
                     )
 
+                prev_part_key = ""
                 for full, rel, ext, size, mtime in to_enqueue:
+                    cur_part_key = ""
+                    if cur_parts > 1:
+                        p_idx_w = (_zlib.crc32(rel.encode("utf-8")) % cur_parts) + 1
+                        cur_part_key = _shard_key(src.get("project"), src.get("aosp_version"), part=p_idx_w)
+                        if prev_part_key and cur_part_key != prev_part_key:
+                            with src_track_lock:
+                                part_enqueue_done[prev_part_key] = True
+                            _maybe_warm_finished_part(prev_part_key)
+                        prev_part_key = cur_part_key
                     if sid:
                         with src_track_lock:
                             src_pending[sid] = src_pending.get(sid, 0) + 1
+                            if cur_part_key:
+                                part_pending[cur_part_key] = part_pending.get(cur_part_key, 0) + 1
                     if not put(file_q, (src, full, rel, ext, size, mtime)):
                         if sid:
                             with src_track_lock:
                                 src_pending[sid] = max(0, src_pending.get(sid, 0) - 1)
+                                if cur_part_key:
+                                    part_pending[cur_part_key] = max(0, part_pending.get(cur_part_key, 0) - 1)
                         return
                     _prog_inc(files_discovered=1, bytes_discovered=size)
+                if prev_part_key:
+                    with src_track_lock:
+                        part_enqueue_done[prev_part_key] = True
+                    _maybe_warm_finished_part(prev_part_key)
 
                 if skipped_dirs > 0:
                     _prog_event(f"⚡ {sid}: skipped {skipped_dirs} unchanged subfolder(s) ({skipped_files_fast:,} files)")
@@ -3241,11 +3316,12 @@ def _run_sync_pipeline(
                 n_parts_src = source_part_counts.get(s_id, 1)
                 part_idx = (_zlib.crc32(rel.encode("utf-8")) % n_parts_src) + 1 if n_parts_src > 1 else 0
                 s_key = _shard_key(src.get("project"), src.get("aosp_version"), part=part_idx)
+                part_sk_track = s_key if part_idx > 0 else ""
                 target_q = shard_queues[s_key]
                 try:
                     if size > max_file_bytes:
                         _prog_inc(files_processed=1, files_too_large=1, bytes_processed=size)
-                        _mark_source_file_done(s_id)
+                        _mark_source_file_done(s_id, part_sk_track)
                         continue
                     prev = previous_hashes.get(doc_id) if incremental else None
                     mtime_r = round(mtime, 3)
@@ -3257,13 +3333,13 @@ def _run_sync_pipeline(
                             and prev.get("k") == s_key
                             and (not need_cv or prev.get("cv") == need_cv)):
                         _prog_inc(files_processed=1, files_skipped=1, bytes_processed=size)
-                        _mark_source_file_done(s_id)
+                        _mark_source_file_done(s_id, part_sk_track)
                         continue
                     with open(full, "r", encoding="utf-8", errors="replace") as fh:
                         content = fh.read()
                     if not content.strip():
                         _prog_inc(files_processed=1, files_skipped=1, bytes_processed=size)
-                        _mark_source_file_done(s_id)
+                        _mark_source_file_done(s_id, part_sk_track)
                         continue
                     file_hash = hashlib.md5(content.encode("utf-8")).hexdigest()
                     prev_h = prev.get("h") if isinstance(prev, dict) else prev
@@ -3296,7 +3372,7 @@ def _run_sync_pipeline(
                 except Exception as e:
                     _prog_inc(files_processed=1, files_failed=1, bytes_processed=size)
                     _prog_error(f"{src['id']}/{rel}: {e}")
-                    _mark_source_file_done(s_id)
+                    _mark_source_file_done(s_id, part_sk_track)
         finally:
             for q in shard_queues.values():
                 put(q, SENTINEL)
@@ -3428,8 +3504,16 @@ def _run_sync_pipeline(
                             current_hashes[did] = he
                         elif is_file:
                             current_hashes[did] = _retry_hash_entry(current_hashes.get(did), he)
+                if ok and n_files:
+                    with src_track_lock:
+                        if s_part > 0:
+                            part_had_writes.add(s_key)
+                        for _did, _he, is_f, psid in pending:
+                            if is_f and psid:
+                                src_written_shards.setdefault(psid, set()).add(s_key)
+                part_sk_w = s_key if s_part > 0 else ""
                 for _did, _he, _is_file, psid in pending:
-                    _mark_source_file_done(psid)
+                    _mark_source_file_done(psid, part_sk_w)
                 if ok:
                     if n_files:
                         _prog_inc(files_indexed=n_files)
