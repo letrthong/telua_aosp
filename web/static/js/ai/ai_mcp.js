@@ -966,9 +966,7 @@ async function pruneUnusedAIMcpDb() {
 function renderAIMcpSourcesList() {
   const container = $("#ai-mcp-sources-list");
   const toolbar = $("#ai-mcp-sources-toolbar");
-  const addBox = $("#ai-mcp-add-source-box");
   if (toolbar) toolbar.classList.toggle("hidden", !_aiMcpSourcesLoaded);
-  if (addBox) addBox.classList.toggle("hidden", !_aiMcpSourcesLoaded);
   if (!container) return;
 
   if (!_aiMcpSourcesLoaded) {

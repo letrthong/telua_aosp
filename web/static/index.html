@@ -3459,6 +3459,8 @@
                 <span class="meta" style="font-size:10px;opacity:0.85;">All changes (Add / Edit / Toggle / Delete) are
                   persisted directly via backend API.</span>
                 <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+                  <button class="btn btn-3d btn-3d-emerald" id="btn-ai-mcp-open-add-modal" style="font-size:11px;padding:5px 12px;"
+                    title="Add a new local folder or Git repository Knowledge Source">➕ Add New Source</button>
                   <button class="btn btn-xs ghost" id="btn-ai-mcp-export-bundle"
                     title="Download one .zip bundle: knowledge sources + AI provider config + sync state">⬇ Export
                     ZIP</button>
@@ -3474,70 +3476,83 @@
               </div>
             </div>
 
-            <!-- Add Source Form (adds directly via POST /api/ai/mcp/sources; hidden if backend failed to load) -->
-            <div id="ai-mcp-add-source-box" class="ai-card-3d ai-card-3d-titled hidden"
-              style="padding:12px 13px;">
-              <span class="ai-card-border-title ai-card-title-emerald">➕ Add New Source</span>
-              <div
-                style="display:flex;justify-content:space-between;align-items:center;margin-bottom:7px;flex-wrap:wrap;gap:6px;">
-                <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
-                  <select id="ai-mcp-new-type" class="theme-select" style="font-size:11px;padding:3px 8px;"
-                    title="Choose whether to add a local folder or a Git repository (GitHub / Gerrit)">
-                    <option value="folder" selected>📁 Local Folder</option>
-                    <option value="git">🔗 Git Repository (GitHub / Gerrit)</option>
-                  </select>
+            <!-- Add Source Modal Dialog (opened via "➕ Add New Source" button near Export ZIP) -->
+            <div id="modal-ai-mcp-add-source" class="hidden"
+              style="position:fixed;inset:0;z-index:10040;background:rgba(0,0,0,0.62);display:flex;align-items:center;justify-content:center;padding:16px;">
+              <div id="ai-mcp-add-source-box"
+                style="width:96vw;max-width:1100px;background:var(--surface, #161b22);border:1px solid var(--border);border-radius:10px;box-shadow:0 18px 48px rgba(0,0,0,0.55);overflow:hidden;">
+                <div style="display:flex;align-items:center;justify-content:space-between;padding:12px 16px;border-bottom:1px solid var(--border);">
+                  <div style="display:flex;align-items:center;gap:8px;">
+                    <span style="font-size:15px;">➕</span>
+                    <strong style="font-size:13.5px;color:var(--text);">Add New Knowledge Source</strong>
+                  </div>
+                  <button type="button" class="btn btn-xs ghost" id="btn-ai-mcp-add-modal-close" title="Close">✕</button>
                 </div>
-                <span class="meta" style="font-size:10px;">🔒 Private sources are stored in
-                  <code>config/overlay/ai_agent</code> (git-ignored). Auto-detects AOSP versions A12-A16.</span>
-              </div>
-              <div id="ai-mcp-new-row1"
-                style="display:grid;grid-template-columns:1fr 1.8fr;gap:6px;align-items:center;margin-bottom:6px;">
-                <input type="text" id="ai-mcp-new-name" class="term-input" style="font-size:11px;padding:4px 6px;"
-                  placeholder="Source name (e.g. AOSP Platform Docs)">
-                <input type="text" id="ai-mcp-new-path" class="term-input mono" style="font-size:11px;padding:4px 6px;"
-                  placeholder="Local folder path (e.g. repos/private_skill or D:\aosp_a16\frameworks\opt\car)">
-                <input type="text" id="ai-mcp-new-url" class="term-input mono hidden"
-                  style="font-size:11px;padding:4px 6px;"
-                  placeholder="Git URL (e.g. https://github.com/org/repo.git or Gerrit HTTPS URL)">
-              </div>
-              <div
-                style="display:grid;grid-template-columns:1fr 1.2fr 125px 125px;gap:6px;align-items:center;margin-bottom:8px;">
-                <div style="display:flex;gap:4px;align-items:center;min-width:0;">
-                  <select id="ai-mcp-new-project" class="theme-select"
-                    style="flex:1;min-width:0;font-size:11px;padding:4px 6px;" title="Project Target"></select>
-                  <button type="button" class="btn btn-xs ghost" id="btn-ai-manage-projects"
-                    title="Manage / Edit / Add Projects (disable only, no delete)"
-                    style="padding:4px 7px;font-size:11px;white-space:nowrap;">⚙️</button>
+                <div style="padding:14px 16px;display:flex;flex-direction:column;gap:10px;">
+                  <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
+                    <select id="ai-mcp-new-type" class="theme-select"
+                      style="font-size:12.5px;padding:6px 10px;height:36px;line-height:1.4;box-sizing:border-box;"
+                      title="Choose whether to add a local folder or a Git repository (GitHub / Gerrit)">
+                      <option value="folder" selected>📁 Local Folder</option>
+                      <option value="git">🔗 Git Repository (GitHub / Gerrit)</option>
+                    </select>
+                    <span class="meta" style="font-size:11px;">🔒 Private sources are stored in
+                      <code>config/overlay/ai_agent</code> (git-ignored). Auto-detects AOSP versions A12-A16.</span>
+                  </div>
+                  <div id="ai-mcp-new-row1"
+                    style="display:grid;grid-template-columns:1fr 1.8fr;gap:10px;align-items:center;">
+                    <input type="text" id="ai-mcp-new-name" class="term-input"
+                      style="font-size:12.5px;padding:6px 10px;height:36px;box-sizing:border-box;width:100%;"
+                      placeholder="Source name (e.g. AOSP Platform Docs)">
+                    <input type="text" id="ai-mcp-new-path" class="term-input mono"
+                      style="font-size:12.5px;padding:6px 10px;height:36px;box-sizing:border-box;width:100%;"
+                      placeholder="Local folder path (e.g. repos/private_skill or /home/dev/aosp_a16/packages/services/Car)">
+                    <input type="text" id="ai-mcp-new-url" class="term-input mono hidden"
+                      style="font-size:12.5px;padding:6px 10px;height:36px;box-sizing:border-box;width:100%;"
+                      placeholder="Git URL (e.g. https://github.com/org/repo.git or Gerrit HTTPS URL)">
+                  </div>
+                  <div style="display:grid;grid-template-columns:1fr 1.15fr 180px 150px;gap:10px;align-items:center;">
+                    <div style="display:flex;gap:4px;align-items:center;min-width:0;">
+                      <select id="ai-mcp-new-project" class="theme-select"
+                        style="flex:1;min-width:0;font-size:12.5px;padding:6px 10px;height:36px;line-height:1.4;box-sizing:border-box;"
+                        title="Project Target"></select>
+                      <button type="button" class="btn btn-xs ghost" id="btn-ai-manage-projects"
+                        title="Manage / Edit / Add Projects (disable only, no delete)"
+                        style="height:36px;padding:0 9px;font-size:12px;white-space:nowrap;">⚙️</button>
+                    </div>
+                    <div style="display:flex;gap:4px;align-items:center;min-width:0;">
+                      <select id="ai-mcp-new-version" class="theme-select"
+                        style="flex:1;min-width:0;font-size:12.5px;padding:6px 10px;height:36px;line-height:1.4;box-sizing:border-box;"
+                        title="AOSP Version / Branch Target"></select>
+                      <button type="button" class="btn btn-xs ghost" id="btn-ai-manage-versions"
+                        title="Manage / Add custom AOSP versions"
+                        style="height:36px;padding:0 9px;font-size:12px;white-space:nowrap;">⚙️</button>
+                    </div>
+                    <input type="text" id="ai-mcp-new-branch" list="ai-mcp-branch-presets" class="term-input mono"
+                      style="font-size:12.5px;padding:6px 10px;height:36px;box-sizing:border-box;width:100%;"
+                      placeholder="🌿 Branch (main)"
+                      title="Optional Git branch for clone & detached-HEAD pull (e.g. main, release, dev)">
+                    <datalist id="ai-mcp-branch-presets">
+                      <option value="main"></option>
+                      <option value="release"></option>
+                      <option value="dev"></option>
+                      <option value="master"></option>
+                      <option value="develop"></option>
+                    </datalist>
+                    <select id="ai-mcp-new-visibility" class="theme-select"
+                      style="font-size:12.5px;padding:6px 10px;height:36px;line-height:1.4;box-sizing:border-box;width:100%;"
+                      title="Data Visibility: Private (stored in local overlay, protected by Private RAG Shield) vs Public (shared config)">
+                      <option value="private" selected>🔒 Private</option>
+                      <option value="public">🌐 Public</option>
+                    </select>
+                  </div>
                 </div>
-                <div style="display:flex;gap:4px;align-items:center;min-width:0;">
-                  <select id="ai-mcp-new-version" class="theme-select"
-                    style="flex:1;min-width:0;font-size:11px;padding:4px 6px;"
-                    title="AOSP Version / Branch Target"></select>
-                  <button type="button" class="btn btn-xs ghost" id="btn-ai-manage-versions"
-                    title="Manage / Add custom AOSP versions"
-                    style="padding:4px 7px;font-size:11px;white-space:nowrap;">⚙️</button>
+                <div style="display:flex;justify-content:flex-end;align-items:center;gap:8px;padding:10px 16px;border-top:1px solid var(--border);background:rgba(255,255,255,0.02);">
+                  <button type="button" class="btn btn-xs" id="btn-ai-mcp-add-modal-cancel">Cancel</button>
+                  <button class="btn btn-3d btn-3d-emerald" id="btn-ai-mcp-add-source"
+                    style="font-size:11.5px;padding:6px 16px;white-space:nowrap;"
+                    title="Add source to list and save immediately (large folders are automatically split into smaller VectorDB shards during Sync based on Auto-Split Folder threshold)">➕ Add Source</button>
                 </div>
-                <input type="text" id="ai-mcp-new-branch" list="ai-mcp-branch-presets" class="term-input mono"
-                  style="font-size:11px;padding:4px 6px;"
-                  placeholder="🌿 Branch (main)"
-                  title="Optional Git branch for clone & detached-HEAD pull (e.g. main, release, dev)">
-                <datalist id="ai-mcp-branch-presets">
-                  <option value="main"></option>
-                  <option value="release"></option>
-                  <option value="dev"></option>
-                  <option value="master"></option>
-                  <option value="develop"></option>
-                </datalist>
-                <select id="ai-mcp-new-visibility" class="theme-select" style="font-size:11px;padding:4px 6px;"
-                  title="Data Visibility: Private (stored in local overlay, protected by Private RAG Shield) vs Public (shared config)">
-                  <option value="private" selected>🔒 Private</option>
-                  <option value="public">🌐 Public</option>
-                </select>
-              </div>
-              <div style="display:flex;justify-content:flex-end;align-items:center;gap:8px;flex-wrap:wrap;">
-                <button class="btn btn-3d btn-3d-emerald" id="btn-ai-mcp-add-source"
-                  style="font-size:11px;padding:5px 14px;white-space:nowrap;"
-                  title="Add source to list and save immediately (large folders are automatically split into smaller VectorDB shards during Sync based on Auto-Split Folder threshold)">➕ Add Source</button>
               </div>
             </div>
 

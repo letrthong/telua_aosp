@@ -466,6 +466,27 @@ async function initAI() {
     $("#ai-mcp-new-type")?.addEventListener("change", _syncAIMcpNewSourceTypeUI);
     _syncAIMcpNewSourceTypeUI();
 
+    const _closeAddSourceModal = () => {
+      $("#modal-ai-mcp-add-source")?.classList.add("hidden");
+    };
+    $("#btn-ai-mcp-open-add-modal")?.addEventListener("click", () => {
+      const m = $("#modal-ai-mcp-add-source");
+      if (!m) return;
+      _syncAIMcpNewSourceTypeUI();
+      m.classList.remove("hidden");
+      $("#ai-mcp-new-name")?.focus();
+    });
+    $("#btn-ai-mcp-add-modal-close")?.addEventListener("click", _closeAddSourceModal);
+    $("#btn-ai-mcp-add-modal-cancel")?.addEventListener("click", _closeAddSourceModal);
+    $("#modal-ai-mcp-add-source")?.addEventListener("click", (ev) => {
+      if (ev.target && ev.target.id === "modal-ai-mcp-add-source") _closeAddSourceModal();
+    });
+    document.addEventListener("keydown", (ev) => {
+      if (ev.key === "Escape" && !$("#modal-ai-mcp-add-source")?.classList.contains("hidden")) {
+        _closeAddSourceModal();
+      }
+    });
+
     $("#btn-ai-mcp-split-aosp")?.addEventListener("click", () => {
       if (typeof openAISplitAospModal === "function") openAISplitAospModal();
     });
@@ -571,6 +592,7 @@ async function initAI() {
         if (pathInput) pathInput.value = "";
         if (urlInput) urlInput.value = "";
         if (branchInput) branchInput.value = "";
+        _closeAddSourceModal();
         toast(
           `Added ${isPrivate ? '🔒 Private' : '🌐 Public'} source 💾`,
           `"${name}" saved on backend (${isPrivate ? 'config/overlay/ai_agent' : 'config/ai_agent'}).`,
