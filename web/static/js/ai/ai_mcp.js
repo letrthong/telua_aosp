@@ -1529,6 +1529,13 @@ async function loadAIMcpStatus() {
           return `<span style="${style}" title="${tip}">${esc(ext)}</span>`;
         }).join("");
     }
+    const ignEl = $("#ai-mcp-sync-ignored-dirs");
+    if (ignEl && Array.isArray(cfgRes?.ignored_dirs) && cfgRes.ignored_dirs.length) {
+      const ignStyle = "font-size:9px;padding:0px 4px;border-radius:3px;background:rgba(210,153,34,0.10);color:#d29922;border:1px solid rgba(210,153,34,0.28);";
+      ignEl.innerHTML =
+        `<span style="opacity:0.8;margin-right:2px;">🚫 Ignored folders (${cfgRes.ignored_dirs.length}):</span>` +
+        cfgRes.ignored_dirs.map(d => `<span style="${ignStyle}" title="Pruned & skipped during VectorDB sync">${esc(d)}</span>`).join("");
+    }
     renderAIProjectsSelect();
     renderAIAospVersionsSelect();
     renderAIMcpSourcesList();

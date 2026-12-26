@@ -1970,7 +1970,7 @@ def api_ai_mcp_config_get():
     from .telua_mcp_skill import (
         get_mcp_skill_config, scan_skills, get_all_configured_sources,
         serialize_mcp_source, get_vectordb_disk_usage, get_cached_skill_counts_by_source,
-        DEFAULT_AOSP_VERSIONS, DEFAULT_PROJECTS, SKILL_VALID_EXTS, SKILL_CODE_EXTS,
+        DEFAULT_AOSP_VERSIONS, DEFAULT_PROJECTS, SKILL_VALID_EXTS, SKILL_CODE_EXTS, SKILL_IGNORE_DIRS,
     )
     cfg = get_mcp_skill_config()
     lite = str(request.args.get("lite") or "").strip().lower() in ("1", "true", "yes")
@@ -1995,6 +1995,7 @@ def api_ai_mcp_config_get():
         "projects": cfg.get("projects") or [dict(p) for p in DEFAULT_PROJECTS],
         "supported_exts": sorted(SKILL_VALID_EXTS),
         "code_exts": sorted(SKILL_CODE_EXTS & SKILL_VALID_EXTS),
+        "ignored_dirs": sorted(SKILL_IGNORE_DIRS),
         "db_usage": db_usage,
         "sources": [serialize_mcp_source(s, by_src, disk_usage=db_usage) for s in sources],
     })
