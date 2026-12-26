@@ -330,11 +330,11 @@ class ChromaVectorDB(VectorDB):
         name = "legacy" if db_path.resolve() == self.base_dir.resolve() else db_path.name
         self._get_bm25_index(db_path, name).invalidate()
 
-    def _emit_bm25_ui_event(self, msg: str) -> None:
-        """Push a concise BM25s progress line into the Web UI live sync activity feed."""
+    def _emit_bm25_ui_event(self, msg: str, running: Optional[bool] = None) -> None:
+        """Push a concise BM25s progress line into the Web UI live BM25s & sync activity feed."""
         try:
-            from ...telua_mcp_skill import _prog_event
-            _prog_event(msg)
+            from ...telua_mcp_skill import _prog_bm25_event
+            _prog_bm25_event(msg, running=running)
         except Exception:
             pass
 
@@ -345,7 +345,7 @@ class ChromaVectorDB(VectorDB):
             # Removes any snapshot left over from before the shard was emptied
             self._get_bm25_index(path, key).ensure_synced_with_collection(col)
             return "skipped", 0
-        self._emit_bm25_ui_event(f"⚡ BM25s building [{key}] ({cnt:,} docs)…")
+        self._emit_bm25_ui_event(f"⚡ BM25s building [{key}] ({cnt:,} docs)…", running=True)
         idx = self._get_bm25_index(path, key)
         idx.ensure_synced_with_collection(col)
         self._emit_bm25_ui_event(f"⚡ BM25s READY [{key}] ({cnt:,} docs)")
@@ -419,6 +419,11 @@ class ChromaVectorDB(VectorDB):
                 )
                 tag = f"per-source({','.join(shard_keys[:3])})" if targeted else "post-sync"
                 print(f"[Telua BM25s] {tag} warmup done: {res}", flush=True)
+                self._emit_bm25_ui_event(
+                    f"✅ BM25s {tag} done: {res.get('rebuilt', 0)} rebuilt, {res.get('skipped', 0)} skipped"
+                    + (f", {res.get('failed', 0)} failed" if res.get("failed") else ""),
+                    running=False if not targeted else None,
+                )
                 try:
                     from ...telua_mcp_skill import get_vectordb_disk_usage
                     get_vectordb_disk_usage(refresh=True)
@@ -426,6 +431,7 @@ class ChromaVectorDB(VectorDB):
                     pass
             except Exception as exc:
                 print(f"[Telua BM25s] warmup error: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
+                self._emit_bm25_ui_event(f"❌ BM25s warmup error: {str(exc)[:140]}", running=False if not targeted else None)
             finally:
                 if not targeted:
                     with _BM25_WARMUP_LOCK:

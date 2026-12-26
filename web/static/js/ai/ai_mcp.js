@@ -1823,10 +1823,24 @@ function renderAIMcpSyncProgress(p) {
       logEl.classList.add("hidden");
     }
   }
+  const bm25El = $("#ai-mcp-sync-bm25-log");
+  if (bm25El) {
+    const bEvts = Array.isArray(p.bm25_events) ? p.bm25_events : [];
+    if (bEvts.length > 0 || p.bm25_running) {
+      const hdr = p.bm25_running ? "⚡ BM25s Indexer (running in parallel…)\n" : "⚡ BM25s Indexer\n";
+      bm25El.textContent = hdr + (bEvts.length ? bEvts.join("\n") : "Waiting for shard warmup…");
+      bm25El.classList.remove("hidden");
+      bm25El.scrollTop = bm25El.scrollHeight;
+    } else {
+      bm25El.textContent = "";
+      bm25El.classList.add("hidden");
+    }
+  }
 }
 
 function startAIMcpSyncPolling() {
   if (_aiMcpSyncTimer) return;
+  let _announcedDone = false;
   const tick = async () => {
     let p = null;
     try {
@@ -1835,20 +1849,27 @@ function startAIMcpSyncPolling() {
       renderAIMcpSyncProgress(p);
     } catch (_) { /* transient network error: keep polling */ }
     if (p && !p.running) {
-      _aiMcpSyncTimer = null;
       setAIMcpSyncButtons(false);
-      const r = p.result || {};
-      if (p.phase === "done") {
-        toast("MCP Sync Success 🎉", `Indexed ${r.indexed ?? 0} files (${r.chunks ?? 0} chunks), ${r.skipped ?? 0} cached, in ${_fmtDuration(r.elapsed_s)}.`, "ok", 6000);
-      } else if (p.phase === "cancelled") {
-        toast("Sync Cancelled", `Indexed ${r.indexed ?? 0} files before stopping.`, "ok", 4500);
-      } else {
-        toast("Sync Error", r.error || p.last_error || "Sync failed", "err");
+      if (!_announcedDone) {
+        _announcedDone = true;
+        const r = p.result || {};
+        if (p.phase === "done") {
+          toast("MCP Sync Success 🎉", `Indexed ${r.indexed ?? 0} files (${r.chunks ?? 0} chunks), ${r.skipped ?? 0} cached, in ${_fmtDuration(r.elapsed_s)}.`, "ok", 6000);
+        } else if (p.phase === "cancelled") {
+          toast("Sync Cancelled", `Indexed ${r.indexed ?? 0} files before stopping.`, "ok", 4500);
+        } else {
+          toast("Sync Error", r.error || p.last_error || "Sync failed", "err");
+        }
+        loadAIMcpStatus();
+        loadAIMcpGithubToken();
+        loadAIMcpGerritConfig();
       }
-      loadAIMcpStatus();
-      loadAIMcpGithubToken();
-      loadAIMcpGerritConfig();
-      return;
+      // Keep polling briefly while post-sync BM25s warmup finishes in parallel so its log updates live
+      if (!p.bm25_running) {
+        _aiMcpSyncTimer = null;
+        loadAIMcpStatus();
+        return;
+      }
     }
     _aiMcpSyncTimer = setTimeout(tick, 1000);
   };

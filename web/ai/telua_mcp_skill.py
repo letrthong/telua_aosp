@@ -2428,6 +2428,8 @@ def _new_progress(trigger: str) -> dict:
         "current_file": "",
         "active_stage": "Initializing…",
         "recent_events": [],
+        "bm25_events": [],
+        "bm25_running": False,
         "errors": 0,
         "last_error": "",
         "reader_threads": 0,
@@ -2460,6 +2462,23 @@ def _prog_error(msg: str) -> None:
         _SYNC_PROGRESS["errors"] = _SYNC_PROGRESS.get("errors", 0) + 1
         _SYNC_PROGRESS["last_error"] = msg[:500]
     _prog_event(f"❌ {msg[:180]}")
+
+
+def _prog_bm25_event(msg: str, running: Optional[bool] = None) -> None:
+    """Append a timestamped BM25s activity line (kept in its own buffer so VectorDB batch logs never evict it)."""
+    ts = datetime.now().strftime("%H:%M:%S")
+    line = f"[{ts}] {msg[:220]}"
+    with _SYNC_STATE_LOCK:
+        if running is not None:
+            _SYNC_PROGRESS["bm25_running"] = bool(running)
+        evts = _SYNC_PROGRESS.get("bm25_events")
+        if not isinstance(evts, list):
+            evts = []
+            _SYNC_PROGRESS["bm25_events"] = evts
+        evts.append(line)
+        if len(evts) > 10:
+            del evts[:-10]
+    _prog_event(msg)
 
 
 def _prog_event(msg: str, stage: Optional[str] = None) -> None:
