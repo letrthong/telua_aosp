@@ -3207,6 +3207,8 @@ esac
 
         def _fake_start(**kwargs):
             started_kw.update(kwargs)
+            if callable(kwargs.get("pre_hook")):
+                kwargs["pre_hook"]()
             return {"ok": True, "started": True}
 
         with patch.object(telua_mcp_skill, "get_all_configured_sources", return_value=[src_a, src_b]), \
@@ -3999,6 +4001,74 @@ esac
         te_chunks = CodeStructureEngine.chunk_config_for_vector_db(te_text, "sepolicy/carservice.te", meta)
         self.assertEqual(len(te_chunks), 1)
         self.assertEqual(te_chunks[0]["metadata"]["chunk_type"], "config_file")
+
+    def test_stale_is_sync_recovery_no_recursion_and_bm25_warmup_order(self):
+        """Regression: stale IS_SYNC recovers cleanly without recursion, and BM25s refreshes db_usage before bm25_running=False."""
+        web_dir = str(REPO_ROOT / "web")
+        if web_dir not in sys.path:
+            sys.path.insert(0, web_dir)
+        import importlib
+        import threading
+        mcp_skill = importlib.import_module("ai.telua_mcp_skill")
+        chroma_store = importlib.import_module("ai.db.chroma.store")
+
+        # 1. Stale IS_SYNC on disk when no sync is running -> must recover without RecursionError
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+            root = Path(td)
+            state_p = root / mcp_skill.STATE_FILE_PATH
+            state_p.parent.mkdir(parents=True, exist_ok=True)
+            state_p.write_text(
+                json.dumps({"source_sync_status": {"telua_cli_ref": "IS_SYNC", "ready_src": "IS_SYNC"}}),
+                encoding="utf-8",
+            )
+            with mcp_skill._SYNC_STATE_LOCK:
+                mcp_skill._SYNC_PROGRESS.clear()
+                mcp_skill._ACTIVE_SYNCING_SOURCES.clear()
+            mcp_skill._STATE_MEM_CACHE["key"] = None
+            mcp_skill._STATE_MEM_CACHE["data"] = None
+
+            fake_usage = {"per_source": {"aosp_aaos__a16::ready_src": {"chunks": 12}}}
+            with patch.object(mcp_skill, "_repo_root", return_value=root), \
+                 patch.object(mcp_skill, "get_vectordb_disk_usage", return_value=fake_usage):
+                recovered = mcp_skill.get_source_sync_statuses()
+                self.assertEqual(recovered.get("telua_cli_ref"), mcp_skill.SOURCE_SYNC_NOT_SYNCED)
+                self.assertEqual(recovered.get("ready_src"), mcp_skill.SOURCE_SYNC_READY)
+                # Confirm persisted disk file was updated and no longer has IS_SYNC
+                disk_st = json.loads(state_p.read_text(encoding="utf-8")).get("source_sync_status") or {}
+                self.assertNotIn("IS_SYNC", disk_st.values())
+
+        # 2. BM25s async warmup: bm25_running=True synchronously, disk usage refreshed BEFORE bm25_running=False
+        order_log = []
+        done_evt = threading.Event()
+        orig_prog_bm25 = mcp_skill._prog_bm25_event
+
+        def _spy_bm25_evt(msg, running=None):
+            order_log.append(("evt", running, msg))
+            orig_prog_bm25(msg, running=running)
+            if running is False:
+                done_evt.set()
+
+        def _spy_disk_usage(refresh=False, allow_scan=True):
+            order_log.append(("disk_usage", refresh))
+            return {}
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+            vdb = chroma_store.ChromaVectorDB(base_dir=Path(td))
+            with mcp_skill._SYNC_STATE_LOCK:
+                mcp_skill._SYNC_PROGRESS.clear()
+                mcp_skill._SYNC_PROGRESS.update(mcp_skill._new_progress("test"))
+            with patch.object(mcp_skill, "_prog_bm25_event", side_effect=_spy_bm25_evt), \
+                 patch.object(mcp_skill, "get_vectordb_disk_usage", side_effect=_spy_disk_usage), \
+                 patch.object(vdb, "warmup_bm25_snapshots", return_value={"rebuilt": 1, "skipped": 0, "failed": 0, "shards": []}):
+                scheduled = vdb.warmup_bm25_snapshots_async(collection_name="telua_knowledge")
+                self.assertTrue(scheduled)
+                # Must already be marked running=True synchronously before background thread finishes
+                self.assertTrue(order_log and order_log[0][0] == "evt" and order_log[0][1] is True)
+                self.assertTrue(done_evt.wait(timeout=4.0), "BM25s warmup did not finish in time")
+                # disk_usage(refresh=True) must occur BEFORE final running=False event
+                du_idx = next(i for i, e in enumerate(order_log) if e[0] == "disk_usage")
+                end_idx = next(i for i, e in enumerate(order_log) if e[0] == "evt" and e[1] is False)
+                self.assertLess(du_idx, end_idx, f"Expected disk_usage before running=False: {order_log}")
 
 
 if __name__ == "__main__":

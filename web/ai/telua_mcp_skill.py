@@ -2589,7 +2589,8 @@ def get_sync_progress() -> dict:
             pass
         return {"running": False, "phase": "idle"}
     end = p.get("finished_at") or time.time()
-    elapsed = max(0.001, end - p["started_at"])
+    started_at = p.get("started_at") or end
+    elapsed = max(0.001, end - started_at)
     if p.get("running") or not p.get("ram_total_gb"):
         try:
             avail_gb, total_gb = _detect_available_ram_gb()
@@ -2613,18 +2614,21 @@ def get_sync_progress() -> dict:
                 p["proc_ram_peak_gb"] = round(max(rss_gb, hwm_gb), 2)
         except Exception:
             pass
-    fps = p["files_processed"] / elapsed
+    files_proc = int(p.get("files_processed") or 0)
+    bytes_proc = int(p.get("bytes_processed") or 0)
+    files_disc = int(p.get("files_discovered") or 0)
+    fps = files_proc / elapsed
     p["elapsed_s"] = round(elapsed, 1)
     p["files_per_s"] = round(fps, 1)
     p["chunks_per_s"] = round(p.get("chunks_written", 0) / elapsed, 1)
-    p["mb_per_s"] = round(p["bytes_processed"] / elapsed / 1048576.0, 2)
+    p["mb_per_s"] = round(bytes_proc / elapsed / 1048576.0, 2)
     p["percent"] = None
     p["eta_s"] = None
-    if p["files_discovered"]:
-        if p["scan_done"]:
-            p["percent"] = round(min(100.0, 100.0 * p["files_processed"] / p["files_discovered"]), 1)
-            if p["running"] and fps > 0:
-                p["eta_s"] = round((p["files_discovered"] - p["files_processed"]) / fps)
+    if files_disc:
+        if p.get("scan_done"):
+            p["percent"] = round(min(100.0, 100.0 * files_proc / files_disc), 1)
+            if p.get("running") and fps > 0:
+                p["eta_s"] = round((files_disc - files_proc) / fps)
     return p
 
 
@@ -4005,6 +4009,7 @@ def start_sync_job(
     incremental: bool = True,
     trigger: str = "web",
     source_ids: Optional[List[str]] = None,
+    pre_hook=None,
 ) -> dict:
     """Start a sync in a background thread and return immediately (for Flask)."""
     if not _CHROMA_LOCK.acquire(blocking=False):
@@ -4014,7 +4019,15 @@ def start_sync_job(
 
         def _bg():
             try:
+                if callable(pre_hook):
+                    pre_hook()
+                    if _SYNC_CANCEL.is_set():
+                        _prog_set(running=False, phase="cancelled", finished_at=time.time())
+                        return
                 _run_sync_job(collection_name, incremental, source_ids=source_ids)
+            except Exception as exc:
+                _prog_error(str(exc))
+                _prog_set(running=False, phase="error", finished_at=time.time())
             finally:
                 _CHROMA_LOCK.release()
 
@@ -4030,7 +4043,7 @@ def start_sync_job(
 
 
 def reindex_mcp_source(source_key: str, collection_name: str = "telua_knowledge") -> Tuple[dict, int]:
-    """Purge VectorDB chunks & hashes for ONE source and regenerate it in the background."""
+    """Purge VectorDB chunks & hashes for ONE source and regenerate it in the background (returns immediately)."""
     key = str(source_key or "").strip()
     if not key:
         return {"ok": False, "error": "Missing source key."}, 400
@@ -4049,24 +4062,35 @@ def reindex_mcp_source(source_key: str, collection_name: str = "telua_knowledge"
     if not target.get("exists", False):
         return {"ok": False, "error": f"Source directory not found on disk: {target.get('local_path') or key}"}, 400
 
-    purge_res = purge_removed_sources([target], collection_name=collection_name)
-    try:
-        snaps = get_source_snapshots()
-        if target["id"] in snaps:
-            snaps.pop(target["id"], None)
-            save_source_snapshots(snaps)
-    except Exception:
-        pass
-    set_source_sync_status(target["id"], SOURCE_SYNC_IS_SYNC)
+    sid = str(target["id"])
+    sname = str(target.get("name") or sid)
+
+    def _purge_before_sync():
+        _prog_set(current_source=sname, active_stage=f"🧹 Purging old chunks for {sname}…")
+        _prog_event(f"🧹 Purging old VectorDB chunks & hashes for '{sname}'…", stage="Purging old chunks…")
+        purge_res = purge_removed_sources([target], collection_name=collection_name)
+        try:
+            snaps = get_source_snapshots()
+            if sid in snaps:
+                snaps.pop(sid, None)
+                save_source_snapshots(snaps)
+        except Exception:
+            pass
+        _prog_event(
+            f"✓ Purged {int(purge_res.get('deleted_docs') or 0):,} old chunk(s), "
+            f"{int(purge_res.get('purged_hashes') or 0):,} hash(es) for '{sname}' — starting fresh sync…"
+        )
+
+    set_source_sync_status(sid, SOURCE_SYNC_IS_SYNC)
     res = start_sync_job(
         collection_name=collection_name,
         incremental=False,
-        trigger=f"reindex:{target['id']}",
-        source_ids=[target["id"]],
+        trigger=f"reindex:{sid}",
+        source_ids=[sid],
+        pre_hook=_purge_before_sync,
     )
-    res["source_id"] = target["id"]
-    res["source_name"] = target.get("name") or target["id"]
-    res["purged"] = purge_res
+    res["source_id"] = sid
+    res["source_name"] = sname
     return res, 202
 
 
