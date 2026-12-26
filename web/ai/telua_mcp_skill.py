@@ -1524,7 +1524,8 @@ def set_source_sync_statuses(updates: Dict[str, str]) -> None:
                 if st == SOURCE_SYNC_READY:
                     any_became_ready = True
     try:
-        cur = get_source_sync_statuses()
+        raw_cur = get_mcp_skill_state().get("source_sync_status")
+        cur = {str(k): str(v) for k, v in raw_cur.items() if k and v} if isinstance(raw_cur, dict) else {}
         cur.update(clean)
         save_mcp_skill_state({"source_sync_status": cur})
     except Exception:
@@ -4160,7 +4161,7 @@ def start_mcp_background_scheduler():
                               len(resume_ids), ", ".join(resume_ids))
                 res = sync_skills_to_chroma(incremental=True, trigger="startup", source_ids=resume_ids)
                 _log.info(
-                    "[Telua MCP Sync] Startup sync completed (delay=%gg h): %s updated, %s cached "
+                    "[Telua MCP Sync] Startup sync completed (delay=%g h): %s updated, %s cached "
                     "(total %s skills across %s sources).",
                     delay_h,
                     res.get("indexed", 0),
