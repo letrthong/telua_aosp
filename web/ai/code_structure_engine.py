@@ -868,3 +868,130 @@ class CodeStructureEngine:
             })
 
         return chunks
+
+    @classmethod
+    def chunk_config_for_vector_db(
+        cls,
+        content: str,
+        rel_path: str,
+        metadata_base: Dict[str, Any],
+        max_chunk_chars: int = 3500,
+    ) -> List[Dict[str, Any]]:
+        """Structure-aware chunker for AOSP build/config files (.bp, .xml, .rc, .mk, .te, .config, .json).
+
+        Keeps chunks within ~3500 chars (~900-1000 tokens for bge-m3) so vector embeddings never
+        silently truncate the lower half of large Android.bp or car_audio_configuration.xml files.
+        """
+        ext = os.path.splitext(rel_path)[1].lower()
+        source_id = metadata_base.get("source_id", "unknown")
+        project = metadata_base.get("project", "aosp_aaos")
+        aosp_ver = metadata_base.get("aosp_version", "")
+        ver_label = aosp_ver.upper() if aosp_ver else "GENERIC"
+        api_lvl = metadata_base.get("api_level") or 0
+        branch = metadata_base.get("branch") or ""
+        clean_rel = rel_path.replace("/", "_").replace("\\", "_").replace(".", "_").replace("-", "_")
+        lines = content.splitlines()
+        total_lines = max(1, len(lines))
+
+        def _make_chunk(idx: int, body: str, s_line: int, e_line: int, ctype: str, sym: str = "") -> Dict[str, Any]:
+            sym_line = f"SYMBOL: {sym}\n" if sym else ""
+            header = (
+                f"PROJECT: {project} | AOSP_VERSION: {ver_label} | API_LEVEL: {api_lvl}\n"
+                f"SOURCE: {metadata_base.get('source_name', source_id)}\n"
+                f"FILE: {rel_path} (Lines {s_line}-{e_line})\n"
+                f"{sym_line}\n"
+            )
+            doc_text = header + body
+            if len(doc_text) > max_chunk_chars + 400:
+                doc_text = doc_text[: max_chunk_chars + 400]
+            meta = dict(metadata_base)
+            meta["project"] = project
+            meta["aosp_version"] = aosp_ver
+            meta["api_level"] = api_lvl if isinstance(api_lvl, int) else 0
+            meta["branch"] = branch
+            meta["chunk_type"] = ctype
+            meta["start_line"] = s_line
+            meta["end_line"] = e_line
+            if sym:
+                meta["symbol_name"] = sym[:180]
+            safe_sym = re.sub(r"[^a-zA-Z0-9_]+", "_", sym).strip("_")[:40] if sym else ""
+            cid = f"skill_{source_id}_{clean_rel}_cfg_{idx}" + (f"_{safe_sym}" if safe_sym else "")
+            return {"id": cid, "document": doc_text, "metadata": meta}
+
+        # 1. Android.bp (Soong): split by top-level module blocks (`<type> { ... }`)
+        if ext == ".bp":
+            blocks: List[Tuple[int, int, str, str]] = []  # (start_line, end_line, symbol, text)
+            mod_re = re.compile(r"^\s*([a-zA-Z0-9_]+)\s*\{")
+            name_re = re.compile(r'\bname\s*:\s*"([^"]+)"')
+            i = 0
+            while i < len(lines):
+                m = mod_re.match(lines[i])
+                if not m:
+                    i += 1
+                    continue
+                mod_type = m.group(1)
+                start_i = i
+                depth = 0
+                j = i
+                while j < len(lines):
+                    depth += lines[j].count("{") - lines[j].count("}")
+                    if depth <= 0:
+                        break
+                    j += 1
+                end_i = min(len(lines) - 1, j)
+                blk_text = "\n".join(lines[start_i : end_i + 1])
+                nm = name_re.search(blk_text)
+                sym = f"{nm.group(1)} ({mod_type})" if nm else mod_type
+                blocks.append((start_i + 1, end_i + 1, sym, blk_text))
+                i = end_i + 1
+            if blocks and (len(content) > max_chunk_chars or len(blocks) >= 2):
+                out: List[Dict[str, Any]] = []
+                for idx, (sl, el, sym, txt) in enumerate(blocks):
+                    out.append(_make_chunk(idx, txt, sl, el, "soong_module", sym))
+                return out
+
+        # 2. Android init .rc: split by top-level `service <name>` / `on <trigger>` sections
+        if ext == ".rc" and len(content) > max_chunk_chars:
+            rc_re = re.compile(r"^(service|on)\s+(.+)$")
+            sections: List[Tuple[int, int, str, str]] = []
+            cur_start = 0
+            cur_sym = ""
+            for idx_l, ln in enumerate(lines):
+                m = rc_re.match(ln.strip())
+                if m and not ln.startswith((" ", "\t")):
+                    if idx_l > cur_start and cur_sym:
+                        sections.append((cur_start + 1, idx_l, cur_sym, "\n".join(lines[cur_start:idx_l])))
+                    cur_start = idx_l
+                    cur_sym = f"{m.group(1)} {m.group(2).split()[0]}"
+            if cur_sym and cur_start < len(lines):
+                sections.append((cur_start + 1, len(lines), cur_sym, "\n".join(lines[cur_start:])))
+            if len(sections) >= 2:
+                return [_make_chunk(i, txt, sl, el, "init_rc_block", sym) for i, (sl, el, sym, txt) in enumerate(sections)]
+
+        # 3. Small file: keep intact as 1 chunk
+        if len(content) <= max_chunk_chars:
+            return [_make_chunk(0, content, 1, total_lines, "config_file")]
+
+        # 4. Large XML / .mk / .te / .config / .json: split cleanly on closing-tag or line boundaries
+        close_tag_re = re.compile(r"</[a-zA-Z0-9_:\-]+>\s*$")
+        chunks: List[Dict[str, Any]] = []
+        buf: List[str] = []
+        buf_chars = 0
+        start_ln = 1
+        ctype = "xml_block" if ext == ".xml" else "config_range"
+        for ln_no, ln in enumerate(lines, 1):
+            buf.append(ln)
+            buf_chars += len(ln) + 1
+            at_boundary = (
+                bool(close_tag_re.search(ln))
+                if ext == ".xml"
+                else (not ln.strip())
+            )
+            if buf_chars >= max_chunk_chars or (buf_chars >= int(max_chunk_chars * 0.72) and at_boundary):
+                chunks.append(_make_chunk(len(chunks), "\n".join(buf), start_ln, ln_no, ctype))
+                buf = []
+                buf_chars = 0
+                start_ln = ln_no + 1
+        if buf:
+            chunks.append(_make_chunk(len(chunks), "\n".join(buf), start_ln, total_lines, ctype))
+        return chunks

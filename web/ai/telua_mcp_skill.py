@@ -1891,6 +1891,7 @@ SKILL_IGNORE_DIRS = {
 }
 SKILL_CODE_EXTS = {".java", ".kt", ".kts", ".c", ".cpp", ".cc", ".cxx", ".h", ".hpp",
                    ".py", ".js", ".ts", ".rs", ".go", ".aidl"}
+SKILL_CONFIG_EXTS = {".bp", ".xml", ".rc", ".mk", ".te", ".config", ".json"}
 # Bump whenever CodeStructureEngine chunking logic improves so incremental sync
 # automatically re-chunks existing code files and replaces stale/mislabelled chunks.
 CHUNKER_VERSION = 2
@@ -3134,6 +3135,10 @@ def _run_sync_pipeline(
         if ext in SKILL_CODE_EXTS:
             # AST / Structure-Aware Semantic Chunking for source code
             chunks = CodeStructureEngine.chunk_code_for_vector_db(content, rel, metadata, max_chunk_chars=4000)
+            return [(ch["id"], ch["document"], ch["metadata"]) for ch in chunks]
+        if ext in SKILL_CONFIG_EXTS:
+            # Structure-aware chunking for AOSP build/config files (.bp, .xml, .rc, .mk, .te, .config, .json)
+            chunks = CodeStructureEngine.chunk_config_for_vector_db(content, rel, metadata, max_chunk_chars=3500)
             return [(ch["id"], ch["document"], ch["metadata"]) for ch in chunks]
         # Section-chunk AI.md by '## ' headings so search_knowledge pulls only the relevant CLI section (~200-400 tokens)
         if s_id == "telua_cli_ref" and "\n## " in content:

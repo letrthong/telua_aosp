@@ -3943,6 +3943,63 @@ esac
         embeddings.set_sync_cancel_flag(False)
         self.assertFalse(embeddings.is_sync_cancelled())
 
+    def test_aosp_config_chunker_bp_xml_rc_and_te(self):
+        """CodeStructureEngine.chunk_config_for_vector_db splits Android.bp, large XML, init .rc, and keeps small .te intact."""
+        web_dir = str(REPO_ROOT / "web")
+        if web_dir not in sys.path:
+            sys.path.insert(0, web_dir)
+        from ai.code_structure_engine import CodeStructureEngine
+
+        meta = {"source_id": "aosp_src", "source_name": "AOSP", "project": "aosp_aaos", "aosp_version": "a16", "api_level": 36}
+
+        # 1. Android.bp with 2 modules -> 2 soong_module chunks with module names
+        bp_text = (
+            'java_library {\n'
+            '    name: "car-audio-lib",\n'
+            '    srcs: ["src/**/*.java"],\n'
+            '}\n\n'
+            'android_app {\n'
+            '    name: "CarServiceApp",\n'
+            '    static_libs: ["car-audio-lib"],\n'
+            '}\n'
+        )
+        bp_chunks = CodeStructureEngine.chunk_config_for_vector_db(bp_text, "packages/services/Car/Android.bp", meta)
+        self.assertEqual(len(bp_chunks), 2)
+        self.assertEqual(bp_chunks[0]["metadata"]["chunk_type"], "soong_module")
+        self.assertEqual(bp_chunks[0]["metadata"]["symbol_name"], "car-audio-lib (java_library)")
+        self.assertEqual(bp_chunks[1]["metadata"]["symbol_name"], "CarServiceApp (android_app)")
+
+        # 2. Large XML (> 3500 chars) -> multiple xml_block chunks covering the full file (no 15K tail loss)
+        xml_zones = "\n".join(
+            f'  <zone name="zone_{i}" isPrimary="{"true" if i == 0 else "false"}">\n'
+            f'    <volumeGroups><group><device address="bus{i:03d}_media"/></group></volumeGroups>\n'
+            f'  </zone>'
+            for i in range(45)
+        )
+        xml_text = f"<carAudioConfiguration version=\"2\">\n{xml_zones}\n</carAudioConfiguration>\n"
+        xml_chunks = CodeStructureEngine.chunk_config_for_vector_db(xml_text, "audio/car_audio_configuration.xml", meta, max_chunk_chars=1800)
+        self.assertGreaterEqual(len(xml_chunks), 2)
+        self.assertEqual(xml_chunks[0]["metadata"]["chunk_type"], "xml_block")
+        self.assertTrue(any("bus044_media" in c["document"] for c in xml_chunks), "Tail XML zone must not be truncated")
+
+        # 3. Large init .rc -> split by service / on blocks
+        rc_text = (
+            "on boot\n" + "    mkdir /data/vendor/audio 0770 system audio\n" * 40 + "\n"
+            "service vendor.audio-hal /vendor/bin/hw/android.hardware.audio.service\n"
+            + "    class hal\n" * 40
+        )
+        rc_chunks = CodeStructureEngine.chunk_config_for_vector_db(rc_text, "init/init.car.rc", meta, max_chunk_chars=1200)
+        self.assertEqual(len(rc_chunks), 2)
+        self.assertEqual(rc_chunks[0]["metadata"]["chunk_type"], "init_rc_block")
+        self.assertEqual(rc_chunks[0]["metadata"]["symbol_name"], "on boot")
+        self.assertEqual(rc_chunks[1]["metadata"]["symbol_name"], "service vendor.audio-hal")
+
+        # 4. Small .te SELinux policy -> single intact config_file chunk
+        te_text = "allow carservice_app hal_audio_default:binder call;\n"
+        te_chunks = CodeStructureEngine.chunk_config_for_vector_db(te_text, "sepolicy/carservice.te", meta)
+        self.assertEqual(len(te_chunks), 1)
+        self.assertEqual(te_chunks[0]["metadata"]["chunk_type"], "config_file")
+
 
 if __name__ == "__main__":
     unittest.main()
