@@ -1047,13 +1047,16 @@ function renderAIMcpSourcesList() {
       ? `<span class="chip ok" style="font-size:10px;padding:1px 6px;">${s.count || 0} skills</span>`
       : `<span class="chip err" style="font-size:10px;padding:1px 6px;" title="${esc(s.resolved_path || 'Directory not found on disk')}">⚠️ Directory not found</span>`;
     const syncSt = String(s.sync_status || (s.vectordb_exists ? "READY" : "NOT_SYNCED")).toUpperCase();
+    const syncInterrupted = Boolean(s.sync_interrupted);
     const syncBadge = syncSt === "IS_SYNC"
       ? `<span class="chip mono" style="font-size:9.5px;padding:1px 6px;color:#e3b341;background:rgba(227,179,65,0.14);border:1px solid rgba(227,179,65,0.4);" title="Currently syncing / regenerating into VectorDB">🔄 IS_SYNC</span>`
-      : (syncSt === "READY"
-        ? `<span class="chip mono" style="font-size:9.5px;padding:1px 6px;color:#3fb950;background:rgba(63,185,80,0.12);border:1px solid rgba(63,185,80,0.35);" title="Synced and ready for VectorDB & MCP queries">🟢 READY</span>`
-        : (syncSt === "ERROR"
-          ? `<span class="chip mono" style="font-size:9.5px;padding:1px 6px;color:#f85149;background:rgba(248,81,73,0.12);border:1px solid rgba(248,81,73,0.35);" title="Last sync failed — click 🔄 to regenerate">🔴 ERROR</span>`
-          : `<span class="chip mono" style="font-size:9.5px;padding:1px 6px;opacity:0.75;" title="Not yet synced into VectorDB">⚪ NOT_SYNCED</span>`));
+      : (syncSt === "READY" && syncInterrupted
+        ? `<span class="chip mono" style="font-size:9.5px;padding:1px 6px;color:#d29922;background:rgba(210,153,34,0.14);border:1px solid rgba(210,153,34,0.4);" title="Last sync was cancelled/aborted mid-way — old chunks are still queryable but this source is stale. Run 🔄 Sync to ChromaDB to finish indexing.">🟡 PARTIAL</span>`
+        : (syncSt === "READY"
+          ? `<span class="chip mono" style="font-size:9.5px;padding:1px 6px;color:#3fb950;background:rgba(63,185,80,0.12);border:1px solid rgba(63,185,80,0.35);" title="Synced and ready for VectorDB & MCP queries">🟢 READY</span>`
+          : (syncSt === "ERROR"
+            ? `<span class="chip mono" style="font-size:9.5px;padding:1px 6px;color:#f85149;background:rgba(248,81,73,0.12);border:1px solid rgba(248,81,73,0.35);" title="Last sync failed — click 🔄 to regenerate">🔴 ERROR</span>`
+            : `<span class="chip mono" style="font-size:9.5px;padding:1px 6px;opacity:0.75;" title="Not yet synced into VectorDB">⚪ NOT_SYNCED</span>`)));
     const gitLink = s.repo_url
       ? `<a href="${esc(s.repo_url)}" target="_blank" style="color:var(--accent);font-size:11px;text-decoration:none;" title="Open Git repo">↗ Git</a>`
       : '';

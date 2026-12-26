@@ -1715,6 +1715,12 @@ def serialize_mcp_source(s: dict, count_map: dict = None, disk_usage: dict = Non
 
     saved_parts_map = get_mcp_skill_state().get("source_shard_parts") or {}
     saved_parts = int(saved_parts_map.get(s["id"]) or 0) if isinstance(saved_parts_map, dict) else 0
+    # Sources listed in interrupted_sync_sources had their last sync cancelled/aborted
+    # mid-way (partial chunks only). They stay queryable but their index is stale until
+    # the next resume sync finishes them — surfaced so the UI can show a warning badge.
+    _state_snapshot = get_mcp_skill_state()
+    _interrupted_ids = _state_snapshot.get("interrupted_sync_sources") or []
+    is_sync_interrupted = bool(s["id"] and isinstance(_interrupted_ids, list) and s["id"] in _interrupted_ids)
     shard_parts_count = len(part_keys) if len(part_keys) > 1 else (saved_parts if saved_parts > 1 else 1)
     ready_parts_count = sum(
         1 for pk in part_keys
@@ -1762,6 +1768,7 @@ def serialize_mcp_source(s: dict, count_map: dict = None, disk_usage: dict = Non
         "id": s["id"],
         "name": s["name"],
         "sync_status": eff_sync_status,
+        "sync_interrupted": is_sync_interrupted,
         "is_git_repo": is_git_repo,
         "repo_url": s.get("repo_url", ""),
         "local_path": s.get("local_path", ""),
