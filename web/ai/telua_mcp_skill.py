@@ -1622,7 +1622,7 @@ def check_matching_sources_sync_status(
                 k.endswith(f"::{sid}") and int((v or {}).get("chunks") or 0) > 0
                 for k, v in per_source.items()
             )
-            st = _resolve_effective_source_sync_status(sid, statuses.get(sid), has_chunks)
+            st = get_source_sync_status(sid, has_data=has_chunks)
             entry = {"id": sid, "name": str(s.get("name") or sid), "status": st}
             if st == SOURCE_SYNC_IS_SYNC:
                 out["syncing"].append(entry)
@@ -1726,11 +1726,9 @@ def serialize_mcp_source(s: dict, count_map: dict = None, disk_usage: dict = Non
     src_size_h = _format_bytes(src_size_b) if src_size_b > 0 else ""
     eff_count = (count_map or {}).get(s["id"], 0) or int(src_sz.get("files") or 0)
 
-    saved_statuses = get_source_sync_statuses()
-    eff_sync_status = _resolve_effective_source_sync_status(
+    eff_sync_status = get_source_sync_status(
         s["id"],
-        saved_statuses.get(s["id"]),
-        bool(indexed_chunks > 0 or any_vdb_exists),
+        has_data=bool(indexed_chunks > 0 or any_vdb_exists),
     )
 
     is_git_repo = bool(str(s.get("repo_url") or "").strip())
@@ -3085,9 +3083,7 @@ def _run_sync_pipeline(
                 src_marked_active.add(sid)
                 newly = True
         if newly:
-            with _SYNC_STATE_LOCK:
-                _ACTIVE_SYNCING_SOURCES.add(sid)
-            set_source_sync_statuses({sid: SOURCE_SYNC_IS_SYNC})
+            set_source_sync_status(sid, SOURCE_SYNC_IS_SYNC)
 
     def _maybe_finish_source(sid: str) -> None:
         if not sid:
@@ -3104,10 +3100,8 @@ def _run_sync_pipeline(
                 finished = True
                 written_sh = sorted(src_written_shards.get(sid) or ())
         if finished:
-            with _SYNC_STATE_LOCK:
-                _ACTIVE_SYNCING_SOURCES.discard(sid)
             if not stopped():
-                set_source_sync_statuses({sid: SOURCE_SYNC_READY})
+                set_source_sync_status(sid, SOURCE_SYNC_READY)
                 if sid in new_snapshots:
                     try:
                         snaps_cur = get_source_snapshots()
@@ -3120,12 +3114,10 @@ def _run_sync_pipeline(
                         checkpoint_hashes(force=True)
                     except Exception:
                         pass
-                try:
-                    from .agent_tools import invalidate_search_knowledge_cache
-                    invalidate_search_knowledge_cache()
-                except Exception:
-                    pass
                 _prog_event(f"✅ Source READY: {sid}")
+            else:
+                with _SYNC_STATE_LOCK:
+                    _ACTIVE_SYNCING_SOURCES.discard(sid)
                 # Build BM25s immediately for this source's shards instead of waiting for remaining large sources
                 if written_sh:
                     warm_async = getattr(vdb, "warmup_bm25_snapshots_async", None)
@@ -3998,9 +3990,7 @@ def reindex_mcp_source(source_key: str, collection_name: str = "telua_knowledge"
             save_source_snapshots(snaps)
     except Exception:
         pass
-    set_source_sync_statuses({target["id"]: SOURCE_SYNC_IS_SYNC})
-    with _SYNC_STATE_LOCK:
-        _ACTIVE_SYNCING_SOURCES.add(target["id"])
+    set_source_sync_status(target["id"], SOURCE_SYNC_IS_SYNC)
     res = start_sync_job(
         collection_name=collection_name,
         incremental=False,
