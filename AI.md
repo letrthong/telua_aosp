@@ -45,9 +45,11 @@ When assisting a developer, **ALWAYS prefer using `telua` (or `./build_apk.sh`) 
 │   │   ├── telua_web_bugs.py # 5-stage Bugs & in-memory Logcat OK-vs-FAIL diff triage + Sphinx .rst export
 │   │   ├── ai_gerrit.py      # Remote Gerrit HTTPS client with plain multi-line .diff/.txt disk cache & pagination
 │   │   ├── code_structure_engine.py # Lexical brace-depth & AST chunker (Java/C++/Python + tiny-method coalescing)
-│   │   ├── db/               # Sharded ChromaDB + BM25s RRF + reader-priority + thread-local ONNX embeddings + Weaviate
-│   │   └── telua_mcp_skill.py # Multi-source MCP skills & RAM-aware adaptive VectorDB synchronizer (4G–320G+)
+│   │   ├── db/               # Sharded ChromaDB + BM25s RRF + non-blocking busy-part skip + thread-local ONNX embeddings + Weaviate
+│   │   ├── ai_log.py         # Rotating debug logger (`logs/telua_ai_debug.log`, 5 MB x 3 backups, git-ignored)
+│   │   └── telua_mcp_skill.py # Multi-source MCP skills, Auto-Split (`__p1..__pN`), Adaptive Subfolder Split (`📂`) & RAM-aware sync (4G–320G+)
 │   └── static/               # Web frontend UI (HTML, CSS, vanilla JS tabs)
+├── logs/                     # Runtime debug logs (`telua_ai_debug.log`, `telua_web.log` — git-ignored)
 ├── ai_agent/data/            # Persistent sharded ChromaDB/BM25s (`shards/`) & Gerrit disk cache (`gerrit_cache/`, git-ignored)
 ├── repos/                    # External cloned MCP skills repositories (git-ignored, e.g. claude-code-java)
 ├── requirements.txt          # Python dependencies (cryptography, flask, sphinx, chromadb)
@@ -257,9 +259,20 @@ To prevent runaway token costs and infinite agent loops:
   - Public sources are tracked in `config/ai_agent/mcp_skills_config.json` for team collaboration.
   - Private sources are isolated in `config/overlay/ai_agent/mcp_skills_private.json` (`.gitignore`), preventing NDA/proprietary leakage.
   - Web UI allows toggling visibility directly with a single click.
-* **Source-as-Code Vector DB & Incremental Hashing:**
-  - `ai_agent/data/chroma.sqlite3` is kept in `.gitignore` to prevent binary repository bloat and Git merge conflicts.
-  - Incremental MD5 hashing (`mcp_skills_hashes.json`) ensures previously indexed public skills are **skipped without redundant re-creation**.
+* **Source-as-Code Vector DB, Auto-Split Sharding & Adaptive Subfolder Splitting:**
+  - `ai_agent/data/shards/` is kept in `.gitignore` to prevent binary repository bloat and Git merge conflicts.
+  - **3-Layer Incremental Skip**: Git Fast-Path (unchanged clean `HEAD`) → per-subfolder `(mtime, size)` snapshot (`mcp_skills_snapshots.json`) → MD5 hash (`mcp_skills_hashes_*.json`).
+  - **Auto-Split Sharding (`__p1..__pN`, default `> 30 MB`)**: large sources (e.g. 300 MB `frameworks/base`) automatically split into isolated part shards (`<project>__<version>__p1..__pN`) and sync part-by-part:
+    - Finished parts **preserve their hashes** on incremental sync / resume (only truly empty parts with 0 chunks on disk are re-indexed).
+    - During active sync, `ChromaVectorDB.query()` uses a **non-blocking 0.25s lock skip** on the single busy writing part so all other finished parts answer immediately in `< 1s`.
+    - Single-source **Regenerate** (`POST /api/ai/mcp/sources/<key>/reindex`) purges in the background (returns `202` immediately), updates `IS_SYNC` → `READY` live, and scopes post-sync BM25s warmup to ONLY the regenerated shard(s).
+  - **Adaptive Subfolder Splitting (`📂` button on each source card / `GET /api/ai/mcp/sources/<key>/folders?target_mb=0`)**:
+    - Single-pass tree scan (`_adaptive_split_folder_tree`) with auto-relative target `clamp(total_bytes / 6, 15 MB .. 60 MB)` (or `Top-level only` / `~20 / 40 / 60 MB`).
+    - Automatically unwraps single-child wrapper chains (e.g. `services/core/java/com/android/server/{wm,am,audio}`) so users can inspect per-folder status/size and split selected folders into independent Knowledge Sources without rigid 30 MB cuts.
+  - **Per-Source Sync Date & Rotating Debug Logs (`logs/`, git-ignored)**:
+    - Each Knowledge Source tracks `last_synced_at` (updated only when that source actually writes chunks).
+    - `logs/telua_ai_debug.log` (5 MB × 3 rotating via `web/ai/ai_log.py`) records `[API 500]` tracebacks, `[Slow API]` (`>= 2s`), `[Telua Purge]`, `[Telua Sync]` (`START / EVICT_HASHES / SOURCE_ENTER / SOURCE_PLAN / PART_ENQUEUE / PART_DONE / PROGRESS / LOOP_WARNING / STALL_WARNING / DONE`), and `[Telua BM25s]`.
+    - `logs/telua_web.log` captures unbuffered (`python -u`) Flask server stdout/stderr (`tel web log`).
 * **Symmetric Read & Write Embedding Model (`all-MiniLM-L6-v2`):**
   - Uses the default local ONNX embedding model (384 dimensions, ~80 MB) on CPU (~5 ms inference).
   - Cost is $0 and runs 100% offline without API tokens.
