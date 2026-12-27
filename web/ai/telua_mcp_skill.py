@@ -3109,25 +3109,40 @@ def _run_sync_pipeline(
                         }
                         if empty_part_keys:
                             pfx_s = f"skill_{sid}_"
+                            evicted_p = 0
                             for hk in [
                                 k for k, v in previous_hashes.items()
                                 if k.startswith(pfx_s) and isinstance(v, dict) and str(v.get("k") or "") in empty_part_keys
                             ]:
                                 previous_hashes.pop(hk, None)
+                                evicted_p += 1
+                            if evicted_p:
+                                _log.warning(
+                                    "[Telua Sync] EVICT_HASHES source=%s empty_parts=%s evicted=%d",
+                                    sid, sorted(empty_part_keys), evicted_p,
+                                )
                 else:
                     sk = _shard_key(src.get("project"), src.get("aosp_version"))
                     if shard_actual_sources.get(sk, {}).get(sid, 0) <= 0:
                         missing_prefixes.append(f"skill_{sid}_")
             if missing_prefixes:
                 pfx_t = tuple(missing_prefixes)
+                evicted_all = 0
                 for k in [hk for hk in previous_hashes if hk.startswith(pfx_t)]:
                     previous_hashes.pop(k, None)
+                    evicted_all += 1
+                if evicted_all:
+                    _log.warning(
+                        "[Telua Sync] EVICT_HASHES prefixes=%s evicted=%d (0 chunks on disk)",
+                        missing_prefixes, evicted_all,
+                    )
         except Exception:
             pass
 
     current_hashes = dict(previous_hashes)                    # guarded by hash_lock across shard writers
     hash_lock = threading.Lock()
     last_hash_save = [time.time()]
+    _last_prog_sig = [(-1, -1, 0)]  # (files_processed, chunks_written, stall_streak)
 
     _prog_set(
         phase="indexing",
@@ -3185,9 +3200,26 @@ def _run_sync_pipeline(
                     with _SYNC_STATE_LOCK:
                         fp_n = _SYNC_PROGRESS.get("files_processed", 0)
                         fd_n = _SYNC_PROGRESS.get("files_discovered", 0)
+                        fi_n = _SYNC_PROGRESS.get("files_indexed", 0)
+                        fs_n = _SYNC_PROGRESS.get("files_skipped", 0)
                         cw_n = _SYNC_PROGRESS.get("chunks_written", 0)
                         bw_n = _SYNC_PROGRESS.get("batches_written", 0)
-                    _sync_ram_log("PROGRESS", f"files={fp_n}/{fd_n} chunks={cw_n} batches={bw_n}")
+                        cur_src_n = _SYNC_PROGRESS.get("current_source", "")
+                    _sync_ram_log(
+                        "PROGRESS",
+                        f"files={fp_n}/{fd_n} indexed={fi_n} skipped={fs_n} chunks={cw_n} batches={bw_n} src={cur_src_n!r}",
+                    )
+                    prev_fp, prev_cw, streak = _last_prog_sig[0]
+                    if fp_n == prev_fp and cw_n == prev_cw:
+                        streak += 1
+                        if streak >= 2:
+                            _log.warning(
+                                "[Telua Sync] STALL_WARNING no progress for %d checkpoints (files=%d/%d chunks=%d src=%r)",
+                                streak, fp_n, fd_n, cw_n, cur_src_n,
+                            )
+                    else:
+                        streak = 0
+                    _last_prog_sig[0] = (fp_n, cw_n, streak)
 
     # ---------------- walker ----------------
     try:
@@ -3314,6 +3346,7 @@ def _run_sync_pipeline(
                 for wset in src_written_shards.values():
                     wset.discard(part_s_key)
         if should_warm and not stopped():
+            _log.info("[Telua Sync] PART_DONE part=%s", part_s_key)
             trigger_bm25s_sync(
                 vdb,
                 collection_name=collection_name,
@@ -3363,6 +3396,11 @@ def _run_sync_pipeline(
                         source_is_ready=is_ready_prev,
                         cur_exts_sig=cur_exts_sig,
                     )
+                )
+
+                _log.info(
+                    "[Telua Sync] SOURCE_ENTER sid=%s parts=%d incremental=%s allow_snap=%s prev_status=%s has_hashes=%s has_retry=%s",
+                    sid, cur_parts, incremental, allow_snap, prev_sync_statuses.get(sid, ""), has_any_h, has_retry_h,
                 )
 
                 # Layer 1: Git Fast-Path (~50 ms) — skip whole clean repo if HEAD is unchanged
@@ -3431,18 +3469,34 @@ def _run_sync_pipeline(
                         f"🧩 {sid}: syncing {len(to_enqueue):,} file(s) part-by-part across {cur_parts} shards "
                         f"(__p1..__p{cur_parts})"
                     )
+                _log.info(
+                    "[Telua Sync] SOURCE_PLAN sid=%s total=%d skipped_dirs=%d skipped_files=%d to_enqueue=%d parts=%d",
+                    sid, s_files, skipped_dirs, skipped_files_fast, len(to_enqueue), cur_parts,
+                )
 
                 prev_part_key = ""
+                enqueued_doc_ids: set = set()
+                dup_logged = 0
                 for full, rel, ext, size, mtime in to_enqueue:
+                    if sid:
+                        _did_chk = _skill_doc_id(sid, rel)
+                        if _did_chk in enqueued_doc_ids:
+                            dup_logged += 1
+                            if dup_logged <= 5:
+                                _log.warning("[Telua Sync] LOOP_WARNING duplicate enqueue sid=%s rel=%s", sid, rel)
+                            continue
+                        enqueued_doc_ids.add(_did_chk)
                     cur_part_key = ""
                     if cur_parts > 1:
                         p_idx_w = _shard_part_for_path(rel, cur_parts)
                         cur_part_key = _shard_key(src.get("project"), src.get("aosp_version"), part=p_idx_w)
-                        if prev_part_key and cur_part_key != prev_part_key:
-                            with src_track_lock:
-                                part_enqueue_done[prev_part_key] = True
-                            _maybe_warm_finished_part(prev_part_key)
-                        prev_part_key = cur_part_key
+                        if cur_part_key != prev_part_key:
+                            if prev_part_key:
+                                with src_track_lock:
+                                    part_enqueue_done[prev_part_key] = True
+                                _maybe_warm_finished_part(prev_part_key)
+                            _log.info("[Telua Sync] PART_ENQUEUE sid=%s part=%s/%d", sid, cur_part_key, cur_parts)
+                            prev_part_key = cur_part_key
                     if sid:
                         with src_track_lock:
                             src_pending[sid] = src_pending.get(sid, 0) + 1
