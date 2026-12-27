@@ -3666,6 +3666,35 @@
                 style="max-height:200px;overflow-y:auto;margin-top:6px;font-size:11px;font-family:var(--mono);padding:6px;background:var(--bg);border:1px solid var(--border);border-radius:6px;">
               </div>
             </details>
+
+            <!-- MCP Server Quick Check & IDE Client Helper -->
+            <div id="ai-mcp-quick-check-box"
+              style="margin-top:10px;padding:10px 12px;border:1px solid var(--border);border-radius:8px;background:rgba(56,139,253,0.04);">
+              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
+                <span style="font-size:11.5px;font-weight:600;color:var(--text);">🔌 HTTP MCP Quick Check &amp; IDE Connect</span>
+                <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
+                  <a id="ai-mcp-endpoint-url" href="/mcp" target="_blank" rel="noopener noreferrer" class="mono" style="font-size:10.5px;padding:2px 6px;background:var(--bg);border:1px solid var(--border);border-radius:4px;color:#79c0ff;text-decoration:none;" title="Open HTTP MCP endpoint in a new tab">/mcp ↗</a>
+                  <button type="button" class="btn btn-xs ghost" id="btn-ai-mcp-copy-url" title="Copy HTTP MCP URL">📋 Copy URL</button>
+                  <button type="button" class="btn btn-xs ghost" id="btn-ai-mcp-copy-json" title="Copy mcp.json snippet for VS Code / Cursor / Claude Code">📋 Copy IDE JSON</button>
+                </div>
+              </div>
+              <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+                <input type="text" id="ai-mcp-quick-query" class="term-input mono"
+                  style="flex:1;min-width:180px;font-size:11px;padding:5px 8px;"
+                  placeholder="Test query via /mcp (e.g. CarAudioService, audio focus, telua…)">
+                <select id="ai-mcp-quick-mode" class="term-input" style="font-size:10.5px;padding:5px 6px;width:auto;">
+                  <option value="hybrid" selected>Hybrid (Vector+BM25)</option>
+                  <option value="vector">Vector only</option>
+                  <option value="keyword">Keyword (BM25s)</option>
+                </select>
+                <button type="button" class="btn btn-xs primary" id="btn-ai-mcp-quick-test">🧪 Quick Test MCP</button>
+              </div>
+              <div class="meta" style="font-size:10px;margin-top:5px;">
+                Compatible with <b>VS Code (Copilot Agent)</b>, <b>Cursor</b>, <b>Claude Code</b>, <b>Antigravity</b> · Debug logs: <code>logs/telua_ai_debug.log</code> &amp; <code>logs/telua_web.log</code>
+              </div>
+              <pre id="ai-mcp-quick-test-result" class="mono hidden"
+                style="margin:7px 0 0;padding:8px 10px;font-size:10.5px;line-height:1.45;max-height:190px;overflow-y:auto;background:var(--bg);border:1px solid var(--border);border-radius:6px;color:var(--text);white-space:pre-wrap;"></pre>
+            </div>
           </div>
 
           <!-- Sub-pane 2: Git / GitHub Private Repo Access (PAT) -->

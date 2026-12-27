@@ -2542,3 +2542,279 @@ async function syncAIMcpTrelloToTasks() {
     if (btn) { btn.disabled = false; btn.textContent = "📋 Sync to Tasks"; }
   }
 }
+
+/* ---------------- HTTP MCP Quick Check & IDE Helper ---------------- */
+(function _initAIMcpQuickCheck() {
+  const _mcpUrl = () => `${window.location.origin}/mcp`;
+
+  const _syncUrlBadge = () => {
+    const el = $("#ai-mcp-endpoint-url");
+    if (el) {
+      const u = _mcpUrl();
+      el.textContent = `${u} ↗`;
+      if (el.tagName === "A") el.href = u;
+    }
+  };
+
+  const _copyText = async (txt, okTitle) => {
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(txt);
+      } else {
+        const ta = document.createElement("textarea");
+        ta.value = txt;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        ta.remove();
+      }
+      toast(okTitle, "Copied to clipboard.", "ok", 2200);
+    } catch (err) {
+      toast("Copy Failed", err?.message || "Clipboard unavailable", "err", 3000);
+    }
+  };
+
+  async function _runQuickMcpTest() {
+    const btn = $("#btn-ai-mcp-quick-test");
+    const out = $("#ai-mcp-quick-test-result");
+    const q = ($("#ai-mcp-quick-query")?.value || "").trim();
+    const mode = $("#ai-mcp-quick-mode")?.value || "hybrid";
+    const url = _mcpUrl();
+    if (!out) return;
+    out.classList.remove("hidden");
+    out.style.color = "var(--muted)";
+    out.textContent = `⏳ Testing HTTP MCP at ${url}…`;
+    if (btn) { btn.disabled = true; btn.textContent = "⏳ Testing…"; }
+
+    const _rpc = async (payload, sid) => {
+      const hdrs = { "Content-Type": "application/json", "Accept": "application/json, text/event-stream" };
+      if (sid) hdrs["Mcp-Session-Id"] = sid;
+      const t0 = performance.now();
+      const resp = await fetch(url, { method: "POST", headers: hdrs, body: JSON.stringify(payload), cache: "no-store" });
+      const ms = Math.round(performance.now() - t0);
+      const nextSid = resp.headers.get("Mcp-Session-Id") || sid || "";
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok || data.error) {
+        throw new Error(data?.error?.message || `HTTP ${resp.status}`);
+      }
+      return { data, ms, sid: nextSid };
+    };
+
+    try {
+      // 1. Handshake
+      const initR = await _rpc({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "initialize",
+        params: { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "telua-web-quick-check", version: "1.0" } },
+      });
+      const sid = initR.sid;
+      const proto = initR.data?.result?.protocolVersion || "ok";
+      const srvName = initR.data?.result?.serverInfo?.name || "telua-vectordb";
+
+      // 2. vectordb_status
+      const stR = await _rpc({
+        jsonrpc: "2.0",
+        id: 2,
+        method: "tools/call",
+        params: { name: "vectordb_status", arguments: {} },
+      }, sid);
+      const stTxt = stR.data?.result?.content?.[0]?.text || "";
+      const stPreview = stTxt.split("\n").slice(0, 6).join("\n");
+
+      const lines = [
+        `✅ MCP Handshake OK (${initR.ms} ms) — ${srvName} [protocol ${proto}]`,
+        `✅ vectordb_status OK (${stR.ms} ms):`,
+        stPreview,
+      ];
+
+      // 3. Optional search_vectordb test
+      const effQuery = q || "CarAudioService";
+      const srR = await _rpc({
+        jsonrpc: "2.0",
+        id: 3,
+        method: "tools/call",
+        params: { name: "search_vectordb", arguments: { query: effQuery, search_mode: mode, n_results: 3 } },
+      }, sid);
+      const srTxt = srR.data?.result?.content?.[0]?.text || "(empty)";
+      const srHeader = srTxt.split("\n").slice(0, 8).join("\n");
+      lines.push("", `🔎 search_vectordb("${effQuery}", mode=${mode}) OK (${srR.ms} ms):`, srHeader);
+
+      // Clean up session
+      if (sid) {
+        fetch(url, { method: "DELETE", headers: { "Mcp-Session-Id": sid } }).catch(() => { });
+      }
+
+      out.style.color = "var(--text)";
+      out.textContent = lines.join("\n");
+      toast("MCP Quick Test OK ✅", `Handshake ${initR.ms}ms · Search ${srR.ms}ms`, "ok", 3000);
+    } catch (err) {
+      out.style.color = "#f85149";
+      out.textContent = `❌ MCP Quick Test Failed: ${err?.message || err}\nEndpoint: ${url}`;
+      toast("MCP Test Failed ❌", err?.message || String(err), "err", 4500);
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = "🧪 Quick Test MCP"; }
+    }
+  }
+
+  document.addEventListener("DOMContentLoaded", () => {
+    _syncUrlBadge();
+    $("#btn-ai-mcp-copy-url")?.addEventListener("click", () => _copyText(_mcpUrl(), "MCP URL Copied 📋"));
+    $("#btn-ai-mcp-copy-json")?.addEventListener("click", () => {
+      const cfg = JSON.stringify({
+        mcpServers: {
+          "telua-vectordb": {
+            type: "http",
+            url: _mcpUrl(),
+          },
+        },
+      }, null, 2);
+      _copyText(cfg, "IDE MCP JSON Copied 📋");
+    });
+    $("#btn-ai-mcp-quick-test")?.addEventListener("click", _runQuickMcpTest);
+    $("#ai-mcp-quick-query")?.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        _runQuickMcpTest();
+      }
+    });
+  });
+})();
+
+/* ---------------- HTTP MCP Quick Check & IDE Helper ---------------- */
+(function _initAIMcpQuickCheck() {
+  const _mcpUrl = () => `${window.location.origin}/mcp`;
+
+  const _syncUrlBadge = () => {
+    const el = $("#ai-mcp-endpoint-url");
+    if (el) {
+      const u = _mcpUrl();
+      el.textContent = `${u} ↗`;
+      if (el.tagName === "A") el.href = u;
+    }
+  };
+
+  const _copyText = async (txt, okTitle) => {
+    try {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        await navigator.clipboard.writeText(txt);
+      } else {
+        const ta = document.createElement("textarea");
+        ta.value = txt;
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand("copy");
+        ta.remove();
+      }
+      toast(okTitle, "Copied to clipboard.", "ok", 2200);
+    } catch (err) {
+      toast("Copy Failed", err?.message || "Clipboard unavailable", "err", 3000);
+    }
+  };
+
+  async function _runQuickMcpTest() {
+    const btn = $("#btn-ai-mcp-quick-test");
+    const out = $("#ai-mcp-quick-test-result");
+    const q = ($("#ai-mcp-quick-query")?.value || "").trim();
+    const mode = $("#ai-mcp-quick-mode")?.value || "hybrid";
+    const url = _mcpUrl();
+    if (!out) return;
+    out.classList.remove("hidden");
+    out.style.color = "var(--muted)";
+    out.textContent = `⏳ Testing HTTP MCP at ${url}…`;
+    if (btn) { btn.disabled = true; btn.textContent = "⏳ Testing…"; }
+
+    const _rpc = async (payload, sid) => {
+      const hdrs = { "Content-Type": "application/json", "Accept": "application/json, text/event-stream" };
+      if (sid) hdrs["Mcp-Session-Id"] = sid;
+      const t0 = performance.now();
+      const resp = await fetch(url, { method: "POST", headers: hdrs, body: JSON.stringify(payload), cache: "no-store" });
+      const ms = Math.round(performance.now() - t0);
+      const nextSid = resp.headers.get("Mcp-Session-Id") || sid || "";
+      const data = await resp.json().catch(() => ({}));
+      if (!resp.ok || data.error) {
+        throw new Error(data?.error?.message || `HTTP ${resp.status}`);
+      }
+      return { data, ms, sid: nextSid };
+    };
+
+    try {
+      // 1. Handshake
+      const initR = await _rpc({
+        jsonrpc: "2.0",
+        id: 1,
+        method: "initialize",
+        params: { protocolVersion: "2025-03-26", capabilities: {}, clientInfo: { name: "telua-web-quick-check", version: "1.0" } },
+      });
+      const sid = initR.sid;
+      const proto = initR.data?.result?.protocolVersion || "ok";
+      const srvName = initR.data?.result?.serverInfo?.name || "telua-vectordb";
+
+      // 2. vectordb_status
+      const stR = await _rpc({
+        jsonrpc: "2.0",
+        id: 2,
+        method: "tools/call",
+        params: { name: "vectordb_status", arguments: {} },
+      }, sid);
+      const stTxt = stR.data?.result?.content?.[0]?.text || "";
+      const stPreview = stTxt.split("\n").slice(0, 6).join("\n");
+
+      const lines = [
+        `✅ MCP Handshake OK (${initR.ms} ms) — ${srvName} [protocol ${proto}]`,
+        `✅ vectordb_status OK (${stR.ms} ms):`,
+        stPreview,
+      ];
+
+      // 3. Optional search_vectordb test
+      const effQuery = q || "CarAudioService";
+      const srR = await _rpc({
+        jsonrpc: "2.0",
+        id: 3,
+        method: "tools/call",
+        params: { name: "search_vectordb", arguments: { query: effQuery, search_mode: mode, n_results: 3 } },
+      }, sid);
+      const srTxt = srR.data?.result?.content?.[0]?.text || "(empty)";
+      const srHeader = srTxt.split("\n").slice(0, 8).join("\n");
+      lines.push("", `🔎 search_vectordb("${effQuery}", mode=${mode}) OK (${srR.ms} ms):`, srHeader);
+
+      // Clean up session
+      if (sid) {
+        fetch(url, { method: "DELETE", headers: { "Mcp-Session-Id": sid } }).catch(() => { });
+      }
+
+      out.style.color = "var(--text)";
+      out.textContent = lines.join("\n");
+      toast("MCP Quick Test OK ✅", `Handshake ${initR.ms}ms · Search ${srR.ms}ms`, "ok", 3000);
+    } catch (err) {
+      out.style.color = "#f85149";
+      out.textContent = `❌ MCP Quick Test Failed: ${err?.message || err}\nEndpoint: ${url}`;
+      toast("MCP Test Failed ❌", err?.message || String(err), "err", 4500);
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = "🧪 Quick Test MCP"; }
+    }
+  }
+
+  document.addEventListener("DOMContentLoaded", () => {
+    _syncUrlBadge();
+    $("#btn-ai-mcp-copy-url")?.addEventListener("click", () => _copyText(_mcpUrl(), "MCP URL Copied 📋"));
+    $("#btn-ai-mcp-copy-json")?.addEventListener("click", () => {
+      const cfg = JSON.stringify({
+        mcpServers: {
+          "telua-vectordb": {
+            type: "http",
+            url: _mcpUrl(),
+          },
+        },
+      }, null, 2);
+      _copyText(cfg, "IDE MCP JSON Copied 📋");
+    });
+    $("#btn-ai-mcp-quick-test")?.addEventListener("click", _runQuickMcpTest);
+    $("#ai-mcp-quick-query")?.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") {
+        e.preventDefault();
+        _runQuickMcpTest();
+      }
+    });
+  });
+})();
