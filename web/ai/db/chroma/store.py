@@ -42,6 +42,7 @@ from ..bm25_index import (
     ShardBM25Index,
     merge_hybrid_rrf,
 )
+from ..reranker import candidate_pool_size, rerank_hits
 from ..utils import (
     VDB_SQL_BATCH_SIZE,
     resolve_search_params,
@@ -703,7 +704,7 @@ class ChromaVectorDB(VectorDB):
             return [], []
 
         _mode, eff_alpha, use_vector, use_bm25 = resolve_search_params(search_mode, alpha, query_text)
-        fetch_k = max(n_results * 2, 8) if (use_vector and use_bm25) else n_results
+        fetch_k = max(candidate_pool_size(n_results), n_results * 2, 8) if (use_vector and use_bm25) else n_results
 
         warnings: List[str] = []
         warn_lock = threading.Lock()
@@ -861,7 +862,10 @@ class ChromaVectorDB(VectorDB):
                 bm25_hits = fut_bm25.result()
             self._set_last_query_warnings(warnings)
             if bm25_hits and vec_hits:
-                return merge_hybrid_rrf(vec_hits, bm25_hits, alpha=eff_alpha, n_results=n_results), queried
+                # Wide RRF pool -> second-stage rerank -> top-N (TELUA_RERANK=off keeps pure RRF)
+                pool = candidate_pool_size(n_results)
+                merged = merge_hybrid_rrf(vec_hits, bm25_hits, alpha=eff_alpha, n_results=pool)
+                return rerank_hits(query_text, merged, n_results), queried
             if bm25_hits:
                 return bm25_hits[:n_results], queried
             return vec_hits[:n_results], queried

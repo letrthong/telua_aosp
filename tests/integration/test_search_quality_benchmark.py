@@ -24,6 +24,7 @@ if str(WEB_DIR) not in sys.path:
 
 from ai.code_structure_engine import CodeStructureEngine
 from ai.db.bm25_index import ShardBM25Index, merge_hybrid_rrf
+from ai.db.reranker import candidate_pool_size, rerank_hits
 
 # ------------------------------------------------------------------------------
 # Realistic 15-file multi-language AOSP/AAOS & Embedded engineering corpus
@@ -403,6 +404,12 @@ class TestSearchQualityBenchmark(unittest.TestCase):
                     if mode == "hybrid":
                         vec_hits = _cosine_bow_vector_hits(query, all_chunks, n_results=10)
                         top5 = merge_hybrid_rrf(vec_hits, bm25_hits, alpha=0.5, n_results=5)
+                    elif mode == "rerank":
+                        # Same wiring as ChromaVectorDB._query_impl: wide RRF pool -> rerank -> top-5
+                        bm25_hits = bm25.query(query_text=query, n_results=20)
+                        vec_hits = _cosine_bow_vector_hits(query, all_chunks, n_results=20)
+                        pool = merge_hybrid_rrf(vec_hits, bm25_hits, alpha=0.5, n_results=candidate_pool_size(5))
+                        top5 = rerank_hits(query, pool, 5, mode="heuristic")
                     else:
                         top5 = bm25_hits[:5]
 
@@ -427,16 +434,21 @@ class TestSearchQualityBenchmark(unittest.TestCase):
 
             bm_h1, bm_h3, bm_h5, bm_mrr, bm_misses = _eval("bm25")
             hy_h1, hy_h3, hy_h5, hy_mrr, hy_misses = _eval("hybrid")
+            rr_h1, rr_h3, rr_h5, rr_mrr, rr_misses = _eval("rerank")
 
             print(
                 f"\n[Search Quality Benchmark — {len(BENCHMARK_QUERIES)} queries / {len(all_chunks)} chunks]\n"
                 f"  BM25s-only : Hit@1={bm_h1:.1%} | Hit@3={bm_h3:.1%} | Hit@5={bm_h5:.1%} | MRR@5={bm_mrr:.3f}\n"
-                f"  Hybrid RRF : Hit@1={hy_h1:.1%} | Hit@3={hy_h3:.1%} | Hit@5={hy_h5:.1%} | MRR@5={hy_mrr:.3f}"
+                f"  Hybrid RRF : Hit@1={hy_h1:.1%} | Hit@3={hy_h3:.1%} | Hit@5={hy_h5:.1%} | MRR@5={hy_mrr:.3f}\n"
+                f"  RRF+Rerank : Hit@1={rr_h1:.1%} | Hit@3={rr_h3:.1%} | Hit@5={rr_h5:.1%} | MRR@5={rr_mrr:.3f}"
             )
 
             self.assertGreaterEqual(bm_h5, 0.88, f"BM25s Hit@5 too low ({bm_h5:.1%}). Misses: {bm_misses}")
             self.assertGreaterEqual(hy_h5, 0.92, f"Hybrid RRF Hit@5 too low ({hy_h5:.1%}). Misses: {hy_misses}")
             self.assertGreaterEqual(hy_mrr, 0.85, f"Hybrid RRF MRR@5 too low ({hy_mrr:.3f}).")
+            # Reranker must never regress the RRF baseline
+            self.assertGreaterEqual(rr_h5, hy_h5, f"Rerank Hit@5 regressed. Misses: {rr_misses}")
+            self.assertGreaterEqual(rr_mrr, hy_mrr - 1e-9, f"Rerank MRR@5 regressed ({rr_mrr:.3f} < {hy_mrr:.3f}).")
 
 
 if __name__ == "__main__":

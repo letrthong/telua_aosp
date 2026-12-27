@@ -277,6 +277,14 @@ To prevent runaway token costs and infinite agent loops:
   - Uses the default local ONNX embedding model (384 dimensions, ~80 MB) on CPU (~5 ms inference).
   - Cost is $0 and runs 100% offline without API tokens.
   - Write (`sync_skills_to_chroma`) and Read (`_tool_search_knowledge`) share the exact same embedding model, guaranteeing mathematical vector space consistency.
+* **Second-Stage Reranker (`web/ai/db/reranker.py`, env `TELUA_RERANK`):**
+  - Pipeline: `Vector hits + BM25s hits → merge_hybrid_rrf (wide pool = 3× top-N, max 60) → rerank_hits → top-N`. Applies to `hybrid` mode only (`keyword` / `vector` modes are unchanged).
+  - `TELUA_RERANK=heuristic` (**default**, zero dependencies, <1 ms): blends 35% normalized RRF score with 65% code-aware features — query-token coverage (camelCase / snake_case split), exact / partial `symbol_name` match, `rel_path` match, and chunk-type prior (`method_symbol` > `text_range` > `class_context`).
+  - `TELUA_RERANK=cross_encoder`: optional `sentence_transformers.CrossEncoder` (`TELUA_RERANK_MODEL`, default `BAAI/bge-reranker-v2-m3`), lazy-loaded; silently falls back to `heuristic` if the package/model is unavailable.
+  - `TELUA_RERANK=off` (`0` / `false`): disable, keep pure RRF order.
+  - Each reranked hit gets `rerank_score` and `reranker` (`heuristic` | `cross_encoder`); never drops hits other than truncating to top-N, and any internal error returns the original RRF order.
+  - Chunking is already structure-aware (`CodeStructureEngine.chunk_code_for_vector_db` for source files, `chunk_config_for_vector_db` for `.bp/.xml/.rc/.mk/.te`): one chunk per method/symbol with class + file header context, so the reranker relies on `symbol_name`, `chunk_type` and `rel_path` metadata — keep those fields when changing the chunkers.
+  - Tests: `tests/test_reranker.py` (unit) — run `python -m unittest tests.test_reranker`.
 
 #### 4.7.5 Gerrit Review Workflow (5-Layer Deep Review), GitHub PAT, Confluence Cache & MS Teams / Outlook Sync
 * **Gerrit Code Review — 5-Layer Deep Review Protocol (`web/ai/ai_gerrit.py`, config: `config/overlay/ai_agent/ai_gerrit.json`):**

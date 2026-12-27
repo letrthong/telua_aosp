@@ -122,7 +122,15 @@ class TestVisualCodeBackendAPIs(unittest.TestCase):
             def __exit__(self, *a): pass
 
         body = json.dumps({"choices": [{"message": {"content": "```java\nreturn mVolume;\n```"}}]})
-        with patch("urllib.request.urlopen", return_value=FakeResp(body)):
+        # Do not depend on the developer's real AI provider config (may be Anthropic-shaped)
+        entry = {"apiType": "openai", "apiKey": "x"}
+        model = {"id": "test-model", "url": "http://localhost/v1/chat/completions"}
+        with patch("web.ai.llm_providers._read_providers_json", return_value=[entry]), \
+             patch("web.ai.llm_providers._read_ai_config", return_value={}), \
+             patch("web.ai.llm_providers._active_provider_entry", return_value=entry), \
+             patch("web.ai.llm_providers._active_model_entry", return_value=model), \
+             patch("web.ai.llm_providers._fetch_inline_bm25_context", return_value=""), \
+             patch("urllib.request.urlopen", return_value=FakeResp(body)):
             r = self.client.post("/api/ai/inline-complete", json={
                 "path": "CoreService.java",
                 "lang": "java",

@@ -65,11 +65,12 @@ class TestTeluaWebCore(unittest.TestCase):
     def test_ensure_overlay_configs_creates_from_example_without_overwriting(self):
         ov = self.tmp_dir / "config" / "overlay"
         (ov / "apk_overlays.config.example").write_text("# example overlay\n", encoding="utf-8")
-        (ov / "const_my_cli.config.example").write_text("# example my cli\n", encoding="utf-8")
+        (ov / "cli").mkdir(parents=True, exist_ok=True)
+        (ov / "cli" / "const_my_cli.config.example").write_text("# example my cli\n", encoding="utf-8")
 
         telua_web_core.ensure_overlay_configs(self.tmp_dir)
         self.assertTrue((ov / "apk_overlays.config").is_file())
-        self.assertTrue((ov / "const_my_cli.config").is_file())
+        self.assertTrue((ov / "cli" / "const_my_cli.config").is_file())
 
         # Modify apk_overlays.config and ensure subsequent calls never overwrite it
         (ov / "apk_overlays.config").write_text("# custom user edit\n", encoding="utf-8")
@@ -203,7 +204,7 @@ class TestTeluaWebFlaskRoutes(unittest.TestCase):
     def test_static_js_modular_scripts(self):
         scripts = [
             "core.js", "tab_files.js", "tab_pipelines.js", "tab_terminal.js",
-            "tab_docs.js", "tab_aosp.js", "tab_logcat.js", "tab_mirror.js", "tab_power.js", "tab_ai.js", "tab_bi.js", "app.js",
+            "tab_docs.js", "tab_aosp.js", "tab_logcat.js", "tab_mirror.js", "tab_power.js", "ai/ai_chat.js", "ai/ai_config.js", "ai/ai_init.js", "ai/ai_mcp.js", "tab_bi.js", "app.js",
         ]
         for s in scripts:
             res = self.client.get(f"/static/js/{s}")

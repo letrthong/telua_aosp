@@ -804,10 +804,15 @@ class TestAgentToolsAndProviders(unittest.TestCase):
             def submit(self, fn, *a, **kw):
                 return _TimeoutFuture()
 
-        with patch("web.ai.ai_executors.get_search_pool", return_value=_FakePool()):
+        # Force the BM25 keyword fallback to find nothing so the result does not depend on
+        # whatever knowledge happens to be indexed on the developer machine.
+        with patch("web.ai.ai_executors.get_search_pool", return_value=_FakePool()), \
+             patch.object(agent_tools, "_tool_search_knowledge_impl_with_refs",
+                          return_value=("[NO MATCHES]", [], [])):
             r_to = agent_tools._tool_search_knowledge({"query": "slow query"})
             self.assertIn("DEGRADED: true", r_to)
             self.assertIn("TIMEOUT", r_to)
+            self.assertIn("exceeded", r_to)
             self.assertIn("list_telua_skills", r_to)
 
     def test_bm25_pool_per_shard_timeout_does_not_hang_other_shards(self):
