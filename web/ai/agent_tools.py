@@ -1939,6 +1939,33 @@ def _tool_search_knowledge_impl_with_refs(
                 "or inspect the exact file directly (gerrit_get_file_content / read_file)."
             ), [], []
         body, refs, ckeys = _render_records(records)
+
+        # Auto-enrich with top 2 lessons from `work_experience` shard when searching another project
+        # (e.g. `aosp_aaos`) so the AI Agent automatically recalls past bugfixes & review pitfalls
+        # without spending an extra tool-call turn (<5ms; 0ms if `work_experience` shard is empty).
+        if project and project != "work_experience" and not source_id:
+            try:
+                we_raw, _we_shards = vdb.query(
+                    query_text=query,
+                    n_results=2,
+                    project="work_experience",
+                    aosp_version="",
+                    collection_name=CHROMA_COLLECTION_NAME,
+                    **q_extra,
+                )
+                we_recs = _filter_rag_records(we_raw, allow_private, 2, query=query)
+                if we_recs:
+                    we_body, we_refs, we_ckeys = _render_records(we_recs)
+                    body = (
+                        f"{body}\n\n"
+                        f"--- [WORK EXPERIENCE / PAST LESSONS LEARNED] ---\n"
+                        f"{we_body}"
+                    )
+                    refs.extend(we_refs)
+                    ckeys.extend(we_ckeys)
+            except Exception:
+                pass
+
         banners = []
         if q_warnings:
             warn_lines = "\n".join(f"- {w}" for w in q_warnings[:6])
@@ -1962,8 +1989,10 @@ def _tool_save_training_knowledge(args: dict) -> str:
         return "[ERROR] missing 'content' to train/save"
     topic = str(args.get("topic", "general")).strip()
     source = str(args.get("source", "agent_train")).strip()
-    project = _clean_filter_val(args.get("project")) or _clean_filter_val(getattr(_CHAT_CTX, "project", "")) or "aosp_aaos"
-    aosp_version = _clean_filter_val(args.get("aosp_version")) or _clean_filter_val(getattr(_CHAT_CTX, "aosp_version", ""))
+    project = _clean_filter_val(args.get("project")) or "work_experience"
+    aosp_version = _clean_filter_val(args.get("aosp_version")) or (
+        "" if project == "work_experience" else _clean_filter_val(getattr(_CHAT_CTX, "aosp_version", ""))
+    )
     try:
         from .db import get_vector_db
         vdb = get_vector_db(base_dir=_effective_chroma_data_dir())
@@ -2900,7 +2929,7 @@ TOOL_SCHEMAS = [
                 "properties": {
                     "query": {"type": "string", "description": "The search keywords or question to look up"},
                     "n_results": {"type": "integer", "description": "Number of results to return (or per version when aosp_versions is used; default 4)"},
-                    "project": {"type": "string", "description": "Optional project filter (e.g. 'aosp_aaos', 'car_ivi')"},
+                    "project": {"type": "string", "description": "Optional project filter (e.g. 'aosp_aaos', 'code_skill', 'work_experience', 'car_ivi'). Searching 'aosp_aaos' automatically includes top relevant lessons from 'work_experience' if available."},
                     "aosp_version": {"type": "string", "description": "Optional single AOSP version filter (e.g. 'a12', 'a14', 'a16')"},
                     "aosp_versions": {
                         "type": "array",
@@ -2917,13 +2946,14 @@ TOOL_SCHEMAS = [
         "type": "function",
         "function": {
             "name": "save_training_knowledge",
-            "description": "Persist new technical knowledge, AOSP build notes, commands, solutions or training data directly to ChromaDB on disk (ai_agent/data) for long-term recall.",
+            "description": "Persist verified bugfix lessons, review pitfalls, architectural decisions, or troubleshooting notes to VectorDB (defaults to project='work_experience' shard so the AI Agent automatically recalls them in future tasks).",
             "parameters": {
                 "type": "object",
                 "properties": {
-                    "content": {"type": "string", "description": "The detailed knowledge, code snippet, or explanation to persist"},
-                    "topic": {"type": "string", "description": "Short topic label (e.g. 'aosp_build', 'hal_service', 'battery_dump', 'git_repo')"},
-                    "source": {"type": "string", "description": "Source reference, document path or author"}
+                    "content": {"type": "string", "description": "The detailed lesson learned, symptom -> root cause -> fix, code snippet, or architectural note to persist"},
+                    "topic": {"type": "string", "description": "Short topic label (e.g. 'car_audio_deadlock', 'selinux_avc', 'aosp_build', 'gerrit_pitfall')"},
+                    "source": {"type": "string", "description": "Source reference, document path or author"},
+                    "project": {"type": "string", "description": "Target project shard (default 'work_experience'; can also be 'code_skill' or 'aosp_aaos')"}
                 },
                 "required": ["content", "topic"],
             },
