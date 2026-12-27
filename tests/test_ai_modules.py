@@ -4202,6 +4202,7 @@ esac
 
         mcp_skill = importlib.import_module("ai.telua_mcp_skill")
         snap_mod = importlib.import_module("ai.mcp_sync_snapshot")
+        db_base = importlib.import_module("ai.db.base")
 
         upserted_shards = []
         saved_hashes = {}
@@ -4213,7 +4214,7 @@ esac
                 return True, ""
 
             def upsert(self, ids, documents, metadatas, project="", aosp_version="", collection_name="", shard_part=0, **kw):
-                sk = mcp_skill._shard_key(project, aosp_version, part=shard_part)
+                sk = db_base.shard_key(project, aosp_version, part=shard_part)
                 upserted_shards.append(sk)
 
             def delete_ids(self, ids, project="", aosp_version="", collection_name="", **kw):
