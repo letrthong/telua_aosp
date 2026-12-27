@@ -2971,6 +2971,9 @@ def _run_sync_pipeline(
     import zlib as _zlib
     auto_split_mb = _cfg_int(cfg, "sync_auto_split_mb", DEFAULT_SYNC_AUTO_SPLIT_MB, 0, 2000)
     auto_split_bytes = auto_split_mb * 1024 * 1024
+    prev_saved_parts_map = get_mcp_skill_state().get("source_shard_parts") or {}
+    if not isinstance(prev_saved_parts_map, dict):
+        prev_saved_parts_map = {}
     source_part_counts: Dict[str, int] = {}
     shard_specs: Dict[str, Tuple[str, str, int]] = {}
     for src in sources:
@@ -2979,22 +2982,29 @@ def _run_sync_pipeline(
         v = str(src.get("aosp_version") or "")
         n_parts = 1
         if auto_split_bytes > 0 and vdb.backend_name == "chroma":
-            est_bytes = int((cached_sizes_pre.get(sid) or {}).get("bytes") or 0)
-            if est_bytes <= 0 and src.get("dir"):
-                try:
-                    est_bytes, _, _ = _estimate_indexable_dir_size(
-                        Path(src["dir"]),
-                        deadline=time.monotonic() + 4.0,
-                        max_file_bytes=max_file_bytes,
+            pinned_parts = int(prev_saved_parts_map.get(sid) or 0) if incremental else 0
+            if pinned_parts >= 1:
+                # Keep existing shard count stable on incremental sync even if the folder grows
+                # (changing N -> N+1 remaps ~90% of hash(path) % N files). Only Regenerate
+                # (incremental=False) recalculates shard count from scratch.
+                n_parts = min(pinned_parts, 32)
+            else:
+                est_bytes = int((cached_sizes_pre.get(sid) or {}).get("bytes") or 0)
+                if est_bytes <= 0 and src.get("dir"):
+                    try:
+                        est_bytes, _, _ = _estimate_indexable_dir_size(
+                            Path(src["dir"]),
+                            deadline=time.monotonic() + 4.0,
+                            max_file_bytes=max_file_bytes,
+                        )
+                    except Exception:
+                        est_bytes = 0
+                if est_bytes > auto_split_bytes:
+                    n_parts = max(2, min(int(_math.ceil(est_bytes / float(auto_split_bytes))), 32))
+                    _prog_event(
+                        f"✂️ Auto-sharding '{src.get('name') or sid}' ({_format_bytes(est_bytes)}) "
+                        f"into {n_parts} shards (threshold > {auto_split_mb} MB)"
                     )
-                except Exception:
-                    est_bytes = 0
-            if est_bytes > auto_split_bytes:
-                n_parts = max(2, min(int(_math.ceil(est_bytes / float(auto_split_bytes))), 32))
-                _prog_event(
-                    f"✂️ Auto-sharding '{src.get('name') or sid}' ({_format_bytes(est_bytes)}) "
-                    f"into {n_parts} shards (threshold > {auto_split_mb} MB)"
-                )
         source_part_counts[sid] = n_parts
         if n_parts > 1:
             for pt in range(1, n_parts + 1):
