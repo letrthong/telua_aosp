@@ -219,6 +219,10 @@ class TestTeluaWebDocsAPI(unittest.TestCase):
         docs_dir.mkdir(parents=True, exist_ok=True)
         self.sample_rst = docs_dir / "index.rst"
         self.sample_rst.write_text("Test Title\n==========\n\nContent here.\n", encoding="utf-8")
+        # Minimal Sphinx config so the staged build in /api/docs/start can run
+        (docs_dir / "conf.py").write_text(
+            "project = 'Test'\nextensions = []\nmaster_doc = 'index'\n", encoding="utf-8"
+        )
 
     def tearDown(self):
         tw.ROOT = self.orig_root
@@ -475,6 +479,7 @@ class TestTeluaWebDocsAPI(unittest.TestCase):
 
 
 class TestAgentDocsPathAndTemplates(unittest.TestCase):
+    @unittest.skipIf(os.name == "nt", "doubled-path scenario uses POSIX absolute paths (lstrip('/'))")
     def test_deduplicate_double_docs_path(self):
         from ai import agent_tools as at
 

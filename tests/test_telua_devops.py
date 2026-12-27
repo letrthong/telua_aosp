@@ -1,4 +1,4 @@
-# ==============================================================================
+﻿# ==============================================================================
 # Copyright (C) 2026 Thong Le <letrthong@gmail.com>
 # Author & Maintainer: Thong Le <letrthong@gmail.com>
 #
@@ -22,7 +22,7 @@ import os
 import unittest
 from unittest.mock import patch, MagicMock
 
-from web.ai.telua_web_ai import (
+from web.ai.agent_tools import (
     _detect_github_repo,
     _get_github_token,
     _tool_create_github_issue,
@@ -51,7 +51,7 @@ class TestTeluaDevOps(unittest.TestCase):
 
     def test_create_github_issue_missing_token(self):
         with patch.dict(os.environ, {}, clear=True):
-            with patch("web.ai.telua_web_ai._get_github_token", return_value=""):
+            with patch("web.ai.agent_tools._get_github_token", return_value=""):
                 res = _tool_create_github_issue({"title": "Test Bug", "body": "Details"})
                 self.assertIn("[ERROR] GitHub token not found", res)
                 self.assertIn("config/overlay/github_token.json", res)
@@ -63,7 +63,7 @@ class TestTeluaDevOps(unittest.TestCase):
         mock_resp.__enter__.return_value = mock_resp
         mock_urlopen.return_value = mock_resp
 
-        with patch("web.ai.telua_web_ai._get_github_token", return_value="fake_token_123"):
+        with patch("web.ai.agent_tools._get_github_token", return_value="fake_token_123"):
             res = _tool_create_github_issue({
                 "title": "[AI-Bug] NullPointerException in CoreService",
                 "body": "Detailed stack trace and AST context",

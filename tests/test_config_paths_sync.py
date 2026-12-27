@@ -74,6 +74,9 @@ def _extract_frontend_api_calls() -> list:
                 raw_url = m.group(1)
                 path = raw_url.split("?", 1)[0].rstrip("/")
                 # Normalize JS template expressions `${...}` to a placeholder segment
+                # A trailing `${q}` / `${qs}` glued to a path segment is a query-string suffix
+                # (e.g. `/folders${q}`), not a path segment: drop it before normalizing.
+                path = re.sub(r"(?<=[A-Za-z0-9_\-])\$\{[^}]+\}$", "", path)
                 norm = re.sub(r"\$\{[^}]+\}", "VAR", path)
                 # Skip prefix-only fragments like `/api/tasks/` concatenated via `+`
                 if raw_url.endswith("/") and ("+" in line[m.end():m.end() + 10]):

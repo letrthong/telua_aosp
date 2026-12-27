@@ -199,11 +199,11 @@ UNSEEN_KEY="custom_value"
             os.path.isdir(overlay_dir),
             f"Missing directory '{overlay_dir}'! Did someone rename or move config/overlay/?",
         )
-        for fname in ("apk_overlays.config.example", "const_my_cli.config.example"):
-            fpath = os.path.join(overlay_dir, fname)
+        for rel_dir, fname in (("", "apk_overlays.config.example"), ("cli", "const_my_cli.config.example")):
+            fpath = os.path.join(overlay_dir, rel_dir, fname)
             self.assertTrue(
                 os.path.isfile(fpath),
-                f"Missing template '{fpath}'! Code in build_apk.sh / telua_web expects it at config/overlay/{fname}.",
+                f"Missing template '{fpath}'! Code in build_apk.sh / telua_web expects it under config/overlay/.",
             )
 
         # Ensure build_apk.sh PERSONAL_CONFIG_FILES still references config/overlay/apk_overlays.config
