@@ -132,8 +132,18 @@ def heuristic_features(query: str, hit: dict) -> Dict[str, float]:
 
     path_match = 0.0
     if rel_path and (raw or words):
-        cand = set(raw) | set(words)
-        path_match = min(1.0, sum(1 for c in cand if len(c) >= 3 and c in rel_path) / 2.0)
+        # Exact file-stem / directory-segment equality beats substring (so the query
+        # "CarAudioFocusManager" prefers CarAudioFocusManager.java over ...ManagerCompat0.java).
+        segs = [s for s in re.split(r"[\\/]+", rel_path) if s]
+        stem = segs[-1].rsplit(".", 1)[0] if segs else ""
+        dir_segs = set(segs[:-1])
+        if any(r == stem for r in raw if len(r) >= 3):
+            path_match = 1.0
+        elif any(r in dir_segs for r in raw if len(r) >= 3):
+            path_match = 0.6
+        else:
+            cand = set(raw) | set(words)
+            path_match = min(0.5, 0.25 * sum(1 for c in cand if len(c) >= 3 and c in rel_path))
 
     # Prior: whole-method chunks are the most precise answer for symbol-like queries,
     # header/class-context chunks are rarely the best answer to a concrete question.
@@ -153,7 +163,7 @@ def heuristic_features(query: str, hit: dict) -> Dict[str, float]:
     }
 
 
-_WEIGHTS = {"coverage": 0.40, "symbol": 0.35, "path": 0.10, "type_prior": 0.15}
+_WEIGHTS = {"coverage": 0.35, "symbol": 0.35, "path": 0.15, "type_prior": 0.15}
 
 
 def heuristic_scores(query: str, hits: List[dict]) -> List[float]:
