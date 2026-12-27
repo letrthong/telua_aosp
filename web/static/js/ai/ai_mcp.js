@@ -982,7 +982,12 @@ function renderAIMcpSourcesList() {
         `<div style="font-size:11px;color:#f85149;">⚠️ <b>Failed to load Configured Knowledge Sources from backend:</b> ${esc(_aiMcpSourcesError)}</div>` +
         `<button type="button" class="btn btn-xs primary ai-mcp-src-retry" style="white-space:nowrap;">⟳ Refresh</button>` +
         `</div>`;
-      container.querySelector(".ai-mcp-src-retry")?.addEventListener("click", () => loadAIMcpStatus());
+      container.querySelector(".ai-mcp-src-retry")?.addEventListener("click", (e) => {
+        const b = e.currentTarget;
+        if (b) { b.disabled = true; b.textContent = "⏳ Refreshing…"; }
+        _aiMcpSourcesError = "";
+        loadAIMcpStatus();
+      });
     } else {
       container.innerHTML = `<div class="meta" style="padding:8px;text-align:center;">⏳ Loading Configured Knowledge Sources from backend…</div>`;
     }
@@ -1446,7 +1451,17 @@ function renderAIMcpSourcesList() {
   });
 }
 
+let _aiMcpStatusInFlight = null;
+
 async function loadAIMcpStatus() {
+  if (_aiMcpStatusInFlight) return _aiMcpStatusInFlight;
+  _aiMcpStatusInFlight = _loadAIMcpStatusImpl().finally(() => {
+    _aiMcpStatusInFlight = null;
+  });
+  return _aiMcpStatusInFlight;
+}
+
+async function _loadAIMcpStatusImpl() {
   const _MCP_CACHE_KEY = "telua_ai_mcp_sources_cache_v1";
   const _withTimeout = (ms) => (typeof AbortSignal !== "undefined" && typeof AbortSignal.timeout === "function")
     ? { cache: "no-store", signal: AbortSignal.timeout(ms) }
@@ -1508,31 +1523,32 @@ async function loadAIMcpStatus() {
     }
   };
 
-  // Fire /api/ai/chroma/status in background so SQLite/HNSW checks NEVER delay Configured Knowledge Sources
   let _latestChromaStatus = null;
-  const _chromaPromise = api("/api/ai/chroma/status", _withTimeout(15000))
-    .then((st) => {
-      _latestChromaStatus = st || null;
-      _applyChromaStatus(_latestChromaStatus);
-      return _latestChromaStatus;
-    })
-    .catch((err) => {
-      _applyChromaStatus(null, err?.message || "timeout");
-      return null;
-    });
 
   try {
-    // Phase 1 (instant, <20ms): single lightweight /api/ai/mcp/config?lite=1 call
-    // Retry once silently if a heavy background sync momentarily saturated the server GIL.
+    // Phase 1 (instant, <20ms): fetch lightweight /api/ai/mcp/config?lite=1 FIRST
+    // BEFORE firing /api/ai/chroma/status (which opens SQLite/HNSW shards and can stall on HGFS).
+    // Retry once after a short 600ms backoff if a background sync momentarily saturated the server.
     let cfgRes = null;
     try {
-      cfgRes = await api("/api/ai/mcp/config?lite=1", _withTimeout(25000));
+      cfgRes = await api("/api/ai/mcp/config?lite=1", _withTimeout(30000));
     } catch (_firstErr) {
-      cfgRes = await api("/api/ai/mcp/config?lite=1", _withTimeout(25000));
+      await new Promise(r => setTimeout(r, 600));
+      cfgRes = await api("/api/ai/mcp/config?lite=1", _withTimeout(30000));
     }
     if (!cfgRes) {
       throw new Error("Failed to fetch /api/ai/mcp/config");
     }
+
+    // Fire /api/ai/chroma/status in background AFTER config+sources have already loaded
+    api("/api/ai/chroma/status", _withTimeout(20000))
+      .then((st) => {
+        _latestChromaStatus = st || null;
+        _applyChromaStatus(_latestChromaStatus);
+      })
+      .catch((err) => {
+        _applyChromaStatus(null, err?.message || "timeout");
+      });
 
     const st = _latestChromaStatus;
     const srcRes = cfgRes;
@@ -1665,11 +1681,17 @@ async function loadAIMcpStatus() {
       }).catch(() => { /* non-blocking preview */ });
     }
   } catch (err) {
-    _aiMcpSourcesLoaded = false;
-    _aiMcpSourcesError = err?.message || String(err || "Failed to connect to backend");
-    renderAIMcpSourcesList();
+    const errMsg = err?.message || String(err || "Failed to connect to backend");
+    if (Array.isArray(_aiMcpSources) && _aiMcpSources.length > 0 && _aiMcpSourcesLoaded) {
+      // Keep the last loaded list visible instead of wiping it out on a transient refresh hiccup
+      toast("Refresh Warning ⚠️", `Could not refresh from backend (${errMsg}). Showing last loaded list.`, "warn", 4500);
+    } else {
+      _aiMcpSourcesLoaded = false;
+      _aiMcpSourcesError = errMsg;
+      renderAIMcpSourcesList();
+    }
     const info = $("#ai-mcp-sync-info");
-    if (info) info.textContent = `Error reading MCP config: ${_aiMcpSourcesError}`;
+    if (info && !_aiMcpSources.length) info.textContent = `Error reading MCP config: ${errMsg}`;
   }
   // If a sync is running (started earlier, by the scheduler, or before a page
   // reload) re-attach the live progress view.
