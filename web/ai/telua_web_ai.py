@@ -35,7 +35,9 @@ from datetime import datetime
 from pathlib import Path
 from typing import Any, Dict
 
-from flask import Blueprint, Response, jsonify, request, send_file, stream_with_context
+from flask import Blueprint, Response, g, jsonify, request, send_file, stream_with_context
+from werkzeug.exceptions import HTTPException
+from .ai_log import get_logger as _get_ai_logger
 
 from .ai_agent_session import (
     MUTATING_TOOLS,
@@ -159,6 +161,35 @@ from .agent_tools import (  # noqa: F401
 )
 
 ai_bp = Blueprint("ai", __name__)
+_ai_api_log = _get_ai_logger("web_ai")
+_AI_SLOW_API_MS = 2000.0
+
+
+@ai_bp.before_request
+def _ai_bp_before_request():
+    g._ai_req_t0 = time.monotonic()
+
+
+@ai_bp.after_request
+def _ai_bp_after_request(response):
+    t0 = getattr(g, "_ai_req_t0", None)
+    if t0 is not None:
+        elapsed_ms = (time.monotonic() - t0) * 1000.0
+        path = request.full_path.rstrip("?")
+        if response.status_code >= 500:
+            _ai_api_log.error("[API %d] %s %s (%.0fms)", response.status_code, request.method, path, elapsed_ms)
+        elif elapsed_ms >= _AI_SLOW_API_MS and "/chat" not in request.path and "/stream" not in request.path:
+            _ai_api_log.warning("[Slow API] %s %s -> %d (%.2fs)", request.method, path, response.status_code, elapsed_ms / 1000.0)
+    return response
+
+
+@ai_bp.errorhandler(Exception)
+def _ai_bp_handle_exception(exc):
+    if isinstance(exc, HTTPException):
+        return exc
+    path = request.full_path.rstrip("?")
+    _ai_api_log.exception("[API 500] %s %s: %s", request.method, path, exc)
+    return jsonify({"ok": False, "error": f"{type(exc).__name__}: {exc}"}), 500
 
 
 AI_TOKEN_USAGE_PATH = "config/overlay/ai_agent/ai_token_usage.json"
