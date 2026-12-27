@@ -4192,6 +4192,118 @@ esac
             finally:
                 vdb.close()
 
+    def test_auto_split_incremental_sync_preserves_finished_part_hashes(self):
+        """Regression: auto-split sources (__p1..__pN) must NOT have their hashes wiped on incremental sync
+        just because the unsplit base shard has 0 chunks; only truly empty parts should re-sync."""
+        web_dir = str(REPO_ROOT / "web")
+        if web_dir not in sys.path:
+            sys.path.insert(0, web_dir)
+        import importlib
+
+        mcp_skill = importlib.import_module("ai.telua_mcp_skill")
+        snap_mod = importlib.import_module("ai.mcp_sync_snapshot")
+
+        upserted_shards = []
+        saved_hashes = {}
+
+        class _SplitTrackingVdb:
+            backend_name = "chroma"
+
+            def is_available(self):
+                return True, ""
+
+            def upsert(self, ids, documents, metadatas, project="", aosp_version="", collection_name="", shard_part=0, **kw):
+                sk = mcp_skill._shard_key(project, aosp_version, part=shard_part)
+                upserted_shards.append(sk)
+
+            def delete_ids(self, ids, project="", aosp_version="", collection_name="", **kw):
+                return 0
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+            root = Path(td)
+            src_dir = root / "big_aosp"
+            # Create 12 files across subfolders (~24 KB total)
+            for i in range(12):
+                sub = src_dir / f"mod_{i % 4}"
+                sub.mkdir(parents=True, exist_ok=True)
+                (sub / f"Service{i}.java").write_text(
+                    f"public class Service{i} {{ /* {'x' * 1800} */ }}\n",
+                    encoding="utf-8",
+                )
+
+            fake_sources = [{
+                "id": "big_aosp_src",
+                "name": "Big AOSP 300MB Sim",
+                "project": "aosp_aaos",
+                "aosp_version": "a16",
+                "api_level": 36,
+                "branch": "",
+                "visibility": "public",
+                "is_private": False,
+                "dir": src_dir,
+            }]
+
+            # Force 3 parts (__p1, __p2, __p3) by setting cached source size > 2 * auto_split_mb
+            # Wait: sync_auto_split_mb=1 (1 MB), fake cached size = 3 MB -> 3 parts!
+            fake_cfg = {"auto_git_pull": False, "sync_auto_split_mb": 1}
+
+            def _load_h(backend="chroma", base_dir=None):
+                return dict(saved_hashes)
+
+            def _save_h(h, backend="chroma", base_dir=None):
+                saved_hashes.clear()
+                saved_hashes.update(h)
+
+            # Simulate real disk state: chunks exist ONLY in __p1..__p3, NEVER in base shard aosp_aaos__a16!
+            part_chunks_on_disk = {
+                "aosp_aaos__a16__p1": {"big_aosp_src": 4},
+                "aosp_aaos__a16__p2": {"big_aosp_src": 4},
+                "aosp_aaos__a16__p3": {"big_aosp_src": 4},
+            }
+
+            def _fake_sqlite_chunks(shard_path):
+                return dict(part_chunks_on_disk.get(Path(shard_path).name, {}))
+
+            with patch.object(mcp_skill, "_repo_root", return_value=root), \
+                 patch.object(mcp_skill, "_pre_sync_git_sources", return_value={}), \
+                 patch.object(mcp_skill, "_resolve_sources_with_fallback", return_value=fake_sources), \
+                 patch.object(mcp_skill, "get_mcp_skill_config", return_value=fake_cfg), \
+                 patch.object(mcp_skill, "get_cached_source_sizes", return_value={"big_aosp_src": {"bytes": 3 * 1024 * 1024, "files": 12}}), \
+                 patch.object(mcp_skill, "_load_skill_hashes", side_effect=_load_h), \
+                 patch.object(mcp_skill, "_save_skill_hashes", side_effect=_save_h), \
+                 patch.object(mcp_skill, "_sqlite_shard_source_chunks", side_effect=_fake_sqlite_chunks), \
+                 patch.object(snap_mod, "get_git_repo_fingerprint", return_value=None), \
+                 patch("ai.db.get_vector_db", return_value=_SplitTrackingVdb()):
+                # 1. First sync indexes all 12 files across __p1..__p3
+                r1 = mcp_skill.sync_skills_to_chroma(incremental=True)
+                self.assertTrue(r1.get("ok"), f"Sync 1 failed: {r1}")
+                self.assertEqual(r1.get("indexed"), 12)
+                self.assertTrue(any("__p" in s for s in upserted_shards), f"Expected split parts, got: {upserted_shards}")
+
+                # 2. Second incremental sync (even with snapshots cleared so hash-level check runs!):
+                # Must preserve all hashes in __p1..__p3 -> 0 re-indexed!
+                mcp_skill.save_source_snapshots({})
+                upserted_shards.clear()
+                r2 = mcp_skill.sync_skills_to_chroma(incremental=True)
+                self.assertTrue(r2.get("ok"), f"Sync 2 failed: {r2}")
+                self.assertEqual(
+                    r2.get("indexed"), 0,
+                    f"Auto-split source must NOT re-sync finished parts! Got indexed={r2.get('indexed')}, shards={upserted_shards}",
+                )
+
+                # 3. If ONLY __p3 is missing on disk (0 chunks), ONLY __p3 re-syncs; __p1 and __p2 stay skipped!
+                part_chunks_on_disk["aosp_aaos__a16__p3"] = {}
+                mcp_skill.save_source_snapshots({})
+                upserted_shards.clear()
+                r3 = mcp_skill.sync_skills_to_chroma(incremental=True)
+                self.assertTrue(r3.get("ok"), f"Sync 3 failed: {r3}")
+                self.assertGreater(r3.get("indexed", 0), 0, "Empty __p3 should re-sync")
+                self.assertLess(r3.get("indexed", 0), 12, "Finished __p1/__p2 must NOT re-sync")
+                self.assertTrue(
+                    all(s == "aosp_aaos__a16__p3" for s in upserted_shards),
+                    f"Expected only __p3 to upsert, got: {upserted_shards}",
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

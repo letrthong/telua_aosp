@@ -3079,6 +3079,8 @@ def _run_sync_pipeline(
     # Self-healing incremental sync: if a source has stale "ghost" hashes in mcp_skills_hashes_*.json
     # but actually has 0 chunks in its target ChromaDB shard on disk (e.g. after shard wipe/move/recovery),
     # evict those stale hashes so incremental sync automatically re-indexes the missing source.
+    # For auto-split sources (__p1..__pN), check each part shard individually so finished parts
+    # NEVER have their hashes wiped and never re-sync from scratch!
     if incremental and db_backend == "chroma" and previous_hashes:
         try:
             shard_actual_sources: Dict[str, Dict[str, int]] = {}
@@ -3090,9 +3092,32 @@ def _run_sync_pipeline(
                 sid = str(src.get("id") or "").strip()
                 if not sid:
                     continue
-                sk = _shard_key(src.get("project"), src.get("aosp_version"))
-                if shard_actual_sources.get(sk, {}).get(sid, 0) <= 0:
-                    missing_prefixes.append(f"skill_{sid}_")
+                n_parts_chk = source_part_counts.get(sid, 1)
+                if n_parts_chk > 1:
+                    base_sk = _shard_key(src.get("project"), src.get("aosp_version"))
+                    total_chunks_src = sum(
+                        shard_actual_sources.get(f"{base_sk}__p{pi}", {}).get(sid, 0)
+                        for pi in range(1, n_parts_chk + 1)
+                    )
+                    if total_chunks_src <= 0:
+                        missing_prefixes.append(f"skill_{sid}_")
+                    else:
+                        empty_part_keys = {
+                            f"{base_sk}__p{pi}"
+                            for pi in range(1, n_parts_chk + 1)
+                            if shard_actual_sources.get(f"{base_sk}__p{pi}", {}).get(sid, 0) <= 0
+                        }
+                        if empty_part_keys:
+                            pfx_s = f"skill_{sid}_"
+                            for hk in [
+                                k for k, v in previous_hashes.items()
+                                if k.startswith(pfx_s) and isinstance(v, dict) and str(v.get("k") or "") in empty_part_keys
+                            ]:
+                                previous_hashes.pop(hk, None)
+                else:
+                    sk = _shard_key(src.get("project"), src.get("aosp_version"))
+                    if shard_actual_sources.get(sk, {}).get(sid, 0) <= 0:
+                        missing_prefixes.append(f"skill_{sid}_")
             if missing_prefixes:
                 pfx_t = tuple(missing_prefixes)
                 for k in [hk for hk in previous_hashes if hk.startswith(pfx_t)]:
@@ -3604,9 +3629,11 @@ def _run_sync_pipeline(
                     # Identify stale chunk IDs (e.g. deleted/renamed/shifted methods or moved shard)
                     stale_same = [oid for oid in prev_ids if oid not in new_id_set] if prev_k == s_key else []
                     stale_other = (prev_k, prev_ids) if (prev_k and prev_k != s_key and prev_ids) else None
+                    rel_dir_lbl = rel.rsplit("/", 1)[0] if "/" in rel else "."
+                    part_tag = f" · part {part_idx}/{n_parts_src}" if n_parts_src > 1 else ""
                     _prog_set(
-                        current_source=f"{src.get('name') or src['id']} [{s_key}]",
-                        current_file=f"[{s_key}] {src['id']}/{rel}",
+                        current_source=f"{src.get('name') or src['id']} [{s_key}{part_tag}]",
+                        current_file=f"📁 {rel_dir_lbl} — {rel.rsplit('/', 1)[-1]}",
                     )
                     put(target_q, ("docs", doc_id, hash_entry, records, stale_same, stale_other, s_id))
                     _prog_inc(files_processed=1, bytes_processed=size)
@@ -3673,9 +3700,14 @@ def _run_sync_pipeline(
                         last_meta = metas[-1] if metas else {}
                         active_src_lbl = str(last_meta.get("source_name") or last_meta.get("source_id") or s_key).strip()
                         active_file_lbl = str(last_meta.get("rel_path") or last_meta.get("file") or "").strip()
+                        _w_part = _parse_shard_part(s_key)
+                        _w_total_p = source_part_counts.get(str((metas[0] or {}).get("source_id") or ""), 1) if metas else 1
+                        _w_ptag = f" · part {_w_part}/{_w_total_p}" if (_w_part > 0 and _w_total_p > 1) else ""
+                        _w_dir = active_file_lbl.rsplit("/", 1)[0] if "/" in active_file_lbl else ""
+                        _w_fname = active_file_lbl.rsplit("/", 1)[-1] if active_file_lbl else ""
                         _prog_set(
-                            current_source=f"{active_src_lbl} [{s_key}]",
-                            current_file=f"[{s_key}] {active_file_lbl}" if active_file_lbl else f"[{s_key}] ({len(ids)} chunks)",
+                            current_source=f"{active_src_lbl} [{s_key}{_w_ptag}]",
+                            current_file=(f"📁 {_w_dir} — {_w_fname}" if _w_dir else (f"[{s_key}] {active_file_lbl}" if active_file_lbl else f"[{s_key}] ({len(ids)} chunks)")),
                         )
                         def _commit_one_batch(b_ids, b_docs, b_metas, b_embs):
                             nonlocal ok
