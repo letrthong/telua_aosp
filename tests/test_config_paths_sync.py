@@ -44,7 +44,7 @@ def _extract_backend_api_routes() -> set:
         r'@\w+\.(?:route|get|post|put|patch|delete)\(\s*["\'](/api/[^"\']+)["\']'
     )
     routes = set()
-    py_files = list(WEB_DIR.glob("*.py")) + list((WEB_DIR / "ai").glob("*.py"))
+    py_files = list(WEB_DIR.glob("*.py")) + list((WEB_DIR / "ai").rglob("*.py"))
     for pf in py_files:
         for m in route_re.finditer(_read_text(pf)):
             routes.add(m.group(1))
