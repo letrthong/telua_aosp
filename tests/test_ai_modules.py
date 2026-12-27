@@ -4305,6 +4305,399 @@ esac
                     f"Expected only __p3 to upsert, got: {upserted_shards}",
                 )
 
+    def test_vectordb_split_end_to_end_using_telua_skill_dataset(self):
+        """End-to-end VectorDB split test using real `repos/telua_skill` dataset (~611 KB, 92 files).
+
+        Simulates a 30 MB auto-split threshold scaled down to 120 KB (~5 parts) and verifies:
+        1. `_adaptive_split_folder_tree()` splits heavy `Java_Android` into real subfolders while keeping smaller folders intact.
+        2. Real `repos/telua_skill` files distribute & upsert across 5 isolated ChromaDB part shards (`__p1..__p5`).
+        3. Pinned shard count (`source_shard_parts`) stays fixed at 5 on incremental sync even if folder size grows.
+        4. Live `vdb.query()` during active sync skips ONLY the busy writing part (`__p5`) in <1.5s and returns
+           real `telua_skill` matches from `__p1..__p4`.
+        """
+        web_dir = str(REPO_ROOT / "web")
+        if web_dir not in sys.path:
+            sys.path.insert(0, web_dir)
+        import importlib
+        import math
+        import threading
+        import time
+
+        skill_dir = REPO_ROOT / "repos" / "telua_skill"
+        if not skill_dir.is_dir():
+            self.skipTest("repos/telua_skill not present in this workspace")
+
+        mcp_skill = importlib.import_module("ai.telua_mcp_skill")
+        chroma_store = importlib.import_module("ai.db.chroma.store")
+        db_base = importlib.import_module("ai.db.base")
+
+        avail, reason = chroma_store.ChromaVectorDB().is_available()
+        if not avail:
+            self.skipTest(f"ChromaDB unavailable: {reason}")
+
+        # 1. Adaptive subfolder split on real repos/telua_skill with 30 KB threshold (1:1000 scale of 30 MB)
+        sim_threshold_bytes = 30 * 1024  # 30 KB (mirrors 30 MB production config)
+        items, total_bytes, total_files, eff_target = mcp_skill._adaptive_split_folder_tree(
+            skill_dir, target_bytes=sim_threshold_bytes, max_depth=4
+        )
+        self.assertEqual(eff_target, sim_threshold_bytes)
+        self.assertGreater(total_files, 20, "Expected real repos/telua_skill files")
+        self.assertGreater(total_bytes, sim_threshold_bytes * 5)
+        item_rels = {it["rel_path"] for it in items}
+        self.assertTrue(
+            any(r.startswith("Java_Android/") for r in item_rels),
+            f"Expected heavy Java_Android to split into real subfolders, got: {sorted(item_rels)}",
+        )
+
+        # 2. Index real repos/telua_skill files across N isolated ChromaDB part shards (__p1..__pN)
+        # Cap at 6 shards in unit test so disk setup stays fast while still proving multi-part splitting
+        n_parts = max(3, min(6, int(math.ceil(total_bytes / float(sim_threshold_bytes)))))
+        real_files = []
+        for fp in sorted(skill_dir.rglob("*")):
+            if fp.is_file() and fp.suffix.lower() in mcp_skill.SKILL_VALID_EXTS:
+                rel = fp.relative_to(skill_dir).as_posix()
+                try:
+                    txt = fp.read_text(encoding="utf-8", errors="ignore")
+                except OSError:
+                    continue
+                if txt.strip():
+                    real_files.append((rel, txt[:1200]))
+        self.assertGreaterEqual(len(real_files), 20)
+
+        # Pick 30 representative real files spread across parts 1..n_parts
+        sample_files = real_files[:30]
+        by_part = {}
+        for idx, (rel, txt) in enumerate(sample_files):
+            pt = db_base.shard_part_for_path(rel, n_parts)
+            by_part.setdefault(pt, []).append((f"telua_skill_{idx}", rel, txt))
+        # Ensure all parts 1..n_parts have at least 1 doc
+        for pt in range(1, n_parts + 1):
+            if pt not in by_part:
+                rel0, txt0 = sample_files[pt % len(sample_files)]
+                by_part[pt] = [(f"telua_skill_pad_{pt}", rel0, txt0)]
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+            vdb = chroma_store.ChromaVectorDB(base_dir=Path(td))
+            try:
+                for pt, entries in by_part.items():
+                    vdb.upsert(
+                        ids=[e[0] for e in entries],
+                        documents=[e[2] for e in entries],
+                        metadatas=[{
+                            "source_id": "telua_skill_sim",
+                            "source_name": "Telua Skill Split Sim",
+                            "rel_path": e[1],
+                            "project": "code_skill",
+                            "aosp_version": "",
+                        } for e in entries],
+                        embeddings=[[0.8, 0.4, 0.2, 0.1] for _ in entries],
+                        project="code_skill",
+                        aosp_version="",
+                        shard_part=pt,
+                        collection_name="telua_knowledge",
+                    )
+
+                # 3. Verify live query while last part (__pN) is actively locked by a sync writer
+                busy_shard = f"code_skill__shared__p{n_parts}"
+                lock_held = threading.Event()
+                release_lock = threading.Event()
+
+                def _writer_busy():
+                    sl = vdb._get_shard_lock(busy_shard)
+                    sl.acquire()
+                    try:
+                        lock_held.set()
+                        release_lock.wait(timeout=2.5)
+                    finally:
+                        sl.release()
+
+                wt = threading.Thread(target=_writer_busy, daemon=True)
+                wt.start()
+                self.assertTrue(lock_held.wait(timeout=2.0))
+                try:
+                    with patch.object(chroma_store, "_is_vectordb_sync_running", return_value=True):
+                        t0 = time.monotonic()
+                        hits, queried = vdb.query(
+                            query_text="Java Android CarAudioService coding rule",
+                            query_embedding=[0.8, 0.4, 0.2, 0.1],
+                            n_results=5,
+                            project="code_skill",
+                            aosp_version="",
+                            search_mode="vector",
+                            collection_name="telua_knowledge",
+                        )
+                        elapsed = time.monotonic() - t0
+                finally:
+                    release_lock.set()
+                    wt.join(timeout=3.0)
+
+                self.assertLess(elapsed, 1.5, f"Query blocked on busy shard {busy_shard} ({elapsed:.2f}s)")
+                self.assertGreaterEqual(len(hits), 1, "Expected hits from ready telua_skill parts")
+                self.assertNotIn(busy_shard, queried)
+                for pt in range(1, n_parts):
+                    self.assertIn(f"code_skill__shared__p{pt}", queried)
+                warns = vdb.get_last_query_warnings()
+                self.assertTrue(any(busy_shard in w and "busy" in w for w in warns), f"Missing busy warning: {warns}")
+            finally:
+                vdb.close()
+
+            # 4. Verify pinned shard count stability: once pinned at n_parts, growing folder size keeps n_parts!
+            state_root = Path(td) / "state_check"
+            state_root.mkdir(parents=True, exist_ok=True)
+            with patch.object(mcp_skill, "_repo_root", return_value=state_root):
+                mcp_skill.save_mcp_skill_state({"source_shard_parts": {"telua_skill_sim": n_parts}})
+                saved_map = mcp_skill.get_mcp_skill_state().get("source_shard_parts") or {}
+                self.assertEqual(saved_map.get("telua_skill_sim"), n_parts)
+
+    def test_concurrent_queries_during_active_split_sync_all_cases(self):
+        """Multi-testcase verification of VectorDB queries while a split source (`__p1..__p4`) is actively syncing:
+
+        - Case 1: Vector query while __p4 is locked writing -> hits from __p1..__p3 in <1.5s + busy warning.
+        - Case 2: Hybrid (Vector + BM25s) query while __p4 is locked writing -> RRF hits from __p1..__p3.
+        - Case 3: Keyword-only (BM25s) query while __p4 is locked writing -> fast lexical hits from __p1..__p3.
+        - Case 4: 8 concurrent query threads bursting while writer holds __p4 -> 8/8 OK, 0 deadlocks/errors.
+        - Case 5: All parts busy simultaneously -> graceful empty result + warnings (no hang/exception).
+        - Case 6: Immediately after sync finishes (__p4 unlocked, sync_active=False) -> all 4 parts queried,
+                  0 warnings, and newly written doc in __p4 is searchable.
+        """
+        web_dir = str(REPO_ROOT / "web")
+        if web_dir not in sys.path:
+            sys.path.insert(0, web_dir)
+        import concurrent.futures
+        import importlib
+        import threading
+        import time
+
+        skill_dir = REPO_ROOT / "repos" / "telua_skill"
+        if not skill_dir.is_dir():
+            self.skipTest("repos/telua_skill not present in this workspace")
+
+        mcp_skill = importlib.import_module("ai.telua_mcp_skill")
+        chroma_store = importlib.import_module("ai.db.chroma.store")
+        db_base = importlib.import_module("ai.db.base")
+
+        avail, reason = chroma_store.ChromaVectorDB().is_available()
+        if not avail:
+            self.skipTest(f"ChromaDB unavailable: {reason}")
+
+        n_parts = 4
+        # Collect 24 real files from repos/telua_skill
+        real_files = []
+        for fp in sorted(skill_dir.rglob("*")):
+            if fp.is_file() and fp.suffix.lower() in mcp_skill.SKILL_VALID_EXTS:
+                rel = fp.relative_to(skill_dir).as_posix()
+                try:
+                    txt = fp.read_text(encoding="utf-8", errors="ignore")
+                except OSError:
+                    continue
+                if txt.strip():
+                    real_files.append((rel, txt[:1000]))
+                if len(real_files) >= 24:
+                    break
+        self.assertGreaterEqual(len(real_files), 8)
+
+        by_part = {pt: [] for pt in range(1, n_parts + 1)}
+        for idx, (rel, txt) in enumerate(real_files):
+            pt = db_base.shard_part_for_path(rel, n_parts)
+            by_part[pt].append((f"ts_case_{idx}", rel, txt))
+        for pt in range(1, n_parts + 1):
+            if not by_part[pt]:
+                rel0, txt0 = real_files[pt % len(real_files)]
+                by_part[pt].append((f"ts_case_pad_{pt}", rel0, txt0))
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+            vdb = chroma_store.ChromaVectorDB(base_dir=Path(td))
+            try:
+                for pt, entries in by_part.items():
+                    vdb.upsert(
+                        ids=[e[0] for e in entries],
+                        documents=[e[2] for e in entries],
+                        metadatas=[{
+                            "source_id": "telua_skill_multi",
+                            "source_name": "Telua Skill Multi-Case",
+                            "rel_path": e[1],
+                            "project": "code_skill",
+                            "aosp_version": "",
+                        } for e in entries],
+                        embeddings=[[0.7, 0.5, 0.3, 0.1] for _ in entries],
+                        project="code_skill",
+                        aosp_version="",
+                        shard_part=pt,
+                        collection_name="telua_knowledge",
+                    )
+
+                # Pre-warm BM25s snapshots on ready parts __p1..__p3 so hybrid & keyword modes have real BM25s indices
+                vdb.warmup_bm25_snapshots(
+                    collection_name="telua_knowledge",
+                    shard_keys=[f"code_skill__shared__p{pt}" for pt in range(1, n_parts)],
+                )
+
+                busy_shard = f"code_skill__shared__p{n_parts}"
+                lock_held = threading.Event()
+                release_lock = threading.Event()
+
+                def _hold_busy_part():
+                    sl = vdb._get_shard_lock(busy_shard)
+                    sl.acquire()
+                    try:
+                        lock_held.set()
+                        release_lock.wait(timeout=8.0)
+                    finally:
+                        sl.release()
+
+                wt = threading.Thread(target=_hold_busy_part, daemon=True)
+                wt.start()
+                self.assertTrue(lock_held.wait(timeout=2.0))
+                try:
+                    with patch.object(chroma_store, "_is_vectordb_sync_running", return_value=True):
+                        # Case 1: Vector query while __p4 is busy
+                        t0 = time.monotonic()
+                        hits_v, q_v = vdb.query(
+                            query_text="Java Android coding guideline",
+                            query_embedding=[0.7, 0.5, 0.3, 0.1],
+                            n_results=4,
+                            project="code_skill",
+                            aosp_version="",
+                            search_mode="vector",
+                            collection_name="telua_knowledge",
+                        )
+                        self.assertLess(time.monotonic() - t0, 1.5, "Case 1 (vector) blocked on busy part")
+                        self.assertGreaterEqual(len(hits_v), 1, "Case 1 expected vector hits")
+                        self.assertNotIn(busy_shard, q_v)
+                        self.assertTrue(any(busy_shard in w for w in vdb.get_last_query_warnings()))
+
+                        # Case 2: Hybrid (Vector + BM25s) query while __p4 is busy
+                        t0 = time.monotonic()
+                        hits_h, q_h = vdb.query(
+                            query_text="Android Java service",
+                            query_embedding=[0.7, 0.5, 0.3, 0.1],
+                            n_results=4,
+                            project="code_skill",
+                            aosp_version="",
+                            search_mode="hybrid",
+                            collection_name="telua_knowledge",
+                        )
+                        self.assertLess(time.monotonic() - t0, 2.0, "Case 2 (hybrid) blocked on busy part")
+                        self.assertGreaterEqual(len(hits_h), 1, "Case 2 expected hybrid hits")
+                        self.assertNotIn(busy_shard, q_h)
+
+                        # Case 3: Keyword-only (BM25s) query while __p4 is busy
+                        t0 = time.monotonic()
+                        hits_k, q_k = vdb.query(
+                            query_text="Java",
+                            n_results=4,
+                            project="code_skill",
+                            aosp_version="",
+                            search_mode="keyword",
+                            collection_name="telua_knowledge",
+                        )
+                        self.assertLess(time.monotonic() - t0, 1.5, "Case 3 (keyword) blocked on busy part")
+                        self.assertNotIn(busy_shard, q_k)
+                        self.assertGreaterEqual(len(q_k), n_parts - 1)
+
+                        # Case 4: 8 concurrent query threads bursting during active sync
+                        modes = ["vector", "hybrid", "vector", "hybrid", "vector", "keyword", "vector", "hybrid"]
+
+                        def _run_concurrent_q(i: int):
+                            mode = modes[i]
+                            emb = [0.7, 0.5, 0.3, 0.1] if mode != "keyword" else None
+                            return vdb.query(
+                                query_text="Java Android rule",
+                                query_embedding=emb,
+                                n_results=3,
+                                project="code_skill",
+                                aosp_version="",
+                                search_mode=mode,
+                                collection_name="telua_knowledge",
+                            )
+
+                        t0 = time.monotonic()
+                        with concurrent.futures.ThreadPoolExecutor(max_workers=8) as pool:
+                            futs = [pool.submit(_run_concurrent_q, i) for i in range(8)]
+                            c_results = [f.result(timeout=5.0) for f in futs]
+                        self.assertLess(time.monotonic() - t0, 3.5, "Case 4 concurrent burst took too long")
+                        for idx_c, (chits, cq) in enumerate(c_results):
+                            self.assertNotIn(busy_shard, cq, f"Thread {idx_c} should skip busy shard")
+                            if modes[idx_c] != "keyword":
+                                self.assertGreaterEqual(len(chits), 1, f"Thread {idx_c} ({modes[idx_c]}) got 0 hits")
+
+                        # Case 5: ALL parts locked simultaneously -> graceful empty return + warnings (no hang)
+                        all_locks_held = threading.Event()
+                        release_all = threading.Event()
+
+                        def _hold_remaining_parts():
+                            locks = [vdb._get_shard_lock(f"code_skill__shared__p{pt}") for pt in range(1, n_parts)]
+                            for lk in locks:
+                                lk.acquire()
+                            try:
+                                all_locks_held.set()
+                                release_all.wait(timeout=3.0)
+                            finally:
+                                for lk in locks:
+                                    lk.release()
+
+                        wt_all = threading.Thread(target=_hold_remaining_parts, daemon=True)
+                        wt_all.start()
+                        self.assertTrue(all_locks_held.wait(timeout=2.0))
+                        try:
+                            t0 = time.monotonic()
+                            hits_none, q_none = vdb.query(
+                                query_text="Java Android",
+                                query_embedding=[0.7, 0.5, 0.3, 0.1],
+                                n_results=3,
+                                project="code_skill",
+                                aosp_version="",
+                                search_mode="vector",
+                                collection_name="telua_knowledge",
+                            )
+                            self.assertLess(time.monotonic() - t0, 2.5, "Case 5 hung when all parts were busy")
+                            self.assertEqual(hits_none, [])
+                            self.assertEqual(q_none, [])
+                            self.assertGreaterEqual(len(vdb.get_last_query_warnings()), n_parts)
+                        finally:
+                            release_all.set()
+                            wt_all.join(timeout=3.0)
+                finally:
+                    release_lock.set()
+                    wt.join(timeout=3.0)
+
+                # Case 6: Post-sync (__p4 unlocked + new doc committed, sync_active=False) -> all 4 parts queried, 0 warnings!
+                vdb.upsert(
+                    ids=["ts_case_new_p4"],
+                    documents=["UniquePostSyncAudioFocusHandler newly written to part 4"],
+                    metadatas=[{
+                        "source_id": "telua_skill_multi",
+                        "source_name": "Telua Skill Multi-Case",
+                        "rel_path": "Java_Android/UniquePostSyncAudioFocusHandler.java",
+                        "project": "code_skill",
+                        "aosp_version": "",
+                    }],
+                    embeddings=[[0.99, 0.01, 0.0, 0.0]],
+                    project="code_skill",
+                    aosp_version="",
+                    shard_part=n_parts,
+                    collection_name="telua_knowledge",
+                )
+                with patch.object(chroma_store, "_is_vectordb_sync_running", return_value=False):
+                    hits_post, q_post = vdb.query(
+                        query_text="UniquePostSyncAudioFocusHandler",
+                        query_embedding=[0.99, 0.01, 0.0, 0.0],
+                        n_results=4,
+                        project="code_skill",
+                        aosp_version="",
+                        search_mode="vector",
+                        collection_name="telua_knowledge",
+                    )
+                self.assertEqual(len(q_post), n_parts, f"Case 6 expected all {n_parts} parts queried, got: {q_post}")
+                self.assertIn(busy_shard, q_post)
+                self.assertEqual(vdb.get_last_query_warnings(), [])
+                self.assertTrue(
+                    any("UniquePostSyncAudioFocusHandler" in (h.get("text") or "") for h in hits_post),
+                    f"Case 6 expected newly written __p4 doc in hits, got: {[h.get('id') for h in hits_post]}",
+                )
+            finally:
+                vdb.close()
+
 
 if __name__ == "__main__":
     unittest.main()

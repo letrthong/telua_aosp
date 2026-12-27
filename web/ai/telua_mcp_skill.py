@@ -4376,14 +4376,13 @@ def _adaptive_split_folder_tree(
 
     # Determine effective target threshold
     # target_bytes < 0  -> top-level only (no recursive split)
-    # target_bytes == 0 -> auto-relative: keep top-level if < 15 MB, else clamp(total/6, 15 MB, 60 MB)
+    # target_bytes == 0 -> default to configured sync_auto_split_mb (e.g. 30 MB)
     # target_bytes > 0  -> explicit user threshold
     if target_bytes < 0:
         eff_target = 0
     elif target_bytes == 0:
-        min_split = 15 * 1024 * 1024
-        max_split = 60 * 1024 * 1024
-        eff_target = max(min_split, min(max_split, total_bytes // 6)) if total_bytes > min_split else 0
+        cfg_split_mb = _cfg_int(get_mcp_skill_config(), "sync_auto_split_mb", DEFAULT_SYNC_AUTO_SPLIT_MB, 0, 2000)
+        eff_target = cfg_split_mb * 1024 * 1024 if cfg_split_mb > 0 else 0
     else:
         eff_target = int(target_bytes)
 

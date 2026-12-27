@@ -1524,10 +1524,11 @@ function _renderSourceFoldersPanel(panel, srcKey, src, data, targetMb = 0) {
     <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;flex-wrap:wrap;">
       <span style="font-size:10.5px;font-weight:600;color:var(--text);">📂 Subfolders (${folders.length}) · ${esc(data.total_human || "")} · ${Number(data.total_files || 0).toLocaleString()} files${effLbl}</span>
       <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
-        <select class="ai-mcp-fld-target" style="font-size:9.5px;padding:1px 5px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:4px;" title="Adaptive subfolder split target">
-          <option value="0" ${targetMb === 0 ? "selected" : ""}>Auto (relative)</option>
+        <select class="ai-mcp-fld-target" style="font-size:9.5px;padding:1px 5px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:4px;" title="Subfolder split threshold (defaults to configured Auto-Split MB)">
+          <option value="0" ${targetMb === 0 ? "selected" : ""}>Auto (config MB)</option>
           <option value="-1" ${targetMb === -1 ? "selected" : ""}>Top-level only</option>
           <option value="20" ${targetMb === 20 ? "selected" : ""}>~20 MB</option>
+          <option value="30" ${targetMb === 30 ? "selected" : ""}>~30 MB</option>
           <option value="40" ${targetMb === 40 ? "selected" : ""}>~40 MB</option>
           <option value="60" ${targetMb === 60 ? "selected" : ""}>~60 MB</option>
         </select>
