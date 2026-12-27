@@ -3326,9 +3326,6 @@ def _run_sync_pipeline(
                     except Exception:
                         pass
                 _prog_event(f"✅ Source READY: {sid}")
-            else:
-                with _SYNC_STATE_LOCK:
-                    _ACTIVE_SYNCING_SOURCES.discard(sid)
                 # Build BM25s immediately for this source's shards instead of waiting for remaining large sources
                 if written_sh:
                     trigger_bm25s_sync(
@@ -3338,6 +3335,9 @@ def _run_sync_pipeline(
                         async_mode=True,
                         label=f"{sid} ({len(written_sh)} shard(s))",
                     )
+            else:
+                with _SYNC_STATE_LOCK:
+                    _ACTIVE_SYNCING_SOURCES.discard(sid)
 
     def _maybe_warm_finished_part(part_s_key: str) -> None:
         if not part_s_key:
@@ -3843,13 +3843,15 @@ def _run_sync_pipeline(
                             current_hashes[did] = he
                         elif is_file:
                             current_hashes[did] = _retry_hash_entry(current_hashes.get(did), he)
-                if ok and n_files:
+                if ok and (n_files or stale_other_map):
                     with src_track_lock:
-                        if s_part > 0:
+                        if s_part > 0 and n_files:
                             part_had_writes.add(s_key)
                         for _did, _he, is_f, psid in pending:
                             if is_f and psid:
                                 src_written_shards.setdefault(psid, set()).add(s_key)
+                                for old_sk in stale_other_map:
+                                    src_written_shards.setdefault(psid, set()).add(old_sk)
                 part_sk_w = s_key if s_part > 0 else ""
                 for _did, _he, _is_file, psid in pending:
                     _mark_source_file_done(psid, part_sk_w)
@@ -3973,6 +3975,7 @@ def _run_sync_pipeline(
             f"chunks={p_end.get('chunks_written', 0)} elapsed={p_end.get('elapsed_s', 0)}s freed_onnx={freed_s}",
         )
 
+    deleted_shards: set = set()
     if not _SYNC_CANCEL.is_set() and not abort.is_set():
         try:
             from .sync_cleanup import remove_deleted_files
@@ -3987,6 +3990,8 @@ def _run_sync_pipeline(
             if s_pt > 0:
                 del_kw["shard_part"] = s_pt
             vdb.delete_ids(chunk_ids, **del_kw)
+            if shard_k:
+                deleted_shards.add(shard_k)
 
         all_ids = (
             [str(s.get("id") or "") for s in sources]
@@ -4017,7 +4022,7 @@ def _run_sync_pipeline(
         post_shards: Optional[List[str]] = None
         post_label = "post-sync (all shards)"
         if target_id_set:
-            touched = {k for shs in src_written_shards.values() for k in shs}
+            touched = {k for shs in src_written_shards.values() for k in shs} | deleted_shards
             for s in sources:
                 touched.add(_shard_key(s.get("project"), s.get("aosp_version")))
             post_shards = sorted(k for k in touched if k) or None

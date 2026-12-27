@@ -925,14 +925,17 @@ class ChromaVectorDB(VectorDB):
         deleted = 0
         for _key, path, _is_legacy in self._matching_shards(project=project, aosp_version=aosp_version):
             try:
-                col = self._open_collection(path, collection_name)
-                before = col.count()
-                col.delete(where={"source_id": sid})
-                self._invalidate_bm25(path)
-                after = col.count()
-                if after == 0:
-                    self._get_bm25_index(path, _key).invalidate(drop_snapshot=True)
-                deleted += max(0, before - after)
+                with self._get_shard_lock(_key):
+                    col = self._open_collection(path, collection_name)
+                    before = int(_with_sqlite_retry(lambda: col.count()))
+                    try:
+                        _with_sqlite_retry(lambda: col.delete(where={"source_id": sid}))
+                    finally:
+                        self._invalidate_bm25(path)
+                    after = int(_with_sqlite_retry(lambda: col.count()))
+                    if after == 0:
+                        self._get_bm25_index(path, _key).invalidate(drop_snapshot=True)
+                    deleted += max(0, before - after)
             except Exception:
                 continue
         return deleted
