@@ -59,6 +59,9 @@ from .utils import (
 )
 from .weaviate import WeaviateVectorDB
 
+import logging
+_log = logging.getLogger("telua.ai.db")
+
 _BACKENDS: Dict[str, Type[VectorDB]] = {
     "chroma": ChromaVectorDB,
     "weaviate": WeaviateVectorDB,
@@ -188,8 +191,8 @@ def get_vector_db_config() -> dict:
                         cfg["weaviate"].update(loaded["weaviate"])
                     if isinstance(loaded.get("embedding"), dict):
                         cfg["embedding"].update(loaded["embedding"])
-            except (OSError, ValueError):
-                pass
+            except (OSError, ValueError) as _exc:
+                _log.debug("get_vector_db_config ignored error: %s", _exc, exc_info=True)
         if cfg["backend"] not in _BACKENDS:
             cfg["backend"] = "chroma"
         cfg["chroma"]["storage_dir"] = str(cfg["chroma"].get("storage_dir") or "").strip()
@@ -287,8 +290,8 @@ def test_weaviate_connection(
             meta = json.loads(mresp.read().decode("utf-8", errors="replace"))
             if isinstance(meta, dict) and meta.get("version"):
                 version_info = f" (v{meta['version']})"
-    except Exception:
-        pass
+    except Exception as _exc:
+        _log.debug("test_weaviate_connection ignored error: %s", _exc, exc_info=True)
 
     return True, f"Weaviate reachable & ready{version_info} at {target}"
 
@@ -345,8 +348,8 @@ def save_vector_db_config(updates: dict, verify_weaviate: bool = True) -> Tuple[
     if "grpc_port" in w_in and w_in["grpc_port"]:
         try:
             new_w["grpc_port"] = max(1, min(int(w_in["grpc_port"]), 65535))
-        except (TypeError, ValueError):
-            pass
+        except (TypeError, ValueError) as _exc:
+            _log.debug("save_vector_db_config ignored error: %s", _exc, exc_info=True)
     if w_in.get("clear_api_key"):
         new_w["api_key"] = ""
     elif "api_key" in w_in and str(w_in["api_key"] or "").strip():
@@ -384,13 +387,13 @@ def save_vector_db_config(updates: dict, verify_weaviate: bool = True) -> Tuple[
         try:
             from ..agent_tools import invalidate_search_knowledge_cache
             invalidate_search_knowledge_cache()
-        except Exception:
-            pass
+        except Exception as _exc:
+            _log.debug("save_vector_db_config ignored error: %s", _exc, exc_info=True)
         try:
             from ..telua_mcp_skill import get_vectordb_disk_usage
             get_vectordb_disk_usage(refresh=True)
-        except Exception:
-            pass
+        except Exception as _exc:
+            _log.debug("save_vector_db_config ignored error: %s", _exc, exc_info=True)
 
     return True, get_vector_db_public_config(), verify_msg
 
@@ -403,8 +406,8 @@ def _clear_cached_instances() -> None:
     for inst in insts:
         try:
             inst.close()
-        except Exception:
-            pass
+        except Exception as _exc:
+            _log.debug("_clear_cached_instances ignored error: %s", _exc, exc_info=True)
 
 
 def wipe_vector_db_data(base_dir: Optional[Path] = None) -> dict:
@@ -423,15 +426,15 @@ def wipe_vector_db_data(base_dir: Optional[Path] = None) -> dict:
                     deleted_shards += 1
                 else:
                     child.unlink(missing_ok=True)
-            except OSError:
-                pass
+            except OSError as _exc:
+                _log.debug("wipe_vector_db_data ignored error: %s", _exc, exc_info=True)
     legacy_db = root_data / "chroma.sqlite3"
     if legacy_db.is_file():
         try:
             legacy_db.unlink()
             deleted_shards += 1
-        except OSError:
-            pass
+        except OSError as _exc:
+            _log.debug("wipe_vector_db_data ignored error: %s", _exc, exc_info=True)
 
     deleted_hashes = 0
     try:
@@ -441,10 +444,10 @@ def wipe_vector_db_data(base_dir: Optional[Path] = None) -> dict:
                 try:
                     hf.unlink()
                     deleted_hashes += 1
-                except OSError:
-                    pass
-    except Exception:
-        pass
+                except OSError as _exc:
+                    _log.debug("wipe_vector_db_data ignored error: %s", _exc, exc_info=True)
+    except Exception as _exc:
+        _log.debug("wipe_vector_db_data ignored error: %s", _exc, exc_info=True)
     return {"deleted_shards": deleted_shards, "deleted_hashes": deleted_hashes}
 
 

@@ -35,6 +35,9 @@ from typing import Any, Dict, List, Optional, Tuple
 
 from .utils import iter_collection_documents, is_symbol_like_query, matches_meta_filters
 
+import logging
+_log = logging.getLogger("telua.ai.bm25_index")
+
 try:
     import bm25s as _bm25s  # type: ignore
     HAS_BM25S = True
@@ -206,8 +209,8 @@ class ShardBM25Index:
                 if persist:
                     self._save_snapshot_to_disk(new_ids, new_docs, new_metas, retriever, "bm25s")
                 return new_ids, new_docs, new_metas, retriever, "bm25s"
-            except Exception:
-                pass
+            except Exception as _exc:
+                _log.debug("_build_snapshot_off_lock ignored error: %s", _exc, exc_info=True)
 
         retriever = _PurePythonBM25(tokenized)
         if persist:
@@ -257,8 +260,8 @@ class ShardBM25Index:
             tmp = self.meta_file.with_suffix(".tmp")
             tmp.write_text(json.dumps(payload, ensure_ascii=False), encoding="utf-8")
             tmp.replace(self.meta_file)
-        except Exception:
-            pass
+        except Exception as _exc:
+            _log.debug("_save_meta_only ignored error: %s", _exc, exc_info=True)
 
     def _save_to_disk(self, retriever: Any) -> None:
         try:
@@ -267,8 +270,8 @@ class ShardBM25Index:
                 shutil.rmtree(self.index_dir, ignore_errors=True)
             retriever.save(str(self.index_dir))
             self._save_meta_only()
-        except Exception:
-            pass
+        except Exception as _exc:
+            _log.debug("_save_to_disk ignored error: %s", _exc, exc_info=True)
 
     def _try_load_from_disk(self, expected_count: Optional[int]) -> bool:
         """Load the saved snapshot. `expected_count=None` also accepts an outdated one."""
@@ -297,8 +300,8 @@ class ShardBM25Index:
                     self._retriever = retriever
                     self._engine = "bm25s"
                     return True
-                except Exception:
-                    pass
+                except Exception as _exc:
+                    _log.debug("_try_load_from_disk ignored error: %s", _exc, exc_info=True)
             # Fallback: rebuild pure-Python BM25 in memory from saved docs
             tokenized = [tokenize_code(d) for d in docs]
             self._ids = ids

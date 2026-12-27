@@ -42,6 +42,9 @@ from ..base import (
     shard_key,
 )
 
+import logging
+_log = logging.getLogger("telua.ai.weaviate_store")
+
 
 def _to_weaviate_class(collection_name: str) -> str:
     """Convert snake_case collection name (e.g. 'telua_aosp_knowledge') to valid Weaviate PascalCase class."""
@@ -123,8 +126,8 @@ class WeaviateVectorDB(VectorDB):
             raw = ""
             try:
                 raw = exc.read().decode("utf-8", errors="replace").strip()
-            except Exception:
-                pass
+            except Exception as _exc:
+                _log.debug("_request ignored error: %s", _exc, exc_info=True)
             try:
                 parsed = json.loads(raw) if raw else {"error": exc.reason}
             except ValueError:

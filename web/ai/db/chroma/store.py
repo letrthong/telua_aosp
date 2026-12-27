@@ -91,8 +91,8 @@ def _inspect_shard_health(db_path: Path) -> Tuple[bool, str]:
                                 )
                 except OSError:
                     continue
-    except OSError:
-        pass
+    except OSError as _exc:
+        _log.debug("_inspect_shard_health ignored error: %s", _exc, exc_info=True)
     return True, ""
 
 
@@ -120,15 +120,15 @@ def _sqlite_collection_count(db_path: Path, collection_name: str) -> Optional[in
             ).fetchone()
             if row is not None and row[0] is not None:
                 return int(row[0])
-        except sqlite3.OperationalError:
-            pass
+        except sqlite3.OperationalError as _exc:
+            _log.debug("_sqlite_collection_count ignored error: %s", _exc, exc_info=True)
         # Fallback for older/minimal Chroma schemas
         try:
             row = cur.execute("SELECT COUNT(*) FROM embeddings").fetchone()
             if row is not None and row[0] is not None:
                 return int(row[0])
-        except sqlite3.OperationalError:
-            pass
+        except sqlite3.OperationalError as _exc:
+            _log.debug("_sqlite_collection_count ignored error: %s", _exc, exc_info=True)
         return 0
     except Exception:
         return None
@@ -136,8 +136,8 @@ def _sqlite_collection_count(db_path: Path, collection_name: str) -> Optional[in
         if conn is not None:
             try:
                 conn.close()
-            except Exception:
-                pass
+            except Exception as _exc:
+                _log.debug("_sqlite_collection_count ignored error: %s", _exc, exc_info=True)
 
 
 def _with_sqlite_retry(fn, retries: int = 4, base_delay: float = 0.15):
@@ -245,8 +245,8 @@ def _shutdown_bm25_pool() -> None:
             pool.shutdown(wait=False, cancel_futures=True)
         except TypeError:
             pool.shutdown(wait=False)
-        except Exception:
-            pass
+        except Exception as _exc:
+            _log.debug("_shutdown_bm25_pool ignored error: %s", _exc, exc_info=True)
 
 
 _QUERY_EMB_CACHE_LOCK = threading.Lock()
@@ -275,8 +275,8 @@ def _stop_chroma_client(client: Any) -> None:
     try:
         if sys_obj is not None and hasattr(sys_obj, "stop"):
             sys_obj.stop()
-    except Exception:
-        pass
+    except Exception as _exc:
+        _log.debug("_stop_chroma_client ignored error: %s", _exc, exc_info=True)
     try:
         from chromadb.api.shared_system_client import SharedSystemClient
         cache = getattr(SharedSystemClient, "_identifier_to_system", None)
@@ -286,8 +286,8 @@ def _stop_chroma_client(client: Any) -> None:
             if sys_obj is not None:
                 for k in [ck for ck, cv in list(cache.items()) if cv is sys_obj]:
                     cache.pop(k, None)
-    except Exception:
-        pass
+    except Exception as _exc:
+        _log.debug("_stop_chroma_client ignored error: %s", _exc, exc_info=True)
 
 
 class ChromaVectorDB(VectorDB):
@@ -336,8 +336,8 @@ class ChromaVectorDB(VectorDB):
         try:
             from ...telua_mcp_skill import _prog_bm25_event
             _prog_bm25_event(msg, running=running)
-        except Exception:
-            pass
+        except Exception as _exc:
+            _log.debug("_emit_bm25_ui_event ignored error: %s", _exc, exc_info=True)
 
     def _warmup_single_shard(self, key: str, path: Path, collection_name: str) -> Tuple[str, int]:
         col = self._open_collection(path, collection_name)
@@ -445,8 +445,8 @@ class ChromaVectorDB(VectorDB):
                 try:
                     from ...telua_mcp_skill import get_vectordb_disk_usage
                     get_vectordb_disk_usage(refresh=True)
-                except Exception:
-                    pass
+                except Exception as _exc:
+                    _log.debug("_bg ignored error: %s", _exc, exc_info=True)
                 self._emit_bm25_ui_event(
                     f"✅ BM25s {tag} done: {res.get('rebuilt', 0)} rebuilt, {res.get('skipped', 0)} skipped"
                     + (f", {res.get('failed', 0)} failed" if res.get("failed") else ""),

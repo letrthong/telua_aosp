@@ -158,11 +158,11 @@ def get_private_sources() -> List[dict]:
                 if backfilled:
                     try:
                         p.write_text(json.dumps({"sources": res}, indent=2, ensure_ascii=False), encoding="utf-8")
-                    except OSError:
-                        pass
+                    except OSError as _exc:
+                        _log.debug("get_private_sources ignored error: %s", _exc, exc_info=True)
                 return res
-        except Exception:
-            pass
+        except Exception as _exc:
+            _log.debug("get_private_sources ignored error: %s", _exc, exc_info=True)
     return []
 
 
@@ -223,8 +223,8 @@ def detect_aosp_version_from_path(dir_path: Optional[Path]) -> dict:
                     if m_sdk:
                         res["api_level"] = int(m_sdk.group(1))
                     break
-                except Exception:
-                    pass
+                except Exception as _exc:
+                    _log.debug("detect_aosp_version_from_path ignored error: %s", _exc, exc_info=True)
             if curr.parent == curr:
                 break
             curr = curr.parent
@@ -238,8 +238,8 @@ def detect_aosp_version_from_path(dir_path: Optional[Path]) -> dict:
                     head_content = head_f.read_text(encoding="utf-8").strip()
                     if "refs/heads/" in head_content:
                         res["branch"] = head_content.split("refs/heads/")[-1].strip()
-            except Exception:
-                pass
+            except Exception as _exc:
+                _log.debug("detect_aosp_version_from_path ignored error: %s", _exc, exc_info=True)
 
     # 2. Check path string heuristics if not detected (e.g. 'aosp_a16', 'android-14', 'a12')
     if not res["aosp_version"]:
@@ -295,8 +295,8 @@ def save_mcp_skill_state(state: dict) -> dict:
                     data = json.loads(p.read_text(encoding="utf-8"))
                     if isinstance(data, dict):
                         current = data
-            except Exception:
-                pass
+            except Exception as _exc:
+                _log.debug("save_mcp_skill_state ignored error: %s", _exc, exc_info=True)
         current.update(state)
         payload = json.dumps(current, indent=2, ensure_ascii=False)
         tmp = p.with_suffix(p.suffix + f".tmp.{os.getpid()}.{threading.get_ident()}")
@@ -307,8 +307,8 @@ def save_mcp_skill_state(state: dict) -> dict:
             try:
                 if tmp.exists():
                     tmp.unlink()
-            except OSError:
-                pass
+            except OSError as _exc:
+                _log.debug("save_mcp_skill_state ignored error: %s", _exc, exc_info=True)
             p.write_text(payload, encoding="utf-8")
         try:
             st_after = p.stat()
@@ -348,8 +348,8 @@ def save_source_snapshots(snapshots: Dict[str, dict]) -> None:
         try:
             if tmp.exists():
                 tmp.unlink()
-        except OSError:
-            pass
+        except OSError as _exc:
+            _log.debug("save_source_snapshots ignored error: %s", _exc, exc_info=True)
         p.write_text(payload, encoding="utf-8")
 
 
@@ -388,8 +388,8 @@ def get_mcp_skill_config() -> dict:
                     if backfilled:
                         try:
                             path.write_text(json.dumps(data, indent=2, ensure_ascii=False), encoding="utf-8")
-                        except OSError:
-                            pass
+                        except OSError as _exc:
+                            _log.debug("get_mcp_skill_config ignored error: %s", _exc, exc_info=True)
                 default_cfg.update(data)
                 # Ensure sources list exists
                 if "sources" not in data or not data.get("sources"):
@@ -422,8 +422,8 @@ def get_mcp_skill_config() -> dict:
                         if dp["id"] not in seen_pids:
                             merged_projs.append(dict(dp))
                     default_cfg["projects"] = merged_projs
-        except Exception:
-            pass
+        except Exception as _exc:
+            _log.debug("get_mcp_skill_config ignored error: %s", _exc, exc_info=True)
     # Merge overlay dynamic state without modifying static config file
     state = get_mcp_skill_state()
     default_cfg.update(state)
@@ -550,8 +550,8 @@ def save_mcp_skill_config(cfg: dict) -> dict:
     if path.is_file():
         try:
             current = json.loads(path.read_text(encoding="utf-8"))
-        except Exception:
-            pass
+        except Exception as _exc:
+            _log.debug("save_mcp_skill_config ignored error: %s", _exc, exc_info=True)
     current.update(cleaned)
     for k in ["last_sync", "indexed_count"]:
         current.pop(k, None)
@@ -563,8 +563,8 @@ def save_mcp_skill_config(cfg: dict) -> dict:
     if removed_sources:
         try:
             purge_removed_sources(removed_sources)
-        except Exception:
-            pass
+        except Exception as _exc:
+            _log.debug("save_mcp_skill_config ignored error: %s", _exc, exc_info=True)
 
     return get_mcp_skill_config()
 
@@ -631,8 +631,8 @@ def purge_removed_sources(removed_sources: List[dict], collection_name: str = "t
                     aosp_version=ver,
                     collection_name=collection_name,
                 )
-            except Exception:
-                pass
+            except Exception as _exc:
+                _log.debug("purge_removed_sources ignored error: %s", _exc, exc_info=True)
 
     # Drop any affected shard that now has 0 docs remaining
     if db_ok and affected_shards:
@@ -643,8 +643,8 @@ def purge_removed_sources(removed_sources: List[dict], collection_name: str = "t
                 if sk in shard_counts and shard_counts[sk] == 0:
                     if vdb.drop_shard(project=proj, aosp_version=ver, collection_name=collection_name):
                         dropped_shards.append(sk)
-        except Exception:
-            pass
+        except Exception as _exc:
+            _log.debug("purge_removed_sources ignored error: %s", _exc, exc_info=True)
 
     # Purge hash cache entries for deleted sources so re-adding later indexes cleanly
     purged_hashes = 0
@@ -660,8 +660,8 @@ def purge_removed_sources(removed_sources: List[dict], collection_name: str = "t
 
     try:
         get_vectordb_disk_usage(refresh=True)
-    except Exception:
-        pass
+    except Exception as _exc:
+        _log.debug("purge_removed_sources ignored error: %s", _exc, exc_info=True)
 
     return {
         "deleted_docs": deleted_docs,
@@ -735,8 +735,8 @@ def prune_unused_vectordb_shards(collection_name: str = "telua_knowledge") -> di
                 try:
                     shutil.rmtree(child, ignore_errors=True)
                     dropped = not child.exists()
-                except OSError:
-                    pass
+                except OSError as _exc:
+                    _log.debug("prune_unused_vectordb_shards ignored error: %s", _exc, exc_info=True)
             if dropped or not child.exists():
                 dropped_shards.append(sk)
 
@@ -759,20 +759,20 @@ def prune_unused_vectordb_shards(collection_name: str = "telua_knowledge") -> di
             purged_hashes = len(to_del)
             if purged_hashes:
                 _save_skill_hashes(hashes, backend=backend)
-    except Exception:
-        pass
+    except Exception as _exc:
+        _log.debug("prune_unused_vectordb_shards ignored error: %s", _exc, exc_info=True)
 
     invalidate_skill_scan_cache()
     try:
         from .agent_tools import invalidate_search_knowledge_cache
         invalidate_search_knowledge_cache()
-    except Exception:
-        pass
+    except Exception as _exc:
+        _log.debug("prune_unused_vectordb_shards ignored error: %s", _exc, exc_info=True)
     db_usage = {}
     try:
         db_usage = get_vectordb_disk_usage(refresh=True)
-    except Exception:
-        pass
+    except Exception as _exc:
+        _log.debug("prune_unused_vectordb_shards ignored error: %s", _exc, exc_info=True)
     return {
         "dropped_shards": dropped_shards,
         "purged_hashes": purged_hashes,
@@ -1274,8 +1274,8 @@ def _sqlite_shard_source_chunks(shard_dir: Path) -> Dict[str, int]:
         if conn is not None:
             try:
                 conn.close()
-            except Exception:
-                pass
+            except Exception as _exc:
+                _log.debug("_sqlite_shard_source_chunks ignored error: %s", _exc, exc_info=True)
 
 
 _DB_USAGE_BG_LOCK = threading.Lock()
@@ -1305,8 +1305,8 @@ def _start_bg_usage_refresh() -> None:
             global _DB_USAGE_BG_RUNNING
             try:
                 get_vectordb_disk_usage(refresh=True, allow_scan=True)
-            except Exception:
-                pass
+            except Exception as _exc:
+                _log.debug("_bg_refresh_usage ignored error: %s", _exc, exc_info=True)
             finally:
                 with _DB_USAGE_BG_LOCK:
                     _DB_USAGE_BG_RUNNING = False
@@ -1349,8 +1349,8 @@ def get_vectordb_disk_usage(refresh: bool = False, allow_scan: bool = True) -> d
                     _start_bg_usage_refresh()
                     return out
                 return cached
-        except Exception:
-            pass
+        except Exception as _exc:
+            _log.debug("get_vectordb_disk_usage ignored error: %s", _exc, exc_info=True)
         if not allow_scan:
             _start_bg_usage_refresh()
             return {
@@ -1418,8 +1418,8 @@ def get_vectordb_disk_usage(refresh: bool = False, allow_scan: bool = True) -> d
     if legacy_db.is_file():
         try:
             total_vdb += legacy_db.stat().st_size
-        except OSError:
-            pass
+        except OSError as _exc:
+            _log.debug("get_vectordb_disk_usage ignored error: %s", _exc, exc_info=True)
 
     grand_total = total_vdb + total_bm25
     usage = {
@@ -1436,8 +1436,8 @@ def get_vectordb_disk_usage(refresh: bool = False, allow_scan: bool = True) -> d
     }
     try:
         save_mcp_skill_state({"db_usage": usage})
-    except Exception:
-        pass
+    except Exception as _exc:
+        _log.debug("get_vectordb_disk_usage ignored error: %s", _exc, exc_info=True)
     return usage
 
 
@@ -1473,8 +1473,8 @@ def _recover_stale_sync_statuses() -> None:
         set_source_sync_statuses(recovered)
         _log.info("Recovered %d stale IS_SYNC status(es) after interrupted sync: %s",
                   len(recovered), ", ".join(sorted(recovered)))
-    except Exception:
-        pass
+    except Exception as _exc:
+        _log.debug("_recover_stale_sync_statuses ignored error: %s", _exc, exc_info=True)
 
 
 def get_source_sync_statuses() -> Dict[str, str]:
@@ -1489,8 +1489,8 @@ def get_source_sync_statuses() -> Dict[str, str]:
                 if isinstance(raw, dict):
                     out = {str(k): str(v) for k, v in raw.items() if k and v}
             return out
-    except Exception:
-        pass
+    except Exception as _exc:
+        _log.debug("get_source_sync_statuses ignored error: %s", _exc, exc_info=True)
     return {}
 
 
@@ -1528,14 +1528,14 @@ def set_source_sync_statuses(updates: Dict[str, str]) -> None:
         cur = {str(k): str(v) for k, v in raw_cur.items() if k and v} if isinstance(raw_cur, dict) else {}
         cur.update(clean)
         save_mcp_skill_state({"source_sync_status": cur})
-    except Exception:
-        pass
+    except Exception as _exc:
+        _log.debug("set_source_sync_statuses ignored error: %s", _exc, exc_info=True)
     if any_became_ready:
         try:
             from .agent_tools import invalidate_search_knowledge_cache
             invalidate_search_knowledge_cache()
-        except Exception:
-            pass
+        except Exception as _exc:
+            _log.debug("set_source_sync_statuses ignored error: %s", _exc, exc_info=True)
 
 
 def set_source_sync_status(source_id: str, status: str) -> None:
@@ -1552,8 +1552,8 @@ def get_source_last_synced_map() -> Dict[str, str]:
         raw = get_mcp_skill_state().get("source_last_synced")
         if isinstance(raw, dict):
             return {str(k): str(v) for k, v in raw.items() if k and v}
-    except Exception:
-        pass
+    except Exception as _exc:
+        _log.debug("get_source_last_synced_map ignored error: %s", _exc, exc_info=True)
     return {}
 
 
@@ -1569,8 +1569,8 @@ def set_source_last_synced(updates: Dict[str, str]) -> None:
         cur = {str(k): str(v) for k, v in raw_cur.items() if k and v} if isinstance(raw_cur, dict) else {}
         cur.update(clean)
         save_mcp_skill_state({"source_last_synced": cur})
-    except Exception:
-        pass
+    except Exception as _exc:
+        _log.debug("set_source_last_synced ignored error: %s", _exc, exc_info=True)
 
 
 def _is_skill_priority_source(src: dict) -> bool:
@@ -1663,8 +1663,8 @@ def check_matching_sources_sync_status(
                 out["error"].append(entry)
             else:
                 out["ready"].append(entry)
-    except Exception:
-        pass
+    except Exception as _exc:
+        _log.debug("check_matching_sources_sync_status ignored error: %s", _exc, exc_info=True)
     return out
 
 
@@ -1782,8 +1782,8 @@ def serialize_mcp_source(s: dict, count_map: dict = None, disk_usage: dict = Non
             mtimes = [p.stat().st_mtime for p in sq_candidates if p.is_file()]
             if mtimes:
                 last_synced_at = datetime.fromtimestamp(max(mtimes)).strftime("%Y-%m-%d %H:%M:%S")
-        except OSError:
-            pass
+        except OSError as _exc:
+            _log.debug("serialize_mcp_source ignored error: %s", _exc, exc_info=True)
 
     is_git_repo = bool(str(s.get("repo_url") or "").strip())
     if not is_git_repo:
@@ -1799,8 +1799,8 @@ def serialize_mcp_source(s: dict, count_map: dict = None, disk_usage: dict = Non
                         if cur_g.parent == cur_g:
                             break
                         cur_g = cur_g.parent
-            except OSError:
-                pass
+            except OSError as _exc:
+                _log.debug("serialize_mcp_source ignored error: %s", _exc, exc_info=True)
 
     return {
         "uuid": str(s.get("uuid") or "").strip(),
@@ -1919,8 +1919,8 @@ def add_mcp_source(payload: dict) -> Tuple[Optional[dict], List[dict], str]:
     try:
         from .agent_tools import invalidate_search_knowledge_cache
         invalidate_search_knowledge_cache()
-    except Exception:
-        pass
+    except Exception as _exc:
+        _log.debug("add_mcp_source ignored error: %s", _exc, exc_info=True)
     fresh = get_all_configured_sources()
     created = next((s for s in fresh if str(s.get("id") or "").lower() == raw_id.lower()), None)
     return (serialize_mcp_source(created) if created else new_entry), [serialize_mcp_source(s) for s in fresh], ""
@@ -1994,20 +1994,20 @@ def update_mcp_source(source_id: str, updates: dict) -> Tuple[Optional[dict], Li
         if old_sk != new_sk or path_changed:
             try:
                 purge_removed_sources([old_snapshot])
-            except Exception:
-                pass
+            except Exception as _exc:
+                _log.debug("update_mcp_source ignored error: %s", _exc, exc_info=True)
             if old_sk != new_sk:
                 try:
                     prune_unused_vectordb_shards()
-                except Exception:
-                    pass
+                except Exception as _exc:
+                    _log.debug("update_mcp_source ignored error: %s", _exc, exc_info=True)
 
     invalidate_skill_scan_cache()
     try:
         from .agent_tools import invalidate_search_knowledge_cache
         invalidate_search_knowledge_cache()
-    except Exception:
-        pass
+    except Exception as _exc:
+        _log.debug("update_mcp_source ignored error: %s", _exc, exc_info=True)
     fresh = get_all_configured_sources()
     updated = next(
         (
@@ -2045,8 +2045,8 @@ def delete_mcp_source(source_id: str) -> Tuple[Optional[dict], List[dict], str]:
     try:
         from .agent_tools import invalidate_search_knowledge_cache
         invalidate_search_knowledge_cache()
-    except Exception:
-        pass
+    except Exception as _exc:
+        _log.debug("delete_mcp_source ignored error: %s", _exc, exc_info=True)
     fresh = get_all_configured_sources()
     return removed, [serialize_mcp_source(s) for s in fresh], ""
 
@@ -2115,8 +2115,8 @@ def _parse_skill_metadata_text(default_title: str, head_text: str) -> Tuple[str,
             # Pick first non-empty lines
             lines = [l.strip() for l in head_text.splitlines() if l.strip() and not l.strip().startswith("---") and not l.strip().startswith("#")]
             summary = " ".join(lines[:3]).strip()
-    except Exception:
-        pass
+    except Exception as _exc:
+        _log.debug("_parse_skill_metadata_text ignored error: %s", _exc, exc_info=True)
     return title, summary[:300]
 
 
@@ -2234,8 +2234,8 @@ def invalidate_skill_scan_cache() -> None:
     try:
         from .agent_tools import invalidate_search_knowledge_cache
         invalidate_search_knowledge_cache()
-    except Exception:
-        pass
+    except Exception as _exc:
+        _log.debug("invalidate_skill_scan_cache ignored error: %s", _exc, exc_info=True)
 
 
 def get_cached_skill_counts_by_source() -> Dict[str, int]:
@@ -2267,8 +2267,8 @@ def get_cached_source_sizes() -> Dict[str, dict]:
                         "bytes": int(info.get("bytes") or 0),
                         "files": int(info.get("files") or 0),
                     }
-    except Exception:
-        pass
+    except Exception as _exc:
+        _log.debug("get_cached_source_sizes ignored error: %s", _exc, exc_info=True)
     with _SCAN_LOCK:
         items = _SCAN_CACHE.get("items")
     if items:
@@ -2464,8 +2464,8 @@ def _load_skill_hashes(backend: str = "chroma", base_dir: Optional[Path] = None)
         if p.is_file():
             try:
                 return json.loads(p.read_text(encoding="utf-8"))
-            except Exception:
-                pass
+            except Exception as _exc:
+                _log.debug("_load_skill_hashes ignored error: %s", _exc, exc_info=True)
     return {}
 
 
@@ -2632,11 +2632,11 @@ def get_sync_progress() -> dict:
                 if not out.get("ram_total_gb"):
                     try:
                         out["ram_avail_gb"], out["ram_total_gb"] = _detect_available_ram_gb()
-                    except Exception:
-                        pass
+                    except Exception as _exc:
+                        _log.debug("get_sync_progress ignored error: %s", _exc, exc_info=True)
                 return out
-        except Exception:
-            pass
+        except Exception as _exc:
+            _log.debug("get_sync_progress ignored error: %s", _exc, exc_info=True)
         return {"running": False, "phase": "idle", "active_syncing_sources": [], "source_statuses": get_source_sync_statuses()}
     end = p.get("finished_at") or time.time()
     started_at = p.get("started_at") or end
@@ -2662,8 +2662,8 @@ def get_sync_progress() -> dict:
                     p["ram_min_avail_gb"] = _SYNC_PROGRESS["ram_min_avail_gb"]
             elif not p.get("proc_ram_peak_gb") and (rss_gb > 0 or hwm_gb > 0):
                 p["proc_ram_peak_gb"] = round(max(rss_gb, hwm_gb), 2)
-        except Exception:
-            pass
+        except Exception as _exc:
+            _log.debug("get_sync_progress ignored error: %s", _exc, exc_info=True)
     files_proc = int(p.get("files_processed") or 0)
     bytes_proc = int(p.get("bytes_processed") or 0)
     files_disc = int(p.get("files_discovered") or 0)
@@ -2718,8 +2718,8 @@ def _sync_ram_log(stage: str, detail: str = "") -> None:
         ts = datetime.now().strftime("%Y-%m-%d %H:%M:%S")
         sys.stderr.write(f"[{ts}] {msg}\n")
         sys.stderr.flush()
-    except Exception:
-        pass
+    except Exception as _exc:
+        _log.debug("_sync_ram_log ignored error: %s", _exc, exc_info=True)
 
 
 def _pre_sync_git_sources(cfg: dict, timeout_s: int = 20) -> dict:
@@ -2773,8 +2773,8 @@ def _detect_process_ram_gb() -> Tuple[float, float]:
                     hwm_kb = int(line.split()[1])
             if rss_kb > 0 or hwm_kb > 0:
                 return round(rss_kb / (1024.0 * 1024.0), 2), round(hwm_kb / (1024.0 * 1024.0), 2)
-    except Exception:
-        pass
+    except Exception as _exc:
+        _log.debug("_detect_process_ram_gb ignored error: %s", _exc, exc_info=True)
     # 2. Windows GetProcessMemoryInfo
     if os.name == "nt":
         try:
@@ -2800,8 +2800,8 @@ def _detect_process_ram_gb() -> Tuple[float, float]:
             if ctypes.windll.psapi.GetProcessMemoryInfo(hproc, ctypes.byref(pmc), pmc.cb):
                 gb = 1024.0 ** 3
                 return round(pmc.WorkingSetSize / gb, 2), round(pmc.PeakWorkingSetSize / gb, 2)
-        except Exception:
-            pass
+        except Exception as _exc:
+            _log.debug("_detect_process_ram_gb ignored error: %s", _exc, exc_info=True)
     return 0.0, 0.0
 
 
@@ -2943,8 +2943,8 @@ def _run_sync_pipeline(
     try:
         from .db.embeddings import set_active_sync_profile
         set_active_sync_profile(auto_conc)
-    except Exception:
-        pass
+    except Exception as _exc:
+        _log.debug("_run_sync_pipeline ignored error: %s", _exc, exc_info=True)
     n_readers = _cfg_int(cfg, "sync_reader_threads", auto_conc["readers"], 1, 32)
     n_embed_workers = _cfg_int(cfg, "sync_embed_workers", auto_conc["embed_workers"], 1, 16)
     batch_size = _cfg_int(cfg, "sync_batch_size", auto_conc["batch_size"], 10, 1000)
@@ -3146,8 +3146,8 @@ def _run_sync_pipeline(
                         "[Telua Sync] EVICT_HASHES prefixes=%s evicted=%d (0 chunks on disk)",
                         missing_prefixes, evicted_all,
                     )
-        except Exception:
-            pass
+        except Exception as _exc:
+            _log.debug("_run_sync_pipeline ignored error: %s", _exc, exc_info=True)
 
     current_hashes = dict(previous_hashes)                    # guarded by hash_lock across shard writers
     hash_lock = threading.Lock()
@@ -3318,13 +3318,13 @@ def _run_sync_pipeline(
                         snaps_cur = get_source_snapshots()
                         snaps_cur[sid] = new_snapshots[sid]
                         save_source_snapshots(snaps_cur)
-                    except Exception:
-                        pass
+                    except Exception as _exc:
+                        _log.debug("_maybe_finish_source ignored error: %s", _exc, exc_info=True)
                 if written_sh:
                     try:
                         checkpoint_hashes(force=True)
-                    except Exception:
-                        pass
+                    except Exception as _exc:
+                        _log.debug("_maybe_finish_source ignored error: %s", _exc, exc_info=True)
                 _prog_event(f"✅ Source READY: {sid}")
                 # Build BM25s immediately for this source's shards instead of waiting for remaining large sources
                 if written_sh:
@@ -3384,8 +3384,8 @@ def _run_sync_pipeline(
                     st = ai_md_path.stat()
                     if put(file_q, (ai_md_src, str(ai_md_path), "AI.md", ".md", st.st_size, st.st_mtime)):
                         _prog_inc(files_discovered=1, bytes_discovered=st.st_size)
-                except OSError:
-                    pass
+                except OSError as _exc:
+                    _log.debug("walker ignored error: %s", _exc, exc_info=True)
             for src in sources:
                 if stopped():
                     break
@@ -3956,8 +3956,8 @@ def _run_sync_pipeline(
         try:
             from .db.embeddings import set_sync_cancel_flag
             set_sync_cancel_flag(False)
-        except Exception:
-            pass
+        except Exception as _exc:
+            _log.debug("_run_sync_pipeline ignored error: %s", _exc, exc_info=True)
         # Release all pooled sync ONNX sessions and return freed glibc heap arenas to Linux OS
         freed_s = 0
         try:
@@ -4042,8 +4042,8 @@ def _run_sync_pipeline(
     db_usage = {}
     try:
         db_usage = get_vectordb_disk_usage(refresh=True)
-    except Exception:
-        pass
+    except Exception as _exc:
+        _log.debug("_run_sync_pipeline ignored error: %s", _exc, exc_info=True)
     if not cancelled and not abort.is_set():
         prev_st = get_mcp_skill_state()
         state_payload = {"last_sync": timestamp, "indexed_count": p["files_discovered"], "db_usage": db_usage}
@@ -4108,14 +4108,14 @@ def _run_sync_pipeline(
                 merged_snaps_i.update(completed_snaps)
                 save_source_snapshots(merged_snaps_i)
             save_mcp_skill_state({"interrupted_sync_sources": interrupted_ids})
-        except Exception:
-            pass
+        except Exception as _exc:
+            _log.debug("_run_sync_pipeline ignored error: %s", _exc, exc_info=True)
     invalidate_skill_scan_cache()
     try:
         from .agent_tools import invalidate_search_knowledge_cache
         invalidate_search_knowledge_cache()
-    except Exception:
-        pass
+    except Exception as _exc:
+        _log.debug("_run_sync_pipeline ignored error: %s", _exc, exc_info=True)
 
     return {
         "ok": not cancelled and not abort.is_set(),
@@ -4157,8 +4157,8 @@ def _run_sync_job(
         persisted = {k: v for k, v in snap.items() if k != "result"}
         persisted["running"] = False
         save_mcp_skill_state({"last_sync_progress": persisted})
-    except Exception:
-        pass
+    except Exception as _exc:
+        _log.debug("_run_sync_job ignored error: %s", _exc, exc_info=True)
     return res
 
 
@@ -4167,8 +4167,8 @@ def _reset_progress(trigger: str) -> None:
     try:
         from .db.embeddings import set_sync_cancel_flag
         set_sync_cancel_flag(False)
-    except Exception:
-        pass
+    except Exception as _exc:
+        _log.debug("_reset_progress ignored error: %s", _exc, exc_info=True)
     with _SYNC_STATE_LOCK:
         _SYNC_PROGRESS.clear()
         _SYNC_PROGRESS.update(_new_progress(trigger))
@@ -4266,8 +4266,8 @@ def reindex_mcp_source(source_key: str, collection_name: str = "telua_knowledge"
             if sid in snaps:
                 snaps.pop(sid, None)
                 save_source_snapshots(snaps)
-        except Exception:
-            pass
+        except Exception as _exc:
+            _log.debug("_purge_before_sync ignored error: %s", _exc, exc_info=True)
         purge_s = round(time.monotonic() - t_purge, 1)
         _log.info(
             "[Telua Purge] DONE source=%s elapsed=%.1fs deleted_docs=%d purged_hashes=%d",
@@ -4501,8 +4501,8 @@ def list_source_subfolders(source_key: str, target_mb: Optional[int] = None) -> 
         snap = get_source_snapshots().get(sid)
         if isinstance(snap, dict) and isinstance(snap.get("dirs"), dict):
             snap_dirs = snap["dirs"]
-    except Exception:
-        pass
+    except Exception as _exc:
+        _log.debug("list_source_subfolders ignored error: %s", _exc, exc_info=True)
 
     try:
         t_mb = 0 if target_mb is None else int(target_mb)
@@ -4576,8 +4576,8 @@ def cancel_sync_job() -> dict:
     try:
         from .db.embeddings import set_sync_cancel_flag
         set_sync_cancel_flag(True)
-    except Exception:
-        pass
+    except Exception as _exc:
+        _log.debug("cancel_sync_job ignored error: %s", _exc, exc_info=True)
     _prog_set(cancel_requested=True, phase="cancelling", active_stage="⏹ Cancelling sync…")
     _prog_event("⏹ Cancel requested by user — stopping queued batches")
     return {"ok": True}

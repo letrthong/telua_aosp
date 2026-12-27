@@ -35,6 +35,9 @@ from ..ai_defaults import (
     DEFAULT_OLLAMA_URL,
 )
 
+import logging
+_log = logging.getLogger("telua.ai.embeddings")
+
 SUPPORTED_EMBEDDING_MODELS = {
     "all-MiniLM-L6-v2": {
         "name": "all-MiniLM-L6-v2 (Default — Local ONNX)",
@@ -263,8 +266,8 @@ def _linux_malloc_trim() -> None:
         import ctypes
         libc = ctypes.CDLL("libc.so.6")
         libc.malloc_trim(0)
-    except Exception:
-        pass
+    except Exception as _exc:
+        _log.debug("_linux_malloc_trim ignored error: %s", _exc, exc_info=True)
 
 
 def release_sync_bge_sessions() -> int:
@@ -324,8 +327,8 @@ def _create_bge_m3_session(model_p: Path, tok_p: Path, dedicated_worker: bool = 
     try:
         sess_opts.add_session_config_entry("session.memory.enable_memory_arena_shrinkage", "1")
         sess_opts.add_session_config_entry("memory.arena.extend_strategy", "kSameAsRequested")
-    except Exception:
-        pass
+    except Exception as _exc:
+        _log.debug("_create_bge_m3_session ignored error: %s", _exc, exc_info=True)
     cpus = max(2, os.cpu_count() or 4)
     prof = _ACTIVE_SYNC_PROFILE
     if dedicated_worker:
@@ -525,8 +528,8 @@ def embed_texts_ollama(
         body = ""
         try:
             body = exc.read().decode("utf-8", errors="replace")[:200]
-        except Exception:
-            pass
+        except Exception as _exc:
+            _log.debug("embed_texts_ollama ignored error: %s", _exc, exc_info=True)
         raise RuntimeError(f"Ollama HTTP {exc.code}: {body or exc.reason}") from exc
     except Exception as exc:
         raise RuntimeError(f"Cannot connect to Ollama at {base}: {exc}") from exc
@@ -603,8 +606,8 @@ def embed_texts_gemini(
             body = ""
             try:
                 body = exc.read().decode("utf-8", errors="replace")[:300]
-            except Exception:
-                pass
+            except Exception as _exc:
+                _log.debug("embed_texts_gemini ignored error: %s", _exc, exc_info=True)
             raise RuntimeError(f"Gemini API HTTP {exc.code}: {body or exc.reason}") from exc
         except Exception as exc:
             raise RuntimeError(f"Cannot connect to Google Gemini API: {exc}") from exc
