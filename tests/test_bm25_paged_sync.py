@@ -232,6 +232,9 @@ class ChromaDeleteChunkingTest(unittest.TestCase):
 
         vdb = ChromaVectorDB.__new__(ChromaVectorDB)  # skip __init__ (no chromadb needed)
         vdb.base_dir = Path(tempfile.mkdtemp(prefix="telua_del_test_"))
+        # Attributes normally created in __init__ (locks used by shards_dir / delete_ids)
+        vdb._lock = threading.Lock()
+        vdb._shard_locks = {}
         # delete_ids() early-returns unless the shard's chroma.sqlite3 exists
         shard_dir = vdb.base_dir / "shards" / "unittest__v1"
         shard_dir.mkdir(parents=True, exist_ok=True)
