@@ -1117,7 +1117,7 @@ function renderAIMcpSourcesList() {
           ? `🧩 ${readyParts}/${partsCount} ready`
           : `🧩 ${partsCount} shards`;
         const partsPill = partsCount > 1
-          ? `<span class="chip" style="font-size:9px;padding:0px 5px;color:#58a6ff;background:rgba(56,139,253,0.12);border:1px solid rgba(56,139,253,0.35);" title="Auto-split into ${partsCount} isolated VectorDB shards (${readyParts}/${partsCount} queryable: ${(s.shard_keys || []).join(', ')})">${partsLabel}</span>`
+          ? `<button type="button" class="chip ai-mcp-src-folders" data-idx="${idx}" style="font-size:9px;padding:0px 5px;color:#58a6ff;background:rgba(56,139,253,0.12);border:1px solid rgba(56,139,253,0.35);cursor:pointer;" title="Click to inspect subfolders inside this source (${readyParts}/${partsCount} shards queryable)">${partsLabel}</button>`
           : "";
         const warnPill = sev.level !== "ok"
           ? `<span class="chip" style="font-size:9px;padding:0px 5px;color:${sev.color};background:${sev.bg};border:1px solid ${sev.border};font-weight:${sev.bold ? 700 : 600};" title="${esc(shardMeta?.warning || `Shard size threshold: ${sev.label}`)}">${sev.icon} ${esc(sev.label)}</span>`
@@ -1132,10 +1132,12 @@ function renderAIMcpSourcesList() {
       })() : ''}
           </div>
           ${gitSyncBtn}
+          <button type="button" class="btn btn-xs ghost ai-mcp-src-folders" data-idx="${idx}" style="padding:2px 7px;font-size:11px;" title="Inspect subfolders & optionally split selected folders into independent sources (no rigid 30 MB cut)" ${!isOk ? 'disabled' : ''}>📂</button>
           <button type="button" class="btn btn-xs ghost ai-mcp-src-reindex" data-idx="${idx}" style="padding:2px 7px;font-size:11px;" title="Regenerate / Re-index only this source (cleans old chunks & re-syncs with current Auto-Split setting)" ${(!s.enabled || !isOk) ? 'disabled' : ''}>🔄</button>
           <button type="button" class="btn btn-xs ghost ai-mcp-src-edit" data-key="${esc(srcKey)}" style="padding:2px 7px;font-size:11px;" title="Edit this source">✏️</button>
           <button type="button" class="btn danger ai-mcp-src-del" data-idx="${idx}" style="padding:2px 7px;font-size:11px;" title="Delete this source">🗑</button>
         </div>
+        <div class="ai-mcp-src-folders-panel hidden" data-key="${esc(srcKey)}" style="margin-top:6px;padding:8px 10px;border-top:1px dashed var(--border);background:rgba(255,255,255,0.02);border-radius:4px;"></div>
       </div>
     `;
   }).join("");
@@ -1377,6 +1379,24 @@ function renderAIMcpSourcesList() {
     });
   });
 
+  container.querySelectorAll(".ai-mcp-src-folders").forEach(btn => {
+    btn.addEventListener("click", async (e) => {
+      const idx = parseInt(e.currentTarget.dataset.idx, 10);
+      const src = _aiMcpSources[idx];
+      const srcKey = src?.uuid || src?.id;
+      if (!srcKey) return;
+      const card = e.currentTarget.closest(".ai-mcp-src-folders-panel")?.parentElement || e.currentTarget.parentElement?.parentElement;
+      const panel = container.querySelector(`.ai-mcp-src-folders-panel[data-key="${CSS.escape(srcKey)}"]`) || card?.querySelector(".ai-mcp-src-folders-panel");
+      if (!panel) return;
+      if (!panel.classList.contains("hidden")) {
+        panel.classList.add("hidden");
+        return;
+      }
+      panel.classList.remove("hidden");
+      await _loadAndRenderSourceFolders(panel, srcKey, src);
+    });
+  });
+
   container.querySelectorAll(".ai-mcp-src-reindex").forEach(btn => {
     btn.addEventListener("click", async (e) => {
       const idx = parseInt(e.currentTarget.dataset.idx, 10);
@@ -1448,6 +1468,136 @@ function renderAIMcpSourcesList() {
         toast("Delete Source Error", err.message, "err");
       }
     });
+  });
+}
+
+const _aiMcpFoldersCache = {};
+
+async function _loadAndRenderSourceFolders(panel, srcKey, src, forceRefresh = false, targetMb = 0) {
+  if (!panel || !srcKey) return;
+  const cacheKey = `${srcKey}::${targetMb}`;
+  if (!forceRefresh && _aiMcpFoldersCache[cacheKey]) {
+    _renderSourceFoldersPanel(panel, srcKey, src, _aiMcpFoldersCache[cacheKey], targetMb);
+    return;
+  }
+  panel.innerHTML = `<div class="meta" style="font-size:10.5px;padding:6px 0;">⏳ Scanning &amp; balancing subfolders of <b>${esc(src?.name || srcKey)}</b>…</div>`;
+  try {
+    const q = targetMb ? `?target_mb=${encodeURIComponent(targetMb)}` : "";
+    const res = await api(`/api/ai/mcp/sources/${encodeURIComponent(srcKey)}/folders${q}`, { cache: "no-store" });
+    _aiMcpFoldersCache[cacheKey] = res;
+    _renderSourceFoldersPanel(panel, srcKey, src, res, targetMb);
+  } catch (err) {
+    panel.innerHTML = `<div style="font-size:10.5px;color:#f85149;padding:4px 0;">⚠️ Failed to scan subfolders: ${esc(err?.message || err)}</div>`;
+  }
+}
+
+function _renderSourceFoldersPanel(panel, srcKey, src, data, targetMb = 0) {
+  const folders = Array.isArray(data?.folders) ? data.folders : [];
+  if (!folders.length) {
+    panel.innerHTML = `<div class="meta" style="font-size:10.5px;padding:4px 0;">No indexable subfolders found inside this source.</div>`;
+    return;
+  }
+  const stChip = (st, added) => {
+    if (added) return `<span class="chip mono" style="font-size:9px;padding:0px 5px;color:#58a6ff;background:rgba(56,139,253,0.12);border:1px solid rgba(56,139,253,0.35);">✓ Separate Source</span>`;
+    const u = String(st || "").toUpperCase();
+    if (u === "IS_SYNC") return `<span class="chip mono" style="font-size:9px;padding:0px 5px;color:#e3b341;background:rgba(227,179,65,0.14);border:1px solid rgba(227,179,65,0.4);">🔄 IS_SYNC</span>`;
+    if (u === "READY") return `<span class="chip mono" style="font-size:9px;padding:0px 5px;color:#3fb950;background:rgba(63,185,80,0.12);border:1px solid rgba(63,185,80,0.35);">🟢 READY</span>`;
+    return `<span class="chip mono" style="font-size:9px;padding:0px 5px;opacity:0.75;">⚪ NOT_SYNCED</span>`;
+  };
+  const rowsHtml = folders.map((f, i) => {
+    const canSplit = !f.already_added && f.rel_path !== ".";
+    const subTag = f.auto_split ? `<span class="chip" style="font-size:8.5px;padding:0px 4px;color:#a371f7;border-color:rgba(163,113,247,0.35);">✂️ sub</span>` : "";
+    return `
+      <label style="display:flex;align-items:center;gap:8px;padding:3px 4px;border-bottom:1px solid rgba(255,255,255,0.05);font-size:10.5px;cursor:${canSplit ? "pointer" : "default"};opacity:${canSplit ? "1" : "0.75"};">
+        <input type="checkbox" class="ai-mcp-fld-chk" data-fidx="${i}" ${canSplit ? "" : "disabled"}>
+        <span class="mono" style="flex:1;min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;color:var(--text);" title="${esc(f.full_path)}">📁 ${esc(f.name)}</span>
+        ${subTag}
+        <span class="mono meta" style="font-size:9.5px;flex-shrink:0;">📦 ${esc(f.size_human)} · ${Number(f.file_count || 0).toLocaleString()}f</span>
+        ${stChip(f.status, f.already_added && f.rel_path !== ".")}
+      </label>
+    `;
+  }).join("");
+
+  const splittableCount = folders.filter(f => !f.already_added && f.rel_path !== ".").length;
+  const effLbl = data?.effective_target_human ? ` · split target: ${esc(data.effective_target_human)}` : "";
+  panel.innerHTML = `
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-bottom:6px;flex-wrap:wrap;">
+      <span style="font-size:10.5px;font-weight:600;color:var(--text);">📂 Subfolders (${folders.length}) · ${esc(data.total_human || "")} · ${Number(data.total_files || 0).toLocaleString()} files${effLbl}</span>
+      <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
+        <select class="ai-mcp-fld-target" style="font-size:9.5px;padding:1px 5px;background:var(--bg);color:var(--text);border:1px solid var(--border);border-radius:4px;" title="Adaptive subfolder split target">
+          <option value="0" ${targetMb === 0 ? "selected" : ""}>Auto (relative)</option>
+          <option value="-1" ${targetMb === -1 ? "selected" : ""}>Top-level only</option>
+          <option value="20" ${targetMb === 20 ? "selected" : ""}>~20 MB</option>
+          <option value="40" ${targetMb === 40 ? "selected" : ""}>~40 MB</option>
+          <option value="60" ${targetMb === 60 ? "selected" : ""}>~60 MB</option>
+        </select>
+        ${splittableCount ? `<button type="button" class="btn btn-xs ghost ai-mcp-fld-all" style="font-size:9.5px;padding:1px 6px;">Select All</button>` : ""}
+        ${splittableCount ? `<button type="button" class="btn btn-xs ghost ai-mcp-fld-none" style="font-size:9.5px;padding:1px 6px;">None</button>` : ""}
+        <button type="button" class="btn btn-xs ghost ai-mcp-fld-refresh" style="font-size:9.5px;padding:1px 6px;" title="Re-scan subfolders">⟳</button>
+      </div>
+    </div>
+    <div style="max-height:240px;overflow-y:auto;padding-right:4px;">${rowsHtml}</div>
+    ${splittableCount ? `
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;margin-top:6px;padding-top:6px;border-top:1px solid rgba(255,255,255,0.06);flex-wrap:wrap;">
+        <span class="meta ai-mcp-fld-sel-info" style="font-size:10px;">Select balanced folders to split into independent sources</span>
+        <button type="button" class="btn btn-xs primary ai-mcp-fld-split-btn" disabled style="font-size:10px;padding:3px 9px;">✂️ Split Selected into Sources (0)</button>
+      </div>
+    ` : ""}
+  `;
+
+  const updateBtn = () => {
+    const checked = Array.from(panel.querySelectorAll(".ai-mcp-fld-chk:checked"));
+    const splitBtn = panel.querySelector(".ai-mcp-fld-split-btn");
+    if (splitBtn) {
+      splitBtn.disabled = checked.length === 0;
+      splitBtn.textContent = `✂️ Split Selected into Sources (${checked.length})`;
+    }
+  };
+  panel.querySelector(".ai-mcp-fld-target")?.addEventListener("change", (e) => {
+    const nextMb = parseInt(e.currentTarget.value, 10) || 0;
+    _loadAndRenderSourceFolders(panel, srcKey, src, false, nextMb);
+  });
+  panel.querySelectorAll(".ai-mcp-fld-chk").forEach(cb => cb.addEventListener("change", updateBtn));
+  panel.querySelector(".ai-mcp-fld-all")?.addEventListener("click", () => {
+    panel.querySelectorAll(".ai-mcp-fld-chk:not(:disabled)").forEach(cb => { cb.checked = true; });
+    updateBtn();
+  });
+  panel.querySelector(".ai-mcp-fld-none")?.addEventListener("click", () => {
+    panel.querySelectorAll(".ai-mcp-fld-chk").forEach(cb => { cb.checked = false; });
+    updateBtn();
+  });
+  panel.querySelector(".ai-mcp-fld-refresh")?.addEventListener("click", () => {
+    _loadAndRenderSourceFolders(panel, srcKey, src, true, targetMb);
+  });
+  panel.querySelector(".ai-mcp-fld-split-btn")?.addEventListener("click", async (e) => {
+    const b = e.currentTarget;
+    const chosen = Array.from(panel.querySelectorAll(".ai-mcp-fld-chk:checked"))
+      .map(cb => folders[parseInt(cb.dataset.fidx, 10)])
+      .filter(Boolean);
+    if (!chosen.length) return;
+    const payloadSources = chosen.map(f => ({
+      id: f.suggested_id,
+      name: f.suggested_name,
+      local_path: f.full_path,
+      project: data.project || src?.project || "aosp_aaos",
+      aosp_version: data.aosp_version || src?.aosp_version || "",
+      visibility: data.visibility || src?.visibility || "private",
+      enabled: true,
+    }));
+    b.disabled = true;
+    b.textContent = "⏳ Adding…";
+    try {
+      const res = await api("/api/ai/mcp/sources/bulk-add", {
+        method: "POST",
+        body: JSON.stringify({ sources: payloadSources }),
+      });
+      delete _aiMcpFoldersCache[srcKey];
+      toast("Subfolders Split ✂️", `Added ${res.added_count || 0} folder source(s). You can now disable the parent or sync each folder independently.`, "ok", 5500);
+      await loadAIMcpStatus();
+    } catch (err) {
+      toast("Split Failed ❌", err?.message || String(err), "err", 5000);
+      updateBtn();
+    }
   });
 }
 

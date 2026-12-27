@@ -2125,6 +2125,16 @@ def api_ai_mcp_sources_reindex(source_key: str):
     return jsonify(res), code
 
 
+@ai_bp.get("/api/ai/mcp/sources/<source_key>/folders")
+def api_ai_mcp_sources_folders(source_key: str):
+    """List balanced subfolders of a configured Knowledge Source for the GUI Folders drawer."""
+    from .telua_mcp_skill import list_source_subfolders
+    raw_t = request.args.get("target_mb")
+    target_mb = int(raw_t) if (raw_t is not None and str(raw_t).lstrip("-").isdigit()) else None
+    res, code = list_source_subfolders(source_key, target_mb=target_mb)
+    return jsonify(res), code
+
+
 @ai_bp.post("/api/ai/mcp/sources/scan-subfolders")
 def api_ai_mcp_sources_scan_subfolders():
     """Scan a large local folder (e.g. 100-200 GB AOSP tree) into recommended subfolder candidates."""
