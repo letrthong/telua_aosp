@@ -1774,7 +1774,7 @@ def serialize_mcp_source(s: dict, count_map: dict = None, disk_usage: dict = Non
     )
 
     last_synced_at = get_source_last_synced_map().get(s["id"], "")
-    if not last_synced_at and any_vdb_exists and not is_shared_shard:
+    if not last_synced_at and any_vdb_exists and not is_shared:
         try:
             sq_candidates = [vdb_dir / "chroma.sqlite3"] + [
                 _vectordb_base_dir() / "shards" / pk / "chroma.sqlite3" for pk in part_keys
