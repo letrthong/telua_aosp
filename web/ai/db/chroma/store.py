@@ -714,6 +714,9 @@ class ChromaVectorDB(VectorDB):
 
         self._set_last_query_warnings([])
 
+        sync_active = _is_vectordb_sync_running()
+        _sync_lock_timeout_s = 0.25
+
         queried: List[str] = []
         shard_cols: List[Tuple[str, Path, bool, Any, int]] = []
         for key, path, is_legacy in dbs:
@@ -722,9 +725,16 @@ class ChromaVectorDB(VectorDB):
                 fast_cnt = _sqlite_collection_count(path, collection_name)
                 if fast_cnt == 0:
                     continue
-                with self._get_shard_lock(key):
+                slock = self._get_shard_lock(key)
+                acquired = slock.acquire(timeout=_sync_lock_timeout_s) if sync_active else slock.acquire()
+                if not acquired:
+                    _record_warning(f"shard '{key}' busy (sync writing) — skipped; other parts queried")
+                    continue
+                try:
                     col = self._open_collection(path, collection_name)
                     cnt = fast_cnt if (fast_cnt is not None and fast_cnt > 0) else int(_with_sqlite_retry(lambda: col.count()))
+                finally:
+                    slock.release()
                 if cnt <= 0:
                     continue
                 queried.append(key)
@@ -738,8 +748,6 @@ class ChromaVectorDB(VectorDB):
         if not shard_cols:
             self._set_last_query_warnings(warnings)
             return [], []
-
-        sync_active = _is_vectordb_sync_running()
 
         # Pre-compute query embedding ONCE outside per-shard locks (with LRU cache keyed by model + query)
         # so repeated queries skip redundant ONNX CPU work or Gemini Embedding API calls.
@@ -763,8 +771,15 @@ class ChromaVectorDB(VectorDB):
                     q_kwargs["query_texts"] = [query_text]
                 if where:
                     q_kwargs["where"] = where
-                with self._get_shard_lock(key):
+                slock = self._get_shard_lock(key)
+                acquired = slock.acquire(timeout=_sync_lock_timeout_s) if sync_active else slock.acquire()
+                if not acquired:
+                    _record_warning(f"shard '{key}' busy (sync writing) — skipped; other parts queried")
+                    return []
+                try:
                     res = _with_sqlite_retry(lambda: col.query(**q_kwargs))
+                finally:
+                    slock.release()
                 ids_out = (res.get("ids") or [[]])[0]
                 docs = (res.get("documents") or [[]])[0]
                 metas = (res.get("metadatas") or [[]])[0]

@@ -4082,6 +4082,116 @@ esac
                 end_idx = next(i for i, e in enumerate(order_log) if e[0] == "evt" and e[1] is False)
                 self.assertLess(du_idx, end_idx, f"Expected disk_usage before running=False: {order_log}")
 
+    def test_auto_split_10kb_simulation_queries_ready_parts_while_one_part_syncs(self):
+        """Simulate a 300 MB / 30 MB split down to 60 KB / 10 KB (6 parts: __p1..__p6) and verify:
+
+        1. `shard_part_for_path` distributes files across 6 parts when split threshold = 10 KB.
+        2. While part `__p6` is actively locked by a slow sync writer (holding shard lock for 2.5s),
+           a live VectorDB query skips ONLY `__p6` within ~0.25s and returns hits from `__p1..__p5`
+           immediately (< 1.5s) with a clear busy-shard warning.
+        """
+        web_dir = str(REPO_ROOT / "web")
+        if web_dir not in sys.path:
+            sys.path.insert(0, web_dir)
+        import importlib
+        import math
+        import threading
+        import time
+
+        chroma_store = importlib.import_module("ai.db.chroma.store")
+        db_base = importlib.import_module("ai.db.base")
+
+        avail, reason = chroma_store.ChromaVectorDB().is_available()
+        if not avail:
+            self.skipTest(f"ChromaDB unavailable in this environment: {reason}")
+
+        # 1. Simulate 60 KB source with 10 KB split threshold -> 6 parts (__p1..__p6)
+        split_threshold_bytes = 10 * 1024  # 10 KB (simulating 30 MB)
+        simulated_source_bytes = 60 * 1024  # 60 KB (simulating 180-300 MB)
+        part_count = max(1, int(math.ceil(simulated_source_bytes / split_threshold_bytes)))
+        self.assertEqual(part_count, 6)
+
+        # Deterministic 4-dim stub embedder so test runs fast without loading ONNX
+        def _fake_embed(texts):
+            return [[1.0, 0.2, 0.1, 0.0] for _ in texts]
+
+        with tempfile.TemporaryDirectory(ignore_cleanup_errors=True) as td:
+            vdb = chroma_store.ChromaVectorDB(base_dir=Path(td))
+            try:
+                # Assign synthetic files to parts 1..6 via shared shard_part_for_path
+                assigned_parts = set()
+                for part_idx in range(1, part_count + 1):
+                    # Ensure every part 1..6 gets at least one real document
+                    rel_path = f"services/audio/Part{part_idx}CarAudioService.java"
+                    mapped = db_base.shard_part_for_path(rel_path, part_count)
+                    assigned_parts.add(mapped)
+                    vdb.upsert(
+                        ids=[f"doc_p{part_idx}"],
+                        documents=[f"public class Part{part_idx}CarAudioService {{ void onAudioFocusChange() {{}} }}"],
+                        metadatas=[{
+                            "source_id": "sim_large_aosp",
+                            "source_name": "Simulated 60KB AOSP",
+                            "rel_path": rel_path,
+                            "project": "aosp_aaos",
+                            "aosp_version": "a16",
+                        }],
+                        embeddings=_fake_embed(["x"]),
+                        project="aosp_aaos",
+                        aosp_version="a16",
+                        shard_part=part_idx,
+                        collection_name="telua_knowledge",
+                    )
+                self.assertGreaterEqual(len(assigned_parts), 3, "shard_part_for_path should spread files across parts")
+
+                # 2. Simulate active sync writer holding lock on __p6 for 2.5s
+                busy_shard = "aosp_aaos__a16__p6"
+                lock_held = threading.Event()
+                release_lock = threading.Event()
+
+                def _slow_sync_writer():
+                    slock = vdb._get_shard_lock(busy_shard)
+                    slock.acquire()
+                    try:
+                        lock_held.set()
+                        release_lock.wait(timeout=2.5)
+                    finally:
+                        slock.release()
+
+                wt = threading.Thread(target=_slow_sync_writer, daemon=True)
+                wt.start()
+                self.assertTrue(lock_held.wait(timeout=2.0), "Writer failed to acquire shard lock")
+
+                try:
+                    with patch.object(chroma_store, "_is_vectordb_sync_running", return_value=True):
+                        t0 = time.monotonic()
+                        hits, queried = vdb.query(
+                            query_text="CarAudioService onAudioFocusChange",
+                            query_embedding=[1.0, 0.2, 0.1, 0.0],
+                            n_results=5,
+                            project="aosp_aaos",
+                            aosp_version="a16",
+                            search_mode="vector",
+                            collection_name="telua_knowledge",
+                        )
+                        elapsed = time.monotonic() - t0
+                finally:
+                    release_lock.set()
+                    wt.join(timeout=3.0)
+
+                # Must NOT wait 2.5s for __p6; ready parts __p1..__p5 must answer immediately!
+                self.assertLess(elapsed, 1.5, f"Query blocked on busy shard __p6 ({elapsed:.2f}s)")
+                self.assertGreaterEqual(len(hits), 1, f"Expected hits from ready parts __p1..__p5, got 0 (queried={queried})")
+                self.assertNotIn(busy_shard, queried, "Busy shard __p6 should have been skipped")
+                for p_ready in range(1, part_count):
+                    self.assertIn(f"aosp_aaos__a16__p{p_ready}", queried)
+                warns = vdb.get_last_query_warnings()
+                self.assertTrue(
+                    any(busy_shard in w and "busy" in w for w in warns),
+                    f"Expected busy-shard warning for {busy_shard}, got: {warns}",
+                )
+            finally:
+                vdb.close()
+
 
 if __name__ == "__main__":
     unittest.main()
