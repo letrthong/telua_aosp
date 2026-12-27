@@ -3356,7 +3356,9 @@ def _run_sync_pipeline(
                 for wset in src_written_shards.values():
                     wset.discard(part_s_key)
         if should_warm and not stopped():
-            _log.info("[Telua Sync] PART_DONE part=%s", part_s_key)
+            done_cnt = len(part_warmed)
+            _log.info("[Telua Sync] PART_DONE part=%s done_parts=%d", part_s_key, done_cnt)
+            _prog_event(f"✅ Part DONE: [{part_s_key}] ({done_cnt} part(s) ready for query)")
             trigger_bm25s_sync(
                 vdb,
                 collection_name=collection_name,
