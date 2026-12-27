@@ -3331,7 +3331,7 @@
 
   <!-- ============ AI Provider Config modal ============ -->
   <div class="modal hidden" id="modal-ai-config">
-    <div class="modal-box wide">
+    <div class="modal-box wide" style="width:98vw;max-width:1680px;max-height:94vh;overflow-x:hidden;">
       <div style="display:flex;justify-content:space-between;align-items:center;gap:12px;margin-bottom:6px;">
         <div style="display:flex;align-items:center;gap:8px;">
           <h3 style="margin:0;">🤖 AI Provider Configuration</h3>
@@ -3353,8 +3353,8 @@
         Shared config: <code>config/ai_agent/</code> · Personal/keys: <code>config/overlay/ai_agent/</code> (git-ignored).
       </div>
 
-      <!-- 6 Sub-tabs -->
-      <div class="ai-cfg-tabs" role="tablist">
+      <!-- 8 Sub-tabs -->
+      <div class="ai-cfg-tabs" role="tablist" style="flex-wrap:wrap;overflow-x:visible;">
         <button type="button" class="ai-cfg-tab active" data-ai-cfg-tab="provider" role="tab" aria-selected="true">🔑
           API Key &amp; Provider</button>
         <button type="button" class="ai-cfg-tab" data-ai-cfg-tab="mcp" role="tab" aria-selected="false">📦 MCP &amp;
