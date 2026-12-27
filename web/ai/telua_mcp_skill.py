@@ -1459,7 +1459,11 @@ def _recover_stale_sync_statuses() -> None:
         if not stuck:
             return
         # A live sync owns these flags — never touch them while it is running.
-        if _CHROMA_LOCK.locked() or bool(get_sync_progress().get("running")):
+        # Read _SYNC_PROGRESS directly (never call get_sync_progress(), which calls
+        # get_source_sync_statuses() -> _recover_stale_sync_statuses() -> infinite recursion).
+        with _SYNC_STATE_LOCK:
+            sync_running = bool(_SYNC_PROGRESS.get("running"))
+        if _CHROMA_LOCK.locked() or sync_running:
             return
         usage = get_vectordb_disk_usage(refresh=False, allow_scan=False)
         per_source = (usage or {}).get("per_source") or {}
@@ -3380,12 +3384,23 @@ def _run_sync_pipeline(
     def walker():
         try:
             if ai_md_src is not None and not stopped():
+                ai_sid = str(ai_md_src.get("id") or "")
                 try:
                     st = ai_md_path.stat()
+                    if ai_sid:
+                        with src_track_lock:
+                            src_pending[ai_sid] = src_pending.get(ai_sid, 0) + 1
                     if put(file_q, (ai_md_src, str(ai_md_path), "AI.md", ".md", st.st_size, st.st_mtime)):
                         _prog_inc(files_discovered=1, bytes_discovered=st.st_size)
+                    elif ai_sid:
+                        with src_track_lock:
+                            src_pending[ai_sid] = max(0, src_pending.get(ai_sid, 0) - 1)
                 except OSError as _exc:
                     _log.debug("walker ignored error: %s", _exc, exc_info=True)
+                if ai_sid:
+                    with src_track_lock:
+                        src_scan_done[ai_sid] = True
+                    _maybe_finish_source(ai_sid)
             for src in sources:
                 if stopped():
                     break

@@ -41,6 +41,62 @@ _INITIALIZED = False
 _ACTIVE_LOG_PATH: Optional[Path] = None
 
 
+class _AutoReopenRotatingFileHandler(RotatingFileHandler):
+    """RotatingFileHandler that transparently reopens the file if deleted or replaced mid-run."""
+
+    def __init__(self, filename, **kwargs):
+        self._cur_dev_ino = None
+        super().__init__(filename, **kwargs)
+        self._refresh_stat()
+
+    def _refresh_stat(self) -> None:
+        if self.stream is not None:
+            try:
+                st = os.fstat(self.stream.fileno())
+                self._cur_dev_ino = (st.st_dev, st.st_ino)
+                return
+            except OSError:
+                pass
+        self._cur_dev_ino = None
+
+    def _reopen_if_missing_or_replaced(self) -> None:
+        if self.stream is None:
+            return
+        need_reopen = False
+        try:
+            st = os.stat(self.baseFilename)
+            if self._cur_dev_ino is not None and (st.st_dev, st.st_ino) != self._cur_dev_ino:
+                need_reopen = True
+        except FileNotFoundError:
+            need_reopen = True
+        except OSError:
+            return
+        if need_reopen:
+            try:
+                self.stream.flush()
+            except OSError:
+                pass
+            try:
+                self.stream.close()
+            except OSError:
+                pass
+            self.stream = None
+            try:
+                Path(self.baseFilename).parent.mkdir(parents=True, exist_ok=True)
+                self.stream = self._open()
+                self._refresh_stat()
+            except OSError:
+                self._cur_dev_ino = None
+
+    def doRollover(self) -> None:
+        super().doRollover()
+        self._refresh_stat()
+
+    def emit(self, record: logging.LogRecord) -> None:
+        self._reopen_if_missing_or_replaced()
+        super().emit(record)
+
+
 def _resolve_log_level() -> int:
     raw = str(os.environ.get("TELUA_LOG_LEVEL") or "INFO").strip().upper()
     return getattr(logging, raw, logging.INFO)
@@ -95,7 +151,7 @@ def configure_ai_logging(
         file_attached = False
         try:
             target.parent.mkdir(parents=True, exist_ok=True)
-            fh = RotatingFileHandler(
+            fh = _AutoReopenRotatingFileHandler(
                 str(target),
                 maxBytes=max(1024, int(max_bytes)),
                 backupCount=max(1, int(backup_count)),

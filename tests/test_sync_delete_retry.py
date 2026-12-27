@@ -70,5 +70,38 @@ class TestSyncDeleteRetry(unittest.TestCase):
         self.assertEqual(deleted, ["old_only"])
 
 
+class TestRecoverStaleSyncNoRecursion(unittest.TestCase):
+    def test_recover_stale_is_sync_runs_once_without_recursion(self):
+        from unittest.mock import patch
+        from web.ai import telua_mcp_skill as ms
+
+        state = {
+            "source_sync_status": {"telua_cli_ref": ms.SOURCE_SYNC_IS_SYNC},
+            "last_sync_progress": {"phase": "done"},
+        }
+        writes = []
+
+        def _fake_get_state():
+            return dict(state)
+
+        def _fake_save_state(upd):
+            state.update(upd)
+            writes.append(dict(upd))
+            return dict(state)
+
+        with patch.object(ms, "get_mcp_skill_state", side_effect=_fake_get_state), \
+             patch.object(ms, "save_mcp_skill_state", side_effect=_fake_save_state), \
+             patch.object(ms, "get_vectordb_disk_usage", return_value={"per_source": {"aosp__shared::telua_cli_ref": {"chunks": 5}}}):
+            prev_prog = dict(ms._SYNC_PROGRESS)
+            ms._SYNC_PROGRESS.clear()
+            try:
+                prog = ms.get_sync_progress()
+            finally:
+                ms._SYNC_PROGRESS.update(prev_prog)
+
+        self.assertEqual(prog["source_statuses"].get("telua_cli_ref"), ms.SOURCE_SYNC_READY)
+        self.assertEqual(len(writes), 1, "stale IS_SYNC must be recovered exactly once, never recursively")
+
+
 if __name__ == "__main__":
     unittest.main()
