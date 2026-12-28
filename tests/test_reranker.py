@@ -149,6 +149,15 @@ class TestHeuristicRerank(unittest.TestCase):
         out = rr.rerank_hits("setVolume", [o, h], 2)
         self.assertEqual(out[0]["id"], "m")
 
+    def test_unrelated_method_symbol_does_not_outrank_higher_rrf_doc(self):
+        hits = [
+            _hit("doc_top", "general architecture notes", rrf=0.010, rel_path="unittest"),
+            _hit("unrelated_fn", "void registerObserver() {}", rrf=0.007,
+                 chunk_type="method_symbol", symbol_name="registerObserver", rel_path="examples/Template.java"),
+        ]
+        out = rr.rerank_hits("oemservice", hits, 2)
+        self.assertEqual(out[0]["id"], "doc_top", "unrelated method_symbol must not jump above higher-RRF hit")
+
 
 class TestOffAndFallbacks(unittest.TestCase):
     def test_off_preserves_order(self):

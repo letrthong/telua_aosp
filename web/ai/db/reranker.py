@@ -200,15 +200,17 @@ def heuristic_features(query: str, hit: dict) -> Dict[str, float]:
             cand = set(raw) | set(words)
             path_match = min(0.5, 0.25 * sum(1 for c in cand if len(c) >= 3 and c in rel_path))
 
-    # Prior: whole-method chunks are the most precise answer for symbol-like queries,
-    # header/class-context chunks are rarely the best answer to a concrete question.
+    # Prior: whole-method chunks are the most precise answer when they actually match
+    # the query; when there is no lexical/symbol/path match, keep method_symbol & text_range
+    # neutral (0.5) so unrelated methods never outrank higher-RRF docs/notes.
+    has_lex_match = (coverage > 0.0 or symbol_match > 0.0 or path_match > 0.0)
     type_prior = 0.5
     if ctype == "method_symbol":
-        type_prior = 1.0
+        type_prior = 1.0 if has_lex_match else 0.5
     elif ctype == "class_context":
         type_prior = 0.2 if not symbol_match else 0.5
     elif ctype == "text_range":
-        type_prior = 0.4
+        type_prior = 0.4 if has_lex_match else 0.5
 
     return {
         "coverage": coverage,
