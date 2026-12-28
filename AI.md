@@ -38,16 +38,43 @@ When assisting a developer, **ALWAYS prefer using `telua` (or `./build_apk.sh`) 
 │   ├── telua_web_bi.py       # Business Intelligence & multi-tab workbook engine
 │   ├── telua_web_power_controls.py # Dual-output hardware relay control (Main Power + ACC)
 │   ├── ai/                   # AI Agent, Spec-Kit Flow, Bugs Triage & Hybrid RAG subsystem
-│   │   ├── telua_web_ai.py   # AI Agent SSE ReAct loop (5s heartbeat, 360s cap, Turn-1-only context, empty-retry)
+│   │   ├── telua_web_ai.py   # Flask `ai_bp` core (hooks, token usage/pricing, provider config, guardrails & route registration)
+│   │   ├── routes/           # Modular REST & SSE route handlers registered on `ai_bp`
+│   │   │   ├── chat.py       # `/api/ai/chat`, SSE stream, `/compact`, `/session/new`, headless agent, `/inline-complete`, `/rename-suggest`
+│   │   │   ├── mcp_ops.py    # MCP config import, `/mcp/sync*`, bundle export/import, `/chroma/train|query`, approval, HTTP `/mcp`
+│   │   │   ├── mcp_sources.py # `/chroma/status`, `/mcp/config`, `/mcp/sources/*`, GitHub token, git-sync, `/vectordb/*`
+│   │   │   └── integrations.py # Notify, Email/Outlook, MS Teams/Calendar, Gerrit, RTC, Trello, Confluence endpoints
+│   │   ├── agent_tools.py    # Tool registry (`TOOL_EXECUTORS`), path guardrails, search cache/timeout guard & facade
+│   │   ├── tools/            # Modular AI Agent tool implementations & schemas
+│   │   │   ├── schemas.py    # `TOOL_SCHEMAS` (OpenAI / Anthropic JSON tool definitions)
+│   │   │   ├── file_ops.py   # `run_tel`, `read_file`, staging writes, `grep_search`
+│   │   │   ├── knowledge.py  # `search_knowledge` impl, `save_training_knowledge`, `get/list_telua_skills`
+│   │   │   ├── rst_docs.py   # Sphinx / reST / Mermaid validation, auto toctree & templates
+│   │   │   ├── devops.py     # Git history/diff, GitHub issue & fix-branch tools
+│   │   │   └── tasks_schedules.py # BI Studio, Visual Code, Tasks & Schedules tools
+│   │   ├── telua_mcp_skill.py # MCP config/state/sync-status facade, hash checkpointing & job entrypoints
+│   │   ├── mcp/              # Modular MCP sync & AOSP source-discovery subsystem
+│   │   │   ├── sync_engine.py # `_run_sync_pipeline` (walker / reader / writer / parallel embedding / BM25s trigger)
+│   │   │   ├── disk_and_purge.py # `get_vectordb_disk_usage`, `purge_removed_sources`, `prune_unused_vectordb_shards`, `serialize_mcp_source`
+│   │   │   ├── aosp_discovery.py # `discover_aosp_subfolders`, `_estimate_indexable_dir_size`
+│   │   │   ├── folder_tree.py # `_adaptive_split_folder_tree`, `list_source_subfolders`
+│   │   │   ├── aosp_detect.py # `detect_aosp_version_from_path` (AOSP version / API level / branch)
+│   │   │   └── scheduler.py  # Startup & periodic background sync scheduler
+│   │   ├── db/               # Pluggable VectorDB & Hybrid Search layer
+│   │   │   ├── base.py       # Abstract `VectorDB` interface & shard key helpers
+│   │   │   ├── chroma/store.py # Sharded ChromaDB, parallel Vector+BM25s RRF, non-blocking busy-part skip, SQLite retry
+│   │   │   ├── bm25_index.py # Per-shard BM25s index, disk snapshots, `stale` marker & `merge_hybrid_rrf`
+│   │   │   ├── reranker.py   # Second-stage reranker (`heuristic` default / optional `cross_encoder` / `off`, env `TELUA_RERANK`)
+│   │   │   ├── embeddings.py # Thread-local ONNX (`all-MiniLM-L6-v2` / `bge-m3`) & API embeddings
+│   │   │   ├── weaviate/     # Optional Weaviate backend
+│   │   │   └── utils.py      # Query param resolution, chunk header stripping & metadata filter helpers
+│   │   ├── hash_store.py / sync_cleanup.py / sync_embed_window.py / mcp_git_sync.py / mcp_sync_snapshot.py
 │   │   ├── ai_agent_session.py # Session tool cache, loop breaker & New Session reset
-│   │   ├── agent_tools.py    # Tool executors (search_knowledge 12-20s + DEGRADED BM25 fallback + session dedup)
 │   │   ├── telua_web_flow.py # Spec-Kit Flow engine (HLD/LLD Plan, Clarify A/B/C, Sphinx .rst export)
 │   │   ├── telua_web_bugs.py # 5-stage Bugs & in-memory Logcat OK-vs-FAIL diff triage + Sphinx .rst export
 │   │   ├── ai_gerrit.py      # Remote Gerrit HTTPS client with plain multi-line .diff/.txt disk cache & pagination
-│   │   ├── code_structure_engine.py # Lexical brace-depth & AST chunker (Java/C++/Python + tiny-method coalescing)
-│   │   ├── db/               # Sharded ChromaDB + BM25s RRF + non-blocking busy-part skip + thread-local ONNX embeddings + Weaviate
-│   │   ├── ai_log.py         # Rotating debug logger (`logs/telua_ai_debug.log`, 5 MB x 3 backups, git-ignored)
-│   │   └── telua_mcp_skill.py # Multi-source MCP skills, Auto-Split (`__p1..__pN`), Adaptive Subfolder Split (`📂`) & RAM-aware sync (4G–320G+)
+│   │   ├── code_structure_engine.py # Lexical brace-depth & AST chunker (Java/C++/Python/config + tiny-method coalescing)
+│   │   └── ai_log.py         # Auto-reopen rotating debug logger (`logs/telua_ai_debug.log`, 5 MB x 3, git-ignored)
 │   └── static/               # Web frontend UI (HTML, CSS, vanilla JS tabs)
 ├── logs/                     # Runtime debug logs (`telua_ai_debug.log`, `telua_web.log` — git-ignored)
 ├── ai_agent/data/            # Persistent sharded ChromaDB/BM25s (`shards/`) & Gerrit disk cache (`gerrit_cache/`, git-ignored)
@@ -68,9 +95,9 @@ When assisting a developer, **ALWAYS prefer using `telua` (or `./build_apk.sh`) 
 │   ├── const_network.config  # Linux ports & socket inspection cheatsheet
 │   └── overlay/              # Personal / private configs (git-ignored plaintext, AES-encryptable)
 │       ├── apk_overlays.config.example # Personal/private override template
-│       ├── const_my_cli.config.example # Personal pipeline template (telua my <action>)
+│       ├── cli/const_my_cli.config.example # Personal pipeline template (telua my <action>)
 │       ├── apk_overlays.config         # Local confidential project overrides (git-ignored)
-│       ├── const_my_cli.config         # Local personal pipeline macros (git-ignored)
+│       ├── cli/const_my_cli.config     # Local personal pipeline macros (git-ignored)
 │       ├── ai_agent/                   # Personal AI config & runtime state (git-ignored): const_ai.config,
 │       │                               #   ai_providers.json (API keys), ai_guardrails.json, ai_token_usage.json,
 │       │                               #   mcp_skills_private.json, mcp_skills_state.json, mcp_skills_hashes.json
@@ -378,3 +405,15 @@ telua replace "<old_text>" "<new_text>" [path]  # Fast literal text replacement 
 | `Device is running a 'user' build` | Target device has secure production build | Inform the user that `userdebug` or `eng` image is required |
 | `Fast restart failed ... did not come back` | System crash during `stop && start` | Fall back to full device reboot: run without `--no-reboot` |
 | `Exit code 1` in pipeline | A step in `telua run` failed | Inspect failing step output; verify ADB connectivity |
+
+### Bug-Location Quick Map (Where to Look First)
+
+| Symptom / Area | Primary File(s) | Related Test(s) |
+|---|---|---|
+| **Chat / SSE streaming / compact / inline-complete** | `web/ai/routes/chat.py`, `web/ai/llm_providers.py`, `web/ai/ai_agent_session.py` | `tests/test_ai_modules.py`, `tests/test_telua_web_code.py` |
+| **VectorDB search ranking / hybrid RRF / rerank** | `web/ai/db/chroma/store.py`, `web/ai/db/bm25_index.py`, `web/ai/db/reranker.py`, `web/ai/tools/knowledge.py` | `tests/test_reranker.py`, `tests/integration/test_search_quality_benchmark.py`, `tests/integration/test_rerank_noise_benchmark.py` |
+| **DB sync stuck, deleted files, stale BM25, RAM** | `web/ai/mcp/sync_engine.py`, `web/ai/sync_cleanup.py`, `web/ai/hash_store.py`, `web/ai/telua_mcp_skill.py` | `tests/test_sync_cleanup.py`, `tests/test_sync_delete_retry.py`, `tests/test_bm25_stale_snapshot.py`, `tests/test_bm25_paged_sync.py` |
+| **Disk usage, shard prune, source purge/folders** | `web/ai/mcp/disk_and_purge.py`, `web/ai/mcp/folder_tree.py`, `web/ai/mcp/aosp_discovery.py` | `tests/test_ai_modules.py` |
+| **Tool schema mismatch / file/grep/git/Sphinx tools** | `web/ai/agent_tools.py`, `web/ai/tools/schemas.py`, `file_ops.py`, `rst_docs.py`, `devops.py`, `tasks_schedules.py` | `tests/test_config_paths_sync.py`, `tests/test_telua_devops.py`, `tests/test_telua_web_docs.py` |
+| **API 404/500 on MCP / Gerrit / Confluence / Teams / Email** | `web/ai/routes/mcp_ops.py`, `web/ai/routes/mcp_sources.py`, `web/ai/routes/integrations.py` | `tests/test_config_paths_sync.py`, `tests/test_ai_integrations.py` |
+| **Missing / rotated debug logs** | `web/ai/ai_log.py` (`logs/telua_ai_debug.log`, `logs/telua_web.log`) | `tests/test_ai_log.py` |
