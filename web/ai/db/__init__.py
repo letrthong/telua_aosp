@@ -89,6 +89,12 @@ _DEFAULT_VDB_CFG = {
         "gemini_model_id": DEFAULT_GEMINI_EMBED_MODEL,
         "gemini_dims": DEFAULT_GEMINI_EMBED_DIMS,
     },
+    "reranker": {
+        "enabled": False,  # disabled by default; opt-in via UI or TELUA_RERANK env
+        "mode": "heuristic",  # "heuristic" | "cross_encoder"
+        "model": "BAAI/bge-reranker-v2-m3",
+        "pool_multiplier": 3,
+    },
 }
 
 
@@ -177,6 +183,7 @@ def get_vector_db_config() -> dict:
             },
             "weaviate": dict(_DEFAULT_VDB_CFG["weaviate"]),
             "embedding": dict(_DEFAULT_VDB_CFG["embedding"]),
+            "reranker": dict(_DEFAULT_VDB_CFG["reranker"]),
         }
         if p.is_file():
             try:
@@ -191,6 +198,8 @@ def get_vector_db_config() -> dict:
                         cfg["weaviate"].update(loaded["weaviate"])
                     if isinstance(loaded.get("embedding"), dict):
                         cfg["embedding"].update(loaded["embedding"])
+                    if isinstance(loaded.get("reranker"), dict):
+                        cfg["reranker"].update(loaded["reranker"])
             except (OSError, ValueError) as _exc:
                 _log.debug("get_vector_db_config ignored error: %s", _exc, exc_info=True)
         if cfg["backend"] not in _BACKENDS:
@@ -200,6 +209,17 @@ def get_vector_db_config() -> dict:
             cfg["embedding"]["model"] = DEFAULT_EMBEDDING_MODEL
         if cfg["embedding"].get("bge_runtime") not in ("local_onnx", "ollama_docker"):
             cfg["embedding"]["bge_runtime"] = "local_onnx"
+        rr = cfg["reranker"]
+        rr["enabled"] = bool(rr.get("enabled", False))
+        if str(rr.get("mode") or "").strip().lower() not in ("heuristic", "cross_encoder"):
+            rr["mode"] = "heuristic"
+        else:
+            rr["mode"] = str(rr["mode"]).strip().lower()
+        rr["model"] = str(rr.get("model") or "BAAI/bge-reranker-v2-m3").strip() or "BAAI/bge-reranker-v2-m3"
+        try:
+            rr["pool_multiplier"] = max(1, min(int(rr.get("pool_multiplier", 3)), 10))
+        except (TypeError, ValueError):
+            rr["pool_multiplier"] = 3
         return cfg
 
 
@@ -250,6 +270,7 @@ def get_vector_db_public_config() -> dict:
             "bge_onnx_file": bge_model_p.name if bge_model_p else "",
             "supported_models": SUPPORTED_EMBEDDING_MODELS,
         },
+        "reranker": _build_reranker_public(cfg.get("reranker") or {}),
     }
 
 
@@ -375,6 +396,7 @@ def save_vector_db_config(updates: dict, verify_weaviate: bool = True) -> Tuple[
         "chroma": new_c,
         "weaviate": new_w,
         "embedding": cur["embedding"],
+        "reranker": cur.get("reranker", dict(_DEFAULT_VDB_CFG["reranker"])),
     }
     with _CFG_LOCK:
         p = _vectordb_cfg_file()
@@ -530,6 +552,7 @@ def save_embedding_model_config(
             "gemini_model_id": target_gemini_mid,
             "gemini_dims": target_gemini_dims,
         },
+        "reranker": cur.get("reranker", dict(_DEFAULT_VDB_CFG["reranker"])),
     }
     with _CFG_LOCK:
         p = _vectordb_cfg_file()
@@ -540,6 +563,60 @@ def save_embedding_model_config(
     clear_embedding_cache()
 
     return True, get_vector_db_public_config(), f"Active embedding model: {target_model}.{wipe_info}", False
+
+
+def _build_reranker_public(rr: dict) -> dict:
+    from .reranker import get_rerank_mode
+    env_val = str(os.environ.get("TELUA_RERANK") or "").strip()
+    return {
+        "enabled": bool(rr.get("enabled", False)),
+        "mode": str(rr.get("mode") or "heuristic"),
+        "model": str(rr.get("model") or "BAAI/bge-reranker-v2-m3"),
+        "pool_multiplier": int(rr.get("pool_multiplier") or 3),
+        "effective_mode": get_rerank_mode(),
+        "env_override": env_val,
+    }
+
+
+def save_reranker_config(payload: dict) -> Tuple[bool, dict, str]:
+    """Save second-stage reranker config into ai_vectordb.json (no DB wipe required)."""
+    cur = get_vector_db_config()
+    cur_rr = dict(cur.get("reranker") or _DEFAULT_VDB_CFG["reranker"])
+    enabled = bool(payload.get("enabled", cur_rr.get("enabled", False)))
+    mode = str(payload.get("mode") or cur_rr.get("mode") or "heuristic").strip().lower()
+    if mode not in ("heuristic", "cross_encoder"):
+        return False, get_vector_db_public_config(), f"Unsupported reranker mode '{mode}'."
+    model = str(payload.get("model") or cur_rr.get("model") or "BAAI/bge-reranker-v2-m3").strip() or "BAAI/bge-reranker-v2-m3"
+    try:
+        pool_mult = max(1, min(int(payload.get("pool_multiplier", cur_rr.get("pool_multiplier", 3))), 10))
+    except (TypeError, ValueError):
+        pool_mult = 3
+
+    new_cfg = {
+        "backend": cur["backend"],
+        "chroma": cur.get("chroma", {"storage_dir": ""}),
+        "weaviate": cur["weaviate"],
+        "embedding": cur["embedding"],
+        "reranker": {
+            "enabled": enabled,
+            "mode": mode,
+            "model": model,
+            "pool_multiplier": pool_mult,
+        },
+    }
+    with _CFG_LOCK:
+        p = _vectordb_cfg_file()
+        p.parent.mkdir(parents=True, exist_ok=True)
+        p.write_text(json.dumps(new_cfg, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+
+    try:
+        from ..agent_tools import invalidate_search_knowledge_cache
+        invalidate_search_knowledge_cache()
+    except Exception as _exc:
+        _log.debug("save_reranker_config ignored error: %s", _exc, exc_info=True)
+
+    status_lbl = f"Enabled ({mode})" if enabled else "Disabled (pure RRF)"
+    return True, get_vector_db_public_config(), f"Reranker saved: {status_lbl}."
 
 
 def register_vector_db(name: str, cls: Type[VectorDB]) -> None:

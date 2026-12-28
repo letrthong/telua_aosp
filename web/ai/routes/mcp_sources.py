@@ -359,6 +359,104 @@ def api_ai_vectordb_embedding_post():
     return jsonify({"ok": True, "message": msg, "vectordb": pub_cfg})
 
 
+@ai_bp.post("/api/ai/vectordb/reranker")
+def api_ai_vectordb_reranker_post():
+    """Save second-stage Reranker configuration (disabled by default; no DB wipe required)."""
+    from ..db import save_reranker_config
+    data = request.get_json(silent=True) or {}
+    ok, pub_cfg, msg = save_reranker_config(data)
+    if not ok:
+        return jsonify({"ok": False, "error": msg, "vectordb": pub_cfg}), 400
+    return jsonify({"ok": True, "message": msg, "vectordb": pub_cfg})
+
+
+@ai_bp.post("/api/ai/vectordb/reranker/test")
+def api_ai_vectordb_reranker_test():
+    """Run an A/B comparison (Pure RRF vs RRF+Rerank) on the live VectorDB for a sample query."""
+    from ..db import get_vector_db, get_vector_db_config
+    from ..db.reranker import MAX_POOL, override_rerank_mode, rerank_hits
+
+    data = request.get_json(silent=True) or {}
+    query = str(data.get("query") or "").strip()
+    if not query:
+        return jsonify({"ok": False, "error": "Please enter a test query."}), 400
+
+    n_results = max(1, min(int(data.get("n_results") or 5), 15))
+    rr_cfg = get_vector_db_config().get("reranker") or {}
+    mode = str(data.get("mode") or rr_cfg.get("mode") or "heuristic").strip().lower()
+    if mode not in ("heuristic", "cross_encoder"):
+        mode = "heuristic"
+    try:
+        pool_mult = max(1, min(int(data.get("pool_multiplier") or rr_cfg.get("pool_multiplier") or 3), 10))
+    except (TypeError, ValueError):
+        pool_mult = 3
+    pool_n = min(MAX_POOL, max(n_results, n_results * pool_mult))
+
+    t0 = time.monotonic()
+    try:
+        vdb = get_vector_db()
+        with override_rerank_mode("off"):
+            pool_hits, shards = vdb.query(
+                query_text=query,
+                n_results=pool_n,
+                search_mode="hybrid",
+                collection_name="telua_knowledge",
+            )
+    except Exception as exc:
+        return jsonify({"ok": False, "error": f"VectorDB query failed: {exc}"}), 500
+    t_query_ms = round((time.monotonic() - t0) * 1000.0, 1)
+
+    baseline = list(pool_hits[:n_results])
+    t1 = time.monotonic()
+    reranked = rerank_hits(query, [dict(h) for h in pool_hits], n_results, mode=mode)
+    t_rerank_ms = round((time.monotonic() - t1) * 1000.0, 2)
+
+    pool_rank_by_key = {}
+    for idx, h in enumerate(pool_hits, 1):
+        k = (str(h.get("shard") or ""), str(h.get("id") or ""))
+        pool_rank_by_key.setdefault(k, idx)
+
+    def _fmt(h: dict, rank: int, include_delta: bool = False) -> dict:
+        m = h.get("meta") or {}
+        k = (str(h.get("shard") or ""), str(h.get("id") or ""))
+        prev_r = pool_rank_by_key.get(k, 0)
+        item = {
+            "rank": rank,
+            "id": str(h.get("id") or ""),
+            "shard": str(h.get("shard") or ""),
+            "rel_path": str(m.get("rel_path") or m.get("source") or ""),
+            "symbol_name": str(m.get("symbol_name") or ""),
+            "chunk_type": str(m.get("chunk_type") or ""),
+            "rrf_score": float(h.get("rrf_score") or 0.0),
+            "rerank_score": float(h.get("rerank_score") or 0.0),
+            "reranker": str(h.get("reranker") or ""),
+        }
+        if include_delta:
+            item["prev_rank"] = prev_r
+            item["rank_delta"] = (prev_r - rank) if prev_r else 0
+        return item
+
+    base_out = [_fmt(h, i) for i, h in enumerate(baseline, 1)]
+    rr_out = [_fmt(h, i, include_delta=True) for i, h in enumerate(reranked, 1)]
+    changed = sum(1 for a, b in zip(base_out, rr_out) if a["id"] != b["id"])
+    effective_used = rr_out[0]["reranker"] if rr_out else mode
+
+    return jsonify({
+        "ok": True,
+        "query": query,
+        "requested_mode": mode,
+        "used_mode": effective_used,
+        "n_results": n_results,
+        "pool_size": len(pool_hits),
+        "shards_queried": shards,
+        "query_ms": t_query_ms,
+        "rerank_ms": t_rerank_ms,
+        "changed_positions": changed,
+        "baseline": base_out,
+        "reranked": rr_out,
+    })
+
+
 @ai_bp.post("/api/ai/vectordb/wipe")
 def api_ai_vectordb_wipe():
     """Permanently delete all local VectorDB shards, BM25 sidecars, and incremental sync hash caches.

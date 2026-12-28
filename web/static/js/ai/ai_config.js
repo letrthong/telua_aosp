@@ -127,7 +127,7 @@
   let _aiActiveGeminiDims = 1536;
 
   function switchAIVectorDbSubtab(sub = "backend") {
-    const target = sub === "model" ? "model" : "backend";
+    const target = (sub === "model" || sub === "reranker") ? sub : "backend";
     document.querySelectorAll("#ai-cfg-pane-vectordb .ai-vdb-subtab").forEach(btn => {
       const active = btn.dataset.aiVdbSubtab === target;
       btn.classList.toggle("active", active);
@@ -262,8 +262,48 @@
         }
       }
     }
+    if (v.reranker) {
+      const rr = v.reranker;
+      const enabled = !!rr.enabled;
+      const mode = rr.mode || "heuristic";
+      const rrBadge = $("#ai-vdb-rerank-badge");
+      if (rrBadge) {
+        const eff = rr.effective_mode || (enabled ? mode : "off");
+        rrBadge.textContent = eff === "off" ? "🎯 Rerank: Off" : `🎯 Rerank: ${eff}`;
+        rrBadge.className = eff === "off" ? "chip" : "chip ok";
+      }
+      if ($("#ai-rerank-enabled")) $("#ai-rerank-enabled").checked = enabled;
+      if ($("#ai-rerank-mode")) $("#ai-rerank-mode").value = mode;
+      if ($("#ai-rerank-pool")) $("#ai-rerank-pool").value = String(rr.pool_multiplier || 3);
+      if ($("#ai-rerank-model")) $("#ai-rerank-model").value = rr.model || "BAAI/bge-reranker-v2-m3";
+      const envNote = $("#ai-rerank-env-note");
+      if (envNote) {
+        if (rr.env_override) {
+          envNote.textContent = `ENV TELUA_RERANK=${rr.env_override}`;
+          envNote.style.display = "inline-flex";
+        } else {
+          envNote.style.display = "none";
+        }
+      }
+    }
     _syncAIVectorDbUI();
     _syncAIEmbedModelUI();
+    _syncAIRerankerUI();
+  }
+
+  function _syncAIRerankerUI() {
+    const enabled = !!$("#ai-rerank-enabled")?.checked;
+    const mode = $("#ai-rerank-mode")?.value || "heuristic";
+    const opts = $("#ai-rerank-options");
+    if (opts) opts.style.opacity = enabled ? "1" : "0.5";
+    const modeEl = $("#ai-rerank-mode");
+    const poolEl = $("#ai-rerank-pool");
+    const modelEl = $("#ai-rerank-model");
+    if (modeEl) modeEl.disabled = !enabled;
+    if (poolEl) poolEl.disabled = !enabled;
+    if (modelEl) modelEl.disabled = !enabled;
+    const modelWrap = $("#ai-rerank-model-wrap");
+    if (modelWrap) modelWrap.style.display = (mode === "cross_encoder") ? "block" : "none";
   }
 
   async function loadAIVectorDbConfig() {
@@ -435,6 +475,89 @@
       toast("Switch Embedding Model Failed ❌", err.message, "err", 6500);
     } finally {
       if (btn) { btn.disabled = false; btn.textContent = "💾 Save & Switch Model"; }
+    }
+  }
+
+  async function saveAIRerankerConfig() {
+    const enabled = !!$("#ai-rerank-enabled")?.checked;
+    const mode = $("#ai-rerank-mode")?.value || "heuristic";
+    const pool_multiplier = parseInt($("#ai-rerank-pool")?.value || "3", 10) || 3;
+    const model = ($("#ai-rerank-model")?.value || "BAAI/bge-reranker-v2-m3").trim();
+    const btn = $("#btn-ai-rerank-save");
+    const out = $("#ai-rerank-result");
+    if (btn) { btn.disabled = true; btn.textContent = "⏳ Saving…"; }
+    if (out) { out.textContent = "Saving reranker configuration…"; out.style.color = ""; }
+    try {
+      const res = await api("/api/ai/vectordb/reranker", {
+        method: "POST",
+        body: JSON.stringify({ enabled, mode, pool_multiplier, model }),
+      });
+      if (res?.vectordb) _renderAIVectorDbState(res.vectordb);
+      if (out) { out.textContent = `✅ ${res.message || "Saved!"}`; out.style.color = "#3fb950"; }
+      toast("Reranker Updated 🎯", res.message || (enabled ? `Enabled (${mode})` : "Disabled"), "ok", 4500);
+    } catch (err) {
+      if (out) { out.textContent = `❌ ${err.message}`; out.style.color = "#f85149"; }
+      toast("Save Reranker Failed ❌", err.message, "err", 5500);
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = "💾 Save Reranker Config"; }
+    }
+  }
+
+  async function testAIRerankerCompare() {
+    const query = ($("#ai-rerank-test-query")?.value || "").trim();
+    const n_results = parseInt($("#ai-rerank-test-k")?.value || "5", 10) || 5;
+    const mode = $("#ai-rerank-mode")?.value || "heuristic";
+    const pool_multiplier = parseInt($("#ai-rerank-pool")?.value || "3", 10) || 3;
+    const btn = $("#btn-ai-rerank-test");
+    const logEl = $("#ai-rerank-test-log");
+    if (!query) {
+      toast("Missing Query", "Enter a test query first.", "err", 3000);
+      return;
+    }
+    if (btn) { btn.disabled = true; btn.textContent = "⏳ Comparing…"; }
+    if (logEl) {
+      logEl.style.color = "";
+      logEl.textContent = `Running hybrid query "${query}" (Top ${n_results}, pool ${pool_multiplier}x, mode=${mode})…`;
+    }
+    try {
+      const res = await api("/api/ai/vectordb/reranker/test", {
+        method: "POST",
+        body: JSON.stringify({ query, n_results, mode, pool_multiplier }),
+      });
+      const lines = [];
+      lines.push(`Query      : ${res.query}`);
+      lines.push(`Mode       : ${res.used_mode || mode} (requested: ${res.requested_mode}) | Pool: ${res.pool_size} hits | Shards: ${(res.shards_queried || []).join(", ") || "none"}`);
+      lines.push(`Timing     : Vector+BM25=${res.query_ms} ms | Rerank=${res.rerank_ms} ms | Changed slots: ${res.changed_positions}/${(res.baseline || []).length}`);
+      lines.push("");
+      if (!res.pool_size) {
+        lines.push("(No hits found in VectorDB for this query.)");
+      } else {
+        lines.push("=== BEFORE: Pure Hybrid RRF ===");
+        (res.baseline || []).forEach(h => {
+          const sym = h.symbol_name ? ` :: ${h.symbol_name}` : "";
+          const ct = h.chunk_type ? ` [${h.chunk_type}]` : "";
+          lines.push(`  #${h.rank}  rrf=${h.rrf_score.toFixed(4)}  ${h.rel_path || h.id}${sym}${ct}`);
+        });
+        lines.push("");
+        lines.push(`=== AFTER: RRF + Reranker (${res.used_mode || mode}) ===`);
+        (res.reranked || []).forEach(h => {
+          const sym = h.symbol_name ? ` :: ${h.symbol_name}` : "";
+          const ct = h.chunk_type ? ` [${h.chunk_type}]` : "";
+          let tag = "   =";
+          if (!h.prev_rank || h.prev_rank > n_results) tag = " NEW";
+          else if (h.rank_delta > 0) tag = `  ↑${h.rank_delta}`;
+          else if (h.rank_delta < 0) tag = `  ↓${Math.abs(h.rank_delta)}`;
+          lines.push(`  #${h.rank} (${tag})  rr=${h.rerank_score.toFixed(4)}  rrf=${h.rrf_score.toFixed(4)}  ${h.rel_path || h.id}${sym}${ct}`);
+        });
+      }
+      if (logEl) logEl.textContent = lines.join("\n");
+    } catch (err) {
+      if (logEl) {
+        logEl.style.color = "#f85149";
+        logEl.textContent = `❌ Compare failed: ${err.message}`;
+      }
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = "⚖️ Test & Compare"; }
     }
   }
 

@@ -408,7 +408,7 @@ class TestSearchQualityBenchmark(unittest.TestCase):
                         # Same wiring as ChromaVectorDB._query_impl: wide RRF pool -> rerank -> top-5
                         bm25_hits = bm25.query(query_text=query, n_results=20)
                         vec_hits = _cosine_bow_vector_hits(query, all_chunks, n_results=20)
-                        pool = merge_hybrid_rrf(vec_hits, bm25_hits, alpha=0.5, n_results=candidate_pool_size(5))
+                        pool = merge_hybrid_rrf(vec_hits, bm25_hits, alpha=0.5, n_results=candidate_pool_size(5, mode="heuristic"))
                         top5 = rerank_hits(query, pool, 5, mode="heuristic")
                     else:
                         top5 = bm25_hits[:5]

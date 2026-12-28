@@ -10,15 +10,17 @@ Pipeline position::
                  ├─► merge_hybrid_rrf (wide pool) ─► rerank_hits ─► top-N
     BM25s hits  ─┘
 
-Two backends (selected by env ``TELUA_RERANK``):
+Two backends (configured via **Web UI → ⚙ Config → 🗄️ VectorDB → 🎯 Reranker**
+in ``config/overlay/ai_agent/ai_vectordb.json``, **disabled by default**, or
+overridden by env ``TELUA_RERANK``):
 
-* ``heuristic`` (default, zero dependencies, <1 ms for ~50 hits): code-aware
+* ``off`` (default): disabled (pure RRF order preserved).
+* ``heuristic`` (zero dependencies, <1 ms for ~50 hits): code-aware
   signals — query-token coverage, exact / partial symbol-name match, file-path
   match, chunk-type prior — blended with the normalized RRF score.
 * ``cross_encoder`` (optional): ``sentence_transformers.CrossEncoder`` with the
-  model in ``TELUA_RERANK_MODEL`` (default ``BAAI/bge-reranker-v2-m3``). Lazy
-  loaded; on any failure it silently falls back to ``heuristic``.
-* ``off`` / ``0`` / ``false``: disabled (input order preserved).
+  model in ``reranker.model`` / ``TELUA_RERANK_MODEL`` (default ``BAAI/bge-reranker-v2-m3``).
+  Lazy loaded; on any failure it silently falls back to ``heuristic``.
 
 ``rerank_hits`` never drops or mutates the input hits' identity: it returns the
 same dict objects (with an added ``rerank_score``), reordered and truncated.
@@ -26,6 +28,7 @@ same dict objects (with an added ``rerank_score``), reordered and truncated.
 
 from __future__ import annotations
 
+from contextlib import contextmanager
 import os
 import re
 import sys
@@ -50,24 +53,76 @@ _CE_LOCK = threading.Lock()
 _CE_MODEL: Any = None
 _CE_MODEL_NAME = ""
 _CE_FAILED: set = set()
+_THREAD_OVERRIDE = threading.local()
+
+
+@contextmanager
+def override_rerank_mode(mode: Optional[str]):
+    """Temporarily override rerank mode for the current thread only (used by A/B compare test)."""
+    prev = getattr(_THREAD_OVERRIDE, "mode", None)
+    _THREAD_OVERRIDE.mode = mode
+    try:
+        yield
+    finally:
+        _THREAD_OVERRIDE.mode = prev
+
+
+def _load_reranker_cfg() -> dict:
+    try:
+        from . import get_vector_db_config
+        rr = get_vector_db_config().get("reranker")
+        if isinstance(rr, dict):
+            return rr
+    except Exception:
+        pass
+    return {}
 
 
 def get_rerank_mode() -> str:
-    """Return ``off`` | ``heuristic`` | ``cross_encoder`` from ``TELUA_RERANK``."""
-    raw = str(os.environ.get("TELUA_RERANK", "heuristic") or "").strip().lower()
-    if raw in _OFF_VALUES:
+    """Return ``off`` | ``heuristic`` | ``cross_encoder``.
+
+    Priority: thread-local override -> ``TELUA_RERANK`` env var (if set) ->
+    ``ai_vectordb.json`` reranker config (default ``enabled=False`` -> ``off``).
+    """
+    tls_raw = getattr(_THREAD_OVERRIDE, "mode", None)
+    if tls_raw is not None and str(tls_raw).strip() != "":
+        raw = str(tls_raw).strip().lower()
+        if raw in _OFF_VALUES:
+            return "off"
+        if raw in ("cross_encoder", "cross-encoder", "ce", "model"):
+            return "cross_encoder"
+        return "heuristic"
+
+    env_raw = os.environ.get("TELUA_RERANK")
+    if env_raw is not None and str(env_raw).strip() != "":
+        raw = str(env_raw).strip().lower()
+        if raw in _OFF_VALUES:
+            return "off"
+        if raw in ("cross_encoder", "cross-encoder", "ce", "model"):
+            return "cross_encoder"
+        return "heuristic"
+
+    rr = _load_reranker_cfg()
+    if not bool(rr.get("enabled", False)):
         return "off"
-    if raw in ("cross_encoder", "cross-encoder", "ce", "model"):
+    mode = str(rr.get("mode") or "heuristic").strip().lower()
+    if mode in ("cross_encoder", "cross-encoder", "ce", "model"):
         return "cross_encoder"
     return "heuristic"
 
 
-def candidate_pool_size(n_results: int) -> int:
+def candidate_pool_size(n_results: int, mode: Optional[str] = None) -> int:
     """Pool size to fetch/merge before reranking down to ``n_results``."""
     n = max(1, int(n_results))
-    if get_rerank_mode() == "off":
+    eff = mode or get_rerank_mode()
+    if eff == "off":
         return n
-    return min(MAX_POOL, max(n, n * POOL_MULTIPLIER))
+    rr = _load_reranker_cfg()
+    try:
+        mult = max(1, min(int(rr.get("pool_multiplier", POOL_MULTIPLIER)), 10))
+    except (TypeError, ValueError):
+        mult = POOL_MULTIPLIER
+    return min(MAX_POOL, max(n, n * mult))
 
 
 def split_identifier(token: str) -> List[str]:
@@ -209,7 +264,8 @@ def _load_cross_encoder(model_name: str) -> Optional[Any]:
 
 def cross_encoder_scores(query: str, hits: List[dict]) -> Optional[List[float]]:
     """Return cross-encoder scores aligned with ``hits`` or ``None`` if unavailable."""
-    name = str(os.environ.get("TELUA_RERANK_MODEL", "") or DEFAULT_CROSS_ENCODER_MODEL).strip()
+    cfg_model = str(_load_reranker_cfg().get("model") or "").strip()
+    name = str(os.environ.get("TELUA_RERANK_MODEL", "") or cfg_model or DEFAULT_CROSS_ENCODER_MODEL).strip()
     model = _load_cross_encoder(name)
     if model is None:
         return None

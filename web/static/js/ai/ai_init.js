@@ -199,6 +199,13 @@ async function initAI() {
     $("#ai-emb-bge-runtime")?.addEventListener("change", _syncAIEmbedModelUI);
     $("#btn-ai-emb-test")?.addEventListener("click", testAIEmbeddingModel);
     $("#btn-ai-emb-save")?.addEventListener("click", saveAIEmbeddingModel);
+    $("#ai-rerank-enabled")?.addEventListener("change", _syncAIRerankerUI);
+    $("#ai-rerank-mode")?.addEventListener("change", _syncAIRerankerUI);
+    $("#btn-ai-rerank-save")?.addEventListener("click", saveAIRerankerConfig);
+    $("#btn-ai-rerank-test")?.addEventListener("click", testAIRerankerCompare);
+    $("#ai-rerank-test-query")?.addEventListener("keydown", (e) => {
+      if (e.key === "Enter") { e.preventDefault(); testAIRerankerCompare(); }
+    });
     $("#btn-ai-vdb-wipe")?.addEventListener("click", wipeAllAIVectorDb);
     $("#btn-ai-cfg-about")?.addEventListener("click", () => {
       $("#ai-cfg-about-box")?.classList.toggle("hidden");

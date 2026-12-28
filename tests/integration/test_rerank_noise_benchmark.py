@@ -164,7 +164,7 @@ class TestRerankNoiseBenchmark(unittest.TestCase):
                 bm = bm25.query(query_text=query, n_results=30)
                 vec = _cosine_bow_vector_hits(query, all_chunks, n_results=30)
                 rrf_top = merge_hybrid_rrf(vec, bm, alpha=0.5, n_results=5)
-                pool = merge_hybrid_rrf(vec, bm, alpha=0.5, n_results=candidate_pool_size(5))
+                pool = merge_hybrid_rrf(vec, bm, alpha=0.5, n_results=candidate_pool_size(5, mode="heuristic"))
                 rr_top = rerank_hits(query, [dict(h) for h in pool], 5, mode="heuristic")
                 rrf_ranks.append(_rank(rrf_top, path, sym))
                 rr_ranks.append(_rank(rr_top, path, sym))

@@ -919,5 +919,7 @@ from .routes.mcp_sources import (  # noqa: E402, F401
     api_ai_vectordb_post,
     api_ai_vectordb_embedding_test,
     api_ai_vectordb_embedding_post,
+    api_ai_vectordb_reranker_post,
+    api_ai_vectordb_reranker_test,
     api_ai_vectordb_wipe,
 )

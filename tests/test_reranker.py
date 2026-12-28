@@ -37,22 +37,64 @@ class TestTokenizing(unittest.TestCase):
 class TestMode(unittest.TestCase):
     def test_modes(self):
         for val, exp in [("off", "off"), ("0", "off"), ("false", "off"),
-                         ("heuristic", "heuristic"), ("", "heuristic"),
+                         ("heuristic", "heuristic"),
                          ("cross-encoder", "cross_encoder")]:
             with patch.dict(os.environ, {"TELUA_RERANK": val}):
                 self.assertEqual(rr.get_rerank_mode(), exp, val)
 
-    def test_default_is_heuristic(self):
+    def test_default_is_off(self):
         env = {k: v for k, v in os.environ.items() if k != "TELUA_RERANK"}
-        with patch.dict(os.environ, env, clear=True):
+        with patch.dict(os.environ, env, clear=True), \
+             patch.object(rr, "_load_reranker_cfg", return_value={"enabled": False, "mode": "heuristic"}):
+            self.assertEqual(rr.get_rerank_mode(), "off")
+            self.assertEqual(rr.candidate_pool_size(4), 4)
+
+    def test_config_enables_reranker_and_env_overrides(self):
+        env = {k: v for k, v in os.environ.items() if k != "TELUA_RERANK"}
+        with patch.dict(os.environ, env, clear=True), \
+             patch.object(rr, "_load_reranker_cfg", return_value={"enabled": True, "mode": "heuristic", "pool_multiplier": 4}):
             self.assertEqual(rr.get_rerank_mode(), "heuristic")
+            self.assertEqual(rr.candidate_pool_size(4), 16)
+        with patch.dict(os.environ, {"TELUA_RERANK": "off"}), \
+             patch.object(rr, "_load_reranker_cfg", return_value={"enabled": True, "mode": "heuristic"}):
+            self.assertEqual(rr.get_rerank_mode(), "off")
+
+    def test_save_reranker_config_persists_without_wipe(self):
+        import tempfile
+        from pathlib import Path
+        from ai import db as vdb_mod
+
+        with tempfile.TemporaryDirectory() as td:
+            cfg_file = Path(td) / "ai_vectordb.json"
+            with patch.object(vdb_mod, "_vectordb_cfg_file", return_value=cfg_file):
+                # Default is disabled
+                self.assertFalse(vdb_mod.get_vector_db_config()["reranker"]["enabled"])
+                ok, pub, _msg = vdb_mod.save_reranker_config({
+                    "enabled": True,
+                    "mode": "heuristic",
+                    "pool_multiplier": 4,
+                })
+                self.assertTrue(ok)
+                self.assertTrue(pub["reranker"]["enabled"])
+                self.assertEqual(pub["reranker"]["pool_multiplier"], 4)
+                # Invalid mode rejected
+                ok_bad, _, _ = vdb_mod.save_reranker_config({"enabled": True, "mode": "bogus"})
+                self.assertFalse(ok_bad)
 
     def test_pool_size(self):
-        with patch.dict(os.environ, {"TELUA_RERANK": "heuristic"}):
+        with patch.dict(os.environ, {"TELUA_RERANK": "heuristic"}), \
+             patch.object(rr, "_load_reranker_cfg", return_value={"pool_multiplier": 3}):
             self.assertEqual(rr.candidate_pool_size(4), 12)
             self.assertEqual(rr.candidate_pool_size(25), rr.MAX_POOL)
         with patch.dict(os.environ, {"TELUA_RERANK": "off"}):
             self.assertEqual(rr.candidate_pool_size(4), 4)
+
+    def test_override_rerank_mode_thread_local(self):
+        with patch.dict(os.environ, {"TELUA_RERANK": "heuristic"}):
+            self.assertEqual(rr.get_rerank_mode(), "heuristic")
+            with rr.override_rerank_mode("off"):
+                self.assertEqual(rr.get_rerank_mode(), "off")
+            self.assertEqual(rr.get_rerank_mode(), "heuristic")
 
 
 class TestHeuristicRerank(unittest.TestCase):

@@ -4296,15 +4296,18 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
             <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
               <span class="chip ok" id="ai-vdb-active-badge" style="font-size:11px;">● Active: ChromaDB</span>
               <span class="chip" id="ai-vdb-embed-badge" style="font-size:11px;">🧬 all-MiniLM-L6-v2</span>
+              <span class="chip" id="ai-vdb-rerank-badge" style="font-size:11px;">🎯 Rerank: Off</span>
             </div>
           </div>
 
-          <!-- VectorDB Sub-tabs: Backend | Embedding Model -->
+          <!-- VectorDB Sub-tabs: Backend | Embedding Model | Reranker -->
           <div class="ai-mcp-subtabs" role="tablist">
             <button type="button" class="btn btn-3d-subtle primary active ai-vdb-subtab" id="btn-ai-vdb-subtab-backend"
               data-ai-vdb-subtab="backend" role="tab" aria-selected="true">🗄️ VectorDB Backend</button>
             <button type="button" class="btn btn-3d-subtle ai-vdb-subtab" id="btn-ai-vdb-subtab-model"
               data-ai-vdb-subtab="model" role="tab" aria-selected="false">🧬 Embedding Model</button>
+            <button type="button" class="btn btn-3d-subtle ai-vdb-subtab" id="btn-ai-vdb-subtab-reranker"
+              data-ai-vdb-subtab="reranker" role="tab" aria-selected="false">🎯 Reranker</button>
           </div>
 
           <!-- Sub-pane 1: VectorDB Backend (ChromaDB | Weaviate) -->
@@ -4605,6 +4608,67 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
               <span id="ai-emb-result" class="meta" style="font-size:11px;"></span>
               <button type="button" class="btn danger" id="btn-ai-vdb-wipe" style="margin-left:auto;"
                 title="Permanently delete all local VectorDB shards, BM25 indices, and incremental sync hash caches">🗑️ Delete All DB</button>
+            </div>
+          </div>
+
+          <!-- Sub-pane 3: Second-Stage Reranker (Disabled by default) -->
+          <div class="ai-vdb-subpane hidden" id="ai-vdb-pane-reranker" data-ai-vdb-pane="reranker">
+            <p class="meta" style="margin-bottom:12px;">
+              Optional second-stage reranker for Hybrid search (Vector + BM25s RRF → wide candidate pool → rerank → top-N).
+              <b>Disabled by default</b> (pure RRF). Changing reranker settings takes effect immediately without wiping or re-indexing VectorDB.
+              Stored privately in <code>config/overlay/ai_agent/ai_vectordb.json</code> (env <code>TELUA_RERANK</code> overrides if set).
+            </p>
+
+            <div class="settings-section" style="margin-bottom:12px;padding:12px;border:1px solid var(--border);border-radius:8px;">
+              <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:600;font-size:13px;margin-bottom:10px;">
+                <input type="checkbox" id="ai-rerank-enabled" style="width:16px;height:16px;accent-color:var(--accent,#58a6ff);flex-shrink:0;cursor:pointer;">
+                <span>🎯 Enable Second-Stage Reranker</span>
+                <span class="chip" id="ai-rerank-env-note" style="font-size:10px;display:none;"></span>
+              </label>
+
+              <div id="ai-rerank-options" style="display:grid;grid-template-columns:1fr 1fr;gap:10px;opacity:0.5;">
+                <div>
+                  <label class="meta" for="ai-rerank-mode" style="display:block;margin-bottom:4px;font-size:11px;font-weight:600;">Reranker Mode:</label>
+                  <select id="ai-rerank-mode" class="theme-select" style="width:100%;font-size:12px;">
+                    <option value="heuristic">⚡ Heuristic (Code-aware, 0 deps, &lt;1 ms)</option>
+                    <option value="cross_encoder">🧠 Cross-Encoder (BAAI/bge-reranker-v2-m3, auto-fallback)</option>
+                  </select>
+                </div>
+                <div>
+                  <label class="meta" for="ai-rerank-pool" style="display:block;margin-bottom:4px;font-size:11px;font-weight:600;">Candidate Pool Multiplier:</label>
+                  <select id="ai-rerank-pool" class="theme-select" style="width:100%;font-size:12px;">
+                    <option value="2">2× top-N (Faster)</option>
+                    <option value="3" selected>3× top-N (Balanced, default)</option>
+                    <option value="4">4× top-N (Wider recall)</option>
+                    <option value="5">5× top-N (Max recall, capped at 60)</option>
+                  </select>
+                </div>
+                <div id="ai-rerank-model-wrap" style="grid-column:1 / -1;display:none;">
+                  <label class="meta" for="ai-rerank-model" style="display:block;margin-bottom:4px;font-size:11px;font-weight:600;">Cross-Encoder Model ID (requires <code>sentence-transformers</code>):</label>
+                  <input type="text" id="ai-rerank-model" class="text-input" style="width:100%;font-size:12px;"
+                    placeholder="BAAI/bge-reranker-v2-m3" value="BAAI/bge-reranker-v2-m3">
+                </div>
+              </div>
+            </div>
+
+            <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-bottom:14px;">
+              <button type="button" class="btn primary" id="btn-ai-rerank-save">💾 Save Reranker Config</button>
+              <span id="ai-rerank-result" class="meta" style="font-size:11px;"></span>
+            </div>
+
+            <div class="settings-section" style="padding:12px;border:1px solid var(--border);border-radius:8px;">
+              <div style="font-weight:600;font-size:12px;margin-bottom:6px;">🧪 Test &amp; Compare (Pure RRF vs RRF + Reranker)</div>
+              <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:8px;">
+                <input type="text" id="ai-rerank-test-query" class="text-input" style="flex:1;min-width:220px;font-size:12px;"
+                  placeholder="Enter a test query (e.g. CarAudioFocusManager abandonAudioFocus)...">
+                <select id="ai-rerank-test-k" class="theme-select" style="width:auto;font-size:12px;">
+                  <option value="5" selected>Top 5</option>
+                  <option value="8">Top 8</option>
+                  <option value="10">Top 10</option>
+                </select>
+                <button type="button" class="btn" id="btn-ai-rerank-test">⚖️ Test &amp; Compare</button>
+              </div>
+              <pre id="ai-rerank-test-log" style="margin:0;padding:8px 10px;max-height:260px;overflow:auto;font-size:11px;line-height:1.45;background:var(--bg-elev,rgba(0,0,0,0.22));border:1px solid var(--border);border-radius:6px;white-space:pre-wrap;color:var(--muted);">Enter a query above and click "⚖️ Test &amp; Compare" to compare Pure RRF vs Reranker side-by-side on your live VectorDB.</pre>
             </div>
           </div>
         </div>
