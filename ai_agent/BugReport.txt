@@ -129,6 +129,9 @@ stat = p.stat()
 
 snapshot[str(p.relative_to(folder))] = [stat.st_mtime, stat.st_size]
 
+-------------------------------------------------------------
+https://github.com/letrthong/telua_work_experience.git k the clone
+https://github.com/letrthong/telua_work_experience 
 ================================================================================
 END OF REPORT
 ================================================================================
