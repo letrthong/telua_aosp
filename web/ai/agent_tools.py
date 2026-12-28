@@ -227,165 +227,10 @@ _SLOW_SHELL_SEARCH_RE = re.compile(
 )
 
 
-def _tool_run_tel(args: dict) -> str:
-    cmd = str(args.get("cmd", "")).strip()
-    if not cmd:
-        return "[ERROR] empty command"
-    blocked = _cmd_is_blocked(cmd)
-    if blocked:
-        return f"[BLOCKED] command matches safety rule '{blocked}' and was not executed."
-    if _SLOW_SHELL_SEARCH_RE.search(cmd):
-        return (
-            "[BLOCKED BY PERFORMANCE GUARDRAIL] Do NOT run recursive shell grep/find/rg via `run_tel` "
-            "(can hang for minutes/hours on large 100GB–1TB AOSP trees). "
-            "Use `search_knowledge(query=...)` (VectorDB — instant indexed search) FIRST! "
-            "Only if VectorDB lacks specific details, use `grep_search(query=..., path='<specific_file_or_small_subdir>')` "
-            "or `read_file(path='<exact_Path_from_VectorDB>')`."
-        )
-
-    # Determine working directory: explicit `cwd` -> Target Path dir (for `tel b`/`tel t`) -> toolkit root
-    run_cwd = str(_repo_root())
-    req_cwd = str(args.get("cwd") or "").strip()
-    if req_cwd:
-        if Path(req_cwd).is_dir():
-            run_cwd = req_cwd
-        else:
-            return f"[ERROR] cwd directory not found: {req_cwd}"
-    elif _TEL_NEEDS_PROJECT_CWD_RE.match(cmd):
-        # Fallback chain: active Target Path dir -> resolved AOSP source dir -> AOSP_ROOT_DIR -> Visual Code project root
-        info = _get_aosp_build_info()
-        aosp_root = str(info.get("aosp_root_dir") or "").strip().rstrip("/\\")
-        candidates = [
-            str(getattr(_CHAT_CTX, "target_dir", "") or "").strip(),
-            _resolve_aosp_source_dir(info),
-            aosp_root,
-        ]
-        try:
-            from telua_web_code import get_code_roots
-            for r in get_code_roots():
-                if r.get("id") == "project" and r.get("exists") and r.get("path"):
-                    candidates.append(str(r["path"]).strip())
-        except Exception:
-            pass
-        for cand_dir in candidates:
-            if cand_dir and Path(cand_dir).is_dir():
-                run_cwd = cand_dir
-                break
-
-    build_script = str(_repo_root() / "build_apk.sh").replace("\\", "/")
-    wrapped_cmd = (
-        f'tel() {{ bash "{build_script}" "$@"; }}\n'
-        f'telua() {{ bash "{build_script}" "$@"; }}\n'
-        f"{cmd}\n"
-    )
-    _emit_tool_log(f"$ {cmd}\n[cwd: {run_cwd}]\n")
-    try:
-        popen_kwargs = {
-            "cwd": run_cwd,
-            "stdin": subprocess.DEVNULL,
-            "stdout": subprocess.PIPE,
-            "stderr": subprocess.STDOUT,
-            "text": True,
-            "errors": "replace",
-            "bufsize": 1,
-        }
-        if os.name != "nt":
-            popen_kwargs["start_new_session"] = True
-        proc = subprocess.Popen(["bash", "-c", wrapped_cmd], **popen_kwargs)
-        from .ai_executors import register_subprocess, unregister_subprocess
-        register_subprocess(proc)
-
-        from collections import deque
-        head_lines: List[str] = []
-        tail_lines: "deque[str]" = deque(maxlen=1200)
-        head_cap = 80
-        log_cb = getattr(_CHAT_CTX, "tool_log_cb", None)
-        start_t = time.monotonic()
-        last_activity = [start_t]
-
-        def _reader() -> None:
-            try:
-                assert proc.stdout is not None
-                for line in proc.stdout:
-                    clean = _ANSI_ESCAPE_RE.sub("", line)
-                    last_activity[0] = time.monotonic()
-                    if len(head_lines) < head_cap:
-                        head_lines.append(clean)
-                    else:
-                        tail_lines.append(clean)
-                    if callable(log_cb):
-                        try:
-                            log_cb(clean)
-                        except Exception:
-                            pass
-            except Exception:
-                pass
-
-        t_read = threading.Thread(target=_reader, daemon=True)
-        t_read.start()
-
-        # Sliding idle timeout: resets to 300s every time new log output arrives so
-        # real 30-60 min AOSP builds/tests are NEVER killed while making progress.
-        idle_timeout_s = 300.0
-        max_total_s = 7200.0  # 2h hard safety cap against infinite-print loops
-        timeout_reason = ""
-        while proc.poll() is None:
-            now_t = time.monotonic()
-            if (now_t - last_activity[0]) >= idle_timeout_s:
-                timeout_reason = f"no output for {int(idle_timeout_s)}s (idle timeout)"
-                break
-            if (now_t - start_t) >= max_total_s:
-                timeout_reason = f"exceeded max runtime limit ({int(max_total_s // 60)}m)"
-                break
-            time.sleep(0.15)
-
-        if timeout_reason:
-            _kill_proc_tree(proc)
-            unregister_subprocess(proc)
-            try:
-                if proc.stdout:
-                    proc.stdout.close()
-            except Exception:
-                pass
-            t_read.join(timeout=1.0)
-            partial = ("".join(head_lines) + "".join(tail_lines)).strip()
-            tail = partial[-1500:] if partial else "(no output)"
-            return f"[ERROR] command timed out ({timeout_reason}) in {run_cwd}\n--- Last output ---\n{tail}"
-
-        # Main bash process exited — drain remaining buffered output briefly, then kill any
-        # orphaned background children (e.g. RAM sampler / adb daemon) that inherited stdout pipe
-        # so we NEVER hang waiting for EOF on a leaked pipe FD!
-        t_read.join(timeout=0.6)
-        if t_read.is_alive():
-            _kill_proc_tree(proc)
-            try:
-                if proc.stdout:
-                    proc.stdout.close()
-            except Exception:
-                pass
-            t_read.join(timeout=0.5)
-        else:
-            try:
-                if proc.stdout:
-                    proc.stdout.close()
-            except Exception:
-                pass
-        unregister_subprocess(proc)
-
-        out = ("".join(head_lines) + "".join(tail_lines)).strip()
-        header = f"[cwd: {run_cwd}] [exit_code: {proc.returncode}]"
-        if not out:
-            return f"{header}\n(no output)"
-        if len(out) > DEFAULT_MAX_TOOL_OUTPUT:
-            # Keep head + tail so compiler/test errors at the end are never truncated!
-            head_len = min(800, DEFAULT_MAX_TOOL_OUTPUT // 4)
-            tail_len = max(500, DEFAULT_MAX_TOOL_OUTPUT - head_len - 80)
-            out = f"{out[:head_len]}\n... [truncated {len(out) - head_len - tail_len} chars] ...\n{out[-tail_len:]}"
-        if proc.returncode != 0:
-            return f"{header}\n{out}\n\n[NOTE] Command failed (exit_code={proc.returncode}). Diagnose the root cause and report clearly without blindly repeating the identical command."
-        return f"{header}\n{out}"
-    except Exception as exc:
-        return f"[ERROR] {exc}"
+try:
+    from .tools.file_ops import _tool_run_tel  # noqa: F401
+except ImportError:
+    from tools.file_ops import _tool_run_tel  # noqa: F401
 
 
 def _get_active_docs_dir_path(root: Path) -> Optional[Path]:
@@ -493,474 +338,22 @@ def _resolve_workspace_or_docs_path(
     return None, "[ERROR] path outside toolkit root, Active_Docs_Dir, and configured AOSP_ROOT_DIR is not allowed"
 
 
-def _tool_read_file(args: dict) -> str:
-    """Read file content with line numbers, constrained by guardrails to prevent token burning."""
-    rel = str(args.get("path", "")).strip()
-    path, err = _resolve_workspace_or_docs_path(rel, allow_sources=True)
-    if err or path is None:
-        return err
-    if not path.is_file():
-        return f"[ERROR] file not found: {rel}"
-
-    guardrails = get_ai_guardrails()
-    max_lines = max(10, min(int(guardrails.get("max_lines_per_read", 150)), 500))
-    max_chars = max(1000, min(int(guardrails.get("max_tool_output_chars", 6000)), 20000))
-
-    try:
-        text = path.read_text(encoding="utf-8", errors="replace")
-    except Exception as exc:
-        return f"[ERROR] {exc}"
-
-    if not text.strip():
-        return f"(empty file: {rel})"
-
-    # Structure & AST-aware code reading
-    from .code_structure_engine import CodeStructureEngine
-
-    # Mode 1: High-level symbol outline
-    if args.get("outline"):
-        return CodeStructureEngine.get_outline(text, path.name, rel_path=rel)
-
-    # Mode 2: Complete method/symbol extraction
-    target_symbol = str(args.get("method") or args.get("symbol") or "").strip()
-    if target_symbol:
-        sym_res = CodeStructureEngine.extract_symbol(text, path.name, target_symbol, rel_path=rel)
-        if sym_res:
-            return sym_res["output"]
-        return (
-            f"[NOT FOUND] Symbol '{target_symbol}' was not found in {rel}.\n"
-            f"Use read_file(path='{rel}', outline=True) to inspect available classes and methods."
-        )
-
-    # Mode 3: Line range reading with flexible length & smart boundary snapping
-    guardrails = get_ai_guardrails()
-    default_max_lines = int(guardrails.get("max_lines_per_read", 150))
-    requested_max_lines = args.get("max_lines")
-    if requested_max_lines is not None:
-        try:
-            max_lines = max(10, min(int(requested_max_lines), 500))
-        except (ValueError, TypeError):
-            max_lines = default_max_lines
-    else:
-        max_lines = max(10, min(default_max_lines, 500))
-
-    max_chars = max(1000, min(int(guardrails.get("max_tool_output_chars", 6000)), 20000))
-
-    lines = text.splitlines()
-    total_lines = len(lines)
-
-    try:
-        start_line = max(1, int(args.get("start_line", 1)))
-    except (ValueError, TypeError):
-        start_line = 1
-
-    try:
-        if "end_line" in args and args["end_line"] is not None:
-            end_line = max(start_line, int(args["end_line"]))
-        else:
-            end_line = start_line + max_lines - 1
-    except (ValueError, TypeError):
-        end_line = start_line + max_lines - 1
-
-    if (end_line - start_line + 1) > max_lines:
-        end_line = start_line + max_lines - 1
-
-    actual_end = min(total_lines, end_line)
-
-    # Smart Boundary Snapping: expand end_line up to 50 lines to complete the active method
-    snap_note = ""
-    try:
-        _, s_end, note = CodeStructureEngine.snap_boundaries(
-            text, path.name, start_line, actual_end, max_snap=50
-        )
-        if s_end != actual_end and s_end <= total_lines:
-            actual_end = s_end
-            snap_note = f" {note}" if note else ""
-    except Exception:
-        pass
-
-    selected_lines = lines[start_line - 1 : actual_end]
-
-    numbered_lines = []
-    char_count = 0
-    hit_char_limit = False
-
-    for idx, line in enumerate(selected_lines, start=start_line):
-        formatted = f"{idx:4d} | {line}"
-        if char_count + len(formatted) > max_chars:
-            hit_char_limit = True
-            break
-        numbered_lines.append(formatted)
-        char_count += len(formatted) + 1
-
-    if hit_char_limit:
-        if not numbered_lines:  # a single line longer than the limit
-            numbered_lines.append(f"{start_line:4d} | {selected_lines[0]}"[:max_chars])
-        actual_end = start_line + len(numbered_lines) - 1
-
-    header = f"=== FILE: {rel} (Lines {start_line}-{actual_end} of {total_lines} total lines){snap_note} ==="
-    body = "\n".join(numbered_lines)
-
-    footer = ""
-    if actual_end < total_lines:
-        rem = total_lines - actual_end
-        footer = f"\n... [{rem} lines remaining. Use read_file with start_line={actual_end+1} to read next chunk] ..."
-    elif hit_char_limit:
-        footer = f"\n... [Output truncated at {max_chars} chars guardrail limit] ..."
-
-    return f"{header}\n{body}{footer}"
+try:
+    from .tools.file_ops import _tool_read_file  # noqa: F401
+except ImportError:
+    from tools.file_ops import _tool_read_file  # noqa: F401
 
 
-def _validate_rst_mermaid_blocks(new_text: str) -> Optional[str]:
-    """Catch common Mermaid JS parse errors inside `.. mermaid::` blocks before saving .rst.
-
-    Sphinx itself does not execute Mermaid JS during sphinx-build, so syntax errors like
-    unquoted `()` or `&` inside edge labels (`A -->|Calls setup() & release()| B`) or
-    unquoted `()` inside `[...]` node labels only fail later in the browser.
-    """
-    lines = str(new_text or "").splitlines()
-    errors: List[str] = []
-    i = 0
-    while i < len(lines):
-        # Reject unsupported/fabricated `.. code-block:: tex|text|ascii|plain` blocks used for ASCII diagrams
-        m_cb = re.match(r"^\s*\.\.\s+code-block::\s*(\S+)\s*$", lines[i], flags=re.IGNORECASE)
-        if m_cb and m_cb.group(1).lower() in ("tex", "text", "ascii", "plain", "none"):
-            cb_lang = m_cb.group(1)
-            cb_line = i + 1
-            cb_indent = len(lines[i]) - len(lines[i].lstrip(" \t"))
-            # Check recent non-empty heading above this block
-            prev_heading = ""
-            for back in range(i - 1, max(-1, i - 6), -1):
-                st = lines[back].strip()
-                if st and not re.match(r"^[-=~^`\"#*+]{3,}$", st):
-                    prev_heading = st.lower()
-                    break
-            i += 1
-            cb_body: List[str] = []
-            while i < len(lines):
-                ln = lines[i]
-                if not ln.strip():
-                    i += 1
-                    continue
-                if len(ln) - len(ln.lstrip(" \t")) <= cb_indent:
-                    break
-                cb_body.append(ln)
-                i += 1
-            body_text = "\n".join(cb_body)
-            is_diag_heading = any(k in prev_heading for k in ("sequence", "diagram", "flow", "architecture", "impact"))
-            has_ascii_arrows = bool(re.search(r"(-->|<--|->>|<<-|\+---+|[│┌┐└┘├┤┬┴┼])", body_text)) or len(re.findall(r"->", body_text)) >= 2
-            if cb_lang.lower() == "tex" or (is_diag_heading and has_ascii_arrows):
-                errors.append(
-                    f"Line {cb_line}: `.. code-block:: {cb_lang}` is NOT allowed for diagrams (Sphinx templates do not use ASCII/tex blocks for diagrams). "
-                    "Replace it with a valid `.. mermaid::` block (`sequenceDiagram` or `graph LR`) matching `sphinx/templates/review/review/cl_sample.rst`."
-                )
-            continue
-
-        if re.match(r"^\s*\.\.\s+mermaid::\s*$", lines[i]):
-            dir_indent = len(lines[i]) - len(lines[i].lstrip(" \t"))
-            i += 1
-            block_lines: List[Tuple[int, str]] = []
-            while i < len(lines):
-                ln = lines[i]
-                if not ln.strip():
-                    i += 1
-                    continue
-                cur_indent = len(ln) - len(ln.lstrip(" \t"))
-                if cur_indent <= dir_indent:
-                    break
-                if not ln.strip().startswith(":"):  # skip directive options like :align:
-                    block_lines.append((i + 1, ln.strip()))
-                i += 1
-
-            if not block_lines:
-                continue
-            # Skip leading %%{init:...}%% directive lines when checking diagram type
-            first_idx = 0
-            while first_idx < len(block_lines) and block_lines[first_idx][1].startswith("%%"):
-                first_idx += 1
-            if first_idx >= len(block_lines):
-                continue
-            header_raw = block_lines[first_idx][1]
-            header_low = header_raw.lower()
-            valid_headers = (
-                "graph ", "flowchart ", "sequencediagram", "classdiagram",
-                "statediagram", "erdiagram", "gantt", "pie", "mindmap",
-                "timeline", "gitgraph", "journey", "quadrantchart",
-                "xychart-beta", "block-beta", "c4",
-            )
-            if not any(header_low.startswith(h) for h in valid_headers):
-                errors.append(
-                    f"Line {block_lines[first_idx][0]}: Invalid Mermaid 10.9.8 diagram header `{header_raw[:60]}`. "
-                    "Start with e.g. `graph TD`, `flowchart LR`, `sequenceDiagram`, or `classDiagram`."
-                )
-                continue
-
-            is_graph = header_low.startswith("graph ") or header_low.startswith("flowchart ")
-            is_seq = header_low.startswith("sequencediagram")
-
-            if is_graph:
-                subgraph_depth = 0
-                for lineno, s in block_lines[first_idx + 1:]:
-                    if s.startswith("%%"):
-                        continue
-                    # Track subgraph / end balance & strict Mermaid 10.9.8 subgraph title syntax
-                    m_sub = re.match(r"^subgraph\s+(.+)$", s, flags=re.IGNORECASE)
-                    if m_sub:
-                        subgraph_depth += 1
-                        sub_arg = m_sub.group(1).strip()
-                        # Valid forms: `subgraph id`, `subgraph "Title"`, `subgraph id["Title"]`
-                        is_id_bracket_quoted = bool(re.match(r'^[A-Za-z_][\w-]*\s*\[\s*".*"\s*\]$', sub_arg))
-                        is_plain_quoted = sub_arg.startswith('"') and sub_arg.endswith('"')
-                        is_simple_id = bool(re.match(r"^[A-Za-z_][\w-]*$", sub_arg))
-                        if not (is_id_bracket_quoted or is_plain_quoted or is_simple_id):
-                            bad_sub = re.search(r"[()\[\]{}&<>:;]", sub_arg)
-                            if bad_sub:
-                                errors.append(
-                                    f"Line {lineno}: Mermaid 10.9.8 `subgraph {sub_arg}` contains unquoted `{bad_sub.group(0)}`. "
-                                    f'Use `subgraph sg_{subgraph_depth}["{sub_arg.replace(chr(34), chr(39))}"]`.'
-                                )
-                        continue
-                    if s.lower() == "end":
-                        subgraph_depth -= 1
-                        if subgraph_depth < 0:
-                            errors.append(f"Line {lineno}: Unexpected `end` without matching `subgraph`.")
-                        continue
-                    # 1. Check edge labels `|...|`: unquoted (), [], {}, &, <, >, ; break Mermaid 10.9.8 parser
-                    for m in re.finditer(r"\|([^|\n]+)\|", s):
-                        lbl = m.group(1).strip()
-                        if lbl.startswith('"') and lbl.endswith('"'):
-                            continue
-                        bad = re.search(r"[()\[\]{}&<>;]", lbl)
-                        if bad:
-                            errors.append(
-                                f"Line {lineno}: Mermaid edge label `|{lbl}|` contains unquoted `{bad.group(0)}`. "
-                                f'Wrap it in quotes `|"{lbl}"|` or remove `()` / `&` (e.g. `|Calls setup and release|`).'
-                            )
-                    # 2. Check square-bracket node labels `id[...]` containing unquoted (), {}, &, <, >, ;
-                    for m in re.finditer(r"\b[A-Za-z_]\w*\[([^\[\]\n]+)\]", s):
-                        nlbl = m.group(1).strip()
-                        if nlbl.startswith('"') and nlbl.endswith('"'):
-                            continue
-                        bad = re.search(r"[(){}&<>;]", nlbl)
-                        if bad:
-                            errors.append(
-                                f"Line {lineno}: Mermaid node label `[{nlbl}]` contains unquoted `{bad.group(0)}`. "
-                                f'Wrap it in quotes: `["{nlbl}"]`.'
-                            )
-                    # 3. Check diamond/decision node labels `id{...}` containing unquoted (), [], &, <, >, ;
-                    for m in re.finditer(r"\b[A-Za-z_]\w*\{([^{}\n]+)\}", s):
-                        dlbl = m.group(1).strip()
-                        if dlbl.startswith('"') and dlbl.endswith('"'):
-                            continue
-                        bad = re.search(r"[()\[\]&<>;]", dlbl)
-                        if bad:
-                            errors.append(
-                                f"Line {lineno}: Mermaid decision label `{{{dlbl}}}` contains unquoted `{bad.group(0)}`. "
-                                f'Wrap it in quotes: `{{"{dlbl}"}}`.'
-                            )
-                if subgraph_depth > 0:
-                    errors.append(
-                        f"Line {block_lines[-1][0]}: Unclosed Mermaid `subgraph` ({subgraph_depth} missing `end` statement(s))."
-                    )
-            elif is_seq:
-                seq_depth = 0
-                for lineno, s in block_lines[first_idx + 1:]:
-                    if s.startswith("%%"):
-                        continue
-                    low_s = s.lower()
-                    if re.match(r"^subgraph\b", low_s):
-                        errors.append(
-                            f"Line {lineno}: `subgraph` is not valid inside `sequenceDiagram` (use `box` or `rect`)."
-                        )
-                        continue
-                    if re.match(r"^(?:alt|opt|loop|par|critical|break|rect|box)\b", low_s):
-                        seq_depth += 1
-                    elif low_s == "end":
-                        seq_depth -= 1
-                        if seq_depth < 0:
-                            errors.append(f"Line {lineno}: Unexpected `end` in `sequenceDiagram` without matching block opener.")
-                if seq_depth > 0:
-                    errors.append(
-                        f"Line {block_lines[-1][0]}: Unclosed block in `sequenceDiagram` ({seq_depth} missing `end` statement(s))."
-                    )
-        else:
-            i += 1
-
-    if errors:
-        return (
-            "[ERROR] Mermaid syntax error(s) detected in `.. mermaid::` block (file NOT saved — fix and retry):\n- "
-            + "\n- ".join(errors[:6])
-        )
-    return None
+try:
+    from .tools.rst_docs import _validate_rst_mermaid_blocks  # noqa: F401
+except ImportError:
+    from tools.rst_docs import _validate_rst_mermaid_blocks  # noqa: F401
 
 
-def _validate_rst_sphinx_build(path: Path, new_text: str) -> Optional[str]:
-    """Validate that writing/editing a .rst file builds cleanly with Sphinx before saving.
-
-    Returns None if build succeeds, or an '[ERROR] ...' string describing build errors.
-    """
-    if path.suffix.lower() != ".rst":
-        return None
-
-    mermaid_err = _validate_rst_mermaid_blocks(new_text)
-    if mermaid_err:
-        return mermaid_err
-
-    root = _repo_root().resolve()
-    resolved_path = path.resolve()
-
-    # Locate the Sphinx project directory containing this .rst file
-    docs_dir: Optional[Path] = None
-    active_dd = str(getattr(_CHAT_CTX, "docs_dir", "") or "").strip()
-    if active_dd:
-        cand_dd = Path(active_dd)
-        cand_dd = (cand_dd if cand_dd.is_absolute() else (root / cand_dd)).resolve()
-        if cand_dd.is_dir() and resolved_path.is_relative_to(cand_dd):
-            docs_dir = cand_dd
-
-    if docs_dir is None:
-        cur = resolved_path.parent
-        while cur and cur != cur.parent and cur != root.parent:
-            if any((cur / marker).is_file() for marker in ("conf.py", "metadata.json", "index.rst")):
-                docs_dir = cur
-                break
-            if cur == root:
-                break
-            cur = cur.parent
-
-    try:
-        with tempfile.TemporaryDirectory(prefix="telua_rst_check_") as tmp_root:
-            tmp_root_path = Path(tmp_root)
-            tmp_src = tmp_root_path / "src"
-            tmp_out = tmp_root_path / "html"
-
-            if docs_dir is not None and docs_dir.is_dir() and resolved_path.is_relative_to(docs_dir):
-                rel_in_docs = resolved_path.relative_to(docs_dir)
-                shutil.copytree(
-                    docs_dir,
-                    tmp_src,
-                    dirs_exist_ok=True,
-                    ignore=shutil.ignore_patterns("_build", ".git", ".staging", "__pycache__", "*.rst.bak"),
-                )
-                # Also overlay any pending staged .rst writes in the same docs_dir so
-                # editing review/index.rst right after staging a new review/cl_xxx.rst validates cleanly.
-                with _PENDING_WRITES_LOCK:
-                    pending_snapshot = list(_PENDING_WRITES.values())
-                for rec in pending_snapshot:
-                    if rec.get("tool") != "write_file":
-                        continue
-                    rec_path_str = str(rec.get("path") or "").strip()
-                    if not rec_path_str.lower().endswith(".rst"):
-                        continue
-                    try:
-                        rec_p = Path(rec_path_str).resolve()
-                        if rec_p.is_relative_to(docs_dir):
-                            rec_rel = rec_p.relative_to(docs_dir)
-                            rec_dst = tmp_src / rec_rel
-                            rec_dst.parent.mkdir(parents=True, exist_ok=True)
-                            rec_dst.write_text(str((rec.get("args") or {}).get("content") or ""), encoding="utf-8")
-                    except Exception:
-                        continue
-            else:
-                tmp_src.mkdir(parents=True, exist_ok=True)
-                rel_in_docs = Path(resolved_path.name)
-
-            staged_file = tmp_src / rel_in_docs
-            staged_file.parent.mkdir(parents=True, exist_ok=True)
-            staged_file.write_text(new_text, encoding="utf-8")
-
-            # Ensure conf.py / _static / asset fallbacks match telua_web_docs._build_sphinx_docs_py
-            if not (tmp_src / "conf.py").is_file():
-                for candidate in (
-                    root / "sphinx" / "templates" / "basic" / "conf.py",
-                    root / "sphinx" / "templates" / "architecture" / "conf.py",
-                    root / "sphinx" / "conf.py",
-                ):
-                    if candidate.is_file():
-                        shutil.copy2(candidate, tmp_src / "conf.py")
-                        break
-
-            if not (tmp_src / "_static").is_dir():
-                for candidate in (
-                    root / "sphinx" / "templates" / "basic" / "_static",
-                    root / "sphinx" / "templates" / "architecture" / "_static",
-                ):
-                    if candidate.is_dir():
-                        shutil.copytree(candidate, tmp_src / "_static", dirs_exist_ok=True)
-                        break
-
-            if not (tmp_src / "asset").is_dir():
-                for candidate in (
-                    root / "sphinx" / "templates" / "basic" / "asset",
-                    root / "sphinx" / "templates" / "architecture" / "asset",
-                ):
-                    if candidate.is_dir():
-                        shutil.copytree(candidate, tmp_src / "asset", dirs_exist_ok=True)
-                        break
-
-            inject_script = root / "sphinx" / "scripts" / "inject_plantuml.py"
-            if inject_script.is_file():
-                subprocess.run(
-                    [sys.executable, str(inject_script), str(tmp_src)],
-                    capture_output=True, text=True, errors="replace", timeout=30,
-                )
-
-            merge_script = root / "sphinx" / "scripts" / "merge_docs.py"
-            if (tmp_src / "metadata.json").is_file() and merge_script.is_file():
-                subprocess.run(
-                    [sys.executable, str(merge_script), str(tmp_src)],
-                    capture_output=True, text=True, errors="replace", timeout=30,
-                )
-
-            if not (tmp_src / "index.rst").is_file():
-                doc_ref = rel_in_docs.with_suffix("").as_posix()
-                (tmp_src / "index.rst").write_text(
-                    f"Validation Index\n================\n\n.. toctree::\n   :maxdepth: 2\n\n   {doc_ref}\n",
-                    encoding="utf-8",
-                )
-
-            cmd = [sys.executable, "-m", "sphinx", "-E", "-a", "-q", "-b", "html", str(tmp_src), str(tmp_out)]
-            proc = subprocess.run(cmd, cwd=str(root), capture_output=True, text=True, errors="replace", timeout=60)
-            stderr = (proc.stderr or "").strip()
-            stdout = (proc.stdout or "").strip()
-
-            if proc.returncode != 0:
-                detail = (stderr or stdout or f"exit code {proc.returncode}")[-2000:]
-                return (
-                    f"[ERROR] Sphinx build failed for '{path.name}' (exit={proc.returncode}). "
-                    f"File was NOT saved. Fix the RST/Sphinx error and retry:\n{detail}"
-                )
-
-            # Sphinx often exits 0 on RST syntax errors/warnings unless -W is passed.
-            # Flag any CRITICAL globally, or SEVERE/ERROR/WARNING touching this file.
-            # Ignore 'document isn't included in any toctree' ([toc.not_included]) because
-            # brand-new .rst files are created BEFORE being registered in index.rst's toctree.
-            rel_posix = rel_in_docs.as_posix()
-            rel_stem = rel_in_docs.with_suffix("").as_posix()
-            err_lines = []
-            for ln in stderr.splitlines():
-                if "document isn't included in any toctree" in ln or "[toc.not_included]" in ln:
-                    continue
-                if any(lvl in ln for lvl in ("CRITICAL:", "SEVERE:", "ERROR:", "WARNING:")):
-                    if (
-                        "CRITICAL:" in ln
-                        or path.name in ln
-                        or rel_posix in ln
-                        or f"'{rel_stem}'" in ln
-                        or f"/{rel_stem}:" in ln
-                    ):
-                        err_lines.append(ln)
-            if err_lines:
-                detail = "\n".join(err_lines[:20])
-                return (
-                    f"[ERROR] Sphinx build reported RST errors/warnings in '{path.name}'. "
-                    f"File was NOT saved. Fix these issues and retry:\n{detail}"
-                )
-            return None
-    except subprocess.TimeoutExpired:
-        return f"[ERROR] Sphinx build validation timed out for '{path.name}'. File was NOT saved."
-    except Exception as exc:
-        return f"[ERROR] Sphinx build validation failed for '{path.name}': {exc}"
+try:
+    from .tools.rst_docs import _validate_rst_sphinx_build  # noqa: F401
+except ImportError:
+    from tools.rst_docs import _validate_rst_sphinx_build  # noqa: F401
 
 
 _CODE_EXTS_FOR_TEST_GUARD = {".java", ".kt", ".py", ".cpp", ".cc", ".cxx", ".c", ".h", ".hpp", ".js", ".ts"}
@@ -1004,75 +397,10 @@ def _validate_test_vs_source_target(path: Path, content: str) -> str:
     return ""
 
 
-def _auto_register_rst_in_toctree(path: Path) -> str:
-    """Automatically register a newly written .rst file into its enclosing index.rst `.. toctree::` if missing.
-
-    Covers nested folders like `docs/review/12-26/cl_1333622.rst` -> `docs/review/index.rst` (`12-26/cl_1333622`).
-    """
-    if path.suffix.lower() != ".rst" or path.name.lower() == "index.rst":
-        return ""
-    try:
-        resolved = path.resolve()
-        # Look up to 2 ancestor levels (same folder, then parent folder e.g. review/12-26 -> review/)
-        cand_indices = [resolved.parent / "index.rst", resolved.parent.parent / "index.rst"]
-        idx_file: Optional[Path] = None
-        for cand in cand_indices:
-            if cand.is_file():
-                txt = cand.read_text(encoding="utf-8", errors="replace")
-                if ".. toctree::" in txt:
-                    idx_file = cand
-                    break
-        if idx_file is None:
-            return ""
-
-        entry = resolved.relative_to(idx_file.parent).with_suffix("").as_posix()
-        txt = idx_file.read_text(encoding="utf-8", errors="replace")
-        lines = txt.splitlines()
-
-        # Check if entry is already registered (plain or `Title <entry>`)
-        for ln in lines:
-            st = ln.strip()
-            if st == entry or st == f"{entry}.rst" or f"<{entry}>" in st or f"<{entry}.rst>" in st:
-                return ""
-
-        # Locate the last `.. toctree::` block and append `entry` at the end of its body
-        toc_idx = -1
-        for idx, ln in enumerate(lines):
-            if re.match(r"^\s*\.\.\s+toctree::\s*$", ln):
-                toc_idx = idx
-        if toc_idx < 0:
-            return ""
-
-        toc_indent = len(lines[toc_idx]) - len(lines[toc_idx].lstrip(" \t"))
-        entry_indent = " " * (toc_indent + 3)
-        insert_at = toc_idx + 1
-        saw_blank = False
-        while insert_at < len(lines):
-            ln = lines[insert_at]
-            st = ln.strip()
-            if not st:
-                saw_blank = True
-                insert_at += 1
-                continue
-            cur_indent = len(ln) - len(ln.lstrip(" \t"))
-            if cur_indent <= toc_indent:
-                break
-            if not st.startswith(":"):
-                entry_indent = ln[:cur_indent]
-            insert_at += 1
-
-        # Back up over trailing blank lines so entry sits cleanly at the bottom of the toctree block
-        while insert_at > toc_idx + 1 and not lines[insert_at - 1].strip():
-            insert_at -= 1
-
-        if not saw_blank:
-            lines.insert(insert_at, "")
-            insert_at += 1
-        lines.insert(insert_at, f"{entry_indent}{entry}")
-        idx_file.write_text("\n".join(lines) + "\n", encoding="utf-8")
-        return f" (auto-registered '{entry}' in {idx_file.parent.name}/{idx_file.name})"
-    except Exception:
-        return ""
+try:
+    from .tools.rst_docs import _auto_register_rst_in_toctree  # noqa: F401
+except ImportError:
+    from tools.rst_docs import _auto_register_rst_in_toctree  # noqa: F401
 
 
 def _tool_write_file(args: dict) -> str:
@@ -1157,79 +485,10 @@ def _build_write_preview(rel: str, old_text: Optional[str], new_text: str) -> st
     return "\n".join(diff_lines)
 
 
-def _stage_pending_write(tool_name: str, args: dict) -> Tuple[str, Optional[dict]]:
-    """Validate a write_file / edit_file call and stage it for user confirmation without touching disk."""
-    rel = str(args.get("path", "")).strip()
-    path, err = _resolve_workspace_or_docs_path(rel, allow_sources=True, allow_docs=True, allow_aosp_root=True)
-    if err or path is None:
-        return err, None
-
-    resolved_str = path.as_posix()
-    is_new = not path.is_file()
-    if tool_name == "write_file":
-        content = args.get("content", "")
-        if content is None:
-            return "[ERROR] missing 'content'", None
-        old_text = None if is_new else path.read_text(encoding="utf-8", errors="replace")
-        new_text = str(content)
-        summary = f"Create new file ({len(new_text)} chars)" if is_new else f"Overwrite file ({len(new_text)} chars)"
-    elif tool_name == "edit_file":
-        target = args.get("target", "")
-        replacement = args.get("replacement", "")
-        if not target:
-            return "[ERROR] missing 'target' snippet to replace", None
-        if is_new:
-            return f"[ERROR] file not found: {resolved_str}", None
-        old_text = path.read_text(encoding="utf-8", errors="replace")
-        if target not in old_text:
-            return f"[ERROR] target snippet not found in {resolved_str}", None
-        new_text = old_text.replace(target, replacement, 1)
-        summary = "Edit file (replace snippet)"
-    else:
-        return f"[ERROR] unsupported approval tool: {tool_name}", None
-
-    build_err = _validate_rst_sphinx_build(path, new_text)
-    if build_err:
-        return build_err, None
-
-    preview = _build_write_preview(resolved_str, old_text, new_text)
-    approval_id = uuid.uuid4().hex[:12]
-    staged_args = dict(args)
-    staged_args["path"] = resolved_str
-    record = {
-        "id": approval_id,
-        "tool": tool_name,
-        "path": resolved_str,
-        "docs_dir": str(getattr(_CHAT_CTX, "docs_dir", "") or "").strip(),
-        "target_dir": str(getattr(_CHAT_CTX, "target_dir", "") or "").strip(),
-        "args": staged_args,
-        "is_new": is_new,
-        "summary": summary,
-        "preview": preview,
-        "created_at": datetime.now().isoformat(timespec="seconds"),
-    }
-    with _PENDING_WRITES_LOCK:
-        if len(_PENDING_WRITES) >= _MAX_PENDING_WRITES:
-            oldest_key = next(iter(_PENDING_WRITES))
-            _PENDING_WRITES.pop(oldest_key, None)
-        _PENDING_WRITES[approval_id] = record
-
-    public_item = {
-        "id": approval_id,
-        "tool": tool_name,
-        "path": resolved_str,
-        "is_new": is_new,
-        "summary": summary,
-        "preview": preview,
-    }
-    llm_msg = (
-        f"[PENDING USER APPROVAL id={approval_id}] Proposed {tool_name} on '{resolved_str}' was staged "
-        f"and NOT written to disk yet because Auto-Apply Edits is OFF. "
-        f"STOP calling search_knowledge, read_file, grep_search, or gerrit_* tools now and do NOT retry writing this file; "
-        f"do NOT print (A)/(B) approve/reject options in your text (the UI already renders the Approve & Write card). "
-        f"Immediately return a concise summary."
-    )
-    return llm_msg, public_item
+try:
+    from .tools.file_ops import _stage_pending_write  # noqa: F401
+except ImportError:
+    from tools.file_ops import _stage_pending_write  # noqa: F401
 
 
 def _tool_list_files(args: dict) -> str:
@@ -1270,124 +529,10 @@ def _resolve_grep_target(raw_path: str) -> Tuple[Optional[Path], str]:
     )
 
 
-def _tool_grep_search(args: dict) -> str:
-    """Fast recursive text/regex search across files (uses ripgrep if available,
-    otherwise pruned os.scandir Python fallback)."""
-    import fnmatch
-    import shutil
-
-    query = str(args.get("query", "")).strip()
-    if not query:
-        return "[ERROR] missing 'query' parameter"
-
-    raw_path = str(args.get("path", ".") or ".").strip()
-    target, err = _resolve_grep_target(raw_path)
-    if err or target is None:
-        return err
-    if not target.exists():
-        return f"[ERROR] path not found: {raw_path}"
-
-    is_regex = bool(args.get("is_regex", False))
-    case_sensitive = bool(args.get("case_sensitive", True))
-    include_glob = str(args.get("include", "") or "").strip()
-    try:
-        max_results = max(1, min(int(args.get("max_results", 50)), 200))
-    except (TypeError, ValueError):
-        max_results = 50
-
-    # 1. Fast path: ripgrep (rg) if installed on host
-    rg_bin = shutil.which("rg")
-    if rg_bin:
-        cmd = [
-            rg_bin, "--no-heading", "--line-number", "--color=never",
-            "--max-filesize=2M", "--max-count=20",
-        ]
-        if not is_regex:
-            cmd.append("--fixed-strings")
-        if not case_sensitive:
-            cmd.append("--ignore-case")
-        if include_glob:
-            cmd.extend(["--glob", include_glob])
-        for ig in _GREP_IGNORE_DIRS:
-            cmd.extend(["--glob", f"!{ig}/**"])
-        cmd.extend(["--", query, str(target)])
-        try:
-            proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=15)
-            lines = [l for l in proc.stdout.splitlines() if l.strip()]
-            if not lines:
-                return f"(No matches for '{query}' in {raw_path})"
-            truncated = len(lines) > max_results
-            out_lines = lines[:max_results]
-            # Shorten absolute prefix relative to target when searching a directory
-            prefix = str(target).rstrip("\\/") + os.sep
-            cleaned = [l[len(prefix):] if l.startswith(prefix) else l for l in out_lines]
-            header = f"Found {len(out_lines)}{'+' if truncated else ''} match(es) for '{query}' in {raw_path}:\n"
-            return header + "\n".join(cleaned)
-        except Exception:
-            pass  # fall through to Python walker
-
-    # 2. Pure-Python fallback (pruned os.scandir)
-    flags = 0 if case_sensitive else re.IGNORECASE
-    try:
-        pattern = re.compile(query if is_regex else re.escape(query), flags)
-    except re.error as exc:
-        return f"[ERROR] invalid regex '{query}': {exc}"
-
-    matches: List[str] = []
-    files_scanned = 0
-    max_file_bytes = 2 * 1024 * 1024
-
-    def scan_file(fpath: Path, rel_label: str) -> None:
-        nonlocal files_scanned
-        if len(matches) >= max_results:
-            return
-        if fpath.suffix.lower() in _GREP_BINARY_EXTS:
-            return
-        if include_glob and not fnmatch.fnmatch(fpath.name, include_glob):
-            return
-        try:
-            if fpath.stat().st_size > max_file_bytes:
-                return
-            files_scanned += 1
-            with open(fpath, "r", encoding="utf-8", errors="ignore") as fh:
-                for lineno, line in enumerate(fh, 1):
-                    if pattern.search(line):
-                        matches.append(f"{rel_label}:{lineno}: {line.rstrip()[:240]}")
-                        if len(matches) >= max_results:
-                            return
-        except OSError:
-            return
-
-    if target.is_file():
-        scan_file(target, target.name)
-    else:
-        base_str = str(target)
-        prefix = base_str.rstrip("\\/") + os.sep
-        stack = [base_str]
-        while stack and len(matches) < max_results:
-            cur = stack.pop()
-            try:
-                it = os.scandir(cur)
-            except OSError:
-                continue
-            with it:
-                for entry in it:
-                    if len(matches) >= max_results:
-                        break
-                    try:
-                        if entry.is_dir(follow_symlinks=False):
-                            if entry.name not in _GREP_IGNORE_DIRS:
-                                stack.append(entry.path)
-                        elif entry.is_file(follow_symlinks=False):
-                            rel = entry.path[len(prefix):] if entry.path.startswith(prefix) else entry.name
-                            scan_file(Path(entry.path), rel.replace("\\", "/"))
-                    except OSError:
-                        continue
-
-    if not matches:
-        return f"(No matches for '{query}' in {raw_path}; scanned {files_scanned} files)"
-    more = "+" if len(matches) >= max_results else ""
-    return f"Found {len(matches)}{more} match(es) for '{query}' in {raw_path}:\n" + "\n".join(matches)
+try:
+    from .tools.file_ops import _tool_grep_search  # noqa: F401
+except ImportError:
+    from tools.file_ops import _tool_grep_search  # noqa: F401
 
 
 def _get_aosp_build_info() -> dict:
@@ -1519,60 +664,10 @@ def _is_private_rag_record(rec: dict) -> bool:
     return str(meta.get("visibility") or "").strip().lower() == "private"
 
 
-def _filter_rag_records(records: list, allow_private: bool, limit: int, query: str = "") -> list:
-    """Filter private records, deduplicate identical/copied chunk content, and apply 0ms path/symbol boost."""
-    import hashlib
-    from .db.utils import strip_chunk_header
-
-    raw = list(records or [])
-    if not allow_private:
-        raw = [r for r in raw if not _is_private_rag_record(r)]
-    if not raw:
-        return []
-
-    # 1. Deduplicate by normalized content body (prevents sending duplicate chunks to LLM)
-    unique: list = []
-    seen_hashes = set()
-    seen_locs = set()
-    for rec in raw:
-        m = rec.get("meta") or {}
-        rel = str(m.get("abs_path") or m.get("rel_path") or m.get("source") or "").strip().lower()
-        sl = str(m.get("start_line") or "")
-        if rel and sl:
-            loc_key = (rel, sl)
-            if loc_key in seen_locs:
-                continue
-            seen_locs.add(loc_key)
-
-        body_lines = strip_chunk_header(str(rec.get("text") or ""))
-        body = "\n".join(body_lines) if isinstance(body_lines, list) else str(body_lines or "")
-        norm = re.sub(r"\s+", " ", body).strip()
-        if norm:
-            h = hashlib.md5(norm.encode("utf-8", errors="ignore")).hexdigest()
-            if h in seen_hashes:
-                continue
-            seen_hashes.add(h)
-        unique.append(rec)
-
-    # 2. Lightweight 0ms heuristic re-ranker: boost hits whose file/class path matches query tokens
-    q_tokens = [t.lower() for t in re.findall(r"[A-Za-z0-9_]{3,}", str(query or ""))]
-    if q_tokens and len(unique) > 1:
-        def _rank_key(pair):
-            orig_idx, rec = pair
-            m = rec.get("meta") or {}
-            path_l = str(m.get("rel_path") or m.get("source") or "").lower()
-            base_l = path_l.rsplit("/", 1)[-1]
-            boost = 0
-            for tok in q_tokens:
-                if tok in base_l:
-                    boost += 3
-                elif tok in path_l:
-                    boost += 1
-            return (-boost, orig_idx)
-
-        unique = [rec for _, rec in sorted(enumerate(unique), key=_rank_key)]
-
-    return unique[:limit]
+try:
+    from .tools.knowledge import _filter_rag_records  # noqa: F401
+except ImportError:
+    from tools.knowledge import _filter_rag_records  # noqa: F401
 
 
 from .ai_defaults import (
@@ -1801,652 +896,82 @@ def _tool_search_knowledge(args: dict) -> str:
         return _run_bm25_fallback(timeout_s, via_cooldown=False)
 
 
-def _tool_search_knowledge_impl(args: dict) -> str:
-    """Backward-compatible wrapper returning only the formatted text."""
-    out, _refs, _ckeys = _tool_search_knowledge_impl_with_refs(args, None)
-    return out
+try:
+    from .tools.knowledge import _tool_search_knowledge_impl  # noqa: F401
+except ImportError:
+    from tools.knowledge import _tool_search_knowledge_impl  # noqa: F401
 
 
-def _tool_search_knowledge_impl_with_refs(
-    args: dict,
-    sess_state: Optional[dict] = None,
-) -> Tuple[str, List[str], List[Tuple[str, str, str]]]:
-    """Search sharded VectorDB knowledge base with automatic project / aosp_version(s) / source_id isolation.
+try:
+    from .tools.knowledge import _tool_search_knowledge_impl_with_refs  # noqa: F401
+except ImportError:
+    from tools.knowledge import _tool_search_knowledge_impl_with_refs  # noqa: F401
 
-    Returns (formatted_output, compact_refs, chunk_keys).
-    Chunks already shown earlier in the same session are rendered as compact references (body omitted).
-    """
-    query = str(args.get("query", "")).strip()
-    if not query:
-        return "[ERROR] missing 'query' parameter", [], []
-    seen_chunks = sess_state.get("chunks") if isinstance(sess_state, dict) else None
 
-    def _render_records(recs: list) -> Tuple[str, List[str], List[Tuple[str, str, str]]]:
-        s_map = _get_configured_source_dir_map()
-        blocks: List[str] = []
-        refs_out: List[str] = []
-        ckeys_out: List[Tuple[str, str, str]] = []
-        for i, rec in enumerate(recs, 1):
-            ck = _knowledge_chunk_key(rec)
-            ref_ln = _format_knowledge_ref(i, rec, source_dirs=s_map)
-            refs_out.append(ref_ln)
-            ckeys_out.append(ck)
-            if seen_chunks is not None and ck in seen_chunks:
-                blocks.append(f"{ref_ln}\n[ALREADY SHOWN IN SESSION — body omitted; refer to earlier context above]")
-            else:
-                blocks.append(_format_knowledge_hit(i, rec, source_dirs=s_map))
-        return "\n\n---\n\n".join(blocks), refs_out, ckeys_out
+try:
+    from .tools.knowledge import _tool_save_training_knowledge  # noqa: F401
+except ImportError:
+    from tools.knowledge import _tool_save_training_knowledge  # noqa: F401
 
-    try:
-        from .db import get_vector_db, get_vector_db_config
-        from .llm_providers import get_ai_guardrails
-        vdb = get_vector_db(base_dir=_effective_chroma_data_dir())
-        allow_private = bool(get_ai_guardrails().get("allow_private_in_rag", False))
-        embed_model = str((get_vector_db_config().get("embedding") or {}).get("model") or "all-MiniLM-L6-v2")
-        is_high_res = embed_model in ("bge-m3", "gemini-embedding-2")
-        default_k = 10 if is_high_res else 4
-        max_k = 20 if is_high_res else 15
-        raw_k = args.get("n_results")
-        n_results = max(1, min(int(raw_k if raw_k is not None else default_k), max_k))
-        fetch_n = n_results if allow_private else min(n_results * 3, 60 if is_high_res else 30)
-        project = _clean_filter_val(args.get("project")) or _clean_filter_val(getattr(_CHAT_CTX, "project", ""))
-        source_id = _clean_filter_val(args.get("source_id"))
-        mode_override = str(args.get("_search_mode_override") or "").strip().lower()
-        q_extra = {"search_mode": mode_override} if mode_override in ("hybrid", "vector", "keyword") else {}
 
-        versions = _parse_version_list(args.get("aosp_versions"))
-        if len(versions) >= 2:
-            # Multi-version comparison mode: query each version shard independently and group results
-            per_ver = max(1, min(n_results, 10 if is_high_res else 6))
-            per_ver_fetch = per_ver if allow_private else min(per_ver * 3, 30 if is_high_res else 18)
-            sections = []
-            all_refs: List[str] = []
-            all_ckeys: List[Tuple[str, str, str]] = []
-            for ver in versions[:6]:
-                raw_recs, _ = vdb.query(
-                    query_text=query,
-                    n_results=per_ver_fetch,
-                    project=project,
-                    aosp_version=ver,
-                    source_id=source_id,
-                    collection_name=CHROMA_COLLECTION_NAME,
-                    **q_extra,
-                )
-                recs = _filter_rag_records(raw_recs, allow_private, per_ver, query=query)
-                if not recs:
-                    sections.append(f"=== AOSP VERSION: {ver} (0 matches) ===")
-                else:
-                    body, v_refs, v_ckeys = _render_records(recs)
-                    all_refs.extend(f"[{ver}] {r}" for r in v_refs)
-                    all_ckeys.extend(v_ckeys)
-                    sections.append(f"=== AOSP VERSION: {ver} ({len(recs)} match(es)) ===\n{body}")
-            return "\n\n".join(sections), all_refs, all_ckeys
+try:
+    from .tools.devops import _tool_get_file_git_history  # noqa: F401
+except ImportError:
+    from tools.devops import _tool_get_file_git_history  # noqa: F401
 
-        aosp_version = (
-            (versions[0] if len(versions) == 1 else "")
-            or _clean_filter_val(args.get("aosp_version"))
-            or _clean_filter_val(getattr(_CHAT_CTX, "aosp_version", ""))
-        )
-        where = _build_chroma_where(project=project, aosp_version=aosp_version, source_id=source_id)
 
-        raw_records, _queried_shards = vdb.query(
-            query_text=query,
-            n_results=fetch_n,
-            project=project,
-            aosp_version=aosp_version,
-            source_id=source_id,
-            collection_name=CHROMA_COLLECTION_NAME,
-            **q_extra,
-        )
-        get_warns = getattr(vdb, "get_last_query_warnings", None)
-        q_warnings = list(get_warns()) if callable(get_warns) else []
-        try:
-            from .telua_mcp_skill import check_matching_sources_sync_status
-            src_sync_info = check_matching_sources_sync_status(
-                project=project, aosp_version=aosp_version, source_id=source_id
-            )
-        except Exception:
-            src_sync_info = {"syncing": [], "not_synced": [], "ready": [], "error": []}
-        syncing_names = [x["name"] for x in src_sync_info.get("syncing") or []]
-        not_synced_names = [x["name"] for x in src_sync_info.get("not_synced") or []]
-        ready_names = [x["name"] for x in src_sync_info.get("ready") or []]
+try:
+    from .tools.devops import _tool_get_commit_diff  # noqa: F401
+except ImportError:
+    from tools.devops import _tool_get_commit_diff  # noqa: F401
 
-        records = _filter_rag_records(raw_records, allow_private, n_results, query=query)
-        if not records:
-            filt_str = f" with filter {where}" if where else ""
-            if q_warnings:
-                warn_lines = "\n".join(f"- {w}" for w in q_warnings[:6])
-                return (
-                    f"[DEGRADED: true | SEARCH WARNINGS] 0 results returned for '{query}'{filt_str}, "
-                    "BUT one or more VectorDB shards/branches failed — do NOT conclude the code does not exist:\n"
-                    f"{warn_lines}\n"
-                    "Inspect the file directly (read_file / gerrit_get_file_content) or repair/re-sync the affected shard."
-                ), [], []
-            if syncing_names and not ready_names:
-                return (
-                    f"[DEGRADED: true | STATUS: IS_SYNC] Source(s) {', '.join(syncing_names[:5])} are currently syncing/regenerating "
-                    "into VectorDB for the first time (status=IS_SYNC — not ready yet). "
-                    "Do NOT conclude the code does not exist; use read_file / list_files / gerrit_get_file_content or retry once status is READY."
-                ), [], []
-            if not_synced_names and not ready_names:
-                return (
-                    f"[DEGRADED: true | STATUS: NOT_SYNCED] Source(s) {', '.join(not_synced_names[:5])} have not been synced "
-                    "to VectorDB yet (status=NOT_SYNCED). Please run 'Sync to ChromaDB' first, or inspect files directly with read_file / list_files."
-                ), [], []
-            return (
-                f"[NO MATCHES] 0 knowledge records matched query: '{query}'{filt_str}. "
-                "Do NOT retry similar VectorDB queries in a loop — stop searching and ask the user for missing code/docs "
-                "or inspect the exact file directly (gerrit_get_file_content / read_file)."
-            ), [], []
-        body, refs, ckeys = _render_records(records)
 
-        # Auto-enrich with top 2 lessons from `work_experience` shard when searching another project
-        # (e.g. `aosp_aaos`) so the AI Agent automatically recalls past bugfixes & review pitfalls
-        # without spending an extra tool-call turn (<5ms; 0ms if `work_experience` shard is empty).
-        if project and project != "work_experience" and not source_id:
-            try:
-                we_raw, _we_shards = vdb.query(
-                    query_text=query,
-                    n_results=2,
-                    project="work_experience",
-                    aosp_version="",
-                    collection_name=CHROMA_COLLECTION_NAME,
-                    **q_extra,
-                )
-                we_recs = _filter_rag_records(we_raw, allow_private, 2, query=query)
-                if we_recs:
-                    we_body, we_refs, we_ckeys = _render_records(we_recs)
-                    body = (
-                        f"{body}\n\n"
-                        f"--- [WORK EXPERIENCE / PAST LESSONS LEARNED] ---\n"
-                        f"{we_body}"
-                    )
-                    refs.extend(we_refs)
-                    ckeys.extend(we_ckeys)
-            except Exception:
-                pass
+try:
+    from .tools.devops import _get_github_token  # noqa: F401
+except ImportError:
+    from tools.devops import _get_github_token  # noqa: F401
 
-        banners = []
-        if q_warnings:
-            warn_lines = "\n".join(f"- {w}" for w in q_warnings[:6])
-            banners.append(f"[SEARCH WARNINGS — partial results; some shard(s)/branch(es) failed]:\n{warn_lines}")
-        if syncing_names:
-            banners.append(
-                f"[SYNC_STATUS: IS_SYNC] Source(s) {', '.join(syncing_names[:5])} are currently syncing/regenerating; "
-                "results may be partial until status becomes READY."
-            )
-        if banners:
-            body = "\n\n".join(banners) + "\n\n" + body
-        return body, refs, ckeys
-    except Exception as exc:
-        return f"[ERROR querying VectorDB] {exc}", [], []
 
+try:
+    from .tools.devops import _detect_github_repo  # noqa: F401
+except ImportError:
+    from tools.devops import _detect_github_repo  # noqa: F401
 
-def _tool_save_training_knowledge(args: dict) -> str:
-    """Save new training knowledge / notes directly to the matching VectorDB shard."""
-    content = str(args.get("content", "")).strip()
-    if not content:
-        return "[ERROR] missing 'content' to train/save"
-    topic = str(args.get("topic", "general")).strip()
-    source = str(args.get("source", "agent_train")).strip()
-    project = _clean_filter_val(args.get("project")) or "work_experience"
-    aosp_version = _clean_filter_val(args.get("aosp_version")) or (
-        "" if project == "work_experience" else _clean_filter_val(getattr(_CHAT_CTX, "aosp_version", ""))
-    )
-    try:
-        from .db import get_vector_db
-        vdb = get_vector_db(base_dir=_effective_chroma_data_dir())
-        import uuid
-        import time
-        doc_id = f"doc_{int(time.time())}_{uuid.uuid4().hex[:6]}"
-        meta = {
-            "topic": topic,
-            "source": source,
-            "project": project,
-            "aosp_version": aosp_version,
-            "timestamp": int(time.time()),
-        }
-        s_key = vdb.add(
-            doc_id=doc_id,
-            document=content,
-            metadata=meta,
-            project=project,
-            aosp_version=aosp_version,
-            collection_name=CHROMA_COLLECTION_NAME,
-        )
-        invalidate_search_knowledge_cache()
-        return f"✓ Successfully persisted to VectorDB ({vdb.backend_name}) shard '{s_key}': id={doc_id}, topic={topic}, {len(content)} chars."
-    except Exception as exc:
-        return f"[ERROR saving to VectorDB] {exc}"
 
+try:
+    from .tools.devops import _tool_create_github_issue  # noqa: F401
+except ImportError:
+    from tools.devops import _tool_create_github_issue  # noqa: F401
 
-def _tool_get_file_git_history(args: dict) -> str:
-    """Inspect git commit history (commit, author, date, message) of a specific file."""
-    root = _repo_root()
-    rel = str(args.get("filepath", "") or args.get("path", "")).strip().lstrip("/")
-    if not rel:
-        return "[ERROR] missing 'filepath'"
-    try:
-        limit = max(1, min(int(args.get("limit", 10)), 30))
-    except (ValueError, TypeError):
-        limit = 10
 
-    path = (root / rel).resolve()
-    if not str(path).startswith(str(root.resolve())):
-        return "[ERROR] path outside toolkit root is not allowed"
+try:
+    from .tools.devops import _tool_create_git_fix_branch  # noqa: F401
+except ImportError:
+    from tools.devops import _tool_create_git_fix_branch  # noqa: F401
 
-    cmd = [
-        "git", "-C", str(root),
-        "log", f"-n{limit}",
-        "--pretty=format:%h | %ad | %an | %s",
-        "--date=short",
-        "--", rel,
-    ]
-    try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=15)
-        out = proc.stdout.strip()
-        if not out:
-            return f"Không có lịch sử commit cho file '{rel}' (hoặc file mới chưa commit)."
-        return f"=== Git History: {rel} (Top {limit} commits) ===\n{out}"
-    except Exception as exc:
-        return f"[ERROR reading git history] {exc}"
 
+try:
+    from .tools.tasks_schedules import _tool_bi_get_active_data  # noqa: F401
+except ImportError:
+    from tools.tasks_schedules import _tool_bi_get_active_data  # noqa: F401
 
-def _tool_get_commit_diff(args: dict) -> str:
-    """Inspect diff and stat of a specific git commit to see lines added/removed."""
-    root = _repo_root()
-    commit = str(args.get("commit_hash", "") or args.get("commit", "")).strip()
-    if not commit:
-        return "[ERROR] missing 'commit_hash'"
 
-    if not re.match(r"^[a-zA-Z0-9_\-\.\^~]+$", commit):
-        return "[ERROR] invalid commit hash format"
+try:
+    from .tools.tasks_schedules import _tool_bi_add_chart  # noqa: F401
+except ImportError:
+    from tools.tasks_schedules import _tool_bi_add_chart  # noqa: F401
 
-    filepath = str(args.get("filepath", "") or args.get("path", "")).strip().lstrip("/")
 
-    cmd = ["git", "-C", str(root), "show", "--stat", "-p", commit]
-    if filepath:
-        path = (root / filepath).resolve()
-        if not str(path).startswith(str(root.resolve())):
-            return "[ERROR] filepath outside toolkit root is not allowed"
-        cmd.extend(["--", filepath])
+try:
+    from .tools.tasks_schedules import _tool_vscode_get_active_file  # noqa: F401
+except ImportError:
+    from tools.tasks_schedules import _tool_vscode_get_active_file  # noqa: F401
 
-    guardrails = get_ai_guardrails()
-    max_output = max(1000, min(int(guardrails.get("max_tool_output_chars", 6000)), 20000))
 
-    try:
-        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=20)
-        out = proc.stdout
-        if proc.returncode != 0:
-            err = proc.stderr.strip() or f"git show exited with code {proc.returncode}"
-            return f"[ERROR] {err}"
-        if len(out) > max_output:
-            out = out[:max_output] + f"\n... [Diff truncated at {max_output} chars to protect token budget] ..."
-        return out or "(empty diff)"
-    except Exception as exc:
-        return f"[ERROR reading commit diff] {exc}"
-
-
-def _get_github_token() -> str:
-    """Resolve GitHub token from environment or config/overlay/github_token.json."""
-    token = os.environ.get("GITHUB_TOKEN") or os.environ.get("GH_TOKEN")
-    if token:
-        return token.strip()
-    root = _repo_root()
-    overlay_path = root / "config" / "overlay" / "github_token.json"
-    if overlay_path.is_file():
-        try:
-            data = json.loads(overlay_path.read_text(encoding="utf-8"))
-            if isinstance(data, dict):
-                return str(data.get("token") or data.get("github_token") or "").strip()
-        except Exception:
-            pass
-    return ""
-
-
-def _detect_github_repo() -> str:
-    """Infer 'owner/repo' from git remote origin url."""
-    root = _repo_root()
-    try:
-        proc = subprocess.run(
-            ["git", "-C", str(root), "remote", "get-url", "origin"],
-            capture_output=True, text=True, timeout=5
-        )
-        url = proc.stdout.strip()
-        m = re.search(r"github\.com[:/]([a-zA-Z0-9_\-\.]+)/([a-zA-Z0-9_\-\.]+?)(?:\.git)?$", url)
-        if m:
-            return f"{m.group(1)}/{m.group(2)}"
-    except Exception:
-        pass
-    return ""
-
-
-def _tool_create_github_issue(args: dict) -> str:
-    """Create an Issue on GitHub repository (e.g. when bugs or regressions are detected)."""
-    title = str(args.get("title", "")).strip()
-    body = str(args.get("body", "")).strip()
-    if not title:
-        return "[ERROR] missing 'title' parameter"
-    if not body:
-        return "[ERROR] missing 'body' parameter"
-
-    token = _get_github_token()
-    if not token:
-        return (
-            "[ERROR] GitHub token not found. Please set GITHUB_TOKEN environment variable "
-            "or save {\"token\": \"ghp_...\"} into config/overlay/github_token.json (Git-ignored)."
-        )
-
-    repo = str(args.get("repo", "")).strip() or _detect_github_repo()
-    if not repo:
-        return "[ERROR] cannot infer repository name. Please provide 'repo' parameter (e.g. 'owner/repo')."
-
-    labels = args.get("labels")
-    if labels and not isinstance(labels, list):
-        labels = [str(labels)]
-
-    payload = {"title": title, "body": body}
-    if labels:
-        payload["labels"] = [str(l).strip() for l in labels if str(l).strip()]
-
-    import urllib.request
-    import urllib.error
-    url = f"https://api.github.com/repos/{repo}/issues"
-    headers = {
-        "Authorization": f"Bearer {token}",
-        "Accept": "application/vnd.github+json",
-        "X-GitHub-Api-Version": "2022-11-28",
-        "Content-Type": "application/json",
-        "User-Agent": "Telua-AI-Agent",
-    }
-    try:
-        req = urllib.request.Request(url, data=json.dumps(payload).encode("utf-8"), headers=headers, method="POST")
-        with urllib.request.urlopen(req, timeout=15) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
-            issue_num = data.get("number")
-            issue_url = data.get("html_url")
-            return f"✓ [SUCCESS] GitHub Issue #{issue_num} created: {issue_url}"
-    except urllib.error.HTTPError as err:
-        err_body = err.read().decode("utf-8", errors="replace")
-        return f"[ERROR creating GitHub Issue] HTTP {err.code}: {err.reason} - {err_body[:300]}"
-    except Exception as exc:
-        return f"[ERROR creating GitHub Issue] {exc}"
-
-
-def _tool_create_git_fix_branch(args: dict) -> str:
-    """Create a new git fix/feature branch, commit staged/modified changes, and optionally push to remote."""
-    root = _repo_root()
-    branch = str(args.get("branch_name", "") or args.get("branch", "")).strip()
-    commit_msg = str(args.get("commit_msg", "") or args.get("message", "")).strip()
-    should_push = bool(args.get("push", True))
-    remote = str(args.get("remote", "origin")).strip() or "origin"
-
-    if not branch:
-        return "[ERROR] missing 'branch_name' parameter"
-    if not commit_msg:
-        return "[ERROR] missing 'commit_msg' parameter"
-
-    # Security check: never allow committing/pushing directly to main or master
-    cleaned_branch = branch.lstrip("/")
-    if cleaned_branch.lower() in ("main", "master", "head", "origin/main", "origin/master"):
-        return f"[BLOCKED] Direct commits to '{cleaned_branch}' are blocked for safety. Please use a fix branch (e.g. 'fix/...', 'patch/...')."
-
-    if not re.match(r"^[a-zA-Z0-9_\-\./]+$", cleaned_branch):
-        return f"[ERROR] invalid branch name format: '{cleaned_branch}'"
-
-    # Step 1: Check status
-    try:
-        st_proc = subprocess.run(
-            ["git", "-C", str(root), "status", "--porcelain"],
-            capture_output=True, text=True, timeout=10
-        )
-        status_out = st_proc.stdout.strip()
-        if not status_out:
-            return "[ERROR] Working tree is clean. No modified or untracked files to commit."
-    except Exception as exc:
-        return f"[ERROR checking git status] {exc}"
-
-    # Step 2: Checkout / create branch
-    try:
-        curr_b_proc = subprocess.run(
-            ["git", "-C", str(root), "rev-parse", "--abbrev-ref", "HEAD"],
-            capture_output=True, text=True, timeout=5
-        )
-        curr_branch = curr_b_proc.stdout.strip()
-
-        if curr_branch != cleaned_branch:
-            co_proc = subprocess.run(
-                ["git", "-C", str(root), "checkout", "-b", cleaned_branch],
-                capture_output=True, text=True, timeout=10
-            )
-            if co_proc.returncode != 0:
-                co_exist = subprocess.run(
-                    ["git", "-C", str(root), "checkout", cleaned_branch],
-                    capture_output=True, text=True, timeout=10
-                )
-                if co_exist.returncode != 0:
-                    return f"[ERROR checkout branch {cleaned_branch}] {co_proc.stderr or co_exist.stderr}"
-
-        # Step 3: Git add modified files
-        subprocess.run(["git", "-C", str(root), "add", "-u"], capture_output=True, timeout=15)
-        files = args.get("files")
-        if files and isinstance(files, list):
-            for f in files:
-                subprocess.run(["git", "-C", str(root), "add", str(f)], capture_output=True, timeout=10)
-
-        # Step 4: Commit
-        commit_proc = subprocess.run(
-            ["git", "-C", str(root), "commit", "-m", commit_msg],
-            capture_output=True, text=True, timeout=20
-        )
-        if commit_proc.returncode != 0:
-            return f"[ERROR git commit] {commit_proc.stderr.strip() or commit_proc.stdout.strip()}"
-
-        # Step 5: Get commit hash
-        hash_proc = subprocess.run(
-            ["git", "-C", str(root), "rev-parse", "--short", "HEAD"],
-            capture_output=True, text=True, timeout=5
-        )
-        commit_hash = hash_proc.stdout.strip()
-
-        push_msg = ""
-        if should_push:
-            push_proc = subprocess.run(
-                ["git", "-C", str(root), "push", "-u", remote, cleaned_branch],
-                capture_output=True, text=True, timeout=30
-            )
-            if push_proc.returncode == 0:
-                push_msg = f"\n✓ Pushed to {remote}/{cleaned_branch}"
-            else:
-                push_msg = f"\n⚠️ Commit created ({commit_hash}) but push failed: {push_proc.stderr.strip()[:200]}"
-
-        return (
-            f"✓ [SUCCESS] Created branch '{cleaned_branch}' with commit {commit_hash}: '{commit_msg}'.{push_msg}"
-        )
-    except Exception as exc:
-        return f"[ERROR creating git fix branch] {exc}"
-
-
-def _tool_bi_get_active_data(_args: dict) -> str:
-    """Read active BI Studio dataset summary, column stats, sample rows, and current visuals."""
-    try:
-        from telua_web_bi import get_bi_ai_context
-    except Exception as exc:
-        return f"[ERROR] BI Studio module not available: {exc}"
-
-    ctx = get_bi_ai_context()
-    if not ctx.get("enabled"):
-        return (
-            "[ERROR] BI Studio '🤖 AI Analyze' is currently OFF. "
-            "Please open the '📊 BI Studio' tab, load/upload a dataset, and tick the '🤖 AI Analyze' checkbox first."
-        )
-    if not ctx.get("columns") and not ctx.get("total_rows"):
-        return "[ERROR] BI Studio '🤖 AI Analyze' is ON, but no dataset is loaded yet. Upload or select an Excel/CSV file in BI Studio."
-
-    lines = [
-        f"BI Studio Active Dataset: {ctx.get('source_name') or '(unnamed)'} | Sheet: {ctx.get('active_sheet') or 'default'}",
-        f"Rows: {ctx.get('filtered_rows', 0)} filtered / {ctx.get('total_rows', 0)} total (updated {ctx.get('updated_at')})",
-        "",
-        "Columns & Statistics:",
-    ]
-    for c in (ctx.get("columns") or []):
-        cname = c.get("name", "")
-        ctype = c.get("type", "string")
-        if ctype == "number":
-            lines.append(
-                f"  - {cname} (number): sum={c.get('sum')}, avg={c.get('avg')}, min={c.get('min')}, max={c.get('max')}, non_empty={c.get('count')}"
-            )
-        else:
-            top = c.get("top_values") or []
-            top_str = ", ".join(f"{t.get('value')}({t.get('count')})" for t in top[:6]) if top else ""
-            lines.append(f"  - {cname} ({ctype}, unique={c.get('unique', 0)}): {top_str}")
-
-    visuals = ctx.get("visuals") or []
-    lines.append("")
-    lines.append(f"Existing Charts on Dashboard ({len(visuals)}):")
-    for v in visuals:
-        lines.append(f"  - [{v.get('type')}] '{v.get('title')}' (x={v.get('x', '')}, y={v.get('y', '')}, agg={v.get('agg', '')})")
-
-    samples = ctx.get("sample_rows") or []
-    if samples:
-        lines.append("")
-        lines.append(f"Sample Rows (first {len(samples)}):")
-        for i, row in enumerate(samples[:8], 1):
-            lines.append(f"  {i}. {json.dumps(row, ensure_ascii=False)[:260]}")
-
-    return "\n".join(lines)
-
-
-def _tool_bi_add_chart(args: dict) -> str:
-    """Create a new chart in BI Studio without overwriting existing manual charts."""
-    try:
-        from telua_web_bi import get_bi_ai_context, enqueue_bi_ai_visual
-    except Exception as exc:
-        return f"[ERROR] BI Studio module not available: {exc}"
-
-    ctx = get_bi_ai_context()
-    if not ctx.get("enabled"):
-        return "[ERROR] BI Studio '🤖 AI Analyze' is OFF. Tick '🤖 AI Analyze' in the BI Studio tab first."
-
-    col_names = [str(c.get("name") or "") for c in (ctx.get("columns") or []) if c.get("name")]
-    vtype = str(args.get("type") or "bar").strip().lower()
-    x_col = str(args.get("x") or "").strip()
-    y_col = str(args.get("y") or "").strip()
-    if vtype != "table":
-        if not x_col:
-            return f"[ERROR] Missing 'x' column name. Available columns: {', '.join(col_names)}"
-        if col_names and x_col not in col_names:
-            return f"[ERROR] Column '{x_col}' not found in BI dataset. Available columns: {', '.join(col_names)}"
-        if y_col and col_names and y_col not in col_names:
-            return f"[ERROR] Column '{y_col}' not found in BI dataset. Available columns: {', '.join(col_names)}"
-
-    vis = enqueue_bi_ai_visual(args)
-    return (
-        f"[SUCCESS] Added new BI Studio chart '{vis['title']}' (id={vis['id']}, type={vis['type']}, "
-        f"x={vis.get('x', '')}, y={vis.get('y', '')}, agg={vis.get('agg', '')}). "
-        f"Switch to the '📊 BI Studio' tab to view it (all manual charts are preserved)."
-    )
-
-
-def _tool_vscode_get_active_file(_args: dict) -> str:
-    """Return the currently open file, cursor line, selected text, and code snippet from Visual Code tab."""
-    try:
-        from telua_web_code import get_code_ai_context
-    except Exception as exc:
-        return f"[ERROR] Visual Code module not available: {exc}"
-
-    ctx = get_code_ai_context()
-    af = ctx.get("active_file")
-    if not isinstance(af, dict) or not af.get("path"):
-        return "[INFO] No file is currently open in the '🧩 Visual Code' tab."
-
-    parts = [
-        f"Active Visual Code File: {af['path']}",
-        f"Absolute Path: {af.get('abs_path') or '(relative to workspace root)'}",
-        f"Root: {af.get('root')} | Language: {af.get('language')} | Cursor: Ln {af.get('line', 1)}, Col {af.get('col', 1)} | Total Lines: {af.get('total_lines', 0)} | Unsaved: {af.get('dirty', False)}",
-    ]
-    open_files = ctx.get("open_files") or []
-    if open_files:
-        parts.append(f"Open Tabs ({len(open_files)}): {', '.join(open_files)}")
-    if af.get("selected_text"):
-        parts.append(f"\n--- Selected Code ---\n{af['selected_text']}")
-    if af.get("content_snippet"):
-        parts.append(f"\n--- File Content Snippet ---\n{af['content_snippet']}")
-    return "\n".join(parts)
-
-
-def _tool_get_sphinx_templates(args: dict) -> str:
-    """Inspect supported Sphinx RST templates, PlantUML (.. uml::) sequence/block, and Mermaid (.. mermaid::) syntax from sphinx/templates."""
-    template_name = str(args.get("template") or "").strip()
-    kind = str(args.get("kind") or "all").strip()
-    try:
-        max_examples = int(args.get("max_examples") or 8)
-    except (TypeError, ValueError):
-        max_examples = 8
-
-    try:
-        from telua_web_docs import extract_sphinx_templates_catalog
-    except ImportError:
-        web_dir = str(_repo_root() / "web")
-        if web_dir not in sys.path:
-            sys.path.insert(0, web_dir)
-        from telua_web_docs import extract_sphinx_templates_catalog
-
-    catalog = extract_sphinx_templates_catalog(
-        root=_repo_root(),
-        template_name=template_name,
-        kind=kind,
-        max_examples=max_examples,
-    )
-
-    lines = [
-        f"=== Sphinx Templates Catalog ({catalog['templates_dir']}) ===",
-        "Available template packs: " + ", ".join(
-            f"{t['name']} ({t['rst_count']} .rst, ext={','.join(t['extensions']) or 'default'}, mermaid={t['mermaid_version'] or 'default'})"
-            for t in catalog["templates"]
-        ),
-        "",
-        "Supported Directives:",
-    ]
-    for d in catalog["supported_directives"]:
-        lines.append(
-            f"- {d['directive']} [{d['engine']}] — kinds: {', '.join(d['supported_kinds'])}. {d['notes']}"
-        )
-
-    lines.append("\nMandatory Rules:")
-    for r in catalog["rules"]:
-        lines.append(f"- {r}")
-
-    # Include canonical snippets matching the requested kind
-    k_low = kind.lower()
-    canon = catalog.get("canonical_snippets") or {}
-    selected_canon = []
-    for cname, ccode in canon.items():
-        if k_low in ("", "all", "diagram"):
-            selected_canon.append((cname, ccode))
-        elif k_low in ("uml", "plantuml") and cname.startswith("plantuml_"):
-            selected_canon.append((cname, ccode))
-        elif k_low == "mermaid" and cname.startswith("mermaid_"):
-            selected_canon.append((cname, ccode))
-        elif k_low == "sequence" and cname.endswith("_sequence"):
-            selected_canon.append((cname, ccode))
-        elif k_low == "block" and cname.endswith("_block"):
-            selected_canon.append((cname, ccode))
-
-    if selected_canon:
-        lines.append("\nCanonical Supported Templates:")
-        for cname, ccode in selected_canon:
-            lines.append(f"\n--- {cname} ---\n{ccode}")
-
-    examples = catalog.get("examples") or []
-    if examples:
-        lines.append(f"\nLive Examples from sphinx/templates ({len(examples)} of {catalog.get('total_matching_blocks', len(examples))}):")
-        for ex in examples:
-            lines.append(
-                f"\n[{ex['template']} | {ex['directive']} ({ex['diagram_kind']}) | {ex['source_file']}]\n{ex['snippet']}"
-            )
-
-    return "\n".join(lines)
+try:
+    from .tools.rst_docs import _tool_get_sphinx_templates  # noqa: F401
+except ImportError:
+    from tools.rst_docs import _tool_get_sphinx_templates  # noqa: F401
 
 
 TOOL_EXECUTORS = {
@@ -2508,388 +1033,102 @@ TOOL_EXECUTORS = {
     "vscode_get_active_file": lambda args: _tool_vscode_get_active_file(args),
 }
 
-def _tool_list_tasks(args: dict) -> str:
-    """List personal tasks or team Gerrit review tickets from the Tasks tab."""
-    from .telua_web_tasks import list_tasks as _list_tasks
-    horizon = str(args.get("horizon") or "current").strip()
-    status = str(args.get("status") or "").strip()
-    category = str(args.get("category") or "all").strip()
-    year = str(args.get("year") or "").strip()
-    month = str(args.get("month") or "").strip()
-    today_only = bool(args.get("today_only", False))
-    include_done = bool(args.get("include_done", True))
-    if (year or month) and not args.get("horizon"):
-        horizon = "all"
-    tasks, stats = _list_tasks(
-        horizon=horizon,
-        status=status,
-        today_only=today_only,
-        include_done=include_done,
-        year=year,
-        month=month,
-        category=category,
-    )
-    period_lbl = f", month={month}" if month else (f", year={year}" if year else "")
-    cat_lbl = f", category={category}" if category else ""
-    header = (
-        f"=== TASKS SUMMARY (scope={horizon}{cat_lbl}{period_lbl}) ===\n"
-        f"Today: {stats['today_done']}/{stats['today_count']} done (avg {stats['today_avg_progress']}%) | "
-        f"Current Sprint (1-2w): {stats['sprint_done']}/{stats['sprint_count']} done (avg {stats['sprint_avg_progress']}%) | "
-        f"3-Month Roadmap: {stats['quarter_count']} task(s) | "
-        f"Review Tasks: {stats.get('review_open', 0)} open / {stats.get('review_total', 0)} total | "
-        f"In-Progress: {stats['in_progress_count']} | Blocked: {stats['blocked_count']}\n"
-    )
-    if not tasks:
-        return header + "(No tasks matched this filter.)"
-    lines = []
-    for t in tasks:
-        cat = t.get("category") or "current"
-        today_tag = " [TODAY]" if (t.get("is_today") or t.get("horizon") == "today") else ""
-        due = f" due:{t['due_date']}" if t.get("due_date") else ""
-        done_at = f" done:{t['completed_at'][:10]}" if t.get("completed_at") else ""
-        proj = f" proj:{t['project']}" if t.get("project") else ""
-        cmts = t.get("comments") or []
-        cmt_info = f" comments:{len(cmts)}" if cmts else ""
-        rev_info = ""
-        if cat == "review":
-            cl = f" CL:{t['gerrit_change_id']}" if t.get("gerrit_change_id") else ""
-            owner = f" owner:{t['review_owner']}" if t.get("review_owner") else ""
-            rst = f" review:{t.get('review_status', 'pending')}"
-            doc = f" doc:{t['review_doc_path']}" if t.get("review_doc_path") else ""
-            rev_info = f" [REVIEW{cl}{owner}{rst}{doc}]"
-        notes = f" — {t['notes'][:120]}" if t.get("notes") else ""
-        lines.append(
-            f"- [{t['id']}]{rev_info} ({t['horizon']}{today_tag} | {t['status']} {t['progress']}% | {t['priority']}){due}{done_at}{proj}{cmt_info}: "
-            f"{t['title']}{notes}"
-        )
-    return header + "\n".join(lines)
+try:
+    from .tools.tasks_schedules import _tool_list_tasks  # noqa: F401
+except ImportError:
+    from tools.tasks_schedules import _tool_list_tasks  # noqa: F401
 
 
-def _tool_create_task(args: dict) -> str:
-    """Create a new task in Current Tasks or a team Review Ticket in Review Tasks."""
-    from .telua_web_tasks import create_task as _create_task
-    payload = dict(args or {})
-    if not str(payload.get("due_date") or "").strip():
-        if bool(payload.get("is_today")) or str(payload.get("horizon") or "").strip().lower() == "today":
-            payload["due_date"] = datetime.now().strftime("%Y-%m-%d")
-    task, err, _ = _create_task(payload, created_by="ai")
-    if err or not task:
-        return f"[ERROR] {err}"
-    due_str = f", due_date={task['due_date']}" if task.get("due_date") else ""
-    cat = task.get("category") or "current"
-    rev_str = ""
-    if cat == "review":
-        rev_str = f", category=review, cl={task.get('gerrit_change_id') or '-'}, review_status={task.get('review_status', 'pending')}"
-        if task.get("review_doc_path"):
-            rev_str += f", review_doc_path={task['review_doc_path']}"
-    return (
-        f"[SUCCESS] Created task {task['id']}: '{task['title']}' "
-        f"(horizon={task['horizon']}, is_today={task['is_today']}, status={task['status']}, "
-        f"progress={task['progress']}%, priority={task['priority']}{due_str}{rev_str})"
-    )
+try:
+    from .tools.tasks_schedules import _tool_create_task  # noqa: F401
+except ImportError:
+    from tools.tasks_schedules import _tool_create_task  # noqa: F401
 
 
-def _tool_sync_rtc_tasks(args: dict) -> str:
-    """Pull work items from IBM RTC and upsert them into Tasks -> Current Tasks."""
-    from .telua_web_tasks import sync_rtc_work_items_to_tasks
-    query = str((args or {}).get("query") or "").strip()
-    project_area = str((args or {}).get("project_area") or "").strip()
-    limit = max(1, min(int((args or {}).get("limit") or 25), 50))
-    ok, res, err = sync_rtc_work_items_to_tasks(query=query, limit=limit, project_area=project_area)
-    if not ok:
-        return f"[ERROR] IBM RTC sync failed: {err}"
-    return (
-        f"[SUCCESS] IBM RTC synced into Current Tasks: fetched={res.get('total_fetched', 0)}, "
-        f"created={res.get('created', 0)}, updated={res.get('updated', 0)}."
-    )
+try:
+    from .tools.tasks_schedules import _tool_sync_rtc_tasks  # noqa: F401
+except ImportError:
+    from tools.tasks_schedules import _tool_sync_rtc_tasks  # noqa: F401
 
 
-def _tool_sync_trello_tasks(args: dict) -> str:
-    """Pull open cards from Trello and upsert them into Tasks -> Current Tasks."""
-    from .telua_web_tasks import sync_trello_cards_to_tasks
-    board_id = str((args or {}).get("board_id") or "").strip()
-    list_id = str((args or {}).get("list_id") or "").strip()
-    limit = max(1, min(int((args or {}).get("limit") or 25), 60))
-    ok, res, err = sync_trello_cards_to_tasks(board_id=board_id, list_id=list_id, limit=limit)
-    if not ok:
-        return f"[ERROR] Trello sync failed: {err}"
-    return (
-        f"[SUCCESS] Trello synced into Current Tasks: fetched={res.get('total_fetched', 0)}, "
-        f"created={res.get('created', 0)}, updated={res.get('updated', 0)}."
-    )
+try:
+    from .tools.tasks_schedules import _tool_sync_trello_tasks  # noqa: F401
+except ImportError:
+    from tools.tasks_schedules import _tool_sync_trello_tasks  # noqa: F401
 
 
-def _tool_sync_gerrit_tasks(args: dict) -> str:
-    """Pull open Gerrit CLs and upsert them into Tasks -> Review Tasks."""
-    from .telua_web_tasks import sync_gerrit_review_tasks
-    query = str((args or {}).get("query") or "reviewer:self status:open").strip()
-    limit = max(1, min(int((args or {}).get("limit") or 20), 50))
-    ok, res, err = sync_gerrit_review_tasks(query=query, limit=limit)
-    if not ok:
-        return f"[ERROR] Gerrit sync failed: {err}"
-    return (
-        f"[SUCCESS] Gerrit synced into Review Tasks: fetched={res.get('total_fetched', 0)}, "
-        f"created={res.get('created', 0)}, updated={res.get('updated', 0)}."
-    )
+try:
+    from .tools.tasks_schedules import _tool_sync_gerrit_tasks  # noqa: F401
+except ImportError:
+    from tools.tasks_schedules import _tool_sync_gerrit_tasks  # noqa: F401
 
 
-def _tool_sync_all_tasks(args: dict) -> str:
-    """Sync all enabled external task sources (IBM RTC, Trello, Gerrit) in one call."""
-    from .telua_web_tasks import sync_all_external_tasks
-    sources = (args or {}).get("sources") if isinstance((args or {}).get("sources"), list) else None
-    limit = max(1, min(int((args or {}).get("limit") or 25), 50))
-    results = sync_all_external_tasks(sources=sources, limit=limit)
-    lines = ["=== EXTERNAL TASKS SYNC RESULTS ==="]
-    for src, info in results.items():
-        if info.get("ok"):
-            lines.append(
-                f"- {src.upper()}: OK (fetched={info.get('total_fetched', 0)}, "
-                f"+{info.get('created', 0)} new, {info.get('updated', 0)} updated)"
-            )
-        elif info.get("skipped"):
-            lines.append(f"- {src.upper()}: SKIPPED ({info.get('reason', 'not configured')})")
-        else:
-            lines.append(f"- {src.upper()}: ERROR ({info.get('error', 'unknown')})")
-    return "\n".join(lines)
+try:
+    from .tools.tasks_schedules import _tool_sync_all_tasks  # noqa: F401
+except ImportError:
+    from tools.tasks_schedules import _tool_sync_all_tasks  # noqa: F401
 
 
-def _tool_list_schedules(args: dict) -> str:
-    """List all scheduled AI / sync jobs."""
-    from .telua_web_schedule import list_schedules as _list_schedules
-    items = _list_schedules()
-    if not items:
-        return "=== AI SCHEDULES (0) ===\n(No schedules configured yet.)"
-    lines = [f"=== AI SCHEDULES ({len(items)}) ==="]
-    for s in items:
-        state = "ON" if s.get("enabled") else "OFF"
-        mode = s.get("mode", "daily")
-        timing = f"every {s.get('interval_minutes', 60)}m" if mode == "interval" else f"{mode} @ {s.get('time_of_day', '08:30')}"
-        action = s.get("action") or "ai_prompt"
-        last = f" last={s['last_status']}({s['last_run_at']})" if s.get("last_run_at") else ""
-        lines.append(
-            f"- [{s['id']}] ({state} | {timing} | action={action}){last}: {s.get('name', '')} — {str(s.get('prompt', ''))[:100]}"
-        )
-    return "\n".join(lines)
+try:
+    from .tools.tasks_schedules import _tool_list_schedules  # noqa: F401
+except ImportError:
+    from tools.tasks_schedules import _tool_list_schedules  # noqa: F401
 
 
-def _tool_create_schedule(args: dict) -> str:
-    """Create a recurring scheduled job (AI prompt or zero-token direct sync)."""
-    from .telua_web_schedule import create_schedule as _create_schedule
-    item, err = _create_schedule(dict(args or {}))
-    if err or not item:
-        return f"[ERROR] {err}"
-    mode = item.get("mode", "daily")
-    timing = f"every {item.get('interval_minutes', 60)}m" if mode == "interval" else f"{mode} @ {item.get('time_of_day', '08:30')}"
-    return (
-        f"[SUCCESS] Created schedule {item['id']}: '{item['name']}' "
-        f"(action={item.get('action', 'ai_prompt')}, timing={timing}, enabled={item.get('enabled')}, "
-        f"notify_telegram={item.get('notify_telegram')})"
-    )
+try:
+    from .tools.tasks_schedules import _tool_create_schedule  # noqa: F401
+except ImportError:
+    from tools.tasks_schedules import _tool_create_schedule  # noqa: F401
 
 
-def _tool_update_schedule(args: dict) -> str:
-    """Update or enable/disable an existing scheduled job."""
-    from .telua_web_schedule import update_schedule as _update_schedule
-    sid = str((args or {}).get("schedule_id") or (args or {}).get("id") or "").strip()
-    item, err = _update_schedule(sid, dict(args or {}))
-    if err or not item:
-        return f"[ERROR] {err}"
-    return (
-        f"[SUCCESS] Updated schedule {item['id']}: '{item['name']}' "
-        f"(action={item.get('action', 'ai_prompt')}, mode={item.get('mode')}, "
-        f"time={item.get('time_of_day')}, interval={item.get('interval_minutes')}m, enabled={item.get('enabled')})"
-    )
+try:
+    from .tools.tasks_schedules import _tool_update_schedule  # noqa: F401
+except ImportError:
+    from tools.tasks_schedules import _tool_update_schedule  # noqa: F401
 
 
-def _tool_delete_schedule(args: dict) -> str:
-    """Delete a scheduled job by ID."""
-    from .telua_web_schedule import delete_schedule as _delete_schedule
-    sid = str((args or {}).get("schedule_id") or (args or {}).get("id") or "").strip()
-    ok, err = _delete_schedule(sid)
-    if not ok:
-        return f"[ERROR] {err}"
-    return f"[SUCCESS] Deleted schedule {sid}."
+try:
+    from .tools.tasks_schedules import _tool_delete_schedule  # noqa: F401
+except ImportError:
+    from tools.tasks_schedules import _tool_delete_schedule  # noqa: F401
 
 
-def _tool_run_schedule_now(args: dict) -> str:
-    """Trigger an existing scheduled job immediately in the background."""
-    from .telua_web_schedule import trigger_schedule_async
-    sid = str((args or {}).get("schedule_id") or (args or {}).get("id") or "").strip()
-    ok, msg = trigger_schedule_async(sid)
-    if not ok:
-        return f"[ERROR] {msg}"
-    return f"[SUCCESS] Triggered schedule {sid} immediately ({msg})."
+try:
+    from .tools.tasks_schedules import _tool_run_schedule_now  # noqa: F401
+except ImportError:
+    from tools.tasks_schedules import _tool_run_schedule_now  # noqa: F401
 
 
-def _tool_update_task(args: dict) -> str:
-    """Update an existing task's status, progress (0-100%), is_today pin, horizon, notes, or optional comment."""
-    from .telua_web_tasks import add_task_comment as _add_task_comment, update_task as _update_task
-    tid = str(args.get("task_id") or args.get("id") or "").strip()
-    task, err, _ = _update_task(tid, args)
-    if err or not task:
-        return f"[ERROR] {err}"
-    cmt_text = str(args.get("comment") or "").strip()
-    cmt_note = ""
-    if cmt_text:
-        c, _, c_err = _add_task_comment(tid, cmt_text, author="ai")
-        if c and not c_err:
-            cmt_note = f", added AI comment {c['id']}"
-    return (
-        f"[SUCCESS] Updated task {task['id']}: '{task['title']}' -> "
-        f"status={task['status']}, progress={task['progress']}%, horizon={task['horizon']}, is_today={task['is_today']}{cmt_note}"
-    )
+try:
+    from .tools.tasks_schedules import _tool_update_task  # noqa: F401
+except ImportError:
+    from tools.tasks_schedules import _tool_update_task  # noqa: F401
 
 
-def _tool_add_task_comment(args: dict) -> str:
-    """Add a comment (tagged author='ai') to an existing task."""
-    from .telua_web_tasks import add_task_comment as _add_task_comment
-    tid = str(args.get("task_id") or args.get("id") or "").strip()
-    text = str(args.get("comment") or args.get("text") or "").strip()
-    comment, task, err = _add_task_comment(tid, text, author="ai")
-    if err or not comment:
-        return f"[ERROR] {err}"
-    return f"[SUCCESS] Added AI comment ({comment['id']}) to task {tid} ('{task['title'] if task else tid}')"
+try:
+    from .tools.tasks_schedules import _tool_add_task_comment  # noqa: F401
+except ImportError:
+    from tools.tasks_schedules import _tool_add_task_comment  # noqa: F401
 
 _SKILL_LOOKUP_TIMEOUT_S = 5.0
 _SKILL_LOOKUP_PENDING: dict = {}
 
 
-def _tool_get_telua_skill(args: dict) -> str:
-    """Timeout guard: report NOT READY instead of blocking while skill sources are still being scanned."""
-    from concurrent.futures import ThreadPoolExecutor, TimeoutError as FuturesTimeoutError
-
-    key = str(args.get("name") or args.get("rel_path") or args.get("topic") or "").strip()
-    fut = _SKILL_LOOKUP_PENDING.get(key)
-    if fut is None:
-        pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="skill-lookup")
-        fut = pool.submit(_lookup_telua_skill, dict(args))
-        pool.shutdown(wait=False)
-        _SKILL_LOOKUP_PENDING[key] = fut
-    try:
-        result = fut.result(timeout=_SKILL_LOOKUP_TIMEOUT_S)
-    except FuturesTimeoutError:
-        return (
-            f"[NOT READY] Skill data is still loading (waited {int(_SKILL_LOOKUP_TIMEOUT_S)}s). "
-            "Do NOT retry in a loop — read the rule file directly with read_file from "
-            "repos/telua_skill/Java_Android/rules/, repos/telua_skill/Java_Android/examples/ "
-            "or repos/claude-code-java/skills/<skill>/SKILL.md."
-        )
-    except Exception as exc:
-        _SKILL_LOOKUP_PENDING.pop(key, None)
-        return f"[ERROR] skill lookup failed: {exc}"
-    _SKILL_LOOKUP_PENDING.pop(key, None)
-    return result
+try:
+    from .tools.knowledge import _tool_get_telua_skill  # noqa: F401
+except ImportError:
+    from tools.knowledge import _tool_get_telua_skill  # noqa: F401
 
 
-def _lookup_telua_skill(args: dict) -> str:
-    """Retrieve raw content of a specific Telua rule/skill/template (with smart keyword fallback)."""
-    name = str(args.get("name") or args.get("rel_path") or args.get("topic") or "").strip()
-    if not name:
-        return "[ERROR] missing skill/rule 'name' or 'rel_path'"
-    from .telua_mcp_skill import get_skill_content, scan_skills
-    res = get_skill_content(name)
-    if res:
-        src_label = res.get("source_name") or res.get("source_id") or "skill"
-        return f"=== SKILL/RULE: {res['name']} (Source: {src_label}, Category: {res['category']}) ===\n" + res["content"]
+try:
+    from .tools.knowledge import _lookup_telua_skill  # noqa: F401
+except ImportError:
+    from tools.knowledge import _lookup_telua_skill  # noqa: F401
 
-    # Smart fallback: match rules/skills by keyword/topic (e.g. "singleton", "method length", "Java_Android", "C++")
-    tokens = [t for t in re.split(r"[\s/_-]+", name.lower()) if len(t) >= 2]
-    if tokens:
-        scored = []
-        for s in scan_skills():
-            hay = " ".join([
-                str(s.get("name") or ""),
-                str(s.get("rel_path") or ""),
-                str(s.get("category") or ""),
-                str(s.get("title") or ""),
-                str(s.get("summary") or ""),
-            ]).lower()
-            hits = sum(1 for tok in tokens if tok in hay)
-            if hits > 0:
-                scored.append((hits, s))
-        scored.sort(key=lambda pair: (-pair[0], pair[1].get("name") or ""))
-        if len(scored) == 1:
-            only = scored[0][1]
-            res2 = get_skill_content(only.get("rel_path") or only.get("name") or "")
-            if res2:
-                src_label = res2.get("source_name") or res2.get("source_id") or "skill"
-                return f"=== SKILL/RULE: {res2['name']} (Source: {src_label}, Category: {res2['category']}) ===\n" + res2["content"]
-        if scored:
-            lines = [
-                f"- [{s.get('source_id')}:{s.get('category')}] `{s.get('name')}` (`{s.get('rel_path')}`) — {s.get('title')}"
-                for _, s in scored[:15]
-            ]
-            return (
-                f"No exact single file named '{name}', but found {len(scored)} matching Telua rules/skills. "
-                f"Call `get_telua_skill(name=\"<exact_name>\")` for the specific rules/templates you need:\n"
-                + "\n".join(lines)
-            )
-    return f"[ERROR] skill/rule not found: {name}. Call `list_telua_skills()` to see available rules and templates."
-
-def _tool_list_telua_skills(args: dict) -> str:
-    """List ALL available rules, templates, and skills grouped cleanly by source & category (no truncation)."""
-    cat = str(args.get("category", "")).strip()
-    src = str(args.get("source", "")).strip()
-    kw = str(args.get("keyword", "")).strip().lower()
-    from .telua_mcp_skill import scan_skills
-    all_skills = scan_skills(source_id=src if src else None)
-    skills = list(all_skills)
-    fallback_note = ""
-    if cat:
-        cat_low = cat.lower()
-        exact = [s for s in skills if s["category"].lower() == cat_low]
-        if exact:
-            skills = exact
-        else:
-            # Handle plural/substring (e.g. "rule"->"rules", "example"->"examples") or repo-level names like "Java_Android"
-            fuzzy = [
-                s for s in skills
-                if cat_low in s["category"].lower()
-                or s["category"].lower() in cat_low
-                or cat_low in str(s.get("rel_path") or "").lower()
-            ]
-            if fuzzy:
-                skills = fuzzy
-            else:
-                # e.g. category="Java_Android" when base dir is already repos/telua_skill/Java_Android
-                fallback_note = f"(Note: no category named '{cat}' — categories are e.g. 'rules', 'examples', 'design', 'docs'. Showing all {len(all_skills)} items grouped by category.)\n"
-                cat = ""
-                skills = all_skills
-    if kw:
-        skills = [
-            s for s in skills
-            if kw in f"{s.get('name','')} {s.get('rel_path','')} {s.get('title','')} {s.get('summary','')}".lower()
-        ]
-    if not skills:
-        return "No matching Telua skills/rules found."
-
-    # Detailed listing when filtered to a specific category/keyword
-    if cat or kw:
-        lines = [
-            f"- [{s.get('source_id')}:{s['category']}] `{s['name']}` — {s.get('title')}: {s.get('summary')}"
-            for s in skills
-        ]
-        return f"Found {len(skills)} matching skills/rules:\n" + "\n".join(lines)
-
-    # Full grouped overview (shows 100% of rules & examples without cutting off at [:45])
-    grouped: dict = {}
-    for s in skills:
-        gkey = (str(s.get("source_id") or "skill"), str(s.get("category") or "other"))
-        grouped.setdefault(gkey, []).append(str(s.get("name") or ""))
-
-    def _group_order(item):
-        (sid, cname), _ = item
-        prio = 0 if (sid == "telua_skill" and cname == "rules") else (
-            1 if (sid == "telua_skill" and cname == "examples") else (
-                2 if sid == "telua_skill" else 3
-            )
-        )
-        return (prio, sid, cname)
-
-    out_lines = [f"{fallback_note}Found {len(skills)} skills/rules across all configured repositories (call `get_telua_skill(name=...)` to read any file):"]
-    for (sid, cname), names in sorted(grouped.items(), key=_group_order):
-        out_lines.append(f"- **[{sid}:{cname}] ({len(names)})**: " + ", ".join(sorted(names)))
-    return "\n".join(out_lines)
+try:
+    from .tools.knowledge import _tool_list_telua_skills  # noqa: F401
+except ImportError:
+    from tools.knowledge import _tool_list_telua_skills  # noqa: F401
 
 # OpenAI-style tool schemas (also converted for Anthropic).
 try:
