@@ -282,6 +282,10 @@ To prevent runaway token costs and infinite agent loops:
    - Displayed in the UI via metric summary cards and a historical monthly breakdown table.
 
 #### 4.7.4 Public vs Private Knowledge Isolation & Embedding Architecture
+* **Configured Knowledge Sources (Recommended Repositories):**
+  - **`telua_skill`** — https://github.com/letrthong/telua_skill (`repos/telua_skill/Java_Android`): AAOS / Android rules, Vehicle HAL, Power HAL, CarAudioService, AIDL/Binder & architecture templates.
+  - **`claude-code-java`** — https://github.com/decebals/claude-code-java (`repos/claude-code-java`): Java concurrency, Spring Boot, JPA performance, Clean Code, Security & SOLID skills.
+  - **`telua_work_experience`** — https://github.com/letrthong/telua_work_experience (`project: work_experience`): Lessons learned, debugging playbooks & real-world troubleshooting experience.
 * **Public vs Private Isolation:**
   - Public sources are tracked in `config/ai_agent/mcp_skills_config.json` for team collaboration.
   - Private sources are isolated in `config/overlay/ai_agent/mcp_skills_private.json` (`.gitignore`), preventing NDA/proprietary leakage.

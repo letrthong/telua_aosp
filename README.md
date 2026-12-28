@@ -1112,10 +1112,11 @@ The AI Agent operates inside an iterative thinking loop, selecting and executing
 * **`get_file_git_history` & `get_commit_diff`**: Reads per-file commit logs and inspects code diffs (`git show --stat -p`) for rapid regression diagnostics and root cause analysis.
 * **`run_tel`**: Executes compilation checks (`tel build`), hardware commands, ADB queries, and tests, automatically blocking destructive commands (`rm -rf /`, formatting, force pushes).
 
-### 9.7 MCP Skills & ChromaDB Knowledge Base (134 Pre-Indexed Skills)
-Local engineering skills and design patterns are indexed in a persistent vector database ([ai_agent/data/](ai_agent/data/)):
-* **`telua_skill` (Java_Android):** Vehicle HAL, Power HAL, CarAudioService, CarPropertyService, Audio policy, AIDL / Binder rules.
-* **`claude-code-java`:** Concurrency reviews, Spring Boot patterns, JPA performance, Clean Code, Security audits, and SOLID design.
+### 9.7 MCP Skills & ChromaDB Knowledge Base (Configured Knowledge Sources)
+Local engineering skills, design patterns, and work-experience playbooks are indexed in a persistent vector database ([ai_agent/data/](ai_agent/data/)). Recommended **Configured Knowledge Sources**:
+* **`telua_skill` (`Java_Android`)** — https://github.com/letrthong/telua_skill: Vehicle HAL, Power HAL, CarAudioService, CarPropertyService, Audio policy, AIDL / Binder rules.
+* **`claude-code-java`** — https://github.com/decebals/claude-code-java: Concurrency reviews, Spring Boot patterns, JPA performance, Clean Code, Security audits, and SOLID design.
+* **`telua_work_experience`** — https://github.com/letrthong/telua_work_experience: Practical engineering lessons learned, debugging playbooks, and real-world AOSP/AAOS troubleshooting notes (`project: work_experience`).
 * **Full-Width 8-Tab Config Modal (`⚙ Config`):** Cleanly organized across **🔑 API Key & Provider**, **📦 MCP & Knowledge** (split into 4 sub-tabs: **📂 Sources & Sync**, **🔐 Git / GitHub**, **🔧 Gerrit**, **📚 Confluence**), **🗄️ VectorDB** (side-by-side **ChromaDB** & **Weaviate** panels), **🛡 Token Shield**, **📊 Token Usage**, **🔔 Notify** (Telegram & MS Teams), **📧 Email** (Gmail & Outlook), and **⏰ Schedule**.
 * **Multi-Project Sources & Versioning:** Supports both **📁 Local Folder** and **🔗 Git Repository (GitHub / Gerrit)** sources with `🔒 Private` / `🌐 Public` visibility and built-in version tags for both AOSP (`a12–a16`) and general multi-project repos (`v1–v5`, plus custom targets).
 * **Multi-Threaded Background Sync & Live Progress:** Syncing large 100–200 GB AOSP repositories runs asynchronously (`POST /api/ai/mcp/sync` → `202`) with a bounded pipeline (`1 walker → N parallel readers → 1 writer per shard`), live progress bar (`%`, ETA, files/s, MB/s), **⏹ Cancel Sync**, and atomic 30s checkpoints so restarts resume automatically without re-indexing completed files.
