@@ -702,7 +702,9 @@ def get_all_configured_sources() -> List[dict]:
             "is_private": bool(s.get("visibility") == "private" or s.get("is_private")),
             "exists": exists,
             "resolved_path": str(p) if exists else "",
-            "dir": p if exists else None,
+            # str() so the dict is JSON-serializable (PosixPath is not);
+            # all consumers wrap the value with Path(...) or str(...) themselves.
+            "dir": str(p) if exists else None,
         })
     return result
 
@@ -1403,7 +1405,7 @@ def _resolve_sources_with_fallback() -> List[dict]:
                 "name": "Telua Java/Android",
                 "repo_url": DEFAULT_SKILL_REPO_URL,
                 "local_path": DEFAULT_SKILL_LOCAL_PATH,
-                "dir": primary,
+                "dir": str(primary),
             }]
     return sources
 
@@ -1556,7 +1558,7 @@ def get_skill_content(rel_path: str) -> Optional[dict]:
     if not sources:
         primary = resolve_skill_dir()
         if primary.is_dir():
-            sources = [{"id": "telua_skill", "name": "Telua Java/Android", "dir": primary, "local_path": DEFAULT_SKILL_LOCAL_PATH}]
+            sources = [{"id": "telua_skill", "name": "Telua Java/Android", "dir": str(primary), "local_path": DEFAULT_SKILL_LOCAL_PATH}]
         else:
             return None
 
