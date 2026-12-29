@@ -539,7 +539,7 @@ function renderCryptoItems(items = []) {
 }
 
 /* ---------------- ADB Offline & Remote Script Helper ---------------- */
-const DEFAULT_ADB_REMOTE_BAT_PATH = "D:\\wmshare\\telua_aosp\\scripts\\windows\\adb_remote_pc.bat";
+const DEFAULT_ADB_REMOTE_BAT_PATH = "scripts/windows/adb_remote_pc.bat";
 
 function getAdbRemoteScriptPath() {
   return state.status?.adb_remote_script?.path || DEFAULT_ADB_REMOTE_BAT_PATH;

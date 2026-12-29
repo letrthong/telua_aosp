@@ -49,7 +49,7 @@ Phù hợp để kiểm thử phân tích chênh lệch ngân sách (Budget vs A
 
 1. **Cách 1 - Upload trực tiếp**:
    - Trong giao diện **BI Studio**, nhấn nút **📂 Upload Excel / CSV** (hoặc kéo thả file vào vùng dropzone).
-   - Chọn một trong các file trong thư mục `D:\wmshare\telua_aosp\bi_studio\`.
+   - Chọn một trong các file trong thư mục `bi_studio/`.
 2. **Cách 2 - Chọn từ dropdown**:
    - Chọn trực tiếp một trong 4 file trên từ menu **Select Excel Dataset** trên thanh tiêu đề của BI Studio.
 3. **Kiểm thử Multi-Tab / Quan hệ đa bảng**:
