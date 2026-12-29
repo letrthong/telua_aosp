@@ -5999,18 +5999,29 @@ code,
   gap: 8px;
   padding: 5px 8px;
   border-radius: 4px;
+  border-left: 3px solid transparent;
   cursor: pointer;
   color: var(--text);
 }
 
-.vscode-ac-item:hover,
-.vscode-ac-item.active {
-  background: rgba(56, 189, 248, 0.24);
+.vscode-ac-item:hover {
+  background: rgba(56, 189, 248, 0.14);
+}
+
+.vscode-ac-item.active,
+.vscode-ac-item.active:hover {
+  background: rgba(56, 189, 248, 0.34);
+  border-left-color: var(--accent, #38bdf8);
   color: #ffffff;
+  font-weight: 600;
 }
 
 :root[data-theme="light"] .vscode-ac-item.active,
-:root[data-theme="cream"] .vscode-ac-item.active {
+:root[data-theme="light"] .vscode-ac-item.active:hover,
+:root[data-theme="cream"] .vscode-ac-item.active,
+:root[data-theme="cream"] .vscode-ac-item.active:hover {
+  background: rgba(37, 99, 235, 0.22);
+  border-left-color: #2563eb;
   color: var(--text);
 }
 
@@ -7254,13 +7265,28 @@ code,
   justify-content: space-between;
   gap: 10px;
   padding: 6px 12px;
+  border-left: 3px solid transparent;
   cursor: pointer;
   border-bottom: 1px solid rgba(255, 255, 255, .04);
   font-size: 12px;
 }
-.vscode-qp-item:hover,
-.vscode-qp-item.active {
-  background: rgba(88, 166, 255, .16);
+.vscode-qp-item:hover {
+  background: rgba(88, 166, 255, .12);
+}
+.vscode-qp-item.active,
+.vscode-qp-item.active:hover {
+  background: rgba(56, 189, 248, .32);
+  border-left-color: var(--accent, #38bdf8);
+  color: #ffffff;
+  font-weight: 600;
+}
+:root[data-theme="light"] .vscode-qp-item.active,
+:root[data-theme="light"] .vscode-qp-item.active:hover,
+:root[data-theme="cream"] .vscode-qp-item.active,
+:root[data-theme="cream"] .vscode-qp-item.active:hover {
+  background: rgba(37, 99, 235, .20);
+  border-left-color: #2563eb;
+  color: var(--text);
 }
 .vscode-qp-item-main {
   min-width: 0;
@@ -7272,6 +7298,28 @@ code,
   flex-shrink: 0;
   font-size: 10.5px;
   color: var(--text-dim, #8b949e);
+}
+
+/* Ctrl+F Find bar match highlights inside the syntax-highlight overlay */
+.vscode-find-hl {
+  background: rgba(250, 204, 21, 0.30);
+  color: inherit;
+  border-radius: 2px;
+}
+.vscode-find-hl.current {
+  background: rgba(249, 115, 22, 0.78);
+  color: #ffffff;
+  border-radius: 2px;
+  box-shadow: 0 0 0 1px rgba(251, 146, 60, 0.95);
+}
+:root[data-theme="light"] .vscode-find-hl,
+:root[data-theme="cream"] .vscode-find-hl {
+  background: rgba(250, 204, 21, 0.45);
+}
+:root[data-theme="light"] .vscode-find-hl.current,
+:root[data-theme="cream"] .vscode-find-hl.current {
+  background: rgba(234, 88, 12, 0.82);
+  color: #ffffff;
 }
 
 .vscode-doc-preview {

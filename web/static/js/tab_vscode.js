@@ -3342,6 +3342,7 @@ function vscodeSyncEditorRender() {
   // Append trailing newline so <pre> height always matches <textarea> on empty final line
   const rendered = vscodeHighlightCode(text, tab.lang) + (text.endsWith("\n") ? " " : "");
   codeEl.innerHTML = rendered;
+  _vscodeApplyFindHighlights(codeEl);
 
   const lineCount = text.split("\n").length;
   if (gutter) {
@@ -4521,6 +4522,10 @@ function vscodeRenderAutocomplete() {
       vscodeAcceptAutocomplete(Number(el.dataset.idx));
     });
   });
+  const activeEl = popup.querySelector(".vscode-ac-item.active");
+  if (activeEl && typeof activeEl.scrollIntoView === "function") {
+    activeEl.scrollIntoView({ block: "nearest" });
+  }
 }
 
 function vscodeAcceptAutocomplete(idx) {
@@ -5272,8 +5277,67 @@ function vscodeOpenFindBar(showReplace = false) {
   inp.select();
 }
 
+function _vscodeApplyFindHighlights(codeEl) {
+  const bar = $("#vscode-find-bar");
+  if (!codeEl || !bar || bar.classList.contains("hidden")) return;
+  const matches = _vscodeFindState.matches || [];
+  if (!matches.length) return;
+  const curIdx = _vscodeFindState.idx;
+
+  // Walk text nodes in exact character order so syntax-highlight <span>s stay intact
+  const walker = document.createTreeWalker(codeEl, NodeFilter.SHOW_TEXT);
+  const nodes = [];
+  let node;
+  while ((node = walker.nextNode())) nodes.push(node);
+
+  let offset = 0;
+  let mIdx = 0;
+  for (let i = 0; i < nodes.length && mIdx < matches.length; i++) {
+    const tn = nodes[i];
+    const txt = tn.nodeValue || "";
+    const nStart = offset;
+    const nEnd = offset + txt.length;
+    offset = nEnd;
+
+    while (mIdx < matches.length && matches[mIdx].end <= nStart) mIdx++;
+    if (mIdx >= matches.length || matches[mIdx].start >= nEnd) continue;
+
+    const frag = document.createDocumentFragment();
+    let localPos = 0;
+    let scanIdx = mIdx;
+    while (scanIdx < matches.length && matches[scanIdx].start < nEnd) {
+      const m = matches[scanIdx];
+      const segStart = Math.max(0, m.start - nStart);
+      const segEnd = Math.min(txt.length, m.end - nStart);
+      if (segStart > localPos) {
+        frag.appendChild(document.createTextNode(txt.slice(localPos, segStart)));
+      }
+      if (segEnd > segStart) {
+        const mark = document.createElement("mark");
+        mark.className = scanIdx === curIdx ? "vscode-find-hl current" : "vscode-find-hl";
+        mark.textContent = txt.slice(segStart, segEnd);
+        frag.appendChild(mark);
+        localPos = segEnd;
+      }
+      if (m.end <= nEnd) {
+        scanIdx++;
+      } else {
+        break;
+      }
+    }
+    if (localPos < txt.length) {
+      frag.appendChild(document.createTextNode(txt.slice(localPos)));
+    }
+    tn.parentNode?.replaceChild(frag, tn);
+    mIdx = scanIdx;
+  }
+}
+
 function vscodeCloseFindBar() {
   $("#vscode-find-bar")?.classList.add("hidden");
+  _vscodeFindState.matches = [];
+  _vscodeFindState.idx = -1;
+  vscodeSyncEditorRender();
   $("#vscode-textarea")?.focus();
 }
 
@@ -5287,6 +5351,7 @@ function vscodeFindComputeMatches(jumpNearest = false) {
   _vscodeFindState.idx = -1;
   if (!q) {
     if (cntEl) cntEl.textContent = "0/0";
+    vscodeSyncEditorRender();
     return;
   }
   const text = ta.value || "";
@@ -5302,6 +5367,7 @@ function vscodeFindComputeMatches(jumpNearest = false) {
   }
   if (!_vscodeFindState.matches.length) {
     if (cntEl) cntEl.textContent = "0/0";
+    vscodeSyncEditorRender();
     return;
   }
   if (jumpNearest) {
@@ -5309,8 +5375,9 @@ function vscodeFindComputeMatches(jumpNearest = false) {
     const foundIdx = _vscodeFindState.matches.findIndex((m) => m.start >= cur);
     _vscodeFindState.idx = foundIdx >= 0 ? foundIdx : 0;
     vscodeFindSelectCurrent(false);
-  } else if (cntEl) {
-    cntEl.textContent = `${Math.max(1, _vscodeFindState.idx + 1)}/${_vscodeFindState.matches.length}`;
+  } else {
+    if (cntEl) cntEl.textContent = `${Math.max(1, _vscodeFindState.idx + 1)}/${_vscodeFindState.matches.length}`;
+    vscodeSyncEditorRender();
   }
 }
 
@@ -5320,6 +5387,7 @@ function vscodeFindSelectCurrent(focusEditor = false) {
   const total = _vscodeFindState.matches.length;
   if (!ta || !total) {
     if (cntEl) cntEl.textContent = "0/0";
+    vscodeSyncEditorRender();
     return;
   }
   const idx = ((_vscodeFindState.idx % total) + total) % total;
@@ -5331,6 +5399,7 @@ function vscodeFindSelectCurrent(focusEditor = false) {
   const lineIdx = (ta.value.slice(0, m.start).match(/\n/g) || []).length;
   const lh = Math.round((vscodeState.fontSize || 13) * 1.55);
   ta.scrollTop = Math.max(0, lineIdx * lh - Math.floor(ta.clientHeight * 0.35));
+  vscodeSyncEditorRender();
   if (typeof vscodeSyncScroll === "function") vscodeSyncScroll();
   if (focusEditor) ta.focus();
 }
@@ -5658,6 +5727,10 @@ function vscodeRenderQuickPaletteList() {
   listEl.querySelectorAll(".vscode-qp-item").forEach((el) => {
     el.addEventListener("click", () => vscodeAcceptQuickPaletteItem(Number(el.dataset.idx)));
   });
+  const activeEl = listEl.querySelector(".vscode-qp-item.active");
+  if (activeEl && typeof activeEl.scrollIntoView === "function") {
+    activeEl.scrollIntoView({ block: "nearest" });
+  }
 }
 
 async function vscodeAcceptQuickPaletteItem(idx) {
@@ -5678,6 +5751,8 @@ function vscodeWireFindAndPaletteEvents() {
   findInp?.addEventListener("input", () => vscodeFindComputeMatches(true));
   findInp?.addEventListener("keydown", (e) => {
     if (e.key === "Enter") { e.preventDefault(); vscodeFindStep(e.shiftKey ? -1 : 1); }
+    else if (e.key === "ArrowDown") { e.preventDefault(); vscodeFindStep(1); }
+    else if (e.key === "ArrowUp") { e.preventDefault(); vscodeFindStep(-1); }
     else if (e.key === "Escape") { e.preventDefault(); vscodeCloseFindBar(); }
   });
   $("#vscode-replace-input")?.addEventListener("keydown", (e) => {
