@@ -128,15 +128,9 @@ if p.is_file():
 stat = p.stat()
 
 snapshot[str(p.relative_to(folder))] = [stat.st_mtime, stat.st_size]
-
--------------------------------------------------------------
-https://github.com/letrthong/telua_work_experience.git k the clone
-https://github.com/letrthong/telua_work_experience 
-
-Git Sync Failed ❌
-✕
-TypeError: Object of type PosixPath is not JSON serializable
-
+-------------------------------------------------------------------------------
+🔧 get_telua_skill name=method_length_and_file_structure_rule.md
+[ERROR] skill lookup failed: unsupported operand type(s) for /: 'str' and 'str'
 ================================================================================
 END OF REPORT
 ================================================================================
