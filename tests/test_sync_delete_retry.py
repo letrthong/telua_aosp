@@ -102,6 +102,23 @@ class TestRecoverStaleSyncNoRecursion(unittest.TestCase):
         self.assertEqual(prog["source_statuses"].get("telua_cli_ref"), ms.SOURCE_SYNC_READY)
         self.assertEqual(len(writes), 1, "stale IS_SYNC must be recovered exactly once, never recursively")
 
+    def test_get_skill_content_accepts_str_source_dir(self):
+        import tempfile
+        from pathlib import Path
+        from unittest.mock import patch
+        from web.ai import telua_mcp_skill as ms
+
+        with tempfile.TemporaryDirectory() as td:
+            rules = Path(td) / "rules"
+            rules.mkdir()
+            (rules / "sample_rule.md").write_text("# Sample Rule\nKeep methods short.\n", encoding="utf-8")
+            fake_sources = [{"id": "telua_skill", "name": "Telua", "dir": str(td)}]
+            with patch.object(ms, "resolve_skill_sources", return_value=fake_sources):
+                res = ms.get_skill_content("sample_rule.md")
+        self.assertIsNotNone(res)
+        self.assertEqual(res["name"], "sample_rule.md")
+        self.assertIn("Keep methods short.", res["content"])
+
 
 if __name__ == "__main__":
     unittest.main()

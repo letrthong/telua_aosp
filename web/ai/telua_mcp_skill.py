@@ -1565,7 +1565,7 @@ def get_skill_content(rel_path: str) -> Optional[dict]:
     clean_query = rel_path.strip().lstrip("/\\")
 
     for src in sources:
-        base_dir = src["dir"]
+        base_dir = Path(src["dir"])
         s_id = src["id"]
         s_name = src["name"]
 
