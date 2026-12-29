@@ -1,16 +1,12 @@
 """Logcat ADB pull & OK-vs-FAIL Drain-style diff analyzer extracted from telua_web_bugs.py."""
 
-from datetime import datetime
-import json
-import os
 import re
-import shutil
 import subprocess
-import sys
-import time
-import uuid
-from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Dict, List, Tuple
+
+# Frequency anomaly (retry storm / loop): FAIL count must be >= both thresholds vs OK baseline
+_FREQ_MIN_FAIL_COUNT = 10
+_FREQ_MIN_RATIO = 5
 
 
 def _bugs_facade():
@@ -19,11 +15,12 @@ def _bugs_facade():
     return bm
 
 
-def pull_adb_logcat_snippet(lines_limit: int = 120) -> Tuple[str, str]:
-    """Best-effort capture of recent Android logcat Error/Warning/Fatal lines via adb."""
+def pull_adb_logcat_snippet(lines_limit: int = 120, serial: str = "") -> Tuple[str, str]:
+    """Best-effort capture of recent Android logcat Error/Warning/Fatal lines via adb (optional `-s serial`)."""
+    from .dumpsys_compare import _build_adb_prefix
     try:
         res = subprocess.run(
-            ["adb", "logcat", "-d", "-v", "time", "-t", str(max(20, min(500, int(lines_limit))))],
+            [*_build_adb_prefix(serial), "logcat", "-d", "-v", "time", "-t", str(max(20, min(500, int(lines_limit))))],
             capture_output=True,
             text=True,
             errors="replace",
@@ -143,6 +140,24 @@ def analyze_logcat_diff(
         info = ok_map[sig]
         missing_in_fail.append({"sig": sig, "count": info["count"], "level": info["level"], "sample": info["sample"]})
 
+    # Frequency anomalies: same signature in both, but FAIL count spikes vs OK (retry storm / reconnect loop)
+    freq_anomalies = []
+    for sig in fail_order:
+        if sig not in ok_map:
+            continue
+        oc = ok_map[sig]["count"]
+        fc = fail_map[sig]["count"]
+        if fc >= _FREQ_MIN_FAIL_COUNT and fc >= _FREQ_MIN_RATIO * oc:
+            freq_anomalies.append({
+                "sig": sig,
+                "ok_count": oc,
+                "fail_count": fc,
+                "ratio": round(fc / max(oc, 1), 1),
+                "level": fail_map[sig]["level"],
+                "sample": fail_map[sig]["sample"],
+            })
+    freq_anomalies.sort(key=lambda e: -e["fail_count"])
+
     filter_desc = f"min_level={min_lv}"
     if tag_list:
         filter_desc += f", tags={','.join(tag_list)}"
@@ -153,7 +168,7 @@ def analyze_logcat_diff(
         "### ⚖️ Differential Logcat Summary (OK vs FAIL)",
         f"- **Filter:** `{filter_desc}`",
         f"- **Lines scanned:** OK `{ok_kept}/{ok_total}` kept · FAIL `{fail_kept}/{fail_total}` kept",
-        f"- **Findings:** `{len(only_fail_errors)}` error/warn-only in FAIL · `{len(missing_in_fail)}` expected events missing in FAIL",
+        f"- **Findings:** `{len(only_fail_errors)}` error/warn-only in FAIL · `{len(missing_in_fail)}` expected events missing in FAIL · `{len(freq_anomalies)}` frequency anomalies",
         "",
         "#### 🔴 1. New Errors / Warnings (Only in FAIL)",
     ]
@@ -171,6 +186,12 @@ def analyze_logcat_diff(
     else:
         md.append("- _(None detected under current filter)_")
 
+    if freq_anomalies:
+        md.append("")
+        md.append("#### 🟠 Frequency Anomalies (Retry Storm / Loop — count spike vs OK)")
+        for e in freq_anomalies[:cap]:
+            md.append(f"- `[{e['level']}]` OK ×{e['ok_count']} → FAIL ×{e['fail_count']} (×{e['ratio']}) `{e['sample']}`")
+
     if only_fail_other:
         md.append("")
         md.append("#### 🔵 3. Other New Events (Only in FAIL)")
@@ -184,8 +205,10 @@ def analyze_logcat_diff(
         "fail_lines_kept": fail_kept,
         "new_error_count": len(only_fail_errors),
         "missing_event_count": len(missing_in_fail),
+        "frequency_anomaly_count": len(freq_anomalies),
         "only_fail_errors": only_fail_errors[:cap],
         "missing_in_fail": missing_in_fail[:cap],
+        "frequency_anomalies": freq_anomalies[:cap],
         "markdown": "\n".join(md) + "\n",
     }
 

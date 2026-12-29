@@ -1,20 +1,27 @@
 """Flask routes for /api/bugs/* registered on bugs_bp (extracted from telua_web_bugs.py)."""
 
-from datetime import datetime
-import json
-import os
-import re
-import shutil
-import subprocess
-import sys
-import time
-import uuid
-from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Any, Dict
 
 from flask import jsonify, request
 
 from ..telua_web_bugs import bugs_bp
+
+
+def _safe_int(value: Any, default: int, lo: int, hi: int) -> int:
+    """Parse untrusted JSON/form int; fall back to default and clamp (avoid HTTP 500 on bad input)."""
+    try:
+        v = int(float(value)) if value not in (None, "") else default
+    except (TypeError, ValueError):
+        v = default
+    return max(lo, min(hi, v))
+
+
+def _safe_float(value: Any, default: float, lo: float, hi: float) -> float:
+    try:
+        v = float(value) if value not in (None, "") else default
+    except (TypeError, ValueError):
+        v = default
+    return max(lo, min(hi, v))
 
 
 def _bugs_facade():
@@ -136,8 +143,9 @@ def api_bugs_pull_logcat(slug: str):
     _bm = _bugs_facade()
     pull_adb_logcat_snippet = _bm.pull_adb_logcat_snippet
     data = request.get_json(silent=True) or {}
-    lines_limit = int(data.get("lines") or 120)
-    snippet, err = pull_adb_logcat_snippet(lines_limit=lines_limit)
+    lines_limit = _safe_int(data.get("lines"), 120, 20, 500)
+    serial = str(data.get("serial") or "").strip()
+    snippet, err = pull_adb_logcat_snippet(lines_limit=lines_limit, serial=serial)
     if err:
         return jsonify({"ok": False, "error": err}), 400
     return jsonify({"ok": True, "logcat": snippet})
@@ -207,4 +215,139 @@ def api_bugs_compare_logcat(slug: str):
             return jsonify({"ok": False, "error": err}), 400
 
     return jsonify({"ok": True, "diff": diff_res, "bug": updated_bug})
+
+
+@bugs_bp.get("/api/bugs/dumpsys/presets")
+def api_bugs_dumpsys_presets():
+    """Return read-only presets parsed from const_dumpsys.config, const_car.config, const_multi_cli.config."""
+    _bm = _bugs_facade()
+    load_dumpsys_presets = _bm.load_dumpsys_presets
+    repo_root = _bm._repo_root()
+    return jsonify(load_dumpsys_presets(repo_root))
+
+
+@bugs_bp.post("/api/bugs/dumpsys/capture")
+def api_bugs_dumpsys_capture():
+    """Step 1 / Step 3 helper: capture `adb shell dumpsys <target>` from connected DUT."""
+    _bm = _bugs_facade()
+    capture_adb_dumpsys = _bm.capture_adb_dumpsys
+    data = request.get_json(silent=True) or {}
+    target = str(data.get("target") or "").strip()
+    serial = str(data.get("serial") or "").strip()
+    timeout_s = _safe_int(data.get("timeout_s"), 15, 3, 60)
+    text, err = capture_adb_dumpsys(target=target, serial=serial, timeout_s=timeout_s)
+    if err:
+        return jsonify({"ok": False, "error": err}), 400
+    return jsonify({
+        "ok": True,
+        "target": target,
+        "text": text,
+        "line_count": len(text.splitlines()),
+    })
+
+
+@bugs_bp.post("/api/bugs/dumpsys/run-step")
+def api_bugs_dumpsys_run_step():
+    """Step 2 helper: execute an allowlisted ADB trigger command on DUT between BEFORE & AFTER dumps."""
+    _bm = _bugs_facade()
+    run_adb_step_cmd = _bm.run_adb_step_cmd
+    data = request.get_json(silent=True) or {}
+    step_cmd = str(data.get("step_cmd") or "").strip()
+    serial = str(data.get("serial") or "").strip()
+    wait_s = _safe_float(data.get("wait_s"), 1.0, 0.0, 15.0)
+    timeout_s = _safe_int(data.get("timeout_s"), 30, 3, 90)
+    res = run_adb_step_cmd(remote_cmd=step_cmd, serial=serial, wait_s=wait_s, timeout_s=timeout_s)
+    status = 200 if res.get("ok") else 400
+    return jsonify({"ok": bool(res.get("ok")), "step_result": res, "error": res.get("error", "")}), status
+
+
+@bugs_bp.post("/api/bugs/<slug>/compare-dumpsys")
+def api_bugs_compare_dumpsys(slug: str):
+    """Compare dumpsys BEFORE vs AFTER (manual/offline OR auto 3-step via ADB)
+    and optionally append compact diff markdown to `evidence` or `verify`.
+    """
+    _bm = _bugs_facade()
+    diff_dumpsys = _bm.diff_dumpsys
+    run_3step_dumpsys_compare = _bm.run_3step_dumpsys_compare
+    read_bug = _bm.read_bug
+    update_bug_artifact = _bm.update_bug_artifact
+
+    is_scratch = slug == "_scratch"
+    bug = None if is_scratch else read_bug(slug)
+    if not is_scratch and not bug:
+        return jsonify({"ok": False, "error": f"Bug '{slug}' not found."}), 404
+
+    if request.files:
+        bf = request.files.get("before_file")
+        af = request.files.get("after_file")
+        before_text = bf.read().decode("utf-8", errors="replace") if bf else ""
+        after_text = af.read().decode("utf-8", errors="replace") if af else ""
+        mode = "manual"
+        target = str(request.form.get("target") or "").strip()
+        step_cmd = ""
+        serial = ""
+        section = str(request.form.get("section") or "").strip()
+        normalize = str(request.form.get("normalize", "1")).lower() not in ("0", "false", "no")
+        wait_s = 1.5
+        append_stage = str(request.form.get("append_stage") or "").strip().lower()
+    else:
+        data = request.get_json(silent=True) or {}
+        mode = str(data.get("mode") or "manual").strip().lower()
+        target = str(data.get("target") or "").strip()
+        step_cmd = str(data.get("step_cmd") or "").strip()
+        serial = str(data.get("serial") or "").strip()
+        section = str(data.get("section") or "").strip()
+        normalize = bool(data.get("normalize", True))
+        wait_s = _safe_float(data.get("wait_s"), 1.5, 0.0, 15.0)
+        before_text = str(data.get("before_text") or "")
+        after_text = str(data.get("after_text") or "")
+        append_stage = str(data.get("append_stage") or "").strip().lower()
+        if not append_stage and data.get("append_to_evidence"):
+            append_stage = "evidence"
+
+    step_result = None
+    if mode == "auto_3step":
+        run_res = run_3step_dumpsys_compare(
+            target=target,
+            step_cmd=step_cmd,
+            serial=serial,
+            section=section,
+            normalize=normalize,
+            wait_s=wait_s,
+        )
+        if not run_res.get("ok"):
+            return jsonify(run_res), 400
+        before_text = run_res.get("before_text", "")
+        after_text = run_res.get("after_text", "")
+        step_result = run_res.get("step_result")
+        diff_res = run_res.get("diff") or {}
+    else:
+        if not before_text.strip() and not after_text.strip():
+            return jsonify({"ok": False, "error": "Provide BEFORE and AFTER dumpsys snapshots first."}), 400
+        diff_res = diff_dumpsys(
+            before_text=before_text,
+            after_text=after_text,
+            section=section,
+            normalize=normalize,
+            target=target,
+        )
+
+    updated_bug = bug
+    if append_stage in ("evidence", "verify") and bug is not None:
+        cur_md = (bug.get("artifacts", {}).get(append_stage) or "").rstrip()
+        md_snippet = diff_res.get("markdown") or ""
+        if step_cmd and mode == "auto_3step":
+            md_snippet = f"- **Step 2 Trigger:** `{step_cmd}`\n{md_snippet}"
+        new_md = f"{cur_md}\n\n{md_snippet}" if cur_md else md_snippet
+        updated_bug, err = update_bug_artifact(slug, append_stage, content=new_md)
+        if err:
+            return jsonify({"ok": False, "error": err}), 400
+
+    payload: Dict[str, Any] = {"ok": True, "diff": diff_res, "bug": updated_bug}
+    if mode == "auto_3step":
+        payload["before_text"] = before_text
+        payload["after_text"] = after_text
+        payload["step_result"] = step_result
+    return jsonify(payload)
+
 

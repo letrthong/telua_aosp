@@ -82,8 +82,26 @@ class TestBugsTab(unittest.TestCase):
                 self.assertEqual(r_tog.get_json()["bug"]["meta"]["tasks_done"], 1)
                 self.assertEqual(r_tog.get_json()["bug"]["meta"]["tasks_total"], 2)
 
-                # 6. Mark Stage 05 approved then Re-open
-                self.client.post(f"/api/bugs/{slug}/artifact", json={"stage": "verify", "content": "PASS", "stage_state": "approved"})
+                # 6. Backend stage gating: cannot approve out of order
+                r_skip = self.client.post(f"/api/bugs/{slug}/artifact", json={"stage": "verify", "content": "PASS", "stage_state": "approved"})
+                self.assertEqual(r_skip.status_code, 400)
+                self.assertIn("previous stage", r_skip.get_json()["error"])
+
+                # Approve all stages in order, then Re-open Stage 05
+                for st_name in ("evidence", "triage", "root_cause", "fix", "verify"):
+                    payload = {"stage": st_name, "stage_state": "approved"}
+                    if st_name != "fix":
+                        payload["content"] = f"# {st_name} OK\n"
+                    r_ap = self.client.post(f"/api/bugs/{slug}/artifact", json=payload)
+                    self.assertEqual(r_ap.status_code, 200, r_ap.get_data(as_text=True))
+
+                # Approved stages are read-only on the backend too
+                r_ro = self.client.post(f"/api/bugs/{slug}/artifact", json={"stage": "evidence", "content": "tampered"})
+                self.assertEqual(r_ro.status_code, 400)
+                self.assertIn("read-only", r_ro.get_json()["error"])
+                r_tog_ro = self.client.post(f"/api/bugs/{slug}/toggle-task", json={"index": 1, "done": True})
+                self.assertEqual(r_tog_ro.status_code, 400)
+
                 r_re = self.client.post(f"/api/bugs/{slug}/reopen")
                 self.assertEqual(r_re.status_code, 200)
                 self.assertEqual(r_re.get_json()["bug"]["meta"]["stages"]["verify"], "active")

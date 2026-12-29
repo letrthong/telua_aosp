@@ -66,6 +66,26 @@ function _wireBugsEvents() {
     }
     openBugsCompareLogcatModal();
   });
+  $("#btn-bugs-dumpsys-compare-top")?.addEventListener("click", openBugsDumpsysCompareModal);
+  $("#btn-bugs-ds-close")?.addEventListener("click", () => $("#modal-bugs-compare-dumpsys")?.classList.add("hidden"));
+  $("#btn-bugs-ds-cancel")?.addEventListener("click", () => $("#modal-bugs-compare-dumpsys")?.classList.add("hidden"));
+  $("#btn-bugs-ds-cap-before")?.addEventListener("click", () => captureBugsDumpsysSide("before"));
+  $("#btn-bugs-ds-cap-after")?.addEventListener("click", () => captureBugsDumpsysSide("after"));
+  $("#btn-bugs-ds-run-step")?.addEventListener("click", runBugsDumpsysStep2);
+  $("#btn-bugs-ds-compare")?.addEventListener("click", () => submitBugsDumpsysCompare("manual", ""));
+  $("#btn-bugs-ds-auto3")?.addEventListener("click", () => submitBugsDumpsysCompare("auto_3step", ""));
+  $("#btn-bugs-ds-append-ev")?.addEventListener("click", () => submitBugsDumpsysCompare("manual", "evidence"));
+  $("#btn-bugs-ds-append-ver")?.addEventListener("click", () => submitBugsDumpsysCompare("manual", "verify"));
+  $("#bugs-ds-before-file")?.addEventListener("change", (e) => _loadDumpsysFileInto(e, "before"));
+  $("#bugs-ds-after-file")?.addEventListener("change", (e) => _loadDumpsysFileInto(e, "after"));
+  $("#bugs-ds-target-preset")?.addEventListener("change", (e) => {
+    const val = e.target.value;
+    if (val && $("#bugs-ds-target")) $("#bugs-ds-target").value = val;
+  });
+  $("#bugs-ds-step-preset")?.addEventListener("change", (e) => {
+    const val = e.target.value;
+    if (val && $("#bugs-ds-step-cmd")) $("#bugs-ds-step-cmd").value = val;
+  });
   $("#btn-bugs-new-close")?.addEventListener("click", () => $("#modal-bugs-new")?.classList.add("hidden"));
   $("#btn-bugs-new-cancel")?.addEventListener("click", () => $("#modal-bugs-new")?.classList.add("hidden"));
   $("#btn-bugs-new-submit")?.addEventListener("click", submitNewBugModal);
@@ -762,6 +782,265 @@ async function pullAdbLogcatIntoEvidence() {
     toast("Pull Logcat Failed", err.message, "err", 4500);
   } finally {
     if (btn) { btn.disabled = false; btn.textContent = "📱 Pull ADB Logcat"; }
+  }
+}
+
+/* ============================================================================
+   3-Step Dumpsys Compare Modal (Step 1 Dump -> Step 2 Action -> Step 3 Dump & Diff)
+   ============================================================================ */
+
+function openBugsDumpsysCompareModal() {
+  const hasBug = Boolean(_bugsCurrent?.meta?.slug);
+  const evBtn = $("#btn-bugs-ds-append-ev");
+  const verBtn = $("#btn-bugs-ds-append-ver");
+  if (evBtn) evBtn.disabled = !hasBug;
+  if (verBtn) verBtn.disabled = !hasBug;
+  $("#modal-bugs-compare-dumpsys")?.classList.remove("hidden");
+  loadBugsDumpsysPresets();
+  setTimeout(() => $("#bugs-ds-target")?.focus(), 40);
+}
+
+async function loadBugsDumpsysPresets() {
+  try {
+    const res = await api("/api/bugs/dumpsys/presets", { cache: "no-store" });
+    const tSel = $("#bugs-ds-target-preset");
+    if (tSel && Array.isArray(res?.dumpsys_targets)) {
+      const prev = tSel.value;
+      tSel.innerHTML = `<option value="">— Select preset —</option>` + res.dumpsys_targets.map(
+        p => `<option value="${esc(p.target)}">${esc(p.label)}</option>`
+      ).join("");
+      if (prev) tSel.value = prev;
+    }
+    const sSel = $("#bugs-ds-step-preset");
+    if (sSel && Array.isArray(res?.step2_presets)) {
+      const prevS = sSel.value;
+      sSel.innerHTML = `<option value="">— Step 2 Preset (car / multi) —</option>` + res.step2_presets.map(
+        p => `<option value="${esc(p.cmd)}">${esc(p.label)}</option>`
+      ).join("");
+      if (prevS) sSel.value = prevS;
+    }
+  } catch {
+    // Non-blocking: user can still type target/command manually
+  }
+}
+
+async function _loadDumpsysFileInto(e, side) {
+  const f = e.target.files?.[0];
+  if (!f) return;
+  try {
+    const txt = await f.text();
+    const ta = $(side === "before" ? "#bugs-ds-before" : "#bugs-ds-after");
+    const meta = $(side === "before" ? "#bugs-ds-before-meta" : "#bugs-ds-after-meta");
+    if (ta) ta.value = txt;
+    if (meta) meta.textContent = `(${txt.split(/\r?\n/).length} lines · ${f.name})`;
+    toast("Dumpsys Loaded 📂", `Loaded ${f.name} into ${side.toUpperCase()}.`, "ok", 2500);
+  } catch (err) {
+    toast("Load File Failed", err.message, "err");
+  } finally {
+    e.target.value = "";
+  }
+}
+
+async function captureBugsDumpsysSide(side) {
+  const target = ($("#bugs-ds-target")?.value || "").trim();
+  const serial = ($("#bugs-ds-serial")?.value || "").trim();
+  if (!target) {
+    toast("Dumpsys Target Required", "Enter a dumpsys target (e.g. power, audio, car_service).", "warn", 2800);
+    $("#bugs-ds-target")?.focus();
+    return;
+  }
+  const btn = $(side === "before" ? "#btn-bugs-ds-cap-before" : "#btn-bugs-ds-cap-after");
+  const orig = btn?.textContent || "";
+  if (btn) { btn.disabled = true; btn.textContent = "⏳ Capturing…"; }
+  try {
+    const res = await api("/api/bugs/dumpsys/capture", {
+      method: "POST",
+      body: JSON.stringify({ target, serial }),
+    });
+    const ta = $(side === "before" ? "#bugs-ds-before" : "#bugs-ds-after");
+    const meta = $(side === "before" ? "#bugs-ds-before-meta" : "#bugs-ds-after-meta");
+    if (ta) ta.value = res.text || "";
+    if (meta) meta.textContent = `(${res.line_count || 0} lines · ${new Date().toTimeString().slice(0, 8)})`;
+    toast(`Step ${side === "before" ? "1" : "3"} Captured 📸`, `Captured ${res.line_count || 0} line(s) from dumpsys ${target}.`, "ok", 2800);
+    // Auto-compare right away when Step 3 finishes and Step 1 already has data
+    if (side === "after" && ($("#bugs-ds-before")?.value || "").trim()) {
+      await submitBugsDumpsysCompare("manual", "");
+    }
+  } catch (err) {
+    toast("Capture Dumpsys Failed ❌", err.message, "err", 4500);
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = orig; }
+  }
+}
+
+async function runBugsDumpsysStep2() {
+  const stepCmd = ($("#bugs-ds-step-cmd")?.value || "").trim();
+  const serial = ($("#bugs-ds-serial")?.value || "").trim();
+  const waitS = parseFloat($("#bugs-ds-wait")?.value || "1.5") || 0;
+  const stEl = $("#bugs-ds-step-status");
+  if (!stepCmd) {
+    if (stEl) stEl.textContent = "ℹ️ No ADB command — perform manual action on DUT, then click Capture AFTER.";
+    toast("Step 2 Manual Mode", "No ADB command entered — perform your action on DUT, then capture Step 3.", "info", 3200);
+    return;
+  }
+  const btn = $("#btn-bugs-ds-run-step");
+  if (btn) { btn.disabled = true; btn.textContent = "⏳ Running…"; }
+  if (stEl) stEl.textContent = "⏳ Running Step 2 trigger…";
+  try {
+    const res = await api("/api/bugs/dumpsys/run-step", {
+      method: "POST",
+      body: JSON.stringify({ step_cmd: stepCmd, serial, wait_s: waitS }),
+    });
+    const sr = res.step_result || {};
+    if (stEl) stEl.textContent = `✅ exit=${sr.exit_code ?? 0} (${sr.elapsed_ms ?? 0}ms)${sr.stdout ? " · " + sr.stdout.slice(0, 80) : ""}`;
+    toast("Step 2 Trigger Done ▶", `Completed in ${sr.elapsed_ms ?? 0}ms. Now capture Step 3 AFTER.`, "ok", 3000);
+  } catch (err) {
+    if (stEl) stEl.textContent = `❌ ${err.message}`;
+    toast("Step 2 Failed ❌", err.message, "err", 4500);
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = "▶ Run Step 2"; }
+  }
+}
+
+function _renderDumpsysDiffResult(d) {
+  const view = $("#bugs-ds-diff-view");
+  const stats = $("#bugs-ds-diff-stats");
+  const banner = $("#bugs-ds-leak-banner");
+  if (!d) return;
+
+  if (stats) {
+    const secNote = d.section ? ` · section="${d.section}"` : "";
+    stats.textContent = `BEFORE ${d.before_lines || 0}L → AFTER ${d.after_lines || 0}L · +${d.added_count || 0} / -${d.removed_count || 0}${secNote}`;
+  }
+
+  if (banner) {
+    const leaks = Array.isArray(d.leak_warnings) ? d.leak_warnings : [];
+    const deltas = Array.isArray(d.counter_deltas) ? d.counter_deltas : [];
+    if (leaks.length) {
+      banner.classList.remove("hidden");
+      banner.style.borderColor = "rgba(248,81,73,0.55)";
+      banner.style.background = "rgba(248,81,73,0.12)";
+      banner.innerHTML = `<b>⚠️ Potential State / Resource Leak (after &gt; before):</b> ` +
+        leaks.map(w => `<code style="margin-right:8px;">${esc(w.label)}: ${w.before} → ${w.after} (+${w.delta})</code>`).join("");
+    } else if (deltas.length) {
+      banner.classList.remove("hidden");
+      banner.style.borderColor = "rgba(56,139,253,0.45)";
+      banner.style.background = "rgba(56,139,253,0.08)";
+      banner.innerHTML = `<b>📊 Counter Deltas:</b> ` +
+        deltas.map(c => `<code style="margin-right:8px;">${esc(c.label)}: ${c.before} → ${c.after} (${c.delta > 0 ? "+" : ""}${c.delta})</code>`).join("");
+    } else {
+      banner.classList.add("hidden");
+      banner.innerHTML = "";
+    }
+  }
+
+  if (!view) return;
+  if (d.identical) {
+    const secWarn = (d.section && (!d.section_found_before || !d.section_found_after))
+      ? `\n⚠️ Section "${d.section}" found: BEFORE=${d.section_found_before}, AFTER=${d.section_found_after}`
+      : "";
+    view.innerHTML = `<span style="color:#3fb950;">✅ No state difference detected (BEFORE and AFTER match).</span>${esc(secWarn)}`;
+    return;
+  }
+
+  const lines = Array.isArray(d.diff_lines) ? d.diff_lines : [];
+  view.innerHTML = lines.map(ln => {
+    let style = "display:block;padding:0 4px;";
+    if (ln.startsWith("+++") || ln.startsWith("---")) {
+      style += "color:var(--muted);font-weight:600;";
+    } else if (ln.startsWith("@@")) {
+      style += "color:#58a6ff;background:rgba(56,139,253,0.1);";
+    } else if (ln.startsWith("+")) {
+      style += "color:#3fb950;background:rgba(63,185,80,0.12);";
+    } else if (ln.startsWith("-")) {
+      style += "color:#f85149;background:rgba(248,81,73,0.12);";
+    }
+    return `<span style="${style}">${esc(ln)}</span>`;
+  }).join("");
+}
+
+async function submitBugsDumpsysCompare(mode = "manual", appendStage = "") {
+  const slug = _bugsCurrent?.meta?.slug || "_scratch";
+  if (appendStage && slug === "_scratch") {
+    toast("No Bug Selected", "Select or create a Bug workspace to append diff.", "warn", 3000);
+    return;
+  }
+  const target = ($("#bugs-ds-target")?.value || "").trim();
+  const section = ($("#bugs-ds-section")?.value || "").trim();
+  const serial = ($("#bugs-ds-serial")?.value || "").trim();
+  const stepCmd = ($("#bugs-ds-step-cmd")?.value || "").trim();
+  const waitS = parseFloat($("#bugs-ds-wait")?.value || "1.5") || 0;
+  const normalize = Boolean($("#bugs-ds-normalize")?.checked);
+  const beforeText = $("#bugs-ds-before")?.value || "";
+  const afterText = $("#bugs-ds-after")?.value || "";
+
+  if (mode === "auto_3step" && !target) {
+    toast("Dumpsys Target Required", "Enter a dumpsys target before running Auto 3-Step.", "warn", 2800);
+    return;
+  }
+  if (mode !== "auto_3step" && !beforeText.trim() && !afterText.trim()) {
+    toast("Snapshots Empty", "Capture or paste BEFORE and AFTER dumpsys first.", "warn", 2800);
+    return;
+  }
+
+  const btnId = mode === "auto_3step"
+    ? "#btn-bugs-ds-auto3"
+    : (appendStage === "evidence" ? "#btn-bugs-ds-append-ev" : (appendStage === "verify" ? "#btn-bugs-ds-append-ver" : "#btn-bugs-ds-compare"));
+  const btn = $(btnId);
+  const orig = btn?.textContent || "";
+  if (btn) { btn.disabled = true; btn.textContent = mode === "auto_3step" ? "⏳ Running 1→2→3…" : "⏳ Comparing…"; }
+
+  try {
+    const res = await api(`/api/bugs/${encodeURIComponent(slug)}/compare-dumpsys`, {
+      method: "POST",
+      body: JSON.stringify({
+        mode,
+        target,
+        step_cmd: stepCmd,
+        serial,
+        section,
+        normalize,
+        wait_s: waitS,
+        before_text: beforeText,
+        after_text: afterText,
+        append_stage: appendStage,
+      }),
+    });
+    if (mode === "auto_3step") {
+      if ($("#bugs-ds-before")) $("#bugs-ds-before").value = res.before_text || "";
+      if ($("#bugs-ds-after")) $("#bugs-ds-after").value = res.after_text || "";
+      if ($("#bugs-ds-before-meta")) $("#bugs-ds-before-meta").textContent = `(${(res.before_text || "").split(/\r?\n/).length} lines)`;
+      if ($("#bugs-ds-after-meta")) $("#bugs-ds-after-meta").textContent = `(${(res.after_text || "").split(/\r?\n/).length} lines)`;
+      const sr = res.step_result || {};
+      if ($("#bugs-ds-step-status")) {
+        $("#bugs-ds-step-status").textContent = sr.ok
+          ? `✅ Step 2 exit=${sr.exit_code ?? 0} (${sr.elapsed_ms ?? 0}ms)`
+          : `⚠️ Step 2 exit=${sr.exit_code ?? -1}: ${sr.error || ""}`;
+      }
+    }
+    _renderDumpsysDiffResult(res.diff);
+
+    if (appendStage && res.bug) {
+      _bugsCurrent = res.bug;
+      _bugsSelectedStage = appendStage;
+      renderBugsAll();
+      toast("Dumpsys Diff Saved 📎", `Appended compact diff to ${appendStage}.md.`, "ok", 3500);
+    } else {
+      const d = res.diff || {};
+      const leakCnt = (d.leak_warnings || []).length;
+      toast(
+        leakCnt ? "State Leak Warning ⚠️" : "Dumpsys Diff Ready ⚖️",
+        d.identical
+          ? "BEFORE and AFTER match (no state diff)."
+          : `+${d.added_count || 0} / -${d.removed_count || 0} changed line(s)${leakCnt ? ` · ${leakCnt} leak warning(s)` : ""}.`,
+        leakCnt ? "warn" : "ok",
+        3800,
+      );
+    }
+  } catch (err) {
+    toast("Dumpsys Compare Failed ❌", err.message, "err", 5000);
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = orig; }
   }
 }
 

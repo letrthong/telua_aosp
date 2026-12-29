@@ -14,6 +14,17 @@
 
 Combining **`ShellCommand` (or `dumpsys activity service` for regular APK Services)** + **`adb logcat`** + **`dumpsys` Before vs After diff** mirrors how a senior AOSP developer actually debugs on device, while producing deterministic, machine-verifiable PASS/FAIL evidence.
 
+### 1.1 Where Option 1 Fits in the Android / AAOS Test Pyramid (`UTS` · `Integration` · `VTS` · `CTS`)
+
+| Test Layer | Runner / Tools | Scope | Strengths | Blind Spots |
+|---|---|---|---|---|
+| **UT / UTS** *(Unit Test Suite)* | `atest <ModuleTest>` (JUnit, Mockito, Robolectric, GTest) | Single class / method logic (host or device) | Very fast (seconds), high branch coverage | Relies on mocks — misses real Binder IPC, SELinux, concurrency timing, and HAL/state leaks |
+| **On-Device Integration & Repro** *(This Design — 3-Tier)* | `repro_runner.py` (`cmd car_service`, `am instrument`, `ShellCommand`/`dump` + `logcat -T` + `dumpsys` diff) | Deployed OEM Service / APK on real DUT | Catches real concurrency, Binder/Parcelable, SELinux, VHAL sync & state leaks with deterministic PASS/FAIL | Requires a connected DUT / emulator (`userdebug`/`eng` for Tier 3) |
+| **VTS** *(Vendor Test Suite)* | `vts-tradefed` / `atest VtsHal...` | Framework ↔ Vendor HAL / VHAL / AIDL / Kernel contract (Treble) | Verifies HAL/AIDL interface compliance | Does not test OEM app/service business logic |
+| **CTS** *(Compatibility Test Suite)* | `cts-tradefed` / `atest Cts...` (e.g. `CtsCarTestCases`) | Google mandatory Android/AAOS CDD compatibility (GMS/GAS cert) | Enforces standard public API & OS behavior | Heavy runtime; does not cover proprietary OEM services or internal bug repros |
+
+**Takeaway:** Option 1 fills the exact gap between **UTS** (fast mocked logic) and **VTS/CTS** (heavy platform compliance) — giving developers and the AI Agent a fast, repeatable **OEM Service/APK integration & bug-verification layer** on real hardware.
+
 ---
 
 ## 2. Closed-Loop Workflow (Developer & AI Agent)
@@ -38,28 +49,35 @@ Combining **`ShellCommand` (or `dumpsys activity service` for regular APK Servic
 
 ---
 
-## 3. Android-Side `ShellCommand` & Trigger Patterns
+## 3. 3-Tier Trigger Strategy (Zero-Touch First)
 
-### 3.1 Built-in & Custom Trigger Patterns
-1. **System Service (`ServiceManager`)**:
-   ```bash
-   adb shell cmd <service> <action> [args...]
-   ```
-2. **Regular APK Service (no `addService` / no SELinux changes needed)**:
-   ```bash
-   adb shell dumpsys activity service <pkg>/<ServiceClass> <action> [args...]
-   ```
-3. **AAOS Built-in Triggers (zero APK changes)**:
+Prefer the least-invasive trigger tier so production APKs stay clean for Gerrit review:
+
+| Tier | Mechanism | Best For | Production APK Impact |
+|---|---|---|---|
+| **Tier 1 — Zero-Touch OS/AAOS** | `cmd car_service inject-vhal-event`, `inject-key`, `am broadcast`, `cmd audio`, `cmd power` | Bugs reproducible via VHAL, key events, power state, or broadcast | **0 lines changed** |
+| **Tier 2 — Sidecar `am instrument` (Binder/AIDL Test APK)** | Separate `android_test` APK binding directly to the real service on DUT (`CountDownLatch(1)` for sequential/concurrent calls + real callback asserts) | Binder IPC, Parcelable, SELinux permission, multi-client concurrency, async callbacks | **0 debug code in production APK** (clean Gerrit review + CI-reusable) |
+| **Tier 3 — `ShellCommand` / `Service.dump()` (Fault Injection)** | Guarded `Build.IS_DEBUGGABLE` hook inside the service | Internal-only states unreachable externally (simulated HAL timeout, forced reconnect, rare state-machine transitions) | Guarded debug hook only on `userdebug`/`eng` |
+
+### 3.1 Trigger Command Examples
+1. **Tier 1 — AAOS Built-in Triggers**:
    ```bash
    adb shell cmd car_service inject-vhal-event <propId> <value>
    adb shell cmd car_service inject-key <keycode>
+   adb shell am broadcast -a <ACTION> --es key val
    ```
-4. **2-Event Sequential Repro (controlled delay)**:
+2. **Tier 2 — Sidecar Instrumentation Test APK (real Binder/AIDL + concurrency)**:
+   ```bash
+   adb shell am instrument -w -e class <pkg>.<TestClass>#<testMethod> <test_pkg>/androidx.test.runner.AndroidJUnitRunner
+   ```
+3. **Tier 3 — System Service (`ServiceManager`) / Regular APK `Service.dump()`**:
+   ```bash
+   adb shell cmd <service> <action> [args...]
+   adb shell dumpsys activity service <pkg>/<ServiceClass> <action> [args...]
+   ```
+4. **2-Event Sequential / Concurrent Repro**:
    ```bash
    adb shell "cmd <svc> event-a && sleep 0.2 && cmd <svc> event-b"
-   ```
-5. **2-Event Concurrent Repro (race condition / deadlock)**:
-   ```bash
    adb shell "cmd <svc> event-a & cmd <svc> event-b & wait"
    ```
 
@@ -97,23 +115,48 @@ When a target Service/APK does not yet expose a trigger command, the AI Agent ca
 
 ---
 
-## 4. Proposed Architecture in `web/ai/bugs/`
+## 4. Architecture in `web/ai/bugs/`
 
-### 4.1 New Module: `web/ai/bugs/repro_runner.py`
+### 4.0 Module Status
+
+| Module | Status | Responsibility |
+|---|---|---|
+| `logcat_diff.py` | ✅ Implemented | `pull_adb_logcat_snippet`, OK-vs-FAIL Drain-style diff (`analyze_logcat_diff`) |
+| `dumpsys_compare.py` | ✅ Implemented | `capture_adb_dumpsys`, `run_adb_step_cmd`, `extract_dumpsys_section`, `diff_dumpsys` (normalize + counter-delta leak), `run_3step_dumpsys_compare`, `load_dumpsys_presets` |
+| `workflow.py` | ✅ Implemented | 5-stage bug workspace (`meta.json`, stage artifacts, AI tools) |
+| `routes.py` | ✅ Implemented | `/api/bugs/*` incl. `/compare-logcat`, `/compare-dumpsys`, `/dumpsys/{presets,capture,run-step}` |
+| `repro_runner.py` | ⏳ Planned (Phase 1) | Multi-signal repro: dumpsys + `logcat -T` + PID + expect/forbid → PASS/FAIL |
+
+**Dumpsys Compare UI (implemented):** Bugs tab → **⚖️ Dumpsys Compare** modal: Preset (from `config/cli/const_dumpsys.config` + optional git-ignored `config/overlay/cli/const_dumpsys.config`) → 📸 Capture BEFORE → action on DUT → 📸 Capture AFTER → diff. Step 2 ADB trigger + ⚡ Auto 1→2→3 are in a collapsed *Optional* section; Step 2 presets come from `const_car.config` and `const_multi_cli.config` / `const_my_cli.config`, filtered through `validate_step_cmd()` (host-only groups such as `remount-reboot`, `net-up`, `unittest`, `logcat-start` are excluded).
+
+> **Single source of truth:** users add new dump targets only in `const_dumpsys.config` (`DUMP_GROUP_LIST` + `DUMP_CMD_<NAME>`); both `telua dump` and the Web UI pick them up. `| grep ...` suffixes are stripped for the Web diff so raw indentation is preserved.
+
+### 4.1 New Module: `web/ai/bugs/repro_runner.py` (Phase 1)
 - **`run_bug_repro(repro_cmd, serial="", dumpsys_target="", dumpsys_section="", wait_s=3.0, expect_patterns=None, forbid_patterns=None, timeout_s=30)`**:
-  1. **Host-side security**: never run `shell=True` on the host PC; pass `["adb", *(["-s", serial] if serial else []), "shell", remote_cmd]` and validate every sub-command inside `remote_cmd` against an allowlist (`cmd `, `dumpsys `, `am broadcast `, `am start-service `, `sleep `) + `_cmd_is_blocked()`.
+  1. **Host-side security**: never run `shell=True` on the host PC; pass `["adb", *(["-s", serial] if serial else []), "shell", remote_cmd]` and validate `remote_cmd` by **reusing `validate_step_cmd()` from `dumpsys_compare.py`** (single allowlist for the whole Bugs tab).
   2. **Non-destructive logcat window**: capture DUT timestamp `ts = adb shell date +"%m-%d %H:%M:%S.000"` before firing (uses `adb logcat -d -T "$ts"` instead of `logcat -c` so live Logcat tabs are not wiped; falls back to `logcat -c` only if timestamp fails).
-  3. If `dumpsys_target` is set, capture `dumpsys_before = adb shell dumpsys <dumpsys_target>`.
+  3. If `dumpsys_target` is set, capture `dumpsys_before` via `capture_adb_dumpsys()`. If `process_name` is set, record `pid_before = adb shell pidof <process_name>`.
   4. Execute `repro_cmd` (capture `stdout`, `stderr`, `exit_code`, `elapsed_ms`).
   5. **Poll-until-match** (every `0.3s` up to `wait_s` instead of a fixed blind sleep): read `adb logcat -d -T "$ts"` (capped in memory); exit early as soon as all `expect_patterns` match or any `forbid_patterns` fire, then capture `dumpsys_after`.
-  6. Compute **`diff_dumpsys(before_text, after_text, section=dumpsys_section)`**:
-     - Optionally extract only the target section (`dumpsys_section`, e.g. `Audio Focus Stack`, `Wake Locks`) to keep diffs concise (<50 lines) for AI context.
-     - Normalize volatile tokens (timestamps, uptime ms, PIDs, hex pointers) reusing `_normalize_log_signature` patterns from `logcat_diff.py`.
-     - Return unified diff + concise summary (`added_lines`, `removed_lines`, `changed_sections`).
+  6. **Reuse `diff_dumpsys()` from `dumpsys_compare.py`** (do not re-implement): section extraction, volatile-token normalization, unified diff, counter-delta `leak_warnings`. Also compare `pid_after` vs `pid_before` — a changed PID means the Service/APK **crashed and was silently restarted** → `FAIL` even if logcat looks clean.
   7. Evaluate **PASS / FAIL Assertions**:
      - `forbid_patterns` (default: `FATAL EXCEPTION`, `ANR in`, `DeadObjectException`, `avc: denied`) → any hit marks `FAIL`.
      - `expect_patterns` (user/AI-defined regexes on `stdout` / `logcat` / `dumpsys_after`) → all must match for `PASS`.
-  8. Return structured JSON `{ok, verdict: "PASS"|"FAIL", exit_code, elapsed_ms, stdout, logcat_summary, dumpsys_diff, matched_expect, matched_forbid}`.
+  8. Return structured JSON `{ok, verdict: "PASS"|"FAIL", exit_code, elapsed_ms, stdout, logcat_summary, dumpsys_diff, leak_warnings, pid_before, pid_after, matched_expect, matched_forbid}`.
+
+### 4.1.1 Multi-Signal Verdict Matrix
+
+A single signal misses many bugs; `repro_runner.py` combines them:
+
+| Signal | Source | Catches | FAIL condition |
+|---|---|---|---|
+| Silent state leak | `diff_dumpsys` (+ section) | Leaked WakeLock, stuck audio focus, orphan Binder listener, stuck state machine — **zero log errors** | Unexpected `+` lines or `leak_warnings` not empty |
+| Hidden system error | `logcat -T` + `forbid_patterns` | `FATAL EXCEPTION`, `ANR in`, `DeadObjectException`, `avc: denied`, `Watchdog` | Any forbid match |
+| Missing transition | `expect_patterns` | TX without RX, VHAL event without `onChangeEvent` | Any expect pattern not matched within `wait_s` |
+| Silent crash-restart | `pidof` before/after | Service crashed and was auto-restarted by `am` / `init` | `pid_before != pid_after` |
+| Retry storm / frequency anomaly | `analyze_logcat_diff` count ratio | Reconnect loops, repeated timeouts | Same signature count rises sharply vs OK baseline |
+| Race amplification | Tier 2 / Tier 3 `race` / `seq` | Timing bugs reproduced deterministically | Any of the above during concurrent trigger |
+| Slow drift (Option 2) | Counter deltas over N cycles | FD / memory / Binder ref slow leak | Monotonic increase across cycles |
 
 ### 4.2 Extensions to Existing Files
 - **`web/ai/bugs/workflow.py`**:
@@ -131,7 +174,7 @@ When a target Service/APK does not yet expose a trigger command, the AI Agent ca
 ## 5. Mandatory Safety & Security Guardrails
 
 1. **Android-side Build Guard**: Any custom `ShellCommand` / `Service.dump()` debug trigger in AOSP code **must** be gated behind `Build.IS_DEBUGGABLE` (`userdebug`/`eng`) and `Binder.getCallingUid() == Process.SHELL_UID || Process.ROOT_UID`. Never ship debug triggers on `user` builds.
-2. **Host-side Command Guard**: Reuse `_cmd_is_blocked()` + strict timeout (`30s` default) in `repro_runner.py`.
+2. **Host-side Command Guard**: Reuse `validate_step_cmd()` (`dumpsys_compare.py`) + strict timeout (`30s` default) in `repro_runner.py`. The `cmd ` prefix is broad, so the guard **must also deny destructive subcommands** (e.g. `cmd package uninstall|clear|disable`, `cmd settings put|delete`, `cmd wifi`/`cmd connectivity` toggles, `cmd user remove`, `cmd role`) — see Known Gaps §6.1.
 3. **AI Auto-Fix Cap**: Limit autonomous `fix → deploy → re-verify` loops to **max 2–3 iterations**; require user **Approve & Write** on code diffs before pushing to DUT.
 4. **Zero Raw Log Bloat**: Keep captured `logcat` / `dumpsys` snapshots in memory and only persist compact diff summaries in bug artifacts.
 
@@ -139,16 +182,30 @@ When a target Service/APK does not yet expose a trigger command, the AI Agent ca
 
 ## 6. Test Plan (Before & After Implementation)
 
-- **`tests/test_bugs_repro_diff.py`** (new unit test suite, fully offline with mocked `subprocess.run`):
-  - `diff_dumpsys` normalizes volatile timestamps/PIDs/hex addresses and accurately highlights added/removed state lines (e.g. leaked WakeLock / audio focus entry).
-  - `run_bug_repro` runs `logcat -c` → `dumpsys BEFORE` → `repro_cmd` → `dumpsys AFTER` → `logcat -d` in exact order.
-  - `expect_patterns` and `forbid_patterns` produce accurate `PASS` / `FAIL` verdicts (e.g. `FATAL EXCEPTION` forces `FAIL` even when `exit_code == 0`).
+- **`tests/test_bugs_dumpsys_compare.py`** (✅ exists, offline): target/step allowlist, section extraction, normalization, counter-delta leak, 3-step call order with `shell=False`, routes, presets from real `config/cli/*.config` + overlay.
+- **`tests/test_bugs_repro_diff.py`** (Phase 1, offline with mocked `subprocess.run`):
+  - `run_bug_repro` runs in exact order: `date` (DUT timestamp) → `pidof` + `dumpsys BEFORE` → `repro_cmd` → poll `logcat -d -T <ts>` → `pidof` + `dumpsys AFTER`. **`logcat -c` is used only as fallback when the DUT timestamp cannot be read.**
+  - `expect_patterns` / `forbid_patterns` produce accurate verdicts (`FATAL EXCEPTION` forces `FAIL` even when `exit_code == 0`).
+  - PID change forces `FAIL` (silent crash-restart).
   - Blocked/destructive commands are rejected before execution.
 - Regression check: `tests/test_bugs_tab.py` + `tests/test_config_paths_sync.py`.
+
+### 6.1 Known Detector Gaps (verified by probing — fix with regression tests)
+
+| # | Module / Function | Gap (reproduced) | Required fix |
+|---|---|---|---|
+| G1 | `dumpsys_compare.detect_counter_deltas` | Counters without an inline `Label:` prefix collapse into one key (`count`), last value wins → `Listeners: count 1→5` with `Clients: count=3` reports **no leak** | Key counters by nearest parent header (e.g. `Listeners > count`) or by occurrence index |
+| G2 | `dumpsys_compare.extract_dumpsys_section` | Flat sections (header and body at the same indent) return **only the header line** | Fallback: if block has only the header, read until next blank line / divider (`****`, `---`, `===`) / next header-like line |
+| G3 | `logcat_diff.analyze_logcat_diff` | Set-based diff ignores frequency: `retry connect` ×1 (OK) vs ×50 (FAIL) reports **0 findings** | Add "frequency anomaly" section when FAIL count ≥ N× OK count (e.g. ≥5× and ≥10) |
+| G4 | `dumpsys_compare.validate_step_cmd` | `cmd ` prefix allows destructive subcommands (`cmd package uninstall`, `cmd settings put`) | Add subcommand denylist (§5, item 2) |
+| G5 | `logcat_diff.pull_adb_logcat_snippet` | No `-s <serial>` → fails with `more than one device`; inconsistent with dumpsys tool | Accept `serial` param, reuse `_build_adb_prefix()` |
+| G6 | Auto 1→2→3 (`run_3step_dumpsys_compare`) | Single signal (dumpsys only) | Superseded by `repro_runner.py` multi-signal verdict (§4.1.1) |
 
 ---
 
 ## 7. Future Roadmap (Options 2–5)
+
+**Order:** fix Known Gaps G1–G5 → Phase 1 `repro_runner.py` (closes G6) → Options below.
 
 - **Option 2 — HIL Power Relay Stress Loop**: Chain `telua_web_power_controls.py` (`ACC OFF → sleep → ACC ON → wait ADB`) + `run_bug_repro()` for 50–100 overnight cycles to catch intermittent suspend/resume bugs.
 - **Option 3 — ANR & Native Tombstone Auto-Triage**: Pull latest `/data/anr/` or `/data/tombstones/`, detect lock-inversion cycles, and correlate frames with VectorDB.

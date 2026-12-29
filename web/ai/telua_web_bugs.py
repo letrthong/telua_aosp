@@ -300,6 +300,18 @@ from .bugs.logcat_diff import (  # noqa: E402, F401
     _normalize_log_signature,
     analyze_logcat_diff,
 )
+from .bugs.dumpsys_compare import (  # noqa: E402, F401
+    validate_dumpsys_target,
+    validate_step_cmd,
+    capture_adb_dumpsys,
+    run_adb_step_cmd,
+    extract_dumpsys_section,
+    normalize_dumpsys_line,
+    detect_counter_deltas,
+    diff_dumpsys,
+    run_3step_dumpsys_compare,
+    load_dumpsys_presets,
+)
 from .bugs.workflow import (  # noqa: E402, F401
     read_bug,
     list_bugs,
@@ -326,4 +338,8 @@ from .bugs.routes import (  # noqa: E402, F401
     api_bugs_export_docs,
     api_bugs_pull_logcat,
     api_bugs_compare_logcat,
+    api_bugs_dumpsys_presets,
+    api_bugs_dumpsys_capture,
+    api_bugs_dumpsys_run_step,
+    api_bugs_compare_dumpsys,
 )

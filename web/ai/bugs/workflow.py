@@ -2,15 +2,12 @@
 
 from datetime import datetime
 import json
-import os
 import re
 import shutil
-import subprocess
-import sys
-import time
-import uuid
 from pathlib import Path
-from typing import Any, Dict, List, Optional, Tuple
+from typing import Dict, List, Optional, Tuple
+
+_DONE_STATES = ("approved", "done")
 
 
 def _bugs_facade():
@@ -82,7 +79,6 @@ def list_bugs(query: str = "", severity: str = "", include_archived: bool = Fals
             if q not in hay:
                 continue
         out.append(meta)
-    out.sort(key=lambda m: (not bool(m.get("pinned")), m.get("updated_at", "")), reverse=False)
     out.sort(key=lambda m: (1 if m.get("pinned") else 0, str(m.get("updated_at") or "")), reverse=True)
     return out
 
@@ -205,6 +201,20 @@ def update_bug_artifact(
     if not meta:
         return None, f"Bug workspace '{slug}' not found."
 
+    # Backend stage gating (mirrors UI): approved stages are read-only, and approval must follow stage order.
+    cur_state = str(meta["stages"].get(st) or "idle").lower()
+    sv_req = str(stage_state or "").strip().lower()
+    if content is not None and cur_state in _DONE_STATES:
+        return None, (
+            f"Stage '{st}' is approved (read-only). Reject back from the next stage "
+            f"(or re-open Step 05) before editing."
+        )
+    if sv_req in _DONE_STATES:
+        idx_req = VALID_BUG_STAGES.index(st)
+        pending = [p for p in VALID_BUG_STAGES[:idx_req] if str(meta["stages"].get(p) or "").lower() not in _DONE_STATES]
+        if pending:
+            return None, f"Cannot approve '{st}' before previous stage(s) are approved: {', '.join(pending)}."
+
     if content is not None:
         (bdir / STAGE_FILE_MAP[st]).write_text(str(content), encoding="utf-8")
 
@@ -298,6 +308,9 @@ def toggle_bug_fix_task(slug: str, task_index: int, done: Optional[bool] = None)
     fp = bdir / "fix.md"
     if not fp.is_file():
         return None, "fix.md not found."
+    cur_meta = _read_bug_meta(bdir)
+    if cur_meta and str(cur_meta.get("stages", {}).get("fix") or "").lower() in _DONE_STATES:
+        return None, "Stage 'fix' is approved (read-only). Reject back from the next stage before toggling tasks."
     lines = fp.read_text(encoding="utf-8", errors="replace").splitlines()
     cur = 0
     changed = False
