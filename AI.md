@@ -71,7 +71,11 @@ When assisting a developer, **ALWAYS prefer using `telua` (or `./build_apk.sh`) 
 │   │   ├── hash_store.py / sync_cleanup.py / sync_embed_window.py / mcp_git_sync.py / mcp_sync_snapshot.py
 │   │   ├── ai_agent_session.py # Session tool cache, loop breaker & New Session reset
 │   │   ├── telua_web_flow.py # Spec-Kit Flow engine (HLD/LLD Plan, Clarify A/B/C, Sphinx .rst export)
-│   │   ├── telua_web_bugs.py # 5-stage Bugs & in-memory Logcat OK-vs-FAIL diff triage + Sphinx .rst export
+│   │   ├── telua_web_bugs.py # Bugs & Logcat Triage `bugs_bp` facade & constants
+│   │   ├── bugs/             # Modular Bugs & Logcat Triage subsystem
+│   │   │   ├── logcat_diff.py # ADB logcat pull & OK-vs-FAIL Drain-style diff engine
+│   │   │   ├── workflow.py   # 5-stage triage CRUD, Sphinx `.rst` export & AI bug tools
+│   │   │   └── routes.py     # `/api/bugs/*` Flask routes registered on `bugs_bp`
 │   │   ├── ai_gerrit.py      # Remote Gerrit HTTPS client with plain multi-line .diff/.txt disk cache & pagination
 │   │   ├── code_structure_engine.py # Lexical brace-depth & AST chunker (Java/C++/Python/config + tiny-method coalescing)
 │   │   └── ai_log.py         # Auto-reopen rotating debug logger (`logs/telua_ai_debug.log`, 5 MB x 3, git-ignored)
@@ -330,6 +334,12 @@ To prevent runaway token costs and infinite agent loops:
 * **Flow · Spec-Kit (Spec-Driven Development Engine, `web/ai/telua_web_flow.py`, storage: `config/overlay/speckit/`):**
   - 7-stage SDD pipeline (`01 Constitution` → `02 Specify & Clarify` → `03 Plan` → `04 Tasks` → `05 Implement` → `06 Build & Verify` → `07 Review & Docs`) with optional shallow clone (`--depth 1`) of `github/spec-kit` into `config/overlay/speckit/upstream/`.
   - Supports creating features from IBM RTC, Current Tasks, Gerrit CL, or Custom briefs; detects mid-flight requirement changes via `spec_hash` (`⚠ Outdated`); scales to 100+ features via Full-Text Search, Status/Project filters, `⭐ Pin`, and `📦 Archive`; runs real `tel b` / `tel b -n` / `tel t` with a 3-retry AI Auto-Fix guard; and deterministically exports Markdown artifacts to Sphinx `.rst` (`<Active_Docs_Dir>/specs/<slug>.rst`) with zero LLM tokens.
+* **Bugs & Logcat Triage (`web/ai/telua_web_bugs.py`, `web/ai/bugs/`):**
+  - 5-stage triage (`01 Evidence` → `02 Triage` → `03 Root Cause` → `04 Fix & Test` → `05 Verify & Docs`), in-memory 1-file / OK-vs-FAIL Drain-style logcat diff (`bugs/logcat_diff.py`), and Sphinx `.rst` export (`bugs/workflow.py`).
+  - **Recommended Android On-Device Repro & Sync Integration Pattern (`ShellCommand` + `adb logcat`)**:
+    - For built/deployed Android services where `atest` mocks cannot catch concurrency/IPC/HAL sync bugs, combine `adb logcat -c` + deterministic triggers via **`adb shell cmd <service> <action>`** (`ShellCommand` for `ServiceManager` services) or **`adb shell dumpsys activity service <pkg>/<ServiceClass> <args>`** (`Service.dump()` for regular APK services), plus AAOS triggers (`adb shell cmd car_service inject-vhal-event / inject-key`).
+    - Supports sequential 2-event repro (`cmd <svc> event-a && sleep 0.2 && cmd <svc> event-b`) and concurrent race-condition repro (`cmd <svc> event-a & cmd <svc> event-b & wait`), feeding captured OK vs FAIL logcats straight into **🐛 Bugs → Compare Logcat**.
+    - **Security Guard**: always restrict debug trigger commands to `Build.IS_DEBUGGABLE` (`userdebug`/`eng`) and `SHELL_UID`/`ROOT_UID` so they are never exposed on `user` builds.
 * **IBM RTC (`web/ai/ai_rtc.py`) & Trello (`web/ai/ai_trello.py`):**
   - IBM RTC supports `jazz_form` (with Basic fallback), `basic`, `cookie`, and `bearer` auth, `verify_ssl` (default `True`), `only_my_items` (default `True`, cached in browser `localStorage`, pinned & highlighted at the top of **Current Tasks**), comment fetching (`rtc_get_comments`), and guarded comment posting (`allow_comment`, default `False`).
   - Trello supports board/list sync into **Current Tasks** and Read-Only guard (`allow_write`, default `False`).
