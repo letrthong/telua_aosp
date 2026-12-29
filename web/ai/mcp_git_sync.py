@@ -239,7 +239,13 @@ def sync_git_source(
                         pull_branch = ref_chk.stdout.strip().split("/", 1)[-1]
             except Exception:
                 pass
-        cmd = ["git"] + auth_args + ["-C", str(git_root), "pull", "--ff-only"]
+        # Always disable pull.rebase (overrides user's global pull.rebase=true which fails
+        # on unstaged changes) and ignore filemode bits (VMware /mnt/hgfs & WSL mark files 0777).
+        cmd = (
+            ["git", "-c", "core.fileMode=false", "-c", "pull.rebase=false"]
+            + auth_args
+            + ["-C", str(git_root), "pull", "--no-rebase", "--ff-only"]
+        )
         if pull_branch:
             cmd.extend(["origin", pull_branch])
     else:

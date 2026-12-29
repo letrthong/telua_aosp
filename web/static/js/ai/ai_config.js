@@ -606,17 +606,27 @@
     }
   }
 
+  function _setGuardrailSelect(sel, val, labelSuffix) {
+    if (!sel || val === undefined || val === null || val === "") return;
+    const strVal = String(val);
+    const exists = Array.from(sel.options || []).some(o => o.value === strVal);
+    if (!exists) {
+      const opt = document.createElement("option");
+      opt.value = strVal;
+      opt.textContent = `${Number(val).toLocaleString()} ${labelSuffix} (Saved)`;
+      sel.insertBefore(opt, sel.firstChild);
+    }
+    sel.value = strVal;
+  }
+
   async function loadAIGuardrails() {
     try {
       const res = await api("/api/ai/guardrails");
       if (res && res.guardrails) {
         const g = res.guardrails;
-        const iterSel = $("#ai-guard-max-iter");
-        if (iterSel && g.max_iterations) iterSel.value = String(g.max_iterations);
-        const linesSel = $("#ai-guard-max-lines");
-        if (linesSel && g.max_lines_per_read) linesSel.value = String(g.max_lines_per_read);
-        const charsSel = $("#ai-guard-max-chars");
-        if (charsSel && g.max_tool_output_chars) charsSel.value = String(g.max_tool_output_chars);
+        _setGuardrailSelect($("#ai-guard-max-iter"), g.max_iterations, "turns");
+        _setGuardrailSelect($("#ai-guard-max-lines"), g.max_lines_per_read, "lines / read");
+        _setGuardrailSelect($("#ai-guard-max-chars"), g.max_tool_output_chars, "chars");
         const loopCb = $("#ai-guard-loop-breaker");
         if (loopCb && g.loop_breaker_enabled !== undefined) loopCb.checked = Boolean(g.loop_breaker_enabled);
         const privRagCb = $("#ai-guard-allow-private-rag");

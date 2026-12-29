@@ -119,6 +119,38 @@ class TestRecoverStaleSyncNoRecursion(unittest.TestCase):
         self.assertEqual(res["name"], "sample_rule.md")
         self.assertIn("Keep methods short.", res["content"])
 
+    def test_git_pull_disables_rebase_and_filemode(self):
+        import tempfile
+        from pathlib import Path
+        from types import SimpleNamespace
+        from unittest.mock import patch
+        from web.ai import mcp_git_sync as mgs
+
+        captured = []
+
+        def _fake_run(cmd, **kw):
+            captured.append(list(cmd))
+            return SimpleNamespace(returncode=0, stdout="Already up to date.\n", stderr="")
+
+        with tempfile.TemporaryDirectory() as td:
+            repo = Path(td) / "telua_skill"
+            sub = repo / "Java_Android"
+            (repo / ".git").mkdir(parents=True)
+            sub.mkdir(parents=True)
+            with patch.object(mgs, "get_github_token", return_value=("", "none")), \
+                 patch.object(mgs.subprocess, "run", side_effect=_fake_run):
+                ok, _msg, _info = mgs.sync_git_source(
+                    repo_url="https://github.com/letrthong/telua_skill/tree/main/Java_Android",
+                    local_path=str(sub),
+                    branch="main",
+                )
+        self.assertTrue(ok)
+        pull_cmd = next(c for c in captured if "pull" in c)
+        self.assertIn("core.fileMode=false", pull_cmd)
+        self.assertIn("pull.rebase=false", pull_cmd)
+        self.assertIn("--no-rebase", pull_cmd)
+        self.assertIn("--ff-only", pull_cmd)
+
 
 if __name__ == "__main__":
     unittest.main()
