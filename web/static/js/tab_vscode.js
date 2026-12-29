@@ -5809,6 +5809,15 @@ function vscodeWireFindAndPaletteEvents() {
   // Right-side Class Structure panel events (apply default/saved open state immediately)
   vscodeToggleStructurePanel(_vscodeStructState.open, false);
   $("#btn-vscode-structure-close")?.addEventListener("click", () => vscodeToggleStructurePanel(false));
+  const chkStructSort = $("#chk-vscode-struct-sort");
+  if (chkStructSort) {
+    chkStructSort.checked = Boolean(_vscodeStructState.sortByVis);
+    chkStructSort.addEventListener("change", () => {
+      _vscodeStructState.sortByVis = Boolean(chkStructSort.checked);
+      try { localStorage.setItem("telua_vscode_struct_sort", _vscodeStructState.sortByVis ? "1" : "0"); } catch { /* ignore */ }
+      vscodeRenderStructurePanel();
+    });
+  }
   // AI Inline Suggest events
   const chkAiInline = $("#chk-vscode-ai-inline");
   if (chkAiInline) {
@@ -6188,6 +6197,9 @@ const _vscodeStructState = {
   vis: (() => {
     try { return localStorage.getItem("telua_vscode_struct_vis") === "all" ? "all" : "public"; } catch { return "public"; }
   })(),
+  sortByVis: (() => {
+    try { return localStorage.getItem("telua_vscode_struct_sort") === "1"; } catch { return false; } // Default: OFF (keep file order)
+  })(),
 };
 
 function vscodeToggleStructurePanel(forceState = null, persist = true) {
@@ -6394,6 +6406,25 @@ function vscodeRenderStructurePanel() {
     if (it.ownerKey && _vscodeStructState.collapsedClasses.has(it.ownerKey) && !q) return false;
     return true;
   });
+
+  if (_vscodeStructState.sortByVis) {
+    const _visRank = (v) => (v === "public" ? 0 : (v === "protected" ? 1 : 2));
+    // Sort contiguous runs of member items (keeping class headers in their original positions)
+    let i = 0;
+    while (i < filtered.length) {
+      if (filtered[i].isClass) { i++; continue; }
+      let j = i;
+      while (j < filtered.length && !filtered[j].isClass && filtered[j].ownerKey === filtered[i].ownerKey) j++;
+      if (j - i > 1) {
+        const slice = filtered.slice(i, j).sort((a, b) => {
+          const d = _visRank(a.vis) - _visRank(b.vis);
+          return d !== 0 ? d : (a.line - b.line);
+        });
+        filtered.splice(i, j - i, ...slice);
+      }
+      i = j;
+    }
+  }
 
   if (!filtered.length) {
     listEl.innerHTML = `<div class="meta" style="padding:10px;font-size:11.5px;">${
