@@ -65,6 +65,11 @@ class TestCodeGraphCore(unittest.TestCase):
             q_fuzzy = cg.query_code_graph("audio", db_path=db_path)
             self.assertTrue(any("Audio" in d["name"] for d in q_fuzzy["definitions"]))
 
+            # 3c. Querying by CLASS name rolls up its member methods' callers & callees across classes
+            q_cls = cg.query_code_graph("CarAudioService", db_path=db_path, direction="both", depth=2)
+            self.assertIn("notifyHal", [c["callee"] for c in q_cls["callees"]])
+            self.assertTrue(any("run_step" in c["caller"] for c in q_cls["callers"]))
+
             # 4. Delete helper.py -> stale nodes/edges must be removed
             (root / "helper.py").unlink()
             r3 = cg.index_directory_to_code_graph(root, db_path)

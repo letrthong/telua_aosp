@@ -529,6 +529,8 @@ def query_code_graph(
         dbs = [("custom", Path(db_path))] if Path(db_path).is_file() else []
     else:
         dbs = _resolve_shard_dbs(base_dir=base_dir, project=project, aosp_version=aosp_version)
+        if not dbs and (project or aosp_version):
+            dbs = _resolve_shard_dbs(base_dir=base_dir)
 
     if not dbs:
         return {
@@ -566,11 +568,11 @@ def query_code_graph(
                 (short_sym, sym, f"%.{short_sym}", cap),
             ).fetchall()
             matched_ids: List[int] = []
+            class_names: List[str] = []
             for r in rows:
-                if file_hint and file_hint.lower() not in r["file"].lower():
-                    # Still keep IDs for edge traversal, but prioritize file_hint in display
-                    pass
                 matched_ids.append(int(r["id"]))
+                if r["kind"] in ("class", "interface", "aidl") and r["name"]:
+                    class_names.append(str(r["name"]))
                 dk = (r["file"], int(r["line"]), r["qname"])
                 if dk not in seen_def:
                     seen_def.add(dk)
@@ -584,9 +586,26 @@ def query_code_graph(
                         "sig": r["sig"],
                     })
 
-            # 2. Callers (edges whose dst_name matches short_sym or Class.short_sym)
+            # Roll up member methods when querying a class/interface/aidl so callers & callees link across classes
+            member_names: List[str] = []
+            for cname in list(dict.fromkeys(class_names))[:5]:
+                m_rows = conn.execute(
+                    "SELECT id, name FROM nodes WHERE kind IN ('method', 'function') AND qname LIKE ? LIMIT 30",
+                    (f"{cname}.%",),
+                ).fetchall()
+                for mr in m_rows:
+                    mid = int(mr["id"])
+                    if mid not in matched_ids:
+                        matched_ids.append(mid)
+                    if mr["name"]:
+                        member_names.append(str(mr["name"]))
+
+            # 2. Callers (edges whose dst_name matches short_sym, Class.short_sym, or member methods of queried class)
             if dir_mode in ("callers", "both"):
                 frontier = [short_sym] if sym == short_sym else [sym, short_sym]
+                for mn in member_names[:15]:
+                    if mn not in frontier:
+                        frontier.append(mn)
                 visited_targets: Set[str] = set()
                 for hop in range(1, max_depth + 1):
                     next_frontier: List[str] = []

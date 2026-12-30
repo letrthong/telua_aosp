@@ -5924,7 +5924,8 @@ function vscodeWireFindAndPaletteEvents() {
     openVscodeCodeGraphModal(sym);
   });
   $("#btn-vsc-cg-close")?.addEventListener("click", () => $("#modal-vscode-code-graph")?.classList.add("hidden"));
-  $("#btn-vsc-cg-query")?.addEventListener("click", () => queryVscodeCodeGraphModal());
+  $("#btn-vsc-cg-back")?.addEventListener("click", () => backVscodeCodeGraphModal());
+  $("#btn-vsc-cg-query")?.addEventListener("click", () => queryVscodeCodeGraphModal(true));
   $("#btn-vsc-cg-mermaid")?.addEventListener("click", () => toggleVscodeCodeGraphMermaid());
   $("#vsc-cg-modal-symbol")?.addEventListener("keydown", (e) => {
     if (e.key === "Enter") { e.preventDefault(); queryVscodeCodeGraphModal(); }
@@ -6610,24 +6611,31 @@ async function vscodeQueryCodeGraph(symbol) {
       if (!items.length) return "";
       return `<div class="meta" style="font-size:10.5px;font-weight:700;padding:6px 8px 2px;">${title} (${items.length})</div>` +
         items.slice(0, 20).map(it => {
-          const { label, sub } = fmt(it);
-          return `<div class="vscode-struct-item vscode-graph-hit" data-file="${vscodeEscapeHtml(it.file)}" data-line="${it.line}" style="padding:4px 8px;cursor:pointer;">
+          const { label, sub, sym } = fmt(it);
+          return `<div class="vscode-struct-item vscode-graph-hit" data-sym="${vscodeEscapeHtml(sym || "")}" data-file="${vscodeEscapeHtml(it.file)}" data-line="${it.line}" style="padding:4px 8px;cursor:pointer;" title="Click để mở Code Graph Tree cho ${vscodeEscapeHtml(sym || label)}">
             <span class="vscode-struct-name mono" style="font-size:11px;">${vscodeEscapeHtml(label)}</span>
-            <span class="vscode-struct-ln mono" style="font-size:10px;">${vscodeEscapeHtml(sub)}:${it.line}</span>
+            <button type="button" class="btn btn-xs ghost vscode-graph-jump-btn mono" data-file="${vscodeEscapeHtml(it.file)}" data-line="${it.line}" style="font-size:10px;padding:0 4px;color:#79c0ff;" title="Nhảy tới ${vscodeEscapeHtml(it.file)}:${it.line}">${vscodeEscapeHtml(sub)}:${it.line}</button>
           </div>`;
         }).join("");
     };
     box.innerHTML =
-      renderGroup("📍 Definitions", defs, d => ({ label: `${d.kind} ${d.qname}`, sub: d.file.split("/").pop() })) +
-      renderGroup("⬅️ Callers", callers, c => ({ label: `[h${c.hop}] ${c.caller}`, sub: c.file.split("/").pop() })) +
-      renderGroup("➡️ Callees", callees, c => ({ label: `[h${c.hop}] ${c.callee}`, sub: c.file.split("/").pop() })) +
-      renderGroup("🔷 Inheritance / AIDL", impls, m => ({ label: `${m.sub} (${m.kind}) ${m.base}`, sub: m.file.split("/").pop() }));
+      renderGroup("📍 Definitions", defs, d => ({ label: `${d.kind} ${d.qname}`, sub: d.file.split("/").pop(), sym: d.name || d.qname })) +
+      renderGroup("⬅️ Callers", callers, c => ({ label: `[h${c.hop}] ${c.caller}`, sub: c.file.split("/").pop(), sym: String(c.caller || "").split(".").pop() })) +
+      renderGroup("➡️ Callees", callees, c => ({ label: `[h${c.hop}] ${c.callee}`, sub: c.file.split("/").pop(), sym: String(c.callee || "").split(".").pop() })) +
+      renderGroup("🔷 Inheritance / AIDL", impls, m => ({ label: `${m.sub} (${m.kind}) ${m.base}`, sub: m.file.split("/").pop(), sym: m.sub }));
 
-    const activeRoot = tab?.root || vscodeState.root || "";
+    const activeRoot = tab?.root || vscodeState.root || "toolkit";
     box.querySelectorAll(".vscode-graph-hit").forEach((el) => {
-      el.addEventListener("click", async () => {
-        const fp = el.dataset.file || "";
-        const ln = parseInt(el.dataset.line || "1", 10) || 1;
+      el.addEventListener("click", () => {
+        const hitSym = el.dataset.sym || "";
+        if (hitSym) openVscodeCodeGraphModal(hitSym);
+      });
+    });
+    box.querySelectorAll(".vscode-graph-jump-btn").forEach((jbtn) => {
+      jbtn.addEventListener("click", async (e) => {
+        e.stopPropagation();
+        const fp = jbtn.dataset.file || "";
+        const ln = parseInt(jbtn.dataset.line || "1", 10) || 1;
         if (!fp || !activeRoot) return;
         await vscodeJumpToLocation(activeRoot, fp, ln, 1, true);
       });
@@ -6661,19 +6669,38 @@ async function vscodeSyncCodeGraph() {
    ============================================================================== */
 let _vscCgLastRes = null;
 let _vscCgShowMermaid = false;
+let _vscCgHistory = [];
+let _vscCgCurrentSym = "";
+
+function _updateVscCgBackBtn() {
+  const b = $("#btn-vsc-cg-back");
+  if (b) b.disabled = _vscCgHistory.length === 0;
+}
 
 function openVscodeCodeGraphModal(symbol = "") {
   const modal = $("#modal-vscode-code-graph");
   if (!modal) return;
   modal.classList.remove("hidden");
+  _vscCgHistory = [];
+  _vscCgCurrentSym = "";
+  _updateVscCgBackBtn();
   const inp = $("#vsc-cg-modal-symbol");
   if (inp && symbol) inp.value = symbol;
   _vscCgShowMermaid = false;
   if (inp?.value?.trim()) {
-    queryVscodeCodeGraphModal();
+    queryVscodeCodeGraphModal(false);
   } else {
     setTimeout(() => inp?.focus(), 40);
   }
+}
+
+function backVscodeCodeGraphModal() {
+  if (!_vscCgHistory.length) return;
+  const prev = _vscCgHistory.pop();
+  _vscCgCurrentSym = prev || "";
+  if ($("#vsc-cg-modal-symbol")) $("#vsc-cg-modal-symbol").value = _vscCgCurrentSym;
+  _updateVscCgBackBtn();
+  queryVscodeCodeGraphModal(false);
 }
 
 function toggleVscodeCodeGraphMermaid() {
@@ -6681,7 +6708,7 @@ function toggleVscodeCodeGraphMermaid() {
   if (_vscCgLastRes) _renderVscodeCodeGraphTree(_vscCgLastRes);
 }
 
-async function queryVscodeCodeGraphModal() {
+async function queryVscodeCodeGraphModal(pushHistory = true) {
   const sym = ($("#vsc-cg-modal-symbol")?.value || "").trim();
   const dir = $("#vsc-cg-modal-dir")?.value || "both";
   const depth = $("#vsc-cg-modal-depth")?.value || "2";
@@ -6690,6 +6717,11 @@ async function queryVscodeCodeGraphModal() {
     toast("Symbol Required", "Nhập tên class hoặc method để tra Code Graph.", "warn", 2500);
     return;
   }
+  if (pushHistory && _vscCgCurrentSym && _vscCgCurrentSym !== sym) {
+    _vscCgHistory.push(_vscCgCurrentSym);
+  }
+  _vscCgCurrentSym = sym;
+  _updateVscCgBackBtn();
   if (body) body.innerHTML = `<div class="meta">⏳ Đang dựng cây Code Graph cho <code>${vscodeEscapeHtml(sym)}</code>…</div>`;
   try {
     const tab = vscodeGetActiveTab();
@@ -6818,7 +6850,7 @@ function _renderVscodeCodeGraphTree(res) {
       const sym = btn.dataset.sym || "";
       if (!sym) return;
       if ($("#vsc-cg-modal-symbol")) $("#vsc-cg-modal-symbol").value = sym;
-      queryVscodeCodeGraphModal();
+      queryVscodeCodeGraphModal(true);
     });
   });
 }
