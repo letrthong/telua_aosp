@@ -6810,9 +6810,22 @@ function _renderVscodeCodeGraphTree(res) {
         ...callees.slice(0, 20).map(c => ({ src: c.caller, dst: c.callee, msg: `${String(c.callee).split(".").pop()}() [L${c.line}]`, hop: c.hop || 1, line: c.line || 0 })),
       ].sort((a, b) => (a.hop - b.hop) || (a.line - b.line));
 
+      const wrapSeqParticipant = (s) => {
+        const clean = escLbl(s);
+        if (clean.includes(".")) {
+          const i = clean.indexOf(".");
+          return `${clean.slice(0, i)}<br/>.${clean.slice(i + 1)}`;
+        }
+        if (clean.includes("::")) {
+          const i = clean.lastIndexOf("::");
+          return `${clean.slice(0, i).split("/").pop()}<br/>::${clean.slice(i + 2)}`;
+        }
+        return clean.length > 26 ? `${clean.slice(0, 24)}<br/>${clean.slice(24)}` : clean;
+      };
       allSeqEdges.forEach((e) => { getPid(e.src); getPid(e.dst); });
       pOrder.forEach(([pid, lbl]) => {
         seqLines.push(`    participant ${pid} as "${escLbl(lbl)}"`);
+        seqLines.push(`    participant ${pid} as "${wrapSeqParticipant(lbl)}"`);
       });
       const seenSeq = new Set();
       allSeqEdges.forEach((e) => {
