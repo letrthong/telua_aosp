@@ -465,3 +465,34 @@ def _tool_list_telua_skills(args: dict) -> str:
         out_lines.append(f"- **[{sid}:{cname}] ({len(names)})**: " + ", ".join(sorted(names)))
     return "\n".join(out_lines)
 
+
+def _tool_query_code_graph(args: dict) -> str:
+    """Query pre-built per-shard SQLite Code Graph for callers/callees/inheritance."""
+    sym = str(args.get("symbol") or "").strip()
+    if not sym:
+        return "[ERROR] missing 'symbol'"
+    direction = str(args.get("direction") or "both").strip().lower()
+    try:
+        depth = max(1, min(3, int(args.get("depth") or 2)))
+    except (TypeError, ValueError):
+        depth = 2
+    project = str(args.get("project") or "").strip()
+    aosp_version = str(args.get("aosp_version") or "").strip()
+    file_hint = str(args.get("file_hint") or "").strip()
+    try:
+        from ..db.code_graph import query_code_graph
+    except ImportError:
+        from db.code_graph import query_code_graph
+    res = query_code_graph(
+        sym,
+        direction=direction,
+        depth=depth,
+        project=project,
+        aosp_version=aosp_version,
+        file_hint=file_hint,
+    )
+    if not res.get("ok"):
+        return f"[ERROR] {res.get('error') or 'code graph query failed'}"
+    return str(res.get("markdown") or "")
+
+

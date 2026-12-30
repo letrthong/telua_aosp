@@ -1,0 +1,864 @@
+"""Per-shard SQLite Code Graph (Call / Dependency / Inheritance Graph) for Telua AI & Visual Code.
+
+Runs incrementally after BM25s sync finishes (`sync_code_graph_after_bm25`) and
+exposes `query_code_graph()` for both the AI Agent tool and Visual Code UI.
+
+Storage layout (alongside `chroma.sqlite3` and `bm25s/`):
+  <db_dir>/shards/<project>__<aosp_version>/code_graph.db
+"""
+
+from __future__ import annotations
+
+import ast
+import hashlib
+import os
+import re
+import sqlite3
+import threading
+import time
+from pathlib import Path
+from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
+
+CODE_GRAPH_EXTENSIONS: Set[str] = {
+    ".py",
+    ".java",
+    ".kt",
+    ".kts",
+    ".aidl",
+    ".cpp",
+    ".cc",
+    ".cxx",
+    ".c",
+    ".h",
+    ".hpp",
+    ".js",
+    ".ts",
+    ".mjs",
+}
+
+_SKIP_DIR_NAMES: Set[str] = {
+    ".git",
+    "__pycache__",
+    "node_modules",
+    ".venv",
+    "venv",
+    "_build",
+    "build",
+    "dist",
+    ".gradle",
+    ".idea",
+    "out",
+}
+
+_GRAPH_SYNC_LOCK = threading.Lock()
+_GRAPH_SYNC_STATE: Dict[str, Any] = {"running": False, "last_run": "", "last_summary": {}}
+
+_JAVA_CLASS_RE = re.compile(
+    r"^\s*(?:public|private|protected|abstract|final|static|sealed|open|data|internal|\s)*"
+    r"(class|interface|enum|@interface)\s+([A-Za-z_][A-Za-z0-9_]*)"
+    r"(?:\s*<[^>]*>)?(?:\s+extends\s+([A-Za-z0-9_.,\s<>]+?))?"
+    r"(?:\s+implements\s+([A-Za-z0-9_.,\s<>]+?))?\s*\{"
+)
+_JAVA_METHOD_RE = re.compile(
+    r"^\s*(?:public|private|protected|static|final|synchronized|abstract|native|override|suspend|inline|@Override\s+)*"
+    r"(?:<[^>]+>\s+)?(?:[A-Za-z_][A-Za-z0-9_.<>\[\],\s?]*\s+)?"
+    r"([A-Za-z_][A-Za-z0-9_]*)\s*\(([^;{}]*)\)\s*(?:throws\s+[A-Za-z0-9_.,\s]+)?\{"
+)
+_KT_FUN_RE = re.compile(
+    r"^\s*(?:public|private|protected|internal|override|suspend|inline|open|final|\s)*"
+    r"fun\s+(?:<[^>]+>\s+)?(?:[A-Za-z_][A-Za-z0-9_.]*\.)?([A-Za-z_][A-Za-z0-9_]*)\s*\(([^)]*)\)"
+)
+_CPP_FUNC_RE = re.compile(
+    r"^\s*(?:virtual|static|inline|explicit|constexpr|\s)*"
+    r"(?:[A-Za-z_][A-Za-z0-9_:*&<>\s]+\s+)?"
+    r"(?:([A-Za-z_][A-Za-z0-9_]*)::)?([A-Za-z_~][A-Za-z0-9_]*)\s*\(([^;{}]*)\)\s*(?:const|override|noexcept|\s)*\{"
+)
+_JS_FUNC_RE = re.compile(
+    r"^\s*(?:export\s+)?(?:async\s+)?function\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*\(([^)]*)\)\s*\{"
+)
+_CALL_RE = re.compile(r"\b([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)?)\s*\(")
+_IMPORT_RE = re.compile(r"^\s*(?:import|from|#include)\s+[\"<]?([A-Za-z0-9_./\\-]+)")
+
+_CONTROL_KEYWORDS = {
+    "if", "for", "while", "switch", "catch", "synchronized", "return", "throw",
+    "new", "sizeof", "typeof", "super", "this", "else", "try", "when", "assert",
+    "print", "len", "range", "str", "int", "float", "bool", "list", "dict", "set",
+}
+
+
+def _init_schema(conn: sqlite3.Connection) -> None:
+    # Migrate legacy schema (without source_id) cleanly since code_graph.db is a derived cache
+    cols = {row[1] for row in conn.execute("PRAGMA table_info(files)")}
+    if cols and "source_id" not in cols:
+        conn.executescript(
+            "DROP TABLE IF EXISTS edges; DROP TABLE IF EXISTS nodes; DROP TABLE IF EXISTS files;"
+        )
+    conn.executescript(
+        """
+        PRAGMA journal_mode=WAL;
+        PRAGMA synchronous=NORMAL;
+        CREATE TABLE IF NOT EXISTS files (
+            source_id TEXT NOT NULL DEFAULT '',
+            path      TEXT NOT NULL,
+            mtime     REAL NOT NULL,
+            size      INTEGER NOT NULL,
+            sha256    TEXT NOT NULL,
+            PRIMARY KEY (source_id, path)
+        );
+        CREATE TABLE IF NOT EXISTS nodes (
+            id        INTEGER PRIMARY KEY AUTOINCREMENT,
+            source_id TEXT NOT NULL DEFAULT '',
+            name      TEXT NOT NULL,
+            qname     TEXT NOT NULL,
+            kind      TEXT NOT NULL,
+            file      TEXT NOT NULL,
+            line      INTEGER NOT NULL,
+            end_line  INTEGER NOT NULL,
+            sig       TEXT NOT NULL DEFAULT ''
+        );
+        CREATE TABLE IF NOT EXISTS edges (
+            source_id TEXT NOT NULL DEFAULT '',
+            src_id    INTEGER NOT NULL,
+            dst_name  TEXT NOT NULL,
+            kind      TEXT NOT NULL,
+            file      TEXT NOT NULL,
+            line      INTEGER NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_nodes_name  ON nodes(name);
+        CREATE INDEX IF NOT EXISTS idx_nodes_qname ON nodes(qname);
+        CREATE INDEX IF NOT EXISTS idx_nodes_file  ON nodes(source_id, file);
+        CREATE INDEX IF NOT EXISTS idx_edges_src   ON edges(src_id);
+        CREATE INDEX IF NOT EXISTS idx_edges_dst   ON edges(dst_name);
+        CREATE INDEX IF NOT EXISTS idx_edges_file  ON edges(source_id, file);
+        """
+    )
+
+
+def _extract_python_graph(
+    rel_path: str, text: str
+) -> Tuple[List[Tuple[str, str, str, str, int, int, str]], List[Tuple[str, str, str, str, int]]]:
+    """Extract Python classes, functions/methods, imports, inheritance, and call edges via `ast`."""
+    nodes: List[Tuple[str, str, str, str, int, int, str]] = []
+    # edge tuple uses caller qname: (src_qname, dst_name, kind, file, line)
+    edges: List[Tuple[str, str, str, str, int]] = []
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        return nodes, edges
+
+    file_qname = rel_path
+    nodes.append((Path(rel_path).stem, file_qname, "file", rel_path, 1, max(1, len(text.splitlines())), ""))
+
+    for node in tree.body:
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                edges.append((file_qname, alias.name, "IMPORTS", rel_path, getattr(node, "lineno", 1)))
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            edges.append((file_qname, node.module, "IMPORTS", rel_path, getattr(node, "lineno", 1)))
+
+    def _visit_calls(fn_node: ast.AST, owner_qname: str) -> None:
+        for sub in ast.walk(fn_node):
+            if isinstance(sub, ast.Call):
+                callee = ""
+                if isinstance(sub.func, ast.Name):
+                    callee = sub.func.id
+                elif isinstance(sub.func, ast.Attribute):
+                    if isinstance(sub.func.value, ast.Name) and sub.func.value.id not in ("self", "cls"):
+                        callee = f"{sub.func.value.id}.{sub.func.attr}"
+                    else:
+                        callee = sub.func.attr
+                if callee and callee.split(".")[-1] not in _CONTROL_KEYWORDS:
+                    edges.append((owner_qname, callee, "CALLS", rel_path, getattr(sub, "lineno", 1)))
+
+    for node in tree.body:
+        if isinstance(node, ast.ClassDef):
+            cq = f"{rel_path}::{node.name}"
+            nodes.append((
+                node.name, cq, "class", rel_path, node.lineno,
+                getattr(node, "end_lineno", node.lineno) or node.lineno,
+                f"class {node.name}",
+            ))
+            for base in node.bases:
+                bname = getattr(base, "id", None) or getattr(base, "attr", None)
+                if bname:
+                    edges.append((cq, bname, "EXTENDS", rel_path, node.lineno))
+            for item in node.body:
+                if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    mq = f"{node.name}.{item.name}"
+                    args = [a.arg for a in item.args.args if a.arg != "self"][:6]
+                    nodes.append((
+                        item.name, mq, "method", rel_path, item.lineno,
+                        getattr(item, "end_lineno", item.lineno) or item.lineno,
+                        f"{item.name}({', '.join(args)})",
+                    ))
+                    _visit_calls(item, mq)
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            fq = f"{Path(rel_path).stem}.{node.name}"
+            args = [a.arg for a in node.args.args][:6]
+            nodes.append((
+                node.name, fq, "function", rel_path, node.lineno,
+                getattr(node, "end_lineno", node.lineno) or node.lineno,
+                f"{node.name}({', '.join(args)})",
+            ))
+            _visit_calls(node, fq)
+
+    return nodes, edges
+
+
+def _extract_brace_lang_graph(
+    rel_path: str, text: str, ext: str
+) -> Tuple[List[Tuple[str, str, str, str, int, int, str]], List[Tuple[str, str, str, str, int]]]:
+    """Lightweight structural extractor for Java, Kotlin, AIDL, C/C++, and JS/TS."""
+    nodes: List[Tuple[str, str, str, str, int, int, str]] = []
+    edges: List[Tuple[str, str, str, str, int]] = []
+    lines = text.splitlines()
+    file_qname = rel_path
+    nodes.append((Path(rel_path).stem, file_qname, "file", rel_path, 1, max(1, len(lines)), ""))
+
+    brace_depth = 0
+    cur_class: Optional[Tuple[str, int]] = None  # (class_name, open_depth)
+    cur_method: Optional[Tuple[str, int]] = None  # (method_qname, open_depth)
+
+    for idx, raw_ln in enumerate(lines, start=1):
+        ln = raw_ln.strip()
+        if not ln or ln.startswith(("//", "/*", "*")):
+            brace_depth += raw_ln.count("{") - raw_ln.count("}")
+            if cur_method and brace_depth < cur_method[1]:
+                cur_method = None
+            if cur_class and brace_depth < cur_class[1]:
+                cur_class = None
+            continue
+
+        m_imp = _IMPORT_RE.match(ln)
+        if m_imp:
+            edges.append((file_qname, m_imp.group(1), "IMPORTS", rel_path, idx))
+
+        # Class / interface / AIDL detection
+        m_cls = _JAVA_CLASS_RE.match(raw_ln)
+        if m_cls and ext in (".java", ".kt", ".kts", ".aidl", ".ts", ".js", ".mjs"):
+            kind_kw, cname, ext_cls, impl_cls = m_cls.groups()
+            kind = "interface" if "interface" in kind_kw else ("aidl" if ext == ".aidl" else "class")
+            cq = f"{rel_path}::{cname}"
+            nodes.append((cname, cq, kind, rel_path, idx, idx, f"{kind_kw} {cname}"))
+            if ext_cls:
+                for p in ext_cls.split(","):
+                    pn = p.strip().split("<")[0].strip().split(".")[-1]
+                    if pn:
+                        edges.append((cq, pn, "EXTENDS", rel_path, idx))
+            if impl_cls:
+                for p in impl_cls.split(","):
+                    raw_p = p.strip().split("<")[0].strip()
+                    if not raw_p:
+                        continue
+                    is_stub = raw_p.endswith(".Stub")
+                    if is_stub:
+                        parts_p = [x for x in raw_p.split(".") if x]
+                        pn = ".".join(parts_p[-2:]) if len(parts_p) >= 2 else raw_p
+                    else:
+                        pn = raw_p.split(".")[-1]
+                    if pn:
+                        ekind = "AIDL_IMPL" if is_stub else "IMPLEMENTS"
+                        edges.append((cq, pn, ekind, rel_path, idx))
+            brace_depth += raw_ln.count("{") - raw_ln.count("}")
+            cur_class = (cname, max(1, brace_depth))
+            continue
+
+        # Method / function detection
+        matched_fn = None
+        if ext in (".java", ".aidl"):
+            m_m = _JAVA_METHOD_RE.match(raw_ln)
+            if m_m and m_m.group(1) not in _CONTROL_KEYWORDS:
+                matched_fn = (m_m.group(1), m_m.group(2).strip())
+        elif ext in (".kt", ".kts"):
+            m_k = _KT_FUN_RE.match(raw_ln)
+            if m_k and m_k.group(1) not in _CONTROL_KEYWORDS:
+                matched_fn = (m_k.group(1), m_k.group(2).strip())
+        elif ext in (".cpp", ".cc", ".cxx", ".c", ".h", ".hpp"):
+            m_c = _CPP_FUNC_RE.match(raw_ln)
+            if m_c and m_c.group(2) not in _CONTROL_KEYWORDS:
+                cls_prefix = m_c.group(1)
+                fn_name = m_c.group(2)
+                if cls_prefix and not cur_class:
+                    cur_class = (cls_prefix, brace_depth + 1)
+                matched_fn = (fn_name, m_c.group(3).strip())
+        elif ext in (".js", ".ts", ".mjs"):
+            m_j = _JS_FUNC_RE.match(raw_ln)
+            if m_j and m_j.group(1) not in _CONTROL_KEYWORDS:
+                matched_fn = (m_j.group(1), m_j.group(2).strip())
+
+        if matched_fn:
+            fn_name, params = matched_fn
+            owner = cur_class[0] if cur_class else Path(rel_path).stem
+            mq = f"{owner}.{fn_name}"
+            nodes.append((fn_name, mq, "method", rel_path, idx, idx, f"{fn_name}({params[:80]})"))
+            brace_depth += raw_ln.count("{") - raw_ln.count("}")
+            if "{" in raw_ln:
+                open_depth = max(1, brace_depth + (1 if "}" in raw_ln.split("{", 1)[1] else 0))
+                cur_method = (mq, open_depth)
+                inline_body = raw_ln.split("{", 1)[1]
+                if inline_body.strip():
+                    for m_call in _CALL_RE.finditer(inline_body):
+                        callee = m_call.group(1)
+                        if callee.split(".")[-1] not in _CONTROL_KEYWORDS:
+                            edges.append((mq, callee, "CALLS", rel_path, idx))
+                if brace_depth < cur_method[1]:
+                    cur_method = None
+            continue
+
+        # Call edges inside current method (or file)
+        caller_q = cur_method[0] if cur_method else (f"{rel_path}::{cur_class[0]}" if cur_class else file_qname)
+        for m_call in _CALL_RE.finditer(raw_ln):
+            callee = m_call.group(1)
+            short = callee.split(".")[-1]
+            if short not in _CONTROL_KEYWORDS:
+                edges.append((caller_q, callee, "CALLS", rel_path, idx))
+
+        brace_depth += raw_ln.count("{") - raw_ln.count("}")
+        if cur_method and brace_depth < cur_method[1]:
+            cur_method = None
+        if cur_class and brace_depth < cur_class[1]:
+            cur_class = None
+
+    return nodes, edges
+
+
+def extract_file_graph(
+    rel_path: str, text: str
+) -> Tuple[List[Tuple[str, str, str, str, int, int, str]], List[Tuple[str, str, str, str, int]]]:
+    ext = Path(rel_path).suffix.lower()
+    if ext == ".py":
+        return _extract_python_graph(rel_path, text)
+    return _extract_brace_lang_graph(rel_path, text, ext)
+
+
+def _iter_code_files(root_dir: Path, max_files: int = 15000) -> Iterable[Tuple[str, Path, float, int]]:
+    count = 0
+    for dirpath, dirnames, filenames in os.walk(root_dir):
+        dirnames[:] = sorted(d for d in dirnames if d not in _SKIP_DIR_NAMES and not d.startswith("."))
+        for fn in sorted(filenames):
+            p = Path(dirpath) / fn
+            if p.suffix.lower() not in CODE_GRAPH_EXTENSIONS:
+                continue
+            try:
+                st = p.stat()
+            except OSError:
+                continue
+            if st.st_size > 1_500_000:
+                continue
+            rel = p.relative_to(root_dir).as_posix()
+            yield rel, p, float(st.st_mtime), int(st.st_size)
+            count += 1
+            if count >= max_files:
+                return
+
+
+def index_directory_to_code_graph(
+    root_dir: Path,
+    db_path: Path,
+    *,
+    source_id: str = "",
+    max_files: int = 15000,
+    batch_size: int = 250,
+) -> Dict[str, Any]:
+    """Incrementally scan `root_dir` and update SQLite `db_path` (scoped by `source_id`)."""
+    t0 = time.monotonic()
+    root = Path(root_dir)
+    if not root.is_dir():
+        return {"ok": False, "error": f"Directory not found: {root}", "indexed": 0, "skipped": 0, "deleted": 0}
+
+    sid = str(source_id or "")
+    db_path = Path(db_path)
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(db_path), timeout=30.0)
+    try:
+        _init_schema(conn)
+        existing_files: Dict[str, Tuple[float, int, str]] = {
+            row[0]: (row[1], row[2], row[3])
+            for row in conn.execute("SELECT path, mtime, size, sha256 FROM files WHERE source_id=?", (sid,))
+        }
+
+        seen_paths: Set[str] = set()
+        indexed = 0
+        skipped = 0
+        pending_ops = 0
+
+        for rel, full_p, mtime, size in _iter_code_files(root, max_files=max_files):
+            seen_paths.add(rel)
+            prev = existing_files.get(rel)
+            if prev and abs(prev[0] - mtime) < 1e-6 and prev[1] == size:
+                skipped += 1
+                continue
+
+            try:
+                raw_bytes = full_p.read_bytes()
+            except OSError:
+                continue
+            sha = hashlib.sha256(raw_bytes).hexdigest()
+            if prev and prev[2] == sha:
+                conn.execute("UPDATE files SET mtime=?, size=? WHERE source_id=? AND path=?", (mtime, size, sid, rel))
+                skipped += 1
+                pending_ops += 1
+                if pending_ops >= batch_size:
+                    conn.commit()
+                    pending_ops = 0
+                continue
+
+            text = raw_bytes.decode("utf-8", errors="replace")
+            nodes, edges = extract_file_graph(rel, text)
+
+            # Remove stale nodes/edges for this file within this source_id
+            conn.execute("DELETE FROM edges WHERE source_id=? AND file=?", (sid, rel))
+            conn.execute("DELETE FROM nodes WHERE source_id=? AND file=?", (sid, rel))
+
+            qname_to_id: Dict[str, int] = {}
+            cur = conn.cursor()
+            for name, qname, kind, fpath, ln, end_ln, sig in nodes:
+                cur.execute(
+                    "INSERT INTO nodes (source_id, name, qname, kind, file, line, end_line, sig) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    (sid, name, qname, kind, fpath, ln, end_ln, sig),
+                )
+                qname_to_id[qname] = int(cur.lastrowid)
+
+            edge_rows: List[Tuple[str, int, str, str, str, int]] = []
+            fallback_id = next(iter(qname_to_id.values()), 0)
+            for src_qname, dst_name, ekind, fpath, ln in edges:
+                src_id = qname_to_id.get(src_qname, fallback_id)
+                if src_id:
+                    edge_rows.append((sid, src_id, dst_name, ekind, fpath, ln))
+            if edge_rows:
+                conn.executemany(
+                    "INSERT INTO edges (source_id, src_id, dst_name, kind, file, line) VALUES (?, ?, ?, ?, ?, ?)",
+                    edge_rows,
+                )
+
+            conn.execute(
+                "INSERT OR REPLACE INTO files (source_id, path, mtime, size, sha256) VALUES (?, ?, ?, ?, ?)",
+                (sid, rel, mtime, size, sha),
+            )
+            indexed += 1
+            pending_ops += 1
+            if pending_ops >= batch_size:
+                conn.commit()
+                pending_ops = 0
+
+        # Delete removed files only within this source_id
+        removed = [p for p in existing_files.keys() if p not in seen_paths]
+        if removed:
+            for rpath in removed:
+                conn.execute("DELETE FROM edges WHERE source_id=? AND file=?", (sid, rpath))
+                conn.execute("DELETE FROM nodes WHERE source_id=? AND file=?", (sid, rpath))
+                conn.execute("DELETE FROM files WHERE source_id=? AND path=?", (sid, rpath))
+
+        conn.commit()
+        tot_nodes = conn.execute("SELECT COUNT(*) FROM nodes").fetchone()[0]
+        tot_edges = conn.execute("SELECT COUNT(*) FROM edges").fetchone()[0]
+        tot_files = conn.execute("SELECT COUNT(*) FROM files").fetchone()[0]
+        return {
+            "ok": True,
+            "db_path": str(db_path),
+            "indexed": indexed,
+            "skipped": skipped,
+            "deleted": len(removed),
+            "files": tot_files,
+            "nodes": tot_nodes,
+            "edges": tot_edges,
+            "elapsed_ms": int((time.monotonic() - t0) * 1000),
+        }
+    finally:
+        conn.close()
+
+
+def _resolve_shard_dbs(
+    base_dir: Optional[Path] = None,
+    project: str = "",
+    aosp_version: str = "",
+) -> List[Tuple[str, Path]]:
+    """Find existing `code_graph.db` files across shards (optionally filtered by project/version)."""
+    if base_dir is None:
+        from . import get_vector_db
+        vdb = get_vector_db()
+        base_dir = Path(getattr(vdb, "base_dir", Path("ai_agent/vectordb")))
+
+    shards_root = Path(base_dir) / "shards"
+    if not shards_root.is_dir():
+        return []
+
+    proj_f = str(project or "").strip().lower()
+    ver_f = str(aosp_version or "").strip().lower()
+    out: List[Tuple[str, Path]] = []
+    for sd in sorted(shards_root.iterdir()):
+        if not sd.is_dir():
+            continue
+        key = sd.name
+        if proj_f and not key.lower().startswith(f"{proj_f}__"):
+            continue
+        if ver_f and not key.lower().endswith(f"__{ver_f}"):
+            continue
+        dbp = sd / "code_graph.db"
+        if dbp.is_file():
+            out.append((key, dbp))
+    return out
+
+
+def query_code_graph(
+    symbol: str,
+    *,
+    direction: str = "both",
+    depth: int = 2,
+    project: str = "",
+    aosp_version: str = "",
+    file_hint: str = "",
+    limit: int = 35,
+    base_dir: Optional[Path] = None,
+    db_path: Optional[Path] = None,
+) -> Dict[str, Any]:
+    """Query definitions, callers, callees, and inheritance/AIDL edges for `symbol`."""
+    sym = str(symbol or "").strip()
+    if not sym:
+        return {"ok": False, "error": "symbol is required."}
+
+    dir_mode = str(direction or "both").strip().lower()
+    if dir_mode not in ("callers", "callees", "both"):
+        dir_mode = "both"
+    max_depth = max(1, min(3, int(depth or 2)))
+    cap = max(5, min(100, int(limit or 35)))
+    short_sym = sym.split(".")[-1].split("::")[-1]
+
+    dbs: List[Tuple[str, Path]]
+    if db_path is not None:
+        dbs = [("custom", Path(db_path))] if Path(db_path).is_file() else []
+    else:
+        dbs = _resolve_shard_dbs(base_dir=base_dir, project=project, aosp_version=aosp_version)
+
+    if not dbs:
+        return {
+            "ok": True,
+            "symbol": sym,
+            "definitions": [],
+            "callers": [],
+            "callees": [],
+            "impls": [],
+            "shards_searched": [],
+            "markdown": (
+                f"No `code_graph.db` found yet for symbol `{sym}`. "
+                "Run VectorDB/BM25 sync or click `⚡ Index Graph` first."
+            ),
+        }
+
+    definitions: List[Dict[str, Any]] = []
+    callers: List[Dict[str, Any]] = []
+    callees: List[Dict[str, Any]] = []
+    impls: List[Dict[str, Any]] = []
+
+    seen_def: Set[Tuple[str, int, str]] = set()
+    seen_caller: Set[Tuple[str, int, str]] = set()
+    seen_callee: Set[Tuple[str, int, str]] = set()
+    seen_impl: Set[Tuple[str, int, str]] = set()
+
+    for shard_key, dbp in dbs:
+        conn = sqlite3.connect(str(dbp), timeout=10.0)
+        conn.row_factory = sqlite3.Row
+        try:
+            # 1. Definitions
+            rows = conn.execute(
+                "SELECT id, name, qname, kind, file, line, end_line, sig FROM nodes "
+                "WHERE name = ? OR qname = ? OR qname LIKE ? LIMIT ?",
+                (short_sym, sym, f"%.{short_sym}", cap),
+            ).fetchall()
+            matched_ids: List[int] = []
+            for r in rows:
+                if file_hint and file_hint.lower() not in r["file"].lower():
+                    # Still keep IDs for edge traversal, but prioritize file_hint in display
+                    pass
+                matched_ids.append(int(r["id"]))
+                dk = (r["file"], int(r["line"]), r["qname"])
+                if dk not in seen_def:
+                    seen_def.add(dk)
+                    definitions.append({
+                        "shard": shard_key,
+                        "name": r["name"],
+                        "qname": r["qname"],
+                        "kind": r["kind"],
+                        "file": r["file"],
+                        "line": int(r["line"]),
+                        "sig": r["sig"],
+                    })
+
+            # 2. Callers (edges whose dst_name matches short_sym or Class.short_sym)
+            if dir_mode in ("callers", "both"):
+                frontier = [short_sym] if sym == short_sym else [sym, short_sym]
+                visited_targets: Set[str] = set()
+                for hop in range(1, max_depth + 1):
+                    next_frontier: List[str] = []
+                    for tgt in frontier:
+                        if tgt in visited_targets:
+                            continue
+                        visited_targets.add(tgt)
+                        c_rows = conn.execute(
+                            "SELECT e.kind, e.file, e.line, e.dst_name, n.name AS caller_name, "
+                            "n.qname AS caller_qname, n.kind AS caller_kind "
+                            "FROM edges e LEFT JOIN nodes n ON e.src_id = n.id "
+                            "WHERE e.kind = 'CALLS' AND (e.dst_name = ? OR e.dst_name LIKE ?) LIMIT ?",
+                            (tgt, f"%.{tgt.split('.')[-1]}", cap),
+                        ).fetchall()
+                        for cr in c_rows:
+                            cname = cr["caller_name"] or cr["file"]
+                            cq = cr["caller_qname"] or cr["file"]
+                            ck = (cr["file"], int(cr["line"]), cq)
+                            if ck not in seen_caller:
+                                seen_caller.add(ck)
+                                callers.append({
+                                    "shard": shard_key,
+                                    "hop": hop,
+                                    "caller": cq,
+                                    "callee": cr["dst_name"],
+                                    "file": cr["file"],
+                                    "line": int(cr["line"]),
+                                })
+                                if cname and cname not in visited_targets:
+                                    next_frontier.append(cname)
+                    if not next_frontier or len(callers) >= cap:
+                        break
+                    frontier = next_frontier[:15]
+
+            # 3. Callees (edges originating from matched node IDs)
+            if dir_mode in ("callees", "both") and matched_ids:
+                frontier_ids = matched_ids[:15]
+                visited_ids: Set[int] = set()
+                for hop in range(1, max_depth + 1):
+                    next_ids: List[int] = []
+                    for sid in frontier_ids:
+                        if sid in visited_ids:
+                            continue
+                        visited_ids.add(sid)
+                        e_rows = conn.execute(
+                            "SELECT e.dst_name, e.kind, e.file, e.line, src.qname AS src_qname "
+                            "FROM edges e JOIN nodes src ON e.src_id = src.id "
+                            "WHERE e.src_id = ? AND e.kind = 'CALLS' LIMIT ?",
+                            (sid, cap),
+                        ).fetchall()
+                        for er in e_rows:
+                            ek = (er["file"], int(er["line"]), f"{er['src_qname']}->{er['dst_name']}")
+                            if ek not in seen_callee:
+                                seen_callee.add(ek)
+                                callees.append({
+                                    "shard": shard_key,
+                                    "hop": hop,
+                                    "caller": er["src_qname"],
+                                    "callee": er["dst_name"],
+                                    "file": er["file"],
+                                    "line": int(er["line"]),
+                                })
+                                dst_short = er["dst_name"].split(".")[-1]
+                                if hop < max_depth:
+                                    d_nodes = conn.execute(
+                                        "SELECT id FROM nodes WHERE name = ? LIMIT 5", (dst_short,)
+                                    ).fetchall()
+                                    next_ids.extend(int(dn["id"]) for dn in d_nodes)
+                    if not next_ids or len(callees) >= cap:
+                        break
+                    frontier_ids = next_ids[:15]
+
+            # 4. Extends / Implements / AIDL_IMPL
+            i_rows = conn.execute(
+                "SELECT e.kind, e.dst_name, e.file, e.line, n.name AS sub_name, n.qname AS sub_qname "
+                "FROM edges e LEFT JOIN nodes n ON e.src_id = n.id "
+                "WHERE e.kind IN ('EXTENDS', 'IMPLEMENTS', 'AIDL_IMPL') "
+                "AND (e.dst_name = ? OR e.dst_name LIKE ? OR n.name = ?) LIMIT ?",
+                (short_sym, f"{short_sym}%", short_sym, cap),
+            ).fetchall()
+            for ir in i_rows:
+                ik = (ir["file"], int(ir["line"]), f"{ir['sub_name']}->{ir['dst_name']}")
+                if ik not in seen_impl:
+                    seen_impl.add(ik)
+                    impls.append({
+                        "shard": shard_key,
+                        "kind": ir["kind"],
+                        "sub": ir["sub_name"] or ir["file"],
+                        "base": ir["dst_name"],
+                        "file": ir["file"],
+                        "line": int(ir["line"]),
+                    })
+        finally:
+            conn.close()
+
+    if not (definitions or callers or callees or impls) and len(short_sym) >= 2:
+        # Fallback: case-insensitive partial symbol match (e.g. "audio" -> CarAudioService, onAudioFocusChange)
+        like_pat = f"%{short_sym}%"
+        for shard_key, dbp in dbs:
+            conn = sqlite3.connect(str(dbp), timeout=10.0)
+            conn.row_factory = sqlite3.Row
+            try:
+                f_rows = conn.execute(
+                    "SELECT name, qname, kind, file, line, sig FROM nodes "
+                    "WHERE kind != 'file' AND (name LIKE ? OR qname LIKE ?) "
+                    "ORDER BY CASE WHEN kind IN ('class','interface','aidl') THEN 0 ELSE 1 END, length(name) LIMIT ?",
+                    (like_pat, like_pat, min(cap, 20)),
+                ).fetchall()
+                for r in f_rows:
+                    dk = (r["file"], int(r["line"]), r["qname"])
+                    if dk not in seen_def:
+                        seen_def.add(dk)
+                        definitions.append({
+                            "shard": shard_key,
+                            "name": r["name"],
+                            "qname": r["qname"],
+                            "kind": r["kind"],
+                            "file": r["file"],
+                            "line": int(r["line"]),
+                            "sig": r["sig"],
+                        })
+            finally:
+                conn.close()
+
+    # Format concise Markdown for AI Agent
+    md = [f"### Code Graph: `{sym}` (shards: {', '.join(k for k, _ in dbs)})"]
+    if definitions:
+        md.append("**Definitions:**")
+        for d in definitions[:10]:
+            md.append(f"- `{d['kind']}` `{d['qname']}` — `{d['file']}:{d['line']}`")
+    if callers:
+        md.append(f"**Callers ({len(callers)}):**")
+        for c in callers[:15]:
+            md.append(f"- [hop {c['hop']}] `{c['caller']}` -> `{c['callee']}` (`{c['file']}:{c['line']}`)")
+    if callees:
+        md.append(f"**Callees ({len(callees)}):**")
+        for c in callees[:15]:
+            md.append(f"- [hop {c['hop']}] `{c['caller']}` -> `{c['callee']}` (`{c['file']}:{c['line']}`)")
+    if impls:
+        md.append(f"**Inheritance / AIDL ({len(impls)}):**")
+        for im in impls[:10]:
+            md.append(f"- `{im['sub']}` --({im['kind']})--> `{im['base']}` (`{im['file']}:{im['line']}`)")
+    if not (definitions or callers or callees or impls):
+        md.append("- _(No matching symbols or edges found)_")
+
+    return {
+        "ok": True,
+        "symbol": sym,
+        "shards_searched": [k for k, _ in dbs],
+        "definitions": definitions[:cap],
+        "callers": callers[:cap],
+        "callees": callees[:cap],
+        "impls": impls[:cap],
+        "markdown": "\n".join(md),
+    }
+
+
+def get_code_graph_status(base_dir: Optional[Path] = None) -> Dict[str, Any]:
+    shards = []
+    tot_f = tot_n = tot_e = tot_b = 0
+    for key, dbp in _resolve_shard_dbs(base_dir=base_dir):
+        conn = sqlite3.connect(str(dbp), timeout=5.0)
+        try:
+            f_cnt = conn.execute("SELECT COUNT(*) FROM files").fetchone()[0]
+            n_cnt = conn.execute("SELECT COUNT(*) FROM nodes").fetchone()[0]
+            e_cnt = conn.execute("SELECT COUNT(*) FROM edges").fetchone()[0]
+        except Exception:
+            f_cnt = n_cnt = e_cnt = 0
+        finally:
+            conn.close()
+        sz = dbp.stat().st_size if dbp.is_file() else 0
+        shards.append({"shard": key, "files": f_cnt, "nodes": n_cnt, "edges": e_cnt, "size_bytes": sz})
+        tot_f += f_cnt
+        tot_n += n_cnt
+        tot_e += e_cnt
+        tot_b += sz
+    with _GRAPH_SYNC_LOCK:
+        running = bool(_GRAPH_SYNC_STATE.get("running"))
+        last_run = _GRAPH_SYNC_STATE.get("last_run", "")
+    return {
+        "ok": True,
+        "running": running,
+        "last_run": last_run,
+        "shards": shards,
+        "total_files": tot_f,
+        "total_nodes": tot_n,
+        "total_edges": tot_e,
+        "total_size_bytes": tot_b,
+    }
+
+
+def sync_code_graph_after_bm25(
+    vdb: Any = None,
+    *,
+    shard_keys: Optional[List[str]] = None,
+) -> Dict[str, Any]:
+    """Incrementally sync `code_graph.db` for enabled MCP sources matching `shard_keys`.
+
+    Designed to run right after BM25s post-sync warmup completes. Never raises.
+    """
+    with _GRAPH_SYNC_LOCK:
+        if _GRAPH_SYNC_STATE.get("running"):
+            return {"ok": True, "skipped": True, "reason": "already_running"}
+        _GRAPH_SYNC_STATE["running"] = True
+
+    def _emit_ui(msg: str) -> None:
+        print(msg, flush=True)
+        try:
+            emit_fn = getattr(vdb, "_emit_bm25_ui_event", None)
+            if callable(emit_fn):
+                emit_fn(msg, running=None)
+        except Exception:
+            pass
+
+    try:
+        from ..ai_log import get_logger as _get_ai_logger
+        _cg_log = _get_ai_logger("code_graph")
+    except Exception:
+        _cg_log = None
+
+    results: List[Dict[str, Any]] = []
+    try:
+        from . import get_vector_db, shard_key as _shard_key
+        from ..telua_mcp_skill import get_all_configured_sources
+        sources = [s for s in get_all_configured_sources() if s.get("enabled", True) and s.get("dir")]
+        base_dir = Path(getattr(vdb, "base_dir", Path("ai_agent/vectordb"))) if vdb is not None else None
+        if base_dir is None:
+            base_dir = Path(getattr(get_vector_db(), "base_dir", Path("ai_agent/vectordb")))
+
+        key_filter = {str(k).strip() for k in (shard_keys or []) if str(k).strip()}
+        tag = ",".join(sorted(key_filter)[:3]) if key_filter else "all shards"
+        _emit_ui(f"🕸️ Code Graph syncing ({tag})…")
+        if _cg_log is not None:
+            _cg_log.info("[Telua CodeGraph] START (%s)", tag)
+
+        for s in sources:
+            sdir = Path(str(s.get("dir") or ""))
+            if not sdir.is_dir():
+                continue
+            sk = _shard_key(s.get("project"), s.get("aosp_version"))
+            if key_filter and sk not in key_filter:
+                continue
+            db_path = base_dir / "shards" / sk / "code_graph.db"
+            sid = str(s.get("id") or s.get("uuid") or "")
+            res = index_directory_to_code_graph(sdir, db_path, source_id=sid)
+            res["shard"] = sk
+            res["source_id"] = sid
+            results.append(res)
+            if _cg_log is not None:
+                _cg_log.info(
+                    "[Telua CodeGraph] shard=%s src=%s indexed=%s skipped=%s deleted=%s nodes=%s edges=%s (%sms)",
+                    sk, res["source_id"], res.get("indexed"), res.get("skipped"),
+                    res.get("deleted"), res.get("nodes"), res.get("edges"), res.get("elapsed_ms"),
+                )
+
+        tot_idx = sum(int(r.get("indexed") or 0) for r in results)
+        tot_n = sum(int(r.get("nodes") or 0) for r in results)
+        tot_e = sum(int(r.get("edges") or 0) for r in results)
+        tot_ms = sum(int(r.get("elapsed_ms") or 0) for r in results)
+        _emit_ui(
+            f"✅ Code Graph ({tag}) done: {len(results)} source(s), {tot_idx} updated · {tot_n} nodes · {tot_e} edges ({tot_ms / 1000.0:.1f}s)"
+        )
+
+        with _GRAPH_SYNC_LOCK:
+            _GRAPH_SYNC_STATE["last_run"] = time.strftime("%Y-%m-%d %H:%M:%S")
+            _GRAPH_SYNC_STATE["last_summary"] = {"shards": len(results)}
+        return {"ok": True, "shards": results}
+    except Exception as exc:
+        if _cg_log is not None:
+            _cg_log.error("[Telua CodeGraph] ERROR %s: %s", type(exc).__name__, exc, exc_info=True)
+        _emit_ui(f"❌ Code Graph error: {type(exc).__name__}: {str(exc)[:140]}")
+        return {"ok": False, "error": str(exc), "shards": results}
+    finally:
+        with _GRAPH_SYNC_LOCK:
+            _GRAPH_SYNC_STATE["running"] = False

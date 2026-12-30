@@ -214,7 +214,69 @@ def _get_tool_definitions() -> List[Dict[str, Any]]:
                 "required": ["content"],
             },
         })
+    tools.append({
+        "name": "query_code_graph",
+        "description": (
+            "Query Telua's pre-built per-shard SQLite Code Graph (definitions, callers, callees, "
+            "inheritance, and AIDL/Stub implementations) for a class or method symbol in 1 fast call."
+        ),
+        "inputSchema": {
+            "type": "object",
+            "properties": {
+                "symbol": {
+                    "type": "string",
+                    "description": "Class, interface, AIDL, or method/function name (e.g. 'CarAudioService', 'onAudioFocusChange').",
+                },
+                "direction": {
+                    "type": "string",
+                    "enum": ["both", "callers", "callees"],
+                    "description": "Traversal direction (default 'both').",
+                    "default": "both",
+                },
+                "depth": {
+                    "type": "integer",
+                    "description": "Multi-hop depth 1..3 (default 2).",
+                    "default": 2,
+                },
+                "project": {"type": "string", "description": "Optional project shard filter."},
+                "aosp_version": {"type": "string", "description": "Optional AOSP version filter."},
+                "file_hint": {"type": "string", "description": "Optional filename/path substring to prioritize."},
+            },
+            "required": ["symbol"],
+        },
+    })
     return tools
+
+
+def _exec_query_code_graph(args: Dict[str, Any]) -> str:
+    try:
+        from ai.db.code_graph import query_code_graph
+    except ImportError:
+        from web.ai.db.code_graph import query_code_graph
+
+    symbol = str(args.get("symbol") or "").strip()
+    if not symbol:
+        raise ValueError("Missing required 'symbol' parameter.")
+    direction = str(args.get("direction") or "both").strip().lower()
+    try:
+        depth = max(1, min(3, int(args.get("depth", 2) or 2)))
+    except (TypeError, ValueError):
+        depth = 2
+    project = str(args.get("project") or "").strip().lower()
+    aosp_version = str(args.get("aosp_version") or "").strip().lower()
+    file_hint = str(args.get("file_hint") or "").strip()
+
+    res = query_code_graph(
+        symbol,
+        direction=direction,
+        depth=depth,
+        project=project,
+        aosp_version=aosp_version,
+        file_hint=file_hint,
+    )
+    if not res.get("ok"):
+        raise ValueError(res.get("error") or "Code Graph query failed.")
+    return str(res.get("markdown") or "")
 
 
 def _exec_search_vectordb(args: Dict[str, Any]) -> str:
@@ -636,6 +698,8 @@ def handle_mcp_request(request: Dict[str, Any]) -> Optional[Dict[str, Any]]:
                 text = _exec_get_skill(args)
             elif tool_name == "save_knowledge":
                 text = _exec_save_knowledge(args)
+            elif tool_name == "query_code_graph":
+                text = _exec_query_code_graph(args)
             else:
                 return {
                     "jsonrpc": "2.0",

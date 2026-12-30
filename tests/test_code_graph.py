@@ -1,0 +1,261 @@
+"""Unit tests for per-shard SQLite Code Graph, AI tool, routes, and post-BM25 hook."""
+
+import tempfile
+import unittest
+from pathlib import Path
+from unittest.mock import MagicMock, patch
+
+from web.ai import agent_tools
+from web.ai.db import code_graph as cg
+
+
+class TestCodeGraphCore(unittest.TestCase):
+    def test_python_and_java_aidl_extraction_incremental_and_delete(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "src"
+            root.mkdir()
+            db_path = Path(td) / "shards" / "aosp_aaos__v1" / "code_graph.db"
+
+            (root / "CarAudioService.java").write_text(
+                "package com.android.car.audio;\n"
+                "public class CarAudioService extends Object implements ICarAudio.Stub {\n"
+                "    public void onAudioFocusChange(int focusChange) {\n"
+                "        dispatchFocus(focusChange);\n"
+                "    }\n"
+                "    private void dispatchFocus(int val) {\n"
+                "        notifyHal(val);\n"
+                "    }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            (root / "helper.py").write_text(
+                "import os\n"
+                "class Runner:\n"
+                "    def run_step(self):\n"
+                "        self.dispatchFocus()\n",
+                encoding="utf-8",
+            )
+
+            # 1. Initial index
+            r1 = cg.index_directory_to_code_graph(root, db_path)
+            self.assertTrue(r1["ok"])
+            self.assertEqual(r1["indexed"], 2)
+            self.assertEqual(r1["skipped"], 0)
+            self.assertGreater(r1["nodes"], 0)
+            self.assertGreater(r1["edges"], 0)
+
+            # 2. Second run skips unchanged files
+            r2 = cg.index_directory_to_code_graph(root, db_path)
+            self.assertEqual(r2["indexed"], 0)
+            self.assertEqual(r2["skipped"], 2)
+
+            # 3. Query callers/callees/impls
+            q1 = cg.query_code_graph("dispatchFocus", db_path=db_path, direction="both", depth=2)
+            self.assertTrue(q1["ok"])
+            caller_names = [c["caller"] for c in q1["callers"]]
+            self.assertTrue(any("onAudioFocusChange" in c for c in caller_names))
+            self.assertTrue(any("run_step" in c for c in caller_names))
+            callee_names = [c["callee"] for c in q1["callees"]]
+            self.assertIn("notifyHal", callee_names)
+
+            q_impl = cg.query_code_graph("ICarAudio", db_path=db_path)
+            self.assertTrue(any(i["kind"] == "AIDL_IMPL" and i["sub"] == "CarAudioService" for i in q_impl["impls"]))
+
+            # 3b. Partial keyword fallback ("audio" -> CarAudioService / onAudioFocusChange)
+            q_fuzzy = cg.query_code_graph("audio", db_path=db_path)
+            self.assertTrue(any("Audio" in d["name"] for d in q_fuzzy["definitions"]))
+
+            # 4. Delete helper.py -> stale nodes/edges must be removed
+            (root / "helper.py").unlink()
+            r3 = cg.index_directory_to_code_graph(root, db_path)
+            self.assertEqual(r3["deleted"], 1)
+            q2 = cg.query_code_graph("dispatchFocus", db_path=db_path, direction="callers")
+            self.assertFalse(any("run_step" in c["caller"] for c in q2["callers"]))
+
+
+class TestCodeGraphToolAndRoutes(unittest.TestCase):
+    def test_ai_tool_and_flask_routes(self):
+        import web.telua_web as telua_web
+
+        self.assertIn("query_code_graph", agent_tools.TOOL_EXECUTORS)
+
+        with tempfile.TemporaryDirectory() as td:
+            base_dir = Path(td)
+            src_dir = base_dir / "repo"
+            src_dir.mkdir()
+            (src_dir / "AudioFocus.java").write_text(
+                "public class AudioFocus {\n"
+                "    public void requestFocus() { applyGain(); }\n"
+                "    public void applyGain() {}\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            db_path = base_dir / "shards" / "aosp_aaos__v1" / "code_graph.db"
+            cg.index_directory_to_code_graph(src_dir, db_path)
+
+            fake_vdb = MagicMock()
+            fake_vdb.base_dir = base_dir
+
+            import ai.db as ai_db_mod
+            client = telua_web.app.test_client()
+            with patch("web.ai.db.get_vector_db", return_value=fake_vdb), \
+                 patch.object(ai_db_mod, "get_vector_db", return_value=fake_vdb):
+                # AI Tool direct call
+                tool_out = agent_tools.TOOL_EXECUTORS["query_code_graph"]({
+                    "symbol": "applyGain",
+                    "direction": "callers",
+                })
+                self.assertIn("requestFocus", tool_out)
+
+                # Web API /query
+                r_q = client.get("/api/ai/code-graph/query?symbol=applyGain&direction=callers")
+                self.assertEqual(r_q.status_code, 200)
+                body = r_q.get_json()
+                self.assertTrue(body["ok"])
+                self.assertTrue(any("requestFocus" in c["caller"] for c in body["callers"]))
+
+                # Web API /status
+                r_st = client.get("/api/ai/code-graph/status")
+                self.assertEqual(r_st.status_code, 200)
+                st_body = r_st.get_json()
+                self.assertEqual(st_body["total_files"], 1)
+                self.assertGreater(st_body["total_nodes"], 0)
+
+                # Web API /sync with root_dir (Visual Code workspace sync)
+                r_sy = client.post("/api/ai/code-graph/sync", json={"root_dir": str(src_dir)})
+                self.assertEqual(r_sy.status_code, 200)
+                self.assertTrue(r_sy.get_json()["ok"])
+
+                # Web API /sync with Visual Code root_id ('toolkit')
+                with patch("web.telua_web_code._resolve_safe_path", return_value=(src_dir, src_dir, None)):
+                    r_tk = client.post("/api/ai/code-graph/sync", json={"root_dir": "toolkit"})
+                    self.assertEqual(r_tk.status_code, 200)
+                    self.assertTrue(r_tk.get_json()["ok"])
+
+                # Direct sync_code_graph_after_bm25 (exercises real imports: shard_key & get_all_configured_sources)
+                fake_vdb._emit_bm25_ui_event = MagicMock()
+                with patch(
+                    "web.ai.telua_mcp_skill.get_all_configured_sources",
+                    return_value=[{"id": "s1", "dir": str(src_dir), "project": "aosp_aaos", "aosp_version": "v1", "enabled": True}],
+                ):
+                    cg_res = cg.sync_code_graph_after_bm25(vdb=fake_vdb, shard_keys=["aosp_aaos__v1"])
+                    self.assertTrue(cg_res["ok"], cg_res)
+                    self.assertEqual(len(cg_res["shards"]), 1)
+                    self.assertEqual(cg_res["shards"][0]["shard"], "aosp_aaos__v1")
+                    emitted = [c.args[0] for c in fake_vdb._emit_bm25_ui_event.call_args_list]
+                    self.assertTrue(any("Code Graph syncing" in m for m in emitted))
+                    self.assertTrue(any("Code Graph (aosp_aaos__v1) done" in m for m in emitted))
+
+                    # Route POST /api/ai/code-graph/sync without root_dir (runs sync_code_graph_after_bm25)
+                    r_all = client.post("/api/ai/code-graph/sync", json={})
+                    self.assertEqual(r_all.status_code, 200)
+                    self.assertTrue(r_all.get_json()["ok"])
+
+    def test_cpp_kotlin_extraction_and_post_bm25_hook(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "src"
+            root.mkdir()
+            db_path = Path(td) / "shards" / "aosp_aaos__v1" / "code_graph.db"
+            (root / "HalClient.cpp").write_text(
+                "#include <utils/Log.h>\n"
+                "void HalClient::sendSignal(int id) {\n"
+                "    writeProperty(id);\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            (root / "CarPanel.kt").write_text(
+                "class CarPanel : BasePanel() {\n"
+                "    fun onBind() {\n"
+                "        sendSignal(1)\n"
+                "    }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            res = cg.index_directory_to_code_graph(root, db_path)
+            self.assertTrue(res["ok"])
+            self.assertEqual(res["indexed"], 2)
+            q = cg.query_code_graph("sendSignal", db_path=db_path, direction="both")
+            self.assertTrue(any("HalClient.sendSignal" in d["qname"] for d in q["definitions"]))
+            self.assertTrue(any("onBind" in c["caller"] for c in q["callers"]))
+            self.assertIn("writeProperty", [c["callee"] for c in q["callees"]])
+
+        # Verify sync_code_graph_after_bm25 resets running flag even on error
+        bad_vdb = MagicMock()
+        bad_vdb._emit_bm25_ui_event = MagicMock()
+        with patch("web.ai.telua_mcp_skill.get_all_configured_sources", side_effect=RuntimeError("boom")):
+            err_res = cg.sync_code_graph_after_bm25(vdb=bad_vdb)
+            self.assertFalse(err_res["ok"])
+            self.assertFalse(cg._GRAPH_SYNC_STATE["running"])
+            emitted = [c.args[0] for c in bad_vdb._emit_bm25_ui_event.call_args_list]
+            self.assertTrue(any("Code Graph error" in m for m in emitted))
+
+    def test_shared_shard_two_sources_do_not_wipe_each_other(self):
+        """Regression: 2nd docs-only source in same shard must NOT delete 1st source's Code Graph."""
+        with tempfile.TemporaryDirectory() as td:
+            base_dir = Path(td)
+            code_src = base_dir / "code_src"
+            docs_src = base_dir / "docs_src"
+            code_src.mkdir()
+            docs_src.mkdir()
+            (code_src / "Service.java").write_text(
+                "public class Service {\n"
+                "    public void start() { init(); }\n"
+                "    private void init() {}\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            (docs_src / "README.md").write_text("# Docs only\n", encoding="utf-8")
+
+            fake_vdb = MagicMock()
+            fake_vdb.base_dir = base_dir
+            with patch(
+                "web.ai.telua_mcp_skill.get_all_configured_sources",
+                return_value=[
+                    {"id": "src_code", "dir": str(code_src), "project": "aosp_aaos", "aosp_version": "", "enabled": True},
+                    {"id": "src_docs", "dir": str(docs_src), "project": "aosp_aaos", "aosp_version": "", "enabled": True},
+                ],
+            ):
+                res = cg.sync_code_graph_after_bm25(vdb=fake_vdb, shard_keys=["aosp_aaos__shared"])
+                self.assertTrue(res["ok"])
+                st = cg.get_code_graph_status(base_dir=base_dir)
+                self.assertEqual(st["total_files"], 1)
+                self.assertGreater(st["total_nodes"], 0)
+                self.assertGreater(st["total_edges"], 0)
+
+    def test_mcp_server_exposes_and_executes_query_code_graph(self):
+        from web.ai import telua_vectordb_mcp as mcp_srv
+
+        list_resp = mcp_srv.handle_mcp_request({"jsonrpc": "2.0", "id": 1, "method": "tools/list", "params": {}})
+        tool_names = [t["name"] for t in list_resp["result"]["tools"]]
+        self.assertIn("query_code_graph", tool_names)
+
+        with tempfile.TemporaryDirectory() as td:
+            base_dir = Path(td)
+            src_dir = base_dir / "src"
+            src_dir.mkdir()
+            (src_dir / "CarAudio.java").write_text(
+                "public class CarAudio {\n"
+                "    public void setFocus() { applyFocus(); }\n"
+                "    private void applyFocus() {}\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            cg.index_directory_to_code_graph(src_dir, base_dir / "shards" / "aosp_aaos__v1" / "code_graph.db")
+            fake_vdb = MagicMock()
+            fake_vdb.base_dir = base_dir
+
+            import ai.db as ai_db_mod
+            with patch("web.ai.db.get_vector_db", return_value=fake_vdb), \
+                 patch.object(ai_db_mod, "get_vector_db", return_value=fake_vdb):
+                call_resp = mcp_srv.handle_mcp_request({
+                    "jsonrpc": "2.0",
+                    "id": 2,
+                    "method": "tools/call",
+                    "params": {"name": "query_code_graph", "arguments": {"symbol": "applyFocus", "direction": "callers"}},
+                })
+                txt = call_resp["result"]["content"][0]["text"]
+                self.assertIn("setFocus", txt)
+
+
+if __name__ == "__main__":
+    unittest.main()

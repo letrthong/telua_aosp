@@ -489,3 +489,78 @@ def api_ai_vectordb_wipe():
         "message": f"Deleted {n_shards} VectorDB shard(s) and {n_hashes} hash cache file(s). Run Sync to re-index.",
     })
 
+
+@ai_bp.route("/api/ai/code-graph/query", methods=["GET", "POST"])
+def api_ai_code_graph_query():
+    """Query pre-built SQLite Code Graph (used by Visual Code Graph panel and AI tools)."""
+    from ..db.code_graph import query_code_graph
+    if request.method == "POST":
+        data = request.get_json(silent=True) or {}
+    else:
+        data = request.args
+    symbol = str(data.get("symbol") or "").strip()
+    if not symbol:
+        return jsonify({"ok": False, "error": "symbol is required."}), 400
+    direction = str(data.get("direction") or "both").strip().lower()
+    try:
+        depth = max(1, min(3, int(data.get("depth") or 2)))
+    except (TypeError, ValueError):
+        depth = 2
+    project = str(data.get("project") or "").strip()
+    aosp_version = str(data.get("aosp_version") or "").strip()
+    file_hint = str(data.get("file_hint") or "").strip()
+    res = query_code_graph(
+        symbol,
+        direction=direction,
+        depth=depth,
+        project=project,
+        aosp_version=aosp_version,
+        file_hint=file_hint,
+    )
+    return jsonify(res), (200 if res.get("ok") else 400)
+
+
+@ai_bp.get("/api/ai/code-graph/status")
+def api_ai_code_graph_status():
+    """Return Code Graph shard statistics (files, nodes, edges)."""
+    from ..db.code_graph import get_code_graph_status
+    return jsonify(get_code_graph_status())
+
+
+@ai_bp.post("/api/ai/code-graph/sync")
+def api_ai_code_graph_sync():
+    """Trigger incremental Code Graph sync (for configured sources or a Visual Code workspace root)."""
+    from pathlib import Path
+    from ..db import get_vector_db
+    from ..db.code_graph import index_directory_to_code_graph, sync_code_graph_after_bm25
+
+    data = request.get_json(silent=True) or {}
+    root_dir = str(data.get("root_dir") or "").strip()
+    if root_dir:
+        p = Path(root_dir)
+        if not p.is_dir():
+            # Resolve Visual Code root IDs (e.g. 'toolkit', 'project', 'aosp_root')
+            try:
+                try:
+                    from ...telua_web_code import _resolve_safe_path
+                except ImportError:
+                    from telua_web_code import _resolve_safe_path
+                resolved_base, _, _ = _resolve_safe_path(root_dir, "")
+                if resolved_base and resolved_base.is_dir():
+                    p = resolved_base
+            except Exception:
+                pass
+        if not p.is_dir():
+            return jsonify({"ok": False, "error": f"Directory not found: {root_dir}"}), 400
+        vdb = get_vector_db()
+        base_dir = Path(getattr(vdb, "base_dir", Path("ai_agent/vectordb")))
+        shard_name = f"ws__{p.name.lower()}"
+        db_path = base_dir / "shards" / shard_name / "code_graph.db"
+        res = index_directory_to_code_graph(p, db_path)
+        res["shard"] = shard_name
+        return jsonify(res), (200 if res.get("ok") else 400)
+
+    res = sync_code_graph_after_bm25(vdb=get_vector_db())
+    return jsonify(res), (200 if res.get("ok") else 400)
+
+

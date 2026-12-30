@@ -450,8 +450,18 @@ class ChromaVectorDB(VectorDB):
                 self._emit_bm25_ui_event(
                     f"✅ BM25s {tag} done: {res.get('rebuilt', 0)} rebuilt, {res.get('skipped', 0)} skipped"
                     + (f", {res.get('failed', 0)} failed" if res.get("failed") else ""),
-                    running=False if final_run else None,
+                    running=None,
                 )
+                # Sync Code Graph incrementally right after final BM25s warmup finishes
+                # (keep UI polling alive until ✅ Code Graph ... done is emitted).
+                if final_run:
+                    try:
+                        from ..code_graph import sync_code_graph_after_bm25
+                        sync_code_graph_after_bm25(vdb=self, shard_keys=shard_keys)
+                    except Exception as _cg_exc:
+                        _log.debug("code_graph post-bm25 hook skipped: %s", _cg_exc, exc_info=True)
+                    finally:
+                        self._emit_bm25_ui_event("🏁 Post-sync indexing finished.", running=False)
             except Exception as exc:
                 print(f"[Telua BM25s] warmup error: {type(exc).__name__}: {exc}", file=sys.stderr, flush=True)
                 if _bm25_log is not None:

@@ -5907,15 +5907,41 @@ function vscodeWireFindAndPaletteEvents() {
       });
     });
   });
+  $("#btn-vscode-graph-query")?.addEventListener("click", () => {
+    const sym = ($("#vscode-graph-symbol")?.value || "").trim();
+    if (sym) vscodeQueryCodeGraph(sym);
+  });
+  $("#vscode-graph-symbol")?.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") {
+      e.preventDefault();
+      const sym = ($("#vscode-graph-symbol")?.value || "").trim();
+      if (sym) vscodeQueryCodeGraph(sym);
+    }
+  });
+  $("#btn-vscode-graph-sync")?.addEventListener("click", () => vscodeSyncCodeGraph());
+  $("#btn-vscode-graph-modal")?.addEventListener("click", () => {
+    const sym = ($("#vscode-graph-symbol")?.value || "").trim() || vscodeGetActiveTab()?.path?.split("/").pop()?.replace(/\.[^.]+$/, "") || "";
+    openVscodeCodeGraphModal(sym);
+  });
+  $("#btn-vsc-cg-close")?.addEventListener("click", () => $("#modal-vscode-code-graph")?.classList.add("hidden"));
+  $("#btn-vsc-cg-query")?.addEventListener("click", () => queryVscodeCodeGraphModal());
+  $("#btn-vsc-cg-mermaid")?.addEventListener("click", () => toggleVscodeCodeGraphMermaid());
+  $("#vsc-cg-modal-symbol")?.addEventListener("keydown", (e) => {
+    if (e.key === "Enter") { e.preventDefault(); queryVscodeCodeGraphModal(); }
+  });
   $("#vscode-structure-filter")?.addEventListener("input", () => vscodeRenderStructurePanel());
   document.querySelectorAll(".vscode-struct-vis").forEach((btn) => {
     btn.addEventListener("click", () => {
-      _vscodeStructState.vis = btn.dataset.vis === "all" ? "all" : "public";
+      const v = btn.dataset.vis;
+      _vscodeStructState.vis = (v === "all" || v === "graph") ? v : "public";
       try { localStorage.setItem("telua_vscode_struct_vis", _vscodeStructState.vis); } catch { /* ignore */ }
       document.querySelectorAll(".vscode-struct-vis").forEach((b) =>
         b.classList.toggle("active", b.dataset.vis === _vscodeStructState.vis)
       );
       vscodeRenderStructurePanel();
+      if (_vscodeStructState.vis === "graph") {
+        setTimeout(() => $("#vscode-graph-symbol")?.focus(), 30);
+      }
     });
   });
 }
@@ -6378,6 +6404,16 @@ function vscodeExtractClassStructure(text, lang) {
 function vscodeRenderStructurePanel() {
   if (!_vscodeStructState.open) return;
   const listEl = $("#vscode-structure-list");
+  const graphPane = $("#vscode-graph-pane");
+  const filterInp = $("#vscode-structure-filter");
+  const isGraphMode = _vscodeStructState.vis === "graph";
+  if (listEl) listEl.classList.toggle("hidden", isGraphMode);
+  if (filterInp) filterInp.classList.toggle("hidden", isGraphMode);
+  if (graphPane) {
+    graphPane.classList.toggle("hidden", !isGraphMode);
+    graphPane.style.display = isGraphMode ? "flex" : "none";
+  }
+  if (isGraphMode) return;
   if (!listEl) return;
   const tab = vscodeGetActiveTab();
   if (!tab) {
@@ -6446,13 +6482,16 @@ function vscodeRenderStructurePanel() {
           <span class="vscode-struct-name mono">
             <span class="vscode-struct-toggle" data-ckey="${vscodeEscapeHtml(it.classKey)}" style="display:inline-block;width:13px;cursor:pointer;" title="Thu gọn/mở rộng class">${arrow}</span>🔷 ${vscodeEscapeHtml(it.label)} <span class="meta" style="font-weight:400;font-size:10px;">(${cnt})</span>
           </span>
+          <button type="button" class="btn btn-xs ghost vscode-struct-graph-btn" data-sym="${vscodeEscapeHtml(it.label)}" style="padding:0 4px;font-size:10px;" title="Tra Code Graph (Callers / Callees)">🕸️</button>
           <span class="vscode-struct-ln mono">:${it.line}</span>
         </div>`;
     }
     const icon = it.vis === "public" ? "🟢" : (it.vis === "protected" ? "🟡" : "🔒");
+    const shortName = String(it.label || "").split("(")[0].trim();
     return `
       <div class="vscode-struct-item is-member" data-idx="${idx}" style="padding-left:${padLeft + 10}px;" title="${vscodeEscapeHtml(it.vis)} · Line ${it.line}: ${vscodeEscapeHtml(it.label)}">
         <span class="vscode-struct-name mono">${icon} ${vscodeEscapeHtml(it.label)}</span>
+        <button type="button" class="btn btn-xs ghost vscode-struct-graph-btn" data-sym="${vscodeEscapeHtml(shortName)}" style="padding:0 4px;font-size:10px;" title="Tra Code Graph (Callers / Callees)">🕸️</button>
         <span class="vscode-struct-ln mono">:${it.line}</span>
       </div>`;
   }).join("");
@@ -6471,12 +6510,315 @@ function vscodeRenderStructurePanel() {
     });
   });
 
+  listEl.querySelectorAll(".vscode-struct-graph-btn").forEach((gbtn) => {
+    gbtn.addEventListener("click", (e) => {
+      e.stopPropagation();
+      const sym = gbtn.dataset.sym || "";
+      if (sym) vscodeQueryCodeGraph(sym);
+    });
+  });
+
   listEl.querySelectorAll(".vscode-struct-item").forEach((el) => {
     el.addEventListener("click", async () => {
       const it = filtered[Number(el.dataset.idx)];
       if (!it) return;
       if (vscodeState.docPreviewOpen) vscodeToggleDocPreview(false);
       await vscodeJumpToLocation(tab.root, tab.path, it.line, it.col || 1, true);
+    });
+    el.addEventListener("contextmenu", (e) => {
+      e.preventDefault();
+      e.stopPropagation();
+      const it = filtered[Number(el.dataset.idx)];
+      if (!it) return;
+      const sym = String(it.label || "").split("(")[0].trim();
+      _showVscodeStructCtxMenu(e.clientX, e.clientY, sym, tab, it);
+    });
+  });
+}
+
+function _hideVscodeStructCtxMenu() {
+  document.getElementById("vscode-struct-ctx-menu")?.remove();
+}
+
+function _showVscodeStructCtxMenu(x, y, sym, tab, item) {
+  _hideVscodeStructCtxMenu();
+  const menu = document.createElement("div");
+  menu.id = "vscode-struct-ctx-menu";
+  menu.className = "vscode-ctx-menu";
+  menu.style.cssText = `position:fixed;left:${Math.min(x, window.innerWidth - 230)}px;top:${Math.min(y, window.innerHeight - 130)}px;z-index:1200;min-width:210px;background:var(--bg-soft,#161b22);border:1px solid var(--border);border-radius:7px;padding:4px;box-shadow:0 8px 24px rgba(0,0,0,0.45);display:flex;flex-direction:column;gap:2px;`;
+  menu.innerHTML = `
+    <button type="button" class="btn btn-xs ghost" data-act="tree" style="justify-content:flex-start;text-align:left;padding:6px 10px;font-size:11.5px;">🕸️ Code Graph Tree (${vscodeEscapeHtml(sym)})</button>
+    <button type="button" class="btn btn-xs ghost" data-act="sidebar" style="justify-content:flex-start;text-align:left;padding:6px 10px;font-size:11.5px;">🔎 Graph in Sidebar</button>
+    <button type="button" class="btn btn-xs ghost" data-act="jump" style="justify-content:flex-start;text-align:left;padding:6px 10px;font-size:11.5px;">📍 Jump to :${item.line}</button>
+  `;
+  document.body.appendChild(menu);
+
+  menu.querySelector('[data-act="tree"]')?.addEventListener("click", () => {
+    _hideVscodeStructCtxMenu();
+    openVscodeCodeGraphModal(sym);
+  });
+  menu.querySelector('[data-act="sidebar"]')?.addEventListener("click", () => {
+    _hideVscodeStructCtxMenu();
+    vscodeQueryCodeGraph(sym);
+  });
+  menu.querySelector('[data-act="jump"]')?.addEventListener("click", async () => {
+    _hideVscodeStructCtxMenu();
+    if (vscodeState.docPreviewOpen) vscodeToggleDocPreview(false);
+    await vscodeJumpToLocation(tab.root, tab.path, item.line, item.col || 1, true);
+  });
+
+  const onOutside = (ev) => {
+    if (!menu.contains(ev.target)) {
+      _hideVscodeStructCtxMenu();
+      document.removeEventListener("mousedown", onOutside);
+    }
+  };
+  setTimeout(() => document.addEventListener("mousedown", onOutside), 0);
+}
+
+async function vscodeQueryCodeGraph(symbol) {
+  const sym = String(symbol || "").trim();
+  if (!sym) return;
+  _vscodeStructState.vis = "graph";
+  document.querySelectorAll(".vscode-struct-vis").forEach((b) => {
+    b.classList.toggle("active", b.dataset.vis === "graph");
+  });
+  vscodeRenderStructurePanel();
+  const inp = $("#vscode-graph-symbol");
+  if (inp) inp.value = sym;
+  const box = $("#vscode-graph-results");
+  if (!box) return;
+  box.innerHTML = `<div class="meta" style="padding:8px;font-size:11.5px;">⏳ Đang tra Code Graph cho <code>${vscodeEscapeHtml(sym)}</code>…</div>`;
+  try {
+    const tab = vscodeGetActiveTab();
+    const qs = new URLSearchParams({
+      symbol: sym,
+      direction: "both",
+      depth: "2",
+      file_hint: tab?.path || "",
+    });
+    const res = await api(`/api/ai/code-graph/query?${qs.toString()}`, { cache: "no-store" });
+    const defs = Array.isArray(res?.definitions) ? res.definitions : [];
+    const callers = Array.isArray(res?.callers) ? res.callers : [];
+    const callees = Array.isArray(res?.callees) ? res.callees : [];
+    const impls = Array.isArray(res?.impls) ? res.impls : [];
+    if (!defs.length && !callers.length && !callees.length && !impls.length) {
+      box.innerHTML = `<div class="meta" style="padding:8px;font-size:11.5px;">Không tìm thấy <code>${vscodeEscapeHtml(sym)}</code> trong <code>code_graph.db</code>. Bấm <b>⚡</b> ở trên để index workspace hiện tại hoặc chạy Sync DB.</div>`;
+      return;
+    }
+    const renderGroup = (title, items, fmt) => {
+      if (!items.length) return "";
+      return `<div class="meta" style="font-size:10.5px;font-weight:700;padding:6px 8px 2px;">${title} (${items.length})</div>` +
+        items.slice(0, 20).map(it => {
+          const { label, sub } = fmt(it);
+          return `<div class="vscode-struct-item vscode-graph-hit" data-file="${vscodeEscapeHtml(it.file)}" data-line="${it.line}" style="padding:4px 8px;cursor:pointer;">
+            <span class="vscode-struct-name mono" style="font-size:11px;">${vscodeEscapeHtml(label)}</span>
+            <span class="vscode-struct-ln mono" style="font-size:10px;">${vscodeEscapeHtml(sub)}:${it.line}</span>
+          </div>`;
+        }).join("");
+    };
+    box.innerHTML =
+      renderGroup("📍 Definitions", defs, d => ({ label: `${d.kind} ${d.qname}`, sub: d.file.split("/").pop() })) +
+      renderGroup("⬅️ Callers", callers, c => ({ label: `[h${c.hop}] ${c.caller}`, sub: c.file.split("/").pop() })) +
+      renderGroup("➡️ Callees", callees, c => ({ label: `[h${c.hop}] ${c.callee}`, sub: c.file.split("/").pop() })) +
+      renderGroup("🔷 Inheritance / AIDL", impls, m => ({ label: `${m.sub} (${m.kind}) ${m.base}`, sub: m.file.split("/").pop() }));
+
+    const activeRoot = tab?.root || vscodeState.root || "";
+    box.querySelectorAll(".vscode-graph-hit").forEach((el) => {
+      el.addEventListener("click", async () => {
+        const fp = el.dataset.file || "";
+        const ln = parseInt(el.dataset.line || "1", 10) || 1;
+        if (!fp || !activeRoot) return;
+        await vscodeJumpToLocation(activeRoot, fp, ln, 1, true);
+      });
+    });
+  } catch (err) {
+    box.innerHTML = `<div class="meta" style="padding:8px;color:#f85149;">❌ ${vscodeEscapeHtml(err.message)}</div>`;
+  }
+}
+
+async function vscodeSyncCodeGraph() {
+  const btn = $("#btn-vscode-graph-sync");
+  const rootDir = vscodeGetActiveTab()?.root || vscodeState.root || "";
+  if (btn) { btn.disabled = true; btn.textContent = "⏳"; }
+  try {
+    const res = await api("/api/ai/code-graph/sync", {
+      method: "POST",
+      body: JSON.stringify(rootDir ? { root_dir: rootDir } : {}),
+    });
+    toast("Code Graph Indexed 🕸️", `Indexed ${res.indexed ?? 0} file(s) · ${res.nodes ?? 0} nodes · ${res.edges ?? 0} edges.`, "ok", 3500);
+    const sym = ($("#vscode-graph-symbol")?.value || "").trim();
+    if (sym) await vscodeQueryCodeGraph(sym);
+  } catch (err) {
+    toast("Code Graph Sync Failed ❌", err.message, "err", 4000);
+  } finally {
+    if (btn) { btn.disabled = false; btn.textContent = "⚡"; }
+  }
+}
+
+/* ==============================================================================
+   Code Graph Tree Dialog (Interactive Collapsible Tree + Mermaid Flow)
+   ============================================================================== */
+let _vscCgLastRes = null;
+let _vscCgShowMermaid = false;
+
+function openVscodeCodeGraphModal(symbol = "") {
+  const modal = $("#modal-vscode-code-graph");
+  if (!modal) return;
+  modal.classList.remove("hidden");
+  const inp = $("#vsc-cg-modal-symbol");
+  if (inp && symbol) inp.value = symbol;
+  _vscCgShowMermaid = false;
+  if (inp?.value?.trim()) {
+    queryVscodeCodeGraphModal();
+  } else {
+    setTimeout(() => inp?.focus(), 40);
+  }
+}
+
+function toggleVscodeCodeGraphMermaid() {
+  _vscCgShowMermaid = !_vscCgShowMermaid;
+  if (_vscCgLastRes) _renderVscodeCodeGraphTree(_vscCgLastRes);
+}
+
+async function queryVscodeCodeGraphModal() {
+  const sym = ($("#vsc-cg-modal-symbol")?.value || "").trim();
+  const dir = $("#vsc-cg-modal-dir")?.value || "both";
+  const depth = $("#vsc-cg-modal-depth")?.value || "2";
+  const body = $("#vsc-cg-modal-body");
+  if (!sym) {
+    toast("Symbol Required", "Nhập tên class hoặc method để tra Code Graph.", "warn", 2500);
+    return;
+  }
+  if (body) body.innerHTML = `<div class="meta">⏳ Đang dựng cây Code Graph cho <code>${vscodeEscapeHtml(sym)}</code>…</div>`;
+  try {
+    const tab = vscodeGetActiveTab();
+    const qs = new URLSearchParams({ symbol: sym, direction: dir, depth, file_hint: tab?.path || "" });
+    const res = await api(`/api/ai/code-graph/query?${qs.toString()}`, { cache: "no-store" });
+    _vscCgLastRes = res;
+    _renderVscodeCodeGraphTree(res);
+  } catch (err) {
+    if (body) body.innerHTML = `<div style="color:#f85149;">❌ ${vscodeEscapeHtml(err.message)}</div>`;
+  }
+}
+
+function _renderVscodeCodeGraphTree(res) {
+  const body = $("#vsc-cg-modal-body");
+  const badge = $("#vsc-cg-modal-badge");
+  if (!body || !res) return;
+
+  const defs = Array.isArray(res.definitions) ? res.definitions : [];
+  const callers = Array.isArray(res.callers) ? res.callers : [];
+  const callees = Array.isArray(res.callees) ? res.callees : [];
+  const impls = Array.isArray(res.impls) ? res.impls : [];
+  if (badge) {
+    badge.textContent = `${defs.length} def · ${callers.length} caller · ${callees.length} callee · ${impls.length} impl`;
+  }
+
+  if (_vscCgShowMermaid) {
+    const cleanId = (s) => String(s || "Node").replace(/[^A-Za-z0-9_]/g, "_").slice(0, 32) || "N";
+    const lines = ["flowchart LR"];
+    const rootId = cleanId(res.symbol);
+    lines.push(`    ${rootId}["🔷 ${String(res.symbol || "").replace(/"/g, "'")}"]`);
+    callers.slice(0, 15).forEach((c) => {
+      const cid = cleanId(c.caller);
+      lines.push(`    ${cid}["${String(c.caller).replace(/"/g, "'")}"] -->|CALLS| ${cleanId(c.callee)}`);
+    });
+    callees.slice(0, 15).forEach((c) => {
+      const cid = cleanId(c.callee);
+      lines.push(`    ${cleanId(c.caller)} -->|CALLS| ${cid}["${String(c.callee).replace(/"/g, "'")}"]`);
+    });
+    impls.slice(0, 10).forEach((m) => {
+      lines.push(`    ${cleanId(m.sub)}["${String(m.sub).replace(/"/g, "'")}"] -.->|${m.kind}| ${cleanId(m.base)}`);
+    });
+    const mmdSrc = lines.join("\n");
+    body.innerHTML = `<div class="meta" style="margin-bottom:8px;">📊 Mermaid Flowchart (copy hoặc xem trực tiếp):</div>
+      <div id="vsc-cg-mermaid-render" style="overflow:auto;"></div>
+      <pre class="mono" style="margin-top:10px;padding:8px;border:1px solid var(--border);border-radius:6px;font-size:11px;white-space:pre-wrap;">${vscodeEscapeHtml(mmdSrc)}</pre>`;
+    if (window.mermaid?.render) {
+      window.mermaid.render(`cg_mmd_${Date.now()}`, mmdSrc).then(({ svg }) => {
+        const el = $("#vsc-cg-mermaid-render");
+        if (el) el.innerHTML = svg;
+      }).catch(() => {});
+    }
+    return;
+  }
+
+  if (!defs.length && !callers.length && !callees.length && !impls.length) {
+    body.innerHTML = `<div class="meta">Không tìm thấy symbol <code>${vscodeEscapeHtml(res.symbol)}</code> trong <code>code_graph.db</code>.</div>`;
+    return;
+  }
+
+  const _nodeRow = (icon, mainTxt, subTxt, file, line, focusSym = "") => `
+    <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 8px;border-radius:5px;border-left:2px solid var(--border);margin:3px 0 3px 12px;background:rgba(255,255,255,0.02);">
+      <div style="display:flex;align-items:center;gap:6px;min-width:0;flex:1;">
+        <span>${icon}</span>
+        <span class="mono" style="font-size:12px;font-weight:600;color:var(--text);word-break:break-word;">${vscodeEscapeHtml(mainTxt)}</span>
+        ${subTxt ? `<span class="meta mono" style="font-size:11px;">${vscodeEscapeHtml(subTxt)}</span>` : ""}
+      </div>
+      <div style="display:flex;align-items:center;gap:5px;flex-shrink:0;">
+        ${focusSym ? `<button type="button" class="btn btn-xs ghost vsc-cg-focus" data-sym="${vscodeEscapeHtml(focusSym)}" title="Mở rộng cây theo symbol này">🔍</button>` : ""}
+        <button type="button" class="btn btn-xs ghost vsc-cg-jump mono" data-file="${vscodeEscapeHtml(file)}" data-line="${line}" style="color:#79c0ff;" title="Mở file và nhảy tới dòng ${line}">${vscodeEscapeHtml(file.split("/").pop())}:${line}</button>
+      </div>
+    </div>`;
+
+  const _branchByHop = (title, color, items, icon, fmtFn) => {
+    if (!items.length) return "";
+    const byHop = new Map();
+    items.forEach((it) => {
+      const h = it.hop || 1;
+      if (!byHop.has(h)) byHop.set(h, []);
+      byHop.get(h).push(it);
+    });
+    let inner = "";
+    for (const [hop, list] of [...byHop.entries()].sort((a, b) => a[0] - b[0])) {
+      inner += `<details open style="margin:4px 0 4px 10px;">
+        <summary class="meta mono" style="cursor:pointer;font-size:11px;font-weight:600;">Hop ${hop} (${list.length})</summary>
+        ${list.map(it => fmtFn(it, icon)).join("")}
+      </details>`;
+    }
+    return `<details open style="margin-bottom:10px;border:1px solid var(--border);border-radius:6px;padding:6px 10px;">
+      <summary style="cursor:pointer;font-size:12.5px;font-weight:700;color:${color};">${title} (${items.length})</summary>
+      ${inner}
+    </details>`;
+  };
+
+  let html = `<div style="padding:8px 12px;border:1px solid rgba(88,166,255,0.45);border-radius:8px;background:rgba(56,139,253,0.08);margin-bottom:12px;">
+    <div class="mono" style="font-size:13.5px;font-weight:700;color:#79c0ff;">🔷 ${vscodeEscapeHtml(res.symbol)}</div>
+    ${defs.map(d => _nodeRow("📍", `${d.kind} ${d.qname}`, d.sig || "", d.file, d.line, d.name)).join("")}
+  </div>`;
+
+  html += _branchByHop("⬅️ Callers (Ai gọi)", "#3fb950", callers, "↳", (c, ic) =>
+    _nodeRow(ic, c.caller, `calls ${c.callee}`, c.file, c.line, String(c.caller || "").split(".").pop())
+  );
+  html += _branchByHop("➡️ Callees (Gọi tới)", "#d29922", callees, "→", (c, ic) =>
+    _nodeRow(ic, c.callee, `from ${c.caller}`, c.file, c.line, String(c.callee || "").split(".").pop())
+  );
+  if (impls.length) {
+    html += `<details open style="margin-bottom:10px;border:1px solid var(--border);border-radius:6px;padding:6px 10px;">
+      <summary style="cursor:pointer;font-size:12.5px;font-weight:700;color:#a371f7;">🔷 Inheritance / AIDL (${impls.length})</summary>
+      ${impls.map(m => _nodeRow("🔗", `${m.sub} --(${m.kind})--> ${m.base}`, "", m.file, m.line, m.sub)).join("")}
+    </details>`;
+  }
+
+  body.innerHTML = html;
+
+  const activeRoot = vscodeGetActiveTab()?.root || vscodeState.root || "";
+  body.querySelectorAll(".vsc-cg-jump").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const fp = btn.dataset.file || "";
+      const ln = parseInt(btn.dataset.line || "1", 10) || 1;
+      if (!fp || !activeRoot) return;
+      $("#modal-vscode-code-graph")?.classList.add("hidden");
+      await vscodeJumpToLocation(activeRoot, fp, ln, 1, true);
+    });
+  });
+  body.querySelectorAll(".vsc-cg-focus").forEach((btn) => {
+    btn.addEventListener("click", () => {
+      const sym = btn.dataset.sym || "";
+      if (!sym) return;
+      if ($("#vsc-cg-modal-symbol")) $("#vsc-cg-modal-symbol").value = sym;
+      queryVscodeCodeGraphModal();
     });
   });
 }

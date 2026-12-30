@@ -984,6 +984,7 @@ TOOL_EXECUTORS = {
     "list_files": _tool_list_files,
     "grep_search": _tool_grep_search,
     "search_knowledge": _tool_search_knowledge,
+    "query_code_graph": lambda args: _tool_query_code_graph(args),
     "save_training_knowledge": _tool_save_training_knowledge,
     "get_file_git_history": _tool_get_file_git_history,
     "get_commit_diff": _tool_get_commit_diff,
@@ -1127,8 +1128,10 @@ except ImportError:
 
 try:
     from .tools.knowledge import _tool_list_telua_skills  # noqa: F401
+    from .tools.knowledge import _tool_query_code_graph  # noqa: F401
 except ImportError:
     from tools.knowledge import _tool_list_telua_skills  # noqa: F401
+    from tools.knowledge import _tool_query_code_graph  # noqa: F401
 
 # OpenAI-style tool schemas (also converted for Anthropic).
 try:

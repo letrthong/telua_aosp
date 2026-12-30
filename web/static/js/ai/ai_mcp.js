@@ -969,6 +969,57 @@ async function pruneUnusedAIMcpDb() {
   }
 }
 
+let _aiCodeGraphByShard = {};
+let _aiCodeGraphLoading = false;
+
+function _fmtBytesShort(bytes) {
+  const b = Number(bytes || 0);
+  if (b <= 0) return "0 B";
+  if (b < 1024) return `${b} B`;
+  if (b < 1024 * 1024) return `${(b / 1024).toFixed(1)} KB`;
+  return `${(b / (1024 * 1024)).toFixed(1)} MB`;
+}
+
+async function refreshAICodeGraphBadge() {
+  if (_aiCodeGraphLoading) return;
+  _aiCodeGraphLoading = true;
+  const badge = $("#ai-mcp-graph-badge");
+  try {
+    const res = await api("/api/ai/code-graph/status", { cache: "no-store" });
+    const nextMap = {};
+    (Array.isArray(res?.shards) ? res.shards : []).forEach((sh) => {
+      if (sh?.shard) nextMap[sh.shard] = sh;
+    });
+    const prevKey = JSON.stringify(_aiCodeGraphByShard);
+    _aiCodeGraphByShard = nextMap;
+
+    if (badge) {
+      if (res?.running) {
+        badge.textContent = "🕸️ Code Graph: Syncing…";
+        badge.style.color = "#58a6ff";
+      } else if ((res?.shards || []).length > 0) {
+        const sz = _fmtBytesShort(res.total_size_bytes || 0);
+        badge.textContent = `🕸️ Code Graph: ${res.shards.length} shard(s) · ${res.total_nodes || 0} nodes · ${res.total_edges || 0} edges (${sz})`;
+        badge.style.color = "#a371f7";
+        badge.title = `Indexed ${res.total_files || 0} code file(s)${res.last_run ? ` · Last run: ${res.last_run}` : ""}`;
+      } else {
+        badge.textContent = "🕸️ Code Graph: Not indexed";
+        badge.style.color = "var(--muted)";
+      }
+    }
+    if (_aiMcpSourcesLoaded && JSON.stringify(nextMap) !== prevKey) {
+      renderAIMcpSourcesList();
+    }
+    if (res?.running) {
+      setTimeout(() => { if (!_aiCodeGraphLoading) refreshAICodeGraphBadge(); }, 1500);
+    }
+  } catch {
+    if (badge) badge.textContent = "🕸️ Code Graph: —";
+  } finally {
+    _aiCodeGraphLoading = false;
+  }
+}
+
 function renderAIMcpSourcesList() {
   const container = $("#ai-mcp-sources-list");
   const toolbar = $("#ai-mcp-sources-toolbar");
@@ -1122,10 +1173,20 @@ function renderAIMcpSourcesList() {
         const warnPill = sev.level !== "ok"
           ? `<span class="chip" style="font-size:9px;padding:0px 5px;color:${sev.color};background:${sev.bg};border:1px solid ${sev.border};font-weight:${sev.bold ? 700 : 600};" title="${esc(shardMeta?.warning || `Shard size threshold: ${sev.label}`)}">${sev.icon} ${esc(sev.label)}</span>`
           : "";
+        const shardKeyFromRel = String(s.vectordb_rel_path || "").replace(/^.*shards\//, "").split("/")[0]
+          || `${String(s.project || "default").toLowerCase()}__${String(s.aosp_version || "shared").toLowerCase()}`;
+        const cgMeta = (_aiCodeGraphByShard && _aiCodeGraphByShard[shardKeyFromRel]) || null;
+        const cgHasCode = Boolean(cgMeta && (cgMeta.nodes > 0 || cgMeta.files > 0));
+        const cgSizeTxt = cgMeta && cgMeta.size_bytes > 0 ? ` (${_fmtBytesShort(cgMeta.size_bytes)})` : "";
+        const cgTxt = cgHasCode
+          ? `${cgMeta.nodes || 0}n · ${cgMeta.edges || 0}e${cgSizeTxt}`
+          : (cgMeta ? "0 code files" : "not indexed");
+        const cgColor = cgHasCode ? "#a371f7" : "var(--muted)";
         return `
             <div class="mono meta" style="font-size:9.5px;display:flex;gap:10px;align-items:center;flex-wrap:wrap;margin-top:2px;opacity:0.9;">
               <span title="VectorDB shard path: ${esc(s.vectordb_path || s.vectordb_rel_path)}${esc(shareNote)}${shardMeta?.warning ? ` — ${esc(shardMeta.warning)}` : ''}" style="color:${vdbColor};font-weight:${sev.bold ? 700 : 400};">🗄️ VectorDB: ${esc(s.vectordb_rel_path)}${vdbSizeTxt}</span>
               <span title="BM25s index path: ${esc(s.bm25_path || s.bm25_rel_path)}${esc(shareNote)}" style="color:${s.bm25_exists ? '#58a6ff' : 'var(--muted)'};">⚡ BM25s: ${esc(s.bm25_rel_path)}${bm25SizeTxt}</span>
+              <span title="Code Graph SQLite: shards/${esc(shardKeyFromRel)}/code_graph.db (${cgMeta ? `${cgMeta.files || 0} files` : 'synced after BM25s'})" style="color:${cgColor};">🕸️ Graph: ${esc(cgTxt)}</span>
               ${partsPill}
               ${warnPill}
             </div>`;
@@ -1740,6 +1801,7 @@ async function _loadAIMcpStatusImpl() {
         : "";
       dbSizeBadge.title = `${dbUsage.shard_count || 0} shard folder(s) under ai_agent/data/shards/${corruptTip}`;
     }
+    refreshAICodeGraphBadge();
     const extsEl = $("#ai-mcp-sync-exts");
     if (extsEl && Array.isArray(cfgRes?.supported_exts) && cfgRes.supported_exts.length) {
       const codeSet = new Set(Array.isArray(cfgRes.code_exts) ? cfgRes.code_exts : []);
@@ -2628,17 +2690,23 @@ async function syncAIMcpTrelloToTasks() {
         stPreview,
       ];
 
-      // 3. Optional search_vectordb test
+      // 3. Optional search_vectordb or query_code_graph test
       const effQuery = q || "CarAudioService";
+      const isGraph = mode === "code_graph";
       const srR = await _rpc({
         jsonrpc: "2.0",
         id: 3,
         method: "tools/call",
-        params: { name: "search_vectordb", arguments: { query: effQuery, search_mode: mode, n_results: 3 } },
+        params: isGraph
+          ? { name: "query_code_graph", arguments: { symbol: effQuery, direction: "both", depth: 2 } }
+          : { name: "search_vectordb", arguments: { query: effQuery, search_mode: mode, n_results: 3 } },
       }, sid);
       const srTxt = srR.data?.result?.content?.[0]?.text || "(empty)";
-      const srHeader = srTxt.split("\n").slice(0, 8).join("\n");
-      lines.push("", `🔎 search_vectordb("${effQuery}", mode=${mode}) OK (${srR.ms} ms):`, srHeader);
+      const srHeader = srTxt.split("\n").slice(0, isGraph ? 14 : 8).join("\n");
+      const label = isGraph
+        ? `🕸️ query_code_graph("${effQuery}") OK (${srR.ms} ms):`
+        : `🔎 search_vectordb("${effQuery}", mode=${mode}) OK (${srR.ms} ms):`;
+      lines.push("", label, srHeader);
 
       // Clean up session
       if (sid) {
@@ -2766,17 +2834,23 @@ async function syncAIMcpTrelloToTasks() {
         stPreview,
       ];
 
-      // 3. Optional search_vectordb test
+      // 3. Optional search_vectordb or query_code_graph test
       const effQuery = q || "CarAudioService";
+      const isGraph = mode === "code_graph";
       const srR = await _rpc({
         jsonrpc: "2.0",
         id: 3,
         method: "tools/call",
-        params: { name: "search_vectordb", arguments: { query: effQuery, search_mode: mode, n_results: 3 } },
+        params: isGraph
+          ? { name: "query_code_graph", arguments: { symbol: effQuery, direction: "both", depth: 2 } }
+          : { name: "search_vectordb", arguments: { query: effQuery, search_mode: mode, n_results: 3 } },
       }, sid);
       const srTxt = srR.data?.result?.content?.[0]?.text || "(empty)";
-      const srHeader = srTxt.split("\n").slice(0, 8).join("\n");
-      lines.push("", `🔎 search_vectordb("${effQuery}", mode=${mode}) OK (${srR.ms} ms):`, srHeader);
+      const srHeader = srTxt.split("\n").slice(0, isGraph ? 14 : 8).join("\n");
+      const label = isGraph
+        ? `🕸️ query_code_graph("${effQuery}") OK (${srR.ms} ms):`
+        : `🔎 search_vectordb("${effQuery}", mode=${mode}) OK (${srR.ms} ms):`;
+      lines.push("", label, srHeader);
 
       // Clean up session
       if (sid) {

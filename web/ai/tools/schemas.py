@@ -56,6 +56,25 @@ TOOL_SCHEMAS = [
     {
         "type": "function",
         "function": {
+            "name": "query_code_graph",
+            "description": "Query the pre-built SQLite Code Graph (callers, callees, inheritance/AIDL implementations, and definitions) for a class or method symbol in 1 fast call instead of multiple grep rounds.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "symbol": {"type": "string", "description": "Class, interface, AIDL, or method/function name (e.g. 'CarAudioService', 'onAudioFocusChange', 'diff_dumpsys')"},
+                    "direction": {"type": "string", "enum": ["both", "callers", "callees"], "description": "Graph traversal direction (default 'both')"},
+                    "depth": {"type": "integer", "description": "Multi-hop depth 1..3 (default 2)"},
+                    "project": {"type": "string", "description": "Optional project shard filter"},
+                    "aosp_version": {"type": "string", "description": "Optional AOSP version filter"},
+                    "file_hint": {"type": "string", "description": "Optional filename/path substring to prioritize"}
+                },
+                "required": ["symbol"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
             "name": "save_training_knowledge",
             "description": "Persist verified bugfix lessons, review pitfalls, architectural decisions, or troubleshooting notes to VectorDB (defaults to project='work_experience' shard so the AI Agent automatically recalls them in future tasks).",
             "parameters": {
