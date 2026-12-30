@@ -130,6 +130,9 @@ stat = p.stat()
 snapshot[str(p.relative_to(folder))] = [stat.st_mtime, stat.st_size]
  -----------------------------------------------------------------------------
  Ho tro Code Graph
+    Hien tai code ho vectordb, BM25s
+     -> them code Graph vo thi sao ?
+     
 ================================================================================
 END OF REPORT
 ================================================================================
