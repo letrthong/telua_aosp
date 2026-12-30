@@ -3234,7 +3234,8 @@ function vscodeGetActiveFullDir() {
 }
 
 async function vscodeOpenFile(rootId, relPath) {
-  const normPath = String(relPath || "").replace(/\\/g, "/").replace(/^\/+/, "");
+  const rawNorm = String(relPath || "").replace(/\\/g, "/");
+  const normPath = rootId === "indexed" ? rawNorm : rawNorm.replace(/^\/+/, "");
   const key = `${rootId}::${normPath}`;
   const existing = vscodeState.openTabs.find((t) => t.key === key);
   if (existing) {
@@ -3252,7 +3253,8 @@ async function vscodeOpenFile(rootId, relPath) {
     try {
       const qs = new URLSearchParams({ root: rootId, path: normPath });
       const data = await api(`/api/code/file?${qs.toString()}`);
-      const canonicalPath = String(data.path || normPath).replace(/\\/g, "/").replace(/^\/+/, "");
+      const rawCanon = String(data.path || normPath).replace(/\\/g, "/");
+      const canonicalPath = rootId === "indexed" ? rawCanon : rawCanon.replace(/^\/+/, "");
       const canonicalKey = `${rootId}::${canonicalPath}`;
 
       // Re-check after await in case another path alias already opened this file
@@ -5926,6 +5928,11 @@ function vscodeWireFindAndPaletteEvents() {
   $("#btn-vsc-cg-back")?.addEventListener("click", () => backVscodeCodeGraphModal());
   $("#btn-vsc-cg-query")?.addEventListener("click", () => queryVscodeCodeGraphModal(true));
   $("#btn-vsc-cg-mermaid")?.addEventListener("click", () => toggleVscodeCodeGraphMermaid());
+  $("#vsc-cg-mmd-kind")?.addEventListener("change", (e) => {
+    _vscCgMmdKind = e.target.value === "sequence" ? "sequence" : "flowchart";
+    _vscCgShowMermaid = true;
+    if (_vscCgLastRes) _renderVscodeCodeGraphTree(_vscCgLastRes);
+  });
   $("#vsc-cg-modal-symbol")?.addEventListener("keydown", (e) => {
     if (e.key === "Enter") { e.preventDefault(); queryVscodeCodeGraphModal(); }
   });
@@ -6672,6 +6679,7 @@ async function vscodeSyncCodeGraph() {
    ============================================================================== */
 let _vscCgLastRes = null;
 let _vscCgShowMermaid = false;
+let _vscCgMmdKind = "flowchart";
 let _vscCgHistory = [];
 let _vscCgCurrentSym = "";
 
@@ -6752,40 +6760,125 @@ function _renderVscodeCodeGraphTree(res) {
 
   if (_vscCgShowMermaid) {
     const cleanId = (s) => String(s || "Node").replace(/[^A-Za-z0-9_]/g, "_").slice(0, 96) || "N";
-    const escLbl = (s) => String(s || "").replace(/"/g, "'");
-    const lines = ["flowchart LR"];
-    const seenEdge = new Set();
-    const definedNodes = new Set();
-    const nodeDecl = (id, label) => {
-      if (definedNodes.has(id)) return id;
-      definedNodes.add(id);
-      return `${id}["${escLbl(label)}"]`;
-    };
-    const addEdge = (srcLabel, arrow, dstLabel) => {
-      const sId = cleanId(srcLabel);
-      const dId = cleanId(dstLabel);
-      if (sId === dId) return;
-      const eKey = `${sId}|${arrow}|${dId}`;
-      if (seenEdge.has(eKey)) return;
-      seenEdge.add(eKey);
-      lines.push(`    ${nodeDecl(sId, srcLabel)} ${arrow} ${nodeDecl(dId, dstLabel)}`);
-    };
+    const escLbl = (s) => String(s || "").replace(/"/g, "'").replace(/;/g, ",");
+    const escSeqMsg = (s) => String(s || "").replace(/[:;#]/g, " ");
 
-    const rootId = cleanId(res.symbol);
-    lines.push(`    ${nodeDecl(rootId, `🔷 ${res.symbol}`)}`);
-    callers.slice(0, 15).forEach((c) => addEdge(c.caller, "-->|CALLS|", c.callee));
-    callees.slice(0, 15).forEach((c) => addEdge(c.caller, "-->|CALLS|", c.callee));
-    impls.slice(0, 10).forEach((m) => addEdge(m.sub, `-.->|${m.kind}|`, m.base));
-    const mmdSrc = lines.join("\n");
+    // Collect source locations keyed by normalized symbol / node ID for right-click Go-to-Source
+    const locsByKey = new Map();
+    const regLoc = (symName, file, absPath, line, role) => {
+      if (!symName || !file) return;
+      const k = cleanId(symName).toLowerCase();
+      const shortK = cleanId(String(symName).split(".").pop()).toLowerCase();
+      const entry = { sym: symName, file, abs_path: absPath || "", line: line || 1, role: role || "" };
+      [k, shortK].forEach((key) => {
+        if (!key) return;
+        if (!locsByKey.has(key)) locsByKey.set(key, []);
+        const arr = locsByKey.get(key);
+        if (!arr.some(x => (x.abs_path || x.file) === (entry.abs_path || entry.file) && x.line === entry.line)) {
+          arr.push(entry);
+        }
+      });
+    };
+    defs.forEach(d => regLoc(d.qname || d.name, d.file, d.abs_path, d.line, d.kind));
+    callers.forEach(c => {
+      regLoc(c.caller, c.file, c.abs_path, c.line, "caller");
+      regLoc(c.callee, c.file, c.abs_path, c.line, "call-site");
+    });
+    callees.forEach(c => {
+      regLoc(c.caller, c.file, c.abs_path, c.line, "caller");
+      regLoc(c.callee, c.file, c.abs_path, c.line, "call-site");
+    });
+    impls.forEach(m => regLoc(m.sub, m.file, m.abs_path, m.line, m.kind));
+
+    let mmdSrc = "";
+    if (_vscCgMmdKind === "sequence") {
+      // Sequence Diagram with autonumber ordered by (hop, line) to show A -> B -> D -> C -> A flow
+      const seqLines = ["sequenceDiagram", "    autonumber"];
+      const pMap = new Map();
+      const pOrder = [];
+      const getPid = (lbl) => {
+        const clean = String(lbl || "Unknown").trim();
+        if (!pMap.has(clean)) {
+          const pid = `P${pMap.size}`;
+          pMap.set(clean, pid);
+          pOrder.push([pid, clean]);
+        }
+        return pMap.get(clean);
+      };
+      const allSeqEdges = [
+        ...callers.slice(0, 15).map(c => ({ src: c.caller, dst: c.callee, msg: `${String(c.callee).split(".").pop()}() [L${c.line}]`, hop: c.hop || 1, line: c.line || 0 })),
+        ...callees.slice(0, 20).map(c => ({ src: c.caller, dst: c.callee, msg: `${String(c.callee).split(".").pop()}() [L${c.line}]`, hop: c.hop || 1, line: c.line || 0 })),
+      ].sort((a, b) => (a.hop - b.hop) || (a.line - b.line));
+
+      allSeqEdges.forEach((e) => { getPid(e.src); getPid(e.dst); });
+      pOrder.forEach(([pid, lbl]) => {
+        seqLines.push(`    participant ${pid} as "${escLbl(lbl)}"`);
+      });
+      const seenSeq = new Set();
+      allSeqEdges.forEach((e) => {
+        const sPid = getPid(e.src);
+        const dPid = getPid(e.dst);
+        const k = `${sPid}->${dPid}:${e.msg}`;
+        if (seenSeq.has(k)) return;
+        seenSeq.add(k);
+        seqLines.push(`    ${sPid}->>${dPid}: ${escSeqMsg(e.msg)}`);
+      });
+      if (allSeqEdges.length === 0) {
+        const rPid = getPid(res.symbol);
+        seqLines.push(`    Note over ${rPid}: No CALLS edges found`);
+      }
+      mmdSrc = seqLines.join("\n");
+    } else {
+      const lines = ["flowchart LR"];
+      const seenEdge = new Set();
+      const definedNodes = new Set();
+      const nodeDecl = (id, label) => {
+        if (definedNodes.has(id)) return id;
+        definedNodes.add(id);
+        return `${id}["${escLbl(label)}"]`;
+      };
+      const addEdge = (srcLabel, arrow, dstLabel) => {
+        const sId = cleanId(srcLabel);
+        const dId = cleanId(dstLabel);
+        if (sId === dId) return;
+        const eKey = `${sId}|${arrow}|${dId}`;
+        if (seenEdge.has(eKey)) return;
+        seenEdge.add(eKey);
+        lines.push(`    ${nodeDecl(sId, srcLabel)} ${arrow} ${nodeDecl(dId, dstLabel)}`);
+      };
+      const rootId = cleanId(res.symbol);
+      lines.push(`    ${nodeDecl(rootId, `🔷 ${res.symbol}`)}`);
+      callers.slice(0, 15).forEach((c) => addEdge(c.caller, "-->|CALLS|", c.callee));
+      callees.slice(0, 15).forEach((c) => addEdge(c.caller, "-->|CALLS|", c.callee));
+      impls.slice(0, 10).forEach((m) => addEdge(m.sub, `-.->|${m.kind}|`, m.base));
+      mmdSrc = lines.join("\n");
+    }
+
     const mmdRenderSrc = `%%{init: {'theme': 'default', 'themeVariables': {'primaryTextColor': '#111111', 'lineColor': '#222222', 'textColor': '#111111'}}}%%\n${mmdSrc}`;
-    body.innerHTML = `<div class="meta" style="margin-bottom:8px;">📊 Mermaid Flowchart (copy hoặc xem trực tiếp):</div>
+    body.innerHTML = `<div class="meta" style="margin-bottom:8px;">📊 Mermaid (${_vscCgMmdKind === "sequence" ? "Sequence" : "Flowchart"}) · <b>Chuột phải vào node</b> để <i>Go to source</i>:</div>
       <div id="vsc-cg-mermaid-render" style="overflow:auto;background:#ffffff;color:#111111;border:1px solid var(--border);border-radius:8px;padding:14px;"></div>
       <pre class="mono" style="margin-top:10px;padding:10px 12px;background:#ffffff;color:#111111;border:1px solid var(--border);border-radius:6px;font-size:11px;white-space:pre-wrap;">${vscodeEscapeHtml(mmdSrc)}</pre>`;
     if (window.mermaid?.render) {
       window.mermaid.render(`cg_mmd_${Date.now()}`, mmdRenderSrc).then(({ svg }) => {
         const el = $("#vsc-cg-mermaid-render");
-        if (el) el.innerHTML = svg;
-      }).catch(() => {});
+        if (!el) return;
+        el.innerHTML = svg;
+        el.querySelectorAll(".node, .actor, g[id^='flowchart-']").forEach((nd) => {
+          nd.style.cursor = "context-menu";
+          nd.addEventListener("contextmenu", (ev) => {
+            ev.preventDefault();
+            ev.stopPropagation();
+            const rawTxt = (nd.textContent || "").replace(/^🔷\s*/, "").trim();
+            const k = cleanId(rawTxt).toLowerCase();
+            const shortK = cleanId(rawTxt.split(".").pop()).toLowerCase();
+            const matches = locsByKey.get(k) || locsByKey.get(shortK) || [];
+            _showMermaidNodeCtxMenu(ev.clientX, ev.clientY, rawTxt, matches);
+          });
+        });
+      }).catch((err) => {
+        const el = $("#vsc-cg-mermaid-render");
+        if (el) el.innerHTML = `<div style="color:#b42318;font-size:12px;">⚠️ Mermaid render error: ${vscodeEscapeHtml(err?.message || String(err))}</div>`;
+      });
     }
     return;
   }
@@ -6871,6 +6964,59 @@ function _renderVscodeCodeGraphTree(res) {
       queryVscodeCodeGraphModal(true);
     });
   });
+}
+
+function _showMermaidNodeCtxMenu(x, y, rawLabel, matches) {
+  _hideVscodeStructCtxMenu();
+  const menu = document.createElement("div");
+  menu.id = "vscode-struct-ctx-menu";
+  menu.className = "vscode-ctx-menu";
+  menu.style.cssText = `position:fixed;left:${Math.min(x, window.innerWidth - 300)}px;top:${Math.min(y, window.innerHeight - 220)}px;z-index:1250;min-width:250px;max-width:360px;background:var(--bg-soft,#161b22);border:1px solid var(--border);border-radius:7px;padding:4px;box-shadow:0 8px 24px rgba(0,0,0,0.5);display:flex;flex-direction:column;gap:2px;`;
+
+  const focusSym = String(rawLabel || "").split(".").pop().trim();
+  const activeRoot = vscodeGetActiveTab()?.root || vscodeState.root || "toolkit";
+  let html = "";
+  if (matches && matches.length) {
+    html += `<div class="meta" style="font-size:10px;padding:3px 8px;">📍 Go to source (${matches.length})</div>`;
+    matches.slice(0, 6).forEach((m, idx) => {
+      const fn = (m.file || "").split("/").pop();
+      html += `<button type="button" class="btn btn-xs ghost vsc-mmd-goto" data-idx="${idx}" style="justify-content:flex-start;text-align:left;padding:5px 8px;font-size:11px;">📄 ${vscodeEscapeHtml(fn)}:${m.line} <span class="meta" style="margin-left:4px;">(${vscodeEscapeHtml(m.role)})</span></button>`;
+    });
+  } else {
+    html += `<div class="meta" style="font-size:10.5px;padding:5px 8px;">(Không có vị trí file local cho <code>${vscodeEscapeHtml(rawLabel)}</code>)</div>`;
+  }
+  if (focusSym) {
+    html += `<button type="button" class="btn btn-xs ghost vsc-mmd-focus" style="justify-content:flex-start;text-align:left;padding:5px 8px;font-size:11px;border-top:1px solid var(--border);margin-top:2px;">🔍 Focus Graph on ${vscodeEscapeHtml(focusSym)}</button>`;
+  }
+  menu.innerHTML = html;
+  document.body.appendChild(menu);
+
+  menu.querySelectorAll(".vsc-mmd-goto").forEach((btn) => {
+    btn.addEventListener("click", async () => {
+      const m = matches[Number(btn.dataset.idx)];
+      _hideVscodeStructCtxMenu();
+      if (!m) return;
+      $("#modal-vscode-code-graph")?.classList.add("hidden");
+      if (m.abs_path) {
+        await vscodeJumpToLocation("indexed", m.abs_path, m.line, 1, true);
+      } else if (m.file && activeRoot) {
+        await vscodeJumpToLocation(activeRoot, m.file, m.line, 1, true);
+      }
+    });
+  });
+  menu.querySelector(".vsc-mmd-focus")?.addEventListener("click", () => {
+    _hideVscodeStructCtxMenu();
+    if ($("#vsc-cg-modal-symbol")) $("#vsc-cg-modal-symbol").value = focusSym;
+    queryVscodeCodeGraphModal(true);
+  });
+
+  const onOutside = (ev) => {
+    if (!menu.contains(ev.target)) {
+      _hideVscodeStructCtxMenu();
+      document.removeEventListener("mousedown", onOutside);
+    }
+  };
+  setTimeout(() => document.addEventListener("mousedown", onOutside), 0);
 }
 
 /* ==============================================================================

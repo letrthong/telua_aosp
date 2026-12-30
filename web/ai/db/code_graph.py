@@ -76,6 +76,11 @@ _CPP_FUNC_RE = re.compile(
 _JS_FUNC_RE = re.compile(
     r"^\s*(?:export\s+)?(?:async\s+)?function\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*\(([^)]*)\)\s*\{"
 )
+_JAVA_DECL_RE = re.compile(
+    r"^\s*(?:(?:public|private|protected|abstract|static|default|final|native|synchronized)\s+)*"
+    r"[A-Za-z_][A-Za-z0-9_.<>\[\],\s?]*\s+[A-Za-z_][A-Za-z0-9_]*\s*\([^;{}]*\)\s*"
+    r"(?:throws\s+[A-Za-z0-9_.,\s]+)?;\s*$"
+)
 _CALL_RE = re.compile(r"\b([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)?)\s*\(")
 _IMPORT_RE = re.compile(r"^\s*(?:import|from|#include)\s+[\"<]?([A-Za-z0-9_./\\-]+)")
 
@@ -102,7 +107,7 @@ def _strip_strings_and_comments(line: str) -> str:
     return _INLINE_COMMENT_RE.sub("", s)
 
 
-_SCHEMA_VERSION = 2
+_SCHEMA_VERSION = 3
 
 
 def _init_schema(conn: sqlite3.Connection) -> None:
@@ -325,6 +330,19 @@ def _extract_brace_lang_graph(
                 if brace_depth < cur_method[1]:
                     cur_method = None
             continue
+
+        # Interface / abstract method declarations ending with ';' (e.g. `boolean isVhalConnected();`)
+        # are method definition nodes, NOT runtime CALLS edges.
+        if ext in (".java", ".aidl", ".cpp", ".cc", ".cxx", ".c", ".h", ".hpp"):
+            m_decl = _JAVA_DECL_RE.match(ln)
+            if m_decl and not ln.startswith(("return ", "throw ", "new ")):
+                m_sig = re.search(r"([A-Za-z_][A-Za-z0-9_]*)\s*\(([^;{}]*)\)", ln)
+                if m_sig and m_sig.group(1) not in _CONTROL_KEYWORDS:
+                    fn_name = m_sig.group(1)
+                    owner = cur_class[0] if cur_class else Path(rel_path).stem
+                    mq = f"{owner}.{fn_name}"
+                    nodes.append((fn_name, mq, "method", rel_path, idx, idx, f"{fn_name}({m_sig.group(2).strip()[:80]})"))
+                continue
 
         # Call edges inside current method (or file) — strip strings & inline comments first
         caller_q = cur_method[0] if cur_method else (f"{rel_path}::{cur_class[0]}" if cur_class else file_qname)
@@ -678,15 +696,24 @@ def query_code_graph(
                             (tgt, tgt_short, f"%.{tgt_short}", cap),
                         ).fetchall()
                         for cr in c_rows:
-                            # For generic/common method names (e.g. `init`, `start`, `release`), reject unrelated
-                            # files calling an unqualified `method()` unless dst_name qualifies the owner class.
-                            if tgt_file and "." in tgt and tgt_short.lower() in _GENERIC_METHOD_NAMES:
+                            # If target is from a known file (`tgt_file`), avoid false cross-file links when
+                            # (a) it's a generic name (`init`, `start`, ...) in another file without qualification, OR
+                            # (b) the other file defines its OWN method/interface with the same `tgt_short` name
+                            #     and doesn't qualify the owner class (e.g. VhalGateway.isVhalConnected vs VehicleServiceLocator.isVhalConnected).
+                            if tgt_file and "." in tgt:
                                 owner_cls = tgt.split(".", 1)[0]
                                 dst_val = str(cr["dst_name"] or "")
                                 same_file = (cr["file"] == tgt_file)
                                 qual_match = dst_val.startswith(f"{owner_cls}.") or dst_val.endswith(f".{tgt}")
                                 if not (same_file or qual_match):
-                                    continue
+                                    if tgt_short.lower() in _GENERIC_METHOD_NAMES:
+                                        continue
+                                    own_def = conn.execute(
+                                        "SELECT 1 FROM nodes WHERE file = ? AND name = ? AND kind IN ('method','function','interface','class') LIMIT 1",
+                                        (cr["file"], tgt_short),
+                                    ).fetchone()
+                                    if own_def:
+                                        continue
 
                             cname = cr["caller_name"] or cr["file"]
                             cq = cr["caller_qname"] or cr["file"]

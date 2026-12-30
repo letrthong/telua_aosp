@@ -119,6 +119,43 @@ class TestCodeGraphCore(unittest.TestCase):
             q_cls = cg.query_code_graph("TemplateA", db_path=db_path, direction="callers", depth=3)
             self.assertNotIn("UnrelatedTemplate.boot", [c["caller"] for c in q_cls["callers"]])
 
+    def test_interface_declaration_not_treated_as_call_and_no_false_cross_file_link(self):
+        """Regression: `boolean isVhalConnected();` is a declaration (NOT a CALLS edge),
+        and UnitTestTemplate calling its own VhalGateway.isVhalConnected() must NOT leak into ServiceA."""
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "src"
+            root.mkdir()
+            db_path = Path(td) / "shards" / "aosp_aaos__shared" / "code_graph.db"
+
+            (root / "ServiceA.java").write_text(
+                "public class ServiceA {\n"
+                "    public void start() { isVhalConnected(); }\n"
+                "    public boolean isVhalConnected() { return true; }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            (root / "UnitTestTemplate.java").write_text(
+                "public class UnitTestTemplate {\n"
+                "    interface VhalGateway {\n"
+                "        boolean isVhalConnected();\n"
+                "    }\n"
+                "    public void testFetch() { mGateway.isVhalConnected(); }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            cg.index_directory_to_code_graph(root, db_path)
+
+            # 1. Interface declaration `boolean isVhalConnected();` must NOT appear as a CALLS edge
+            q_gw = cg.query_code_graph("UnitTestTemplate.java", db_path=db_path, direction="callees", depth=1)
+            for c in q_gw["callees"]:
+                self.assertNotEqual(c["line"], 3)
+
+            # 2. Querying ServiceA must NOT pull in UnitTestTemplate.testFetch (different VhalGateway.isVhalConnected)
+            # Note: In UnitTestTemplate.java, VhalGateway.isVhalConnected is an interface decl;
+            # let's also ensure if UnitTestTemplate has its own method/decl, ServiceA doesn't pull testFetch.
+            q_sa = cg.query_code_graph("ServiceA", db_path=db_path, direction="callers", depth=2)
+            self.assertNotIn("UnitTestTemplate.testFetch", [c["caller"] for c in q_sa["callers"]])
+
 
 class TestCodeGraphToolAndRoutes(unittest.TestCase):
     def test_ai_tool_and_flask_routes(self):
