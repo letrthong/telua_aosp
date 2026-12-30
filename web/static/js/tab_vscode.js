@@ -6608,7 +6608,8 @@ async function vscodeQueryCodeGraph(symbol) {
     const callers = Array.isArray(res?.callers) ? res.callers : [];
     const callees = Array.isArray(res?.callees) ? res.callees : [];
     const impls = Array.isArray(res?.impls) ? res.impls : [];
-    if (!defs.length && !callers.length && !callees.length && !impls.length) {
+    const typeUsages = Array.isArray(res?.type_usages) ? res.type_usages : [];
+    if (!defs.length && !callers.length && !callees.length && !impls.length && !typeUsages.length) {
       box.innerHTML = `<div class="meta" style="padding:8px;font-size:11.5px;">Không tìm thấy <code>${vscodeEscapeHtml(sym)}</code> trong <code>code_graph.db</code> (chạy Sync DB trong tab AI Agent để cập nhật).</div>`;
       return;
     }
@@ -6627,7 +6628,8 @@ async function vscodeQueryCodeGraph(symbol) {
       renderGroup("📍 Definitions", defs, d => ({ label: `${d.kind} ${d.qname}`, sub: d.file.split("/").pop(), sym: d.name || d.qname })) +
       renderGroup("⬅️ Callers", callers, c => ({ label: `[h${c.hop}] ${c.caller}`, sub: c.file.split("/").pop(), sym: String(c.caller || "").split(".").pop() })) +
       renderGroup("➡️ Callees", callees, c => ({ label: `[h${c.hop}] ${c.callee}`, sub: c.file.split("/").pop(), sym: String(c.callee || "").split(".").pop() })) +
-      renderGroup("🔷 Inheritance / AIDL", impls, m => ({ label: `${m.sub} (${m.kind}) ${m.base}`, sub: m.file.split("/").pop(), sym: m.sub }));
+      renderGroup("🔷 Inheritance / AIDL", impls, m => ({ label: `${m.sub} (${m.kind}) ${m.base}`, sub: m.file.split("/").pop(), sym: m.sub })) +
+      renderGroup("🧩 Type Usage", typeUsages, t => ({ label: `${t.sub} uses ${t.base}`, sub: t.file.split("/").pop(), sym: t.sub }));
 
     const activeRoot = tab?.root || vscodeState.root || "toolkit";
     box.querySelectorAll(".vscode-graph-hit").forEach((el) => {
@@ -6754,8 +6756,9 @@ function _renderVscodeCodeGraphTree(res) {
   const callers = Array.isArray(res.callers) ? res.callers : [];
   const callees = Array.isArray(res.callees) ? res.callees : [];
   const impls = Array.isArray(res.impls) ? res.impls : [];
+  const typeUsages = Array.isArray(res.type_usages) ? res.type_usages : [];
   if (badge) {
-    badge.textContent = `${defs.length} def · ${callers.length} caller · ${callees.length} callee · ${impls.length} impl`;
+    badge.textContent = `${defs.length} def · ${callers.length} caller · ${callees.length} callee · ${impls.length} impl · ${typeUsages.length} type`;
   }
 
   if (_vscCgShowMermaid) {
@@ -7001,7 +7004,7 @@ function _renderVscodeCodeGraphTree(res) {
     return;
   }
 
-  if (!defs.length && !callers.length && !callees.length && !impls.length) {
+  if (!defs.length && !callers.length && !callees.length && !impls.length && !typeUsages.length) {
     body.innerHTML = `<div class="meta">Không tìm thấy symbol <code>${vscodeEscapeHtml(res.symbol)}</code> trong <code>code_graph.db</code>.</div>`;
     return;
   }
@@ -7055,6 +7058,12 @@ function _renderVscodeCodeGraphTree(res) {
     html += `<details open style="margin-bottom:10px;border:1px solid var(--border);border-radius:6px;padding:6px 10px;">
       <summary style="cursor:pointer;font-size:12.5px;font-weight:700;color:#a371f7;">🔷 Inheritance / AIDL (${impls.length})</summary>
       ${impls.map(m => _nodeRow("🔗", `${m.sub} --(${m.kind})--> ${m.base}`, "", m.file, m.line, m.sub, m.abs_path)).join("")}
+    </details>`;
+  }
+  if (typeUsages.length) {
+    html += `<details open style="margin-bottom:10px;border:1px solid var(--border);border-radius:6px;padding:6px 10px;">
+      <summary style="cursor:pointer;font-size:12.5px;font-weight:700;color:#79c0ff;">🧩 Type Usage (${typeUsages.length})</summary>
+      ${typeUsages.map(t => _nodeRow("🧩", `${t.sub} uses ${t.base}`, "", t.file, t.line, t.sub, t.abs_path)).join("")}
     </details>`;
   }
 

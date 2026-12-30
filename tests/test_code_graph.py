@@ -178,13 +178,18 @@ class TestCodeGraphCore(unittest.TestCase):
             # Querying VehicleServiceLocator must show VehicleTelemetryRepository (USES_TYPE line 153 + calls 159/170)
             q_loc = cg.query_code_graph("VehicleServiceLocator", db_path=db_path, direction="both", depth=2)
             self.assertTrue(
-                any(i["kind"] == "USES_TYPE" and i["sub"] == "VehicleTelemetryRepository" for i in q_loc["impls"]),
-                f"Expected USES_TYPE from VehicleTelemetryRepository, got impls={q_loc['impls']}",
+                any(i["kind"] == "USES_TYPE" and i["sub"] == "VehicleTelemetryRepository" for i in q_loc["type_usages"]),
+                f"Expected USES_TYPE from VehicleTelemetryRepository, got type_usages={q_loc['type_usages']}",
             )
             self.assertTrue(
                 any("VehicleTelemetryRepository" in c["caller"] for c in q_loc["callers"]),
                 f"Expected VehicleTelemetryRepository callers, got {q_loc['callers']}",
             )
+            # Parameter receiver type resolution in MediaPlaybackStateTemplate (newTrack -> TrackInfo)
+            q_mp = cg.query_code_graph("MediaPlaybackStateTemplate.publishNewTrack", db_path=db_path, direction="callees", depth=1)
+            mp_callees = [c["callee"] for c in q_mp["callees"]]
+            self.assertIn("TrackInfo.getTitle", mp_callees)
+            self.assertNotIn("newTrack.getTitle", mp_callees)
 
 
 class TestCodeGraphToolAndRoutes(unittest.TestCase):

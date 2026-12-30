@@ -116,7 +116,7 @@ def _strip_strings_and_comments(line: str) -> str:
     return _INLINE_COMMENT_RE.sub("", s)
 
 
-_SCHEMA_VERSION = 4
+_SCHEMA_VERSION = 5
 
 
 def _init_schema(conn: sqlite3.Connection) -> None:
@@ -254,13 +254,28 @@ def _extract_brace_lang_graph(
     class_stack: List[Tuple[str, int]] = []  # stack of (class_name, open_depth) for nested classes
     cur_method: Optional[Tuple[str, int]] = None  # (method_qname, open_depth)
     field_types: Dict[str, str] = {}  # var_name -> TypeName within current file/class
+    local_types: Dict[str, str] = {}  # param/local var_name -> TypeName within current method
 
     def _pop_scopes() -> None:
         nonlocal cur_method
         while cur_method and brace_depth < cur_method[1]:
             cur_method = None
+            local_types.clear()
         while class_stack and brace_depth < class_stack[-1][1]:
             class_stack.pop()
+
+    def _parse_param_types(param_str: str) -> Dict[str, str]:
+        out: Dict[str, str] = {}
+        for part in str(param_str or "").split(","):
+            # Strip annotations like @NonNull, @Nullable, final, etc.
+            cleaned = re.sub(r"@\w+(?:\([^)]*\))?\s*", "", part).strip()
+            toks = [t for t in cleaned.split() if t not in ("final", "in", "out")]
+            if len(toks) >= 2:
+                ptype = toks[-2].split("<")[0].split(".")[-1]
+                pname = toks[-1].strip()
+                if ptype and ptype not in _PRIMITIVE_TYPES and ptype[0].isupper():
+                    out[pname] = ptype
+        return out
 
     for idx, raw_ln in enumerate(lines, start=1):
         ln = raw_ln.strip()
@@ -338,14 +353,21 @@ def _extract_brace_lang_graph(
             if "{" in raw_ln:
                 open_depth = max(1, brace_depth + (1 if "}" in raw_ln.split("{", 1)[1] else 0))
                 cur_method = (mq, open_depth)
+                local_types = _parse_param_types(params)
                 inline_body = _strip_strings_and_comments(raw_ln.split("{", 1)[1])
                 if inline_body.strip():
                     for m_call in _CALL_RE.finditer(inline_body):
                         callee = m_call.group(1)
                         if callee.split(".")[-1] not in _CONTROL_KEYWORDS:
+                            if "." in callee:
+                                recv, meth = callee.split(".", 1)
+                                rtype = local_types.get(recv) or field_types.get(recv)
+                                if rtype:
+                                    callee = f"{rtype}.{meth}"
                             edges.append((mq, callee, "CALLS", rel_path, idx))
                 if brace_depth < cur_method[1]:
                     cur_method = None
+                    local_types.clear()
             continue
 
         # Interface / abstract method declarations ending with ';' (e.g. `boolean isVhalConnected();`)
@@ -371,6 +393,14 @@ def _extract_brace_lang_graph(
                     field_types[fname] = ftype
                     edges.append((f"{rel_path}::{class_stack[-1][0]}", ftype, "USES_TYPE", rel_path, idx))
 
+        # Local variable type declarations inside a method (e.g. `TrackInfo snapshot = mCurrentTrack;`)
+        if ext in (".java", ".kt", ".kts") and cur_method:
+            m_loc = _JAVA_FIELD_RE.match(raw_ln)
+            if m_loc:
+                ltype, lname = m_loc.group(1), m_loc.group(2)
+                if ltype not in _PRIMITIVE_TYPES and ltype[0].isupper():
+                    local_types[lname] = ltype
+
         # Call edges inside current method (or file) — strip strings & inline comments first
         caller_q = cur_method[0] if cur_method else (f"{rel_path}::{class_stack[-1][0]}" if class_stack else file_qname)
         clean_call_ln = _strip_strings_and_comments(raw_ln)
@@ -380,8 +410,9 @@ def _extract_brace_lang_graph(
             if short not in _CONTROL_KEYWORDS:
                 if "." in callee:
                     recv, meth = callee.split(".", 1)
-                    if recv in field_types:
-                        callee = f"{field_types[recv]}.{meth}"
+                    rtype = local_types.get(recv) or field_types.get(recv)
+                    if rtype:
+                        callee = f"{rtype}.{meth}"
                 edges.append((caller_q, callee, "CALLS", rel_path, idx))
 
         brace_depth += raw_ln.count("{") - raw_ln.count("}")
@@ -622,6 +653,7 @@ def query_code_graph(
     callers: List[Dict[str, Any]] = []
     callees: List[Dict[str, Any]] = []
     impls: List[Dict[str, Any]] = []
+    type_usages: List[Dict[str, Any]] = []
 
     seen_def: Set[Tuple[str, int, str]] = set()
     seen_caller: Set[Tuple[str, int, str]] = set()
@@ -821,7 +853,7 @@ def query_code_graph(
                 ik = (abs_p or ir["file"], int(ir["line"]), f"{ir['sub_name']}->{ir['dst_name']}")
                 if ik not in seen_impl:
                     seen_impl.add(ik)
-                    impls.append({
+                    entry = {
                         "shard": shard_key,
                         "kind": ir["kind"],
                         "sub": ir["sub_name"] or ir["file"],
@@ -829,7 +861,11 @@ def query_code_graph(
                         "file": ir["file"],
                         "abs_path": abs_p,
                         "line": int(ir["line"]),
-                    })
+                    }
+                    if ir["kind"] == "USES_TYPE":
+                        type_usages.append(entry)
+                    else:
+                        impls.append(entry)
         finally:
             conn.close()
 
@@ -882,7 +918,11 @@ def query_code_graph(
         md.append(f"**Inheritance / AIDL ({len(impls)}):**")
         for im in impls[:10]:
             md.append(f"- `{im['sub']}` --({im['kind']})--> `{im['base']}` (`{im['file']}:{im['line']}`)")
-    if not (definitions or callers or callees or impls):
+    if type_usages:
+        md.append(f"**Type Usage ({len(type_usages)}):**")
+        for tu in type_usages[:15]:
+            md.append(f"- `{tu['sub']}` uses `{tu['base']}` (`{tu['file']}:{tu['line']}`)")
+    if not (definitions or callers or callees or impls or type_usages):
         md.append("- _(No matching symbols or edges found)_")
 
     return {
@@ -893,6 +933,7 @@ def query_code_graph(
         "callers": callers[:cap],
         "callees": callees[:cap],
         "impls": impls[:cap],
+        "type_usages": type_usages[:cap],
         "markdown": "\n".join(md),
     }
 
