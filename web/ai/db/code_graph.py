@@ -81,6 +81,15 @@ _JAVA_DECL_RE = re.compile(
     r"[A-Za-z_][A-Za-z0-9_.<>\[\],\s?]*\s+[A-Za-z_][A-Za-z0-9_]*\s*\([^;{}]*\)\s*"
     r"(?:throws\s+[A-Za-z0-9_.,\s]+)?;\s*$"
 )
+_JAVA_FIELD_RE = re.compile(
+    r"^\s*(?:(?:public|private|protected|static|final|volatile|transient)\s+)*"
+    r"([A-Za-z_][A-Za-z0-9_]*)(?:<[^>]*>)?(?:\[\])*\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:=[^;]*)?;\s*$"
+)
+_PRIMITIVE_TYPES = {
+    "int", "long", "float", "double", "boolean", "byte", "short", "char", "void",
+    "String", "Object", "List", "Map", "Set", "Optional", "Handler", "Context", "Intent",
+    "var", "return", "throw", "package", "import",
+}
 _CALL_RE = re.compile(r"\b([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)?)\s*\(")
 _IMPORT_RE = re.compile(r"^\s*(?:import|from|#include)\s+[\"<]?([A-Za-z0-9_./\\-]+)")
 
@@ -107,7 +116,7 @@ def _strip_strings_and_comments(line: str) -> str:
     return _INLINE_COMMENT_RE.sub("", s)
 
 
-_SCHEMA_VERSION = 3
+_SCHEMA_VERSION = 4
 
 
 def _init_schema(conn: sqlite3.Connection) -> None:
@@ -242,17 +251,22 @@ def _extract_brace_lang_graph(
     nodes.append((Path(rel_path).stem, file_qname, "file", rel_path, 1, max(1, len(lines)), ""))
 
     brace_depth = 0
-    cur_class: Optional[Tuple[str, int]] = None  # (class_name, open_depth)
+    class_stack: List[Tuple[str, int]] = []  # stack of (class_name, open_depth) for nested classes
     cur_method: Optional[Tuple[str, int]] = None  # (method_qname, open_depth)
+    field_types: Dict[str, str] = {}  # var_name -> TypeName within current file/class
+
+    def _pop_scopes() -> None:
+        nonlocal cur_method
+        while cur_method and brace_depth < cur_method[1]:
+            cur_method = None
+        while class_stack and brace_depth < class_stack[-1][1]:
+            class_stack.pop()
 
     for idx, raw_ln in enumerate(lines, start=1):
         ln = raw_ln.strip()
         if not ln or ln.startswith(("//", "/*", "*")):
             brace_depth += raw_ln.count("{") - raw_ln.count("}")
-            if cur_method and brace_depth < cur_method[1]:
-                cur_method = None
-            if cur_class and brace_depth < cur_class[1]:
-                cur_class = None
+            _pop_scopes()
             continue
 
         m_imp = _IMPORT_RE.match(ln)
@@ -286,7 +300,10 @@ def _extract_brace_lang_graph(
                         ekind = "AIDL_IMPL" if is_stub else "IMPLEMENTS"
                         edges.append((cq, pn, ekind, rel_path, idx))
             brace_depth += raw_ln.count("{") - raw_ln.count("}")
-            cur_class = (cname, max(1, brace_depth))
+            if "{" in raw_ln:
+                open_d = max(1, brace_depth + (1 if "}" in raw_ln.split("{", 1)[1] else 0))
+                class_stack.append((cname, open_d))
+            _pop_scopes()
             continue
 
         # Method / function detection
@@ -304,8 +321,8 @@ def _extract_brace_lang_graph(
             if m_c and m_c.group(2) not in _CONTROL_KEYWORDS:
                 cls_prefix = m_c.group(1)
                 fn_name = m_c.group(2)
-                if cls_prefix and not cur_class:
-                    cur_class = (cls_prefix, brace_depth + 1)
+                if cls_prefix and not class_stack:
+                    class_stack.append((cls_prefix, brace_depth + 1))
                 matched_fn = (fn_name, m_c.group(3).strip())
         elif ext in (".js", ".ts", ".mjs"):
             m_j = _JS_FUNC_RE.match(raw_ln)
@@ -314,7 +331,7 @@ def _extract_brace_lang_graph(
 
         if matched_fn:
             fn_name, params = matched_fn
-            owner = cur_class[0] if cur_class else Path(rel_path).stem
+            owner = class_stack[-1][0] if class_stack else Path(rel_path).stem
             mq = f"{owner}.{fn_name}"
             nodes.append((fn_name, mq, "method", rel_path, idx, idx, f"{fn_name}({params[:80]})"))
             brace_depth += raw_ln.count("{") - raw_ln.count("}")
@@ -339,25 +356,36 @@ def _extract_brace_lang_graph(
                 m_sig = re.search(r"([A-Za-z_][A-Za-z0-9_]*)\s*\(([^;{}]*)\)", ln)
                 if m_sig and m_sig.group(1) not in _CONTROL_KEYWORDS:
                     fn_name = m_sig.group(1)
-                    owner = cur_class[0] if cur_class else Path(rel_path).stem
+                    owner = class_stack[-1][0] if class_stack else Path(rel_path).stem
                     mq = f"{owner}.{fn_name}"
                     nodes.append((fn_name, mq, "method", rel_path, idx, idx, f"{fn_name}({m_sig.group(2).strip()[:80]})"))
                 continue
 
+        # Field type declarations inside a class (not inside a method):
+        # e.g. `private final VehicleServiceLocator mServiceLocator;` -> USES_TYPE edge + receiver type map
+        if ext in (".java", ".kt", ".kts") and class_stack and not cur_method:
+            m_fld = _JAVA_FIELD_RE.match(raw_ln)
+            if m_fld:
+                ftype, fname = m_fld.group(1), m_fld.group(2)
+                if ftype not in _PRIMITIVE_TYPES and ftype[0].isupper():
+                    field_types[fname] = ftype
+                    edges.append((f"{rel_path}::{class_stack[-1][0]}", ftype, "USES_TYPE", rel_path, idx))
+
         # Call edges inside current method (or file) — strip strings & inline comments first
-        caller_q = cur_method[0] if cur_method else (f"{rel_path}::{cur_class[0]}" if cur_class else file_qname)
+        caller_q = cur_method[0] if cur_method else (f"{rel_path}::{class_stack[-1][0]}" if class_stack else file_qname)
         clean_call_ln = _strip_strings_and_comments(raw_ln)
         for m_call in _CALL_RE.finditer(clean_call_ln):
             callee = m_call.group(1)
             short = callee.split(".")[-1]
             if short not in _CONTROL_KEYWORDS:
+                if "." in callee:
+                    recv, meth = callee.split(".", 1)
+                    if recv in field_types:
+                        callee = f"{field_types[recv]}.{meth}"
                 edges.append((caller_q, callee, "CALLS", rel_path, idx))
 
         brace_depth += raw_ln.count("{") - raw_ln.count("}")
-        if cur_method and brace_depth < cur_method[1]:
-            cur_method = None
-        if cur_class and brace_depth < cur_class[1]:
-            cur_class = None
+        _pop_scopes()
 
     return nodes, edges
 
@@ -777,11 +805,11 @@ def query_code_graph(
                         break
                     frontier_ids = next_ids[:15]
 
-            # 4. Extends / Implements / AIDL_IMPL
+            # 4. Extends / Implements / AIDL_IMPL / USES_TYPE (field dependencies)
             i_rows = conn.execute(
                 "SELECT e.source_id, e.kind, e.dst_name, e.file, e.line, n.name AS sub_name, n.qname AS sub_qname "
                 "FROM edges e LEFT JOIN nodes n ON e.src_id = n.id "
-                "WHERE e.kind IN ('EXTENDS', 'IMPLEMENTS', 'AIDL_IMPL') "
+                "WHERE e.kind IN ('EXTENDS', 'IMPLEMENTS', 'AIDL_IMPL', 'USES_TYPE') "
                 "AND (e.dst_name = ? OR e.dst_name LIKE ? OR n.name = ?) LIMIT ?",
                 (short_sym, f"{short_sym}%", short_sym, cap),
             ).fetchall()

@@ -156,6 +156,36 @@ class TestCodeGraphCore(unittest.TestCase):
             q_sa = cg.query_code_graph("ServiceA", db_path=db_path, direction="callers", depth=2)
             self.assertNotIn("UnitTestTemplate.testFetch", [c["caller"] for c in q_sa["callers"]])
 
+    def test_real_automotive_full_architecture_template_accuracy(self):
+        """When repos/telua_skill is present, verify AutomotiveFullArchitectureTemplate has zero false
+        UnitTestTemplate callers and VehicleTelemetryRepository resolves real callees."""
+        java_dir = Path(__file__).resolve().parent.parent / "repos" / "telua_skill" / "Java_Android"
+        if not (java_dir / "examples" / "AutomotiveFullArchitectureTemplate.java").is_file():
+            self.skipTest("repos/telua_skill/Java_Android not present")
+        with tempfile.TemporaryDirectory() as td:
+            db_path = Path(td) / "cg.db"
+            cg.index_directory_to_code_graph(java_dir, db_path)
+            q = cg.query_code_graph("AutomotiveFullArchitectureTemplate", db_path=db_path, direction="both", depth=3)
+            self.assertFalse(
+                any("UnitTestTemplate" in c["file"] for c in q["callers"]),
+                f"Unexpected UnitTestTemplate callers: {q['callers']}",
+            )
+            q_repo = cg.query_code_graph("VehicleTelemetryRepository", db_path=db_path, direction="both", depth=2)
+            callees = [c["callee"] for c in q_repo["callees"]]
+            self.assertTrue(any("getInstance" in x for x in callees))
+            self.assertTrue(any("isVhalConnected" in x for x in callees))
+
+            # Querying VehicleServiceLocator must show VehicleTelemetryRepository (USES_TYPE line 153 + calls 159/170)
+            q_loc = cg.query_code_graph("VehicleServiceLocator", db_path=db_path, direction="both", depth=2)
+            self.assertTrue(
+                any(i["kind"] == "USES_TYPE" and i["sub"] == "VehicleTelemetryRepository" for i in q_loc["impls"]),
+                f"Expected USES_TYPE from VehicleTelemetryRepository, got impls={q_loc['impls']}",
+            )
+            self.assertTrue(
+                any("VehicleTelemetryRepository" in c["caller"] for c in q_loc["callers"]),
+                f"Expected VehicleTelemetryRepository callers, got {q_loc['callers']}",
+            )
+
 
 class TestCodeGraphToolAndRoutes(unittest.TestCase):
     def test_ai_tool_and_flask_routes(self):

@@ -1601,14 +1601,14 @@ function vscodeWireEvents() {
           if (diskChanged && diskContent !== tab.content) {
             const ok = typeof confirmDialog === "function"
               ? await confirmDialog({
-                  title: "Reload Unsaved File From Disk?",
-                  icon: "⟳",
-                  message: `File "${tab.name}" has unsaved edits in the editor, and the file on disk has changed.`,
-                  detail: `Path: ${tab.path}`,
-                  hint: "💡 Reloading from disk will discard your unsaved edits in this tab.",
-                  confirmText: "⟳ Reload From Disk",
-                  cancelText: "Keep My Edits",
-                })
+                title: "Reload Unsaved File From Disk?",
+                icon: "⟳",
+                message: `File "${tab.name}" has unsaved edits in the editor, and the file on disk has changed.`,
+                detail: `Path: ${tab.path}`,
+                hint: "💡 Reloading from disk will discard your unsaved edits in this tab.",
+                confirmText: "⟳ Reload From Disk",
+                cancelText: "Keep My Edits",
+              })
               : window.confirm(`"${tab.name}" has unsaved edits and changed on disk. Reload from disk?`);
             if (!ok) {
               skippedDirty += 1;
@@ -3087,11 +3087,11 @@ async function vscodePromptDelete(relPath, isDir) {
 
   const ok = typeof confirmDialog === "function"
     ? await confirmDialog({
-        title: isDir ? "🗑 Xóa thư mục" : "🗑 Xóa file",
-        message: `Bạn có chắc muốn xóa ${kindLabel}:\n"${cleanRel}"?\nHành động này không thể hoàn tác.`,
-        confirmText: "🗑 Xác nhận xóa",
-        icon: "🗑",
-      })
+      title: isDir ? "🗑 Xóa thư mục" : "🗑 Xóa file",
+      message: `Bạn có chắc muốn xóa ${kindLabel}:\n"${cleanRel}"?\nHành động này không thể hoàn tác.`,
+      confirmText: "🗑 Xác nhận xóa",
+      icon: "🗑",
+    })
     : window.confirm(`Bạn có chắc muốn xóa ${kindLabel} "${cleanRel}"?`);
   if (!ok) return;
 
@@ -6470,11 +6470,10 @@ function vscodeRenderStructurePanel() {
   }
 
   if (!filtered.length) {
-    listEl.innerHTML = `<div class="meta" style="padding:10px;font-size:11.5px;">${
-      _vscodeStructState.vis === "public"
-        ? "Không có method public nào khớp bộ lọc (thử chuyển sang 📋 All)."
-        : "Không tìm thấy class/hàm nào trong file."
-    }</div>`;
+    listEl.innerHTML = `<div class="meta" style="padding:10px;font-size:11.5px;">${_vscodeStructState.vis === "public"
+      ? "Không có method public nào khớp bộ lọc (thử chuyển sang 📋 All)."
+      : "Không tìm thấy class/hàm nào trong file."
+      }</div>`;
     return;
   }
 
@@ -6680,6 +6679,7 @@ async function vscodeSyncCodeGraph() {
 let _vscCgLastRes = null;
 let _vscCgShowMermaid = false;
 let _vscCgMmdKind = "flowchart";
+let _vscCgMmdZoom = 1.0;
 let _vscCgHistory = [];
 let _vscCgCurrentSym = "";
 
@@ -6855,14 +6855,45 @@ function _renderVscodeCodeGraphTree(res) {
     }
 
     const mmdRenderSrc = `%%{init: {'theme': 'default', 'themeVariables': {'primaryTextColor': '#111111', 'lineColor': '#222222', 'textColor': '#111111'}}}%%\n${mmdSrc}`;
-    body.innerHTML = `<div class="meta" style="margin-bottom:8px;">📊 Mermaid (${_vscCgMmdKind === "sequence" ? "Sequence" : "Flowchart"}) · <b>Chuột phải vào node</b> để <i>Go to source</i>:</div>
-      <div id="vsc-cg-mermaid-render" style="overflow:auto;background:#ffffff;color:#111111;border:1px solid var(--border);border-radius:8px;padding:14px;"></div>
-      <pre class="mono" style="margin-top:10px;padding:10px 12px;background:#ffffff;color:#111111;border:1px solid var(--border);border-radius:6px;font-size:11px;white-space:pre-wrap;">${vscodeEscapeHtml(mmdSrc)}</pre>`;
+    body.innerHTML = `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+        <span class="meta">📊 Mermaid (${_vscCgMmdKind === "sequence" ? "Sequence" : "Flowchart"}) · <b>Chuột phải vào node</b> để <i>Go to source</i> (Ctrl+Scroll để zoom):</span>
+        <div style="display:flex;align-items:center;gap:4px;">
+          <button type="button" class="btn btn-xs" id="btn-vsc-cg-zoom-out" title="Thu nhỏ (Zoom Out)">➖</button>
+          <span id="vsc-cg-zoom-lbl" class="mono meta" style="min-width:44px;text-align:center;font-size:11px;">${Math.round(_vscCgMmdZoom * 100)}%</span>
+          <button type="button" class="btn btn-xs" id="btn-vsc-cg-zoom-in" title="Phóng to (Zoom In)">➕</button>
+          <button type="button" class="btn btn-xs ghost" id="btn-vsc-cg-zoom-reset" title="Đặt lại 100%">100%</button>
+        </div>
+      </div>
+      <div id="vsc-cg-mermaid-wrap" style="overflow:auto;min-height:420px;max-height:66vh;background:#ffffff;color:#111111;border:1px solid var(--border);border-radius:8px;padding:14px;">
+        <div id="vsc-cg-mermaid-render" style="transform-origin:top left;display:inline-block;min-width:100%;"></div>
+      </div>
+      <details style="margin-top:8px;">
+        <summary class="meta" style="cursor:pointer;font-size:11px;">📝 Mermaid Source (click để xem/copy)</summary>
+        <pre class="mono" style="margin-top:6px;padding:10px 12px;background:#ffffff;color:#111111;border:1px solid var(--border);border-radius:6px;font-size:11px;white-space:pre-wrap;">${vscodeEscapeHtml(mmdSrc)}</pre>
+      </details>`;
+
+    const applyZoom = (nextZ) => {
+      _vscCgMmdZoom = Math.max(0.3, Math.min(3.0, Math.round(nextZ * 10) / 10));
+      const rEl = $("#vsc-cg-mermaid-render");
+      const lbl = $("#vsc-cg-zoom-lbl");
+      if (rEl) rEl.style.transform = `scale(${_vscCgMmdZoom})`;
+      if (lbl) lbl.textContent = `${Math.round(_vscCgMmdZoom * 100)}%`;
+    };
+    $("#btn-vsc-cg-zoom-out")?.addEventListener("click", () => applyZoom(_vscCgMmdZoom - 0.2));
+    $("#btn-vsc-cg-zoom-in")?.addEventListener("click", () => applyZoom(_vscCgMmdZoom + 0.2));
+    $("#btn-vsc-cg-zoom-reset")?.addEventListener("click", () => applyZoom(1.0));
+    $("#vsc-cg-mermaid-wrap")?.addEventListener("wheel", (ev) => {
+      if (!ev.ctrlKey) return;
+      ev.preventDefault();
+      applyZoom(_vscCgMmdZoom + (ev.deltaY < 0 ? 0.15 : -0.15));
+    }, { passive: false });
+
     if (window.mermaid?.render) {
       window.mermaid.render(`cg_mmd_${Date.now()}`, mmdRenderSrc).then(({ svg }) => {
         const el = $("#vsc-cg-mermaid-render");
         if (!el) return;
         el.innerHTML = svg;
+        applyZoom(_vscCgMmdZoom);
         el.querySelectorAll(".node, .actor, g[id^='flowchart-']").forEach((nd) => {
           nd.style.cursor = "context-menu";
           nd.addEventListener("contextmenu", (ev) => {
