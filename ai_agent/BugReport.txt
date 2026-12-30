@@ -1,7 +1,7 @@
 ================================================================================
 TELUA AOSP — AI AGENT BUG REPORT (IMPORTANT OPEN ISSUES ONLY)
 ================================================================================
-Date:        2026-11-27 (cleaned: 2026-12-25)
+Date:        2026-11-27 (updated: 2026-12-30)
 Component:   Telua Web AI Agent & Server (web/*, web/ai/*)
 Severity:    P1 = Critical | P2 = Major
 Status:      FIXED & REMOVED:
@@ -23,6 +23,7 @@ Status:      FIXED & REMOVED:
              - BUG-004: Central rotating logger web/ai/ai_log.py (5 MB x 3 backups) wired into
                sync scheduler, RAM telemetry, and state/config error paths (2026-12-25)
              OPEN: SEC-001 (P1), REL-001 (P1), BUG-005 (P2), BUG-006 (P2 - partial)
+             AI ENHANCEMENTS / AGENT NOTES: AI-001 (Code Graph), AI-002, AI-003, AI-004
 ================================================================================
 
 --------------------------------------------------------------------------------
@@ -88,51 +89,95 @@ Module:   src/telua_web.sh, web/static/js/core.js
 Still remaining:
   1. Add AbortController timeout (~15s) to frontend api() helper in core.js.
   2. Add optional auto-restart watchdog polling GET /api/health in src/telua_web.sh.
------------------------------------------------------------------------------
- 
-Suggested improvement
-Split the review into two phases with a budget:
-Phase 1: Analysis (bug-focused)
-Get the diff, then the full file before and after.
-Run the bug checklist above.
-Run the requirement check against RTC.
-Run a targeted VectorDB query (one or two) for the class and past lessons.
-Phase 2: Report (short, one write call)
-Verdict first: Approve, Approve with comments, or Needs changes.
-A findings table with Severity, Confidence, file:line, Scenario and Fix.
-The requirement table, test gaps and open questions.
-Diagrams only when they clarify something (for example one sequence diagram), not as a fixed quota.
-Use the real current time in the footer.
-Next step
--------------------------------------------------------------------------------
- write_file path=/home/etr1hc/tel_doc/docs/review/12-26/cl_1345189.rst
-[ERROR] Sphinx build reported RST errors/warnings in 'cl_1345189.rst'. File was NOT saved. Fix these issues and retry:
-/tmp/telua_rst_check_oye2v3sk/src/review/index.rst:13: WARNING: toctree contains reference to document 'review/12-26/cl_1345189' that doesn't have a title: no link will be generated [toc.no_title]
-/tmp/telua_rst_check_oye2v3sk/src/review/index.rst:13: WARNING: toctree contains reference to document 'review/12-26/cl_1345189' that doesn't have a title: no link will be generated [toc.no_title]
 
-Nguyên nhân lỗi "repeated blocked write_file"
-Không thiếu interface. Gerrit, RTC và danh sách file đều chạy bình thường. Lỗi nằm ở cách write_file hoạt động khi Auto-Apply Edits đang tắt:
-write_file không ghi ngay. Nó đưa file vào hàng chờ và trả về [PENDING USER APPROVAL].
-Ở các lần chạy trước, agent không coi đó là kết quả cuối. Nó gọi lại write_file với đúng nội dung cũ, nên bộ bảo vệ chặn vòng lặp và dừng với thông báo "repeated the same blocked write_file".
-Lần này tôi đã dừng đúng sau khi write_file trả về PENDING.
- 
------------------------------------------------------------------------------
-def get_snapshot(folder: Path) -> dict:
+================================================================================
+AI AGENT ENHANCEMENTS & TRIAGE NOTES (2026-12-30)
+================================================================================
 
-snapshot = {}
+--------------------------------------------------------------------------------
+AI-001 [P2][Feature / Architecture] [PLANNED]
+Code Graph support for AI Agent (Call / Dependency / Reference Graph)
+    query_code_graph 
+--------------------------------------------------------------------------------
+What it is:
+  A lightweight static relationship graph (classes, methods, AIDL/Binder calls,
+  imports, and file dependencies) extracted from indexed source files
+  (Java/Kotlin/C++/Python/JS) alongside ChromaDB + BM25s.
 
-for p in folder.rglob("*"):
+Why it helps the AI Agent:
+  - VectorDB/BM25 only finds textually similar chunks, often missing multi-hop
+    call chains (e.g. App -> Manager -> Binder/AIDL -> Service -> HAL) or
+    hidden callers when checking blast radius during Code Review / Bug Triage.
+  - A Code Graph lets the AI query `callers_of(symbol)`, `callees_of(symbol)`,
+    and `impact_radius(file/method)` in 1 tool call instead of many grep rounds.
 
-if p.is_file():
+Suggested design & UI integration:
+  - Module: `web/ai/db/code_graph.py` (incremental extraction keyed by file
+    hash, reusing fast `mtime + size` snapshot pre-filter + SHA-256 store;
+    hooked into `sync_engine.py` so no second disk scan is needed).
+  - Parser/Storage: per-shard SQLite `<db_dir>/shards/<project>__<version>/code_graph.db`
+    (alongside `chroma.sqlite3` and `bm25s/`) so shard purge cleans everything
+    together and queries stay fast without loading the full graph into RAM.
+    3 indexed tables:
+      1) `files(path PK, mtime, size, sha256)` — `get_snapshot` incremental skip
+      2) `nodes(id PK, name, qname, kind, file, line, end_line, sig)`
+      3) `edges(src_id, dst_name, kind, file, line)` (`CALLS`, `IMPORTS`,
+         `EXTENDS`, `IMPLEMENTS`, `AIDL_IMPL`)
+    Write in batches (200-500 files/transaction, guarded by `_get_shard_lock`)
+    to avoid SQLite commit overhead on `/mnt/hgfs`.
+    Python `ast` + Java/Kotlin/AIDL/C++ scanner for 0-dep v1 (upgradeable to
+    `tree-sitter` + `tree-sitter-language-pack`).
+  - AI Tool & Output: expose `query_code_graph(symbol, direction="callers|callees|both",
+    depth=2)` in `web/ai/tools/` returning compact text/Markdown (or Mermaid)
+    for AI Agent, and JSON for Visual Code UI.
+  - Visual Code UI (no new top-level tab): embed `🕸️ Graph` mode inside
+    `#vscode-structure-panel` (`index.html` / `tab_vscode.js`) next to
+    `📐 STRUCTURE` to show Callers / Callees / AIDL Impl with click-to-jump
+    `file:line`, quick symbol search, `⚡ Index Graph`, and optional Mermaid
+    flow preview (`GET /api/ai/code-graph/query`).
 
-stat = p.stat()
+--------------------------------------------------------------------------------
+AI-002 [P2][Agent Loop Guard] [OPEN]
+Stop cleanly on `[PENDING USER APPROVAL]` instead of repeating `write_file`
+--------------------------------------------------------------------------------
+Symptom:
+  When Auto-Apply Edits is OFF, `write_file` queues the edit and returns
+  `[PENDING USER APPROVAL]`. The AI Agent did not treat it as a terminal
+  state, retried `write_file` with the exact same content, and got halted by
+  the loop guard ("repeated the same blocked write_file").
 
-snapshot[str(p.relative_to(folder))] = [stat.st_mtime, stat.st_size]
- -----------------------------------------------------------------------------
- Ho tro Code Graph
-    Hien tai code ho vectordb, BM25s
-     -> them code Graph vo thi sao ?
-     
+Suggested fix:
+  - Explicitly instruct the agent prompt & tool return message that
+    `[PENDING USER APPROVAL]` is a valid final state (do NOT retry `write_file`;
+    ask the user to Approve/Apply and stop the turn).
+
+--------------------------------------------------------------------------------
+AI-003 [P2][Docs / RST Validator] [OPEN]
+Sphinx `toc.no_title` failure when `write_file` creates `.rst` without title
+--------------------------------------------------------------------------------
+Symptom:
+  `write_file path=.../docs/review/12-26/cl_1345189.rst` fails Sphinx pre-check:
+  `WARNING: toctree contains reference to document '...' that doesn't have a title: no link will be generated [toc.no_title]`
+
+Suggested fix:
+  - Validate that every `.rst` file starts with a proper Sphinx heading
+    (`Title\n=====` or `=====` overline/underline) BEFORE running Sphinx check,
+    and return an actionable hint to the AI Agent.
+
+--------------------------------------------------------------------------------
+AI-004 [P3][Workflow / Performance] [NOTE]
+2-Phase Budgeted Code Review + Fast File Snapshot (`mtime + size`)
+--------------------------------------------------------------------------------
+Notes:
+  1. Two-phase review with tool budget:
+     - Phase 1 (Analysis, bug-focused): diff -> full before/after file -> bug
+       checklist -> RTC requirement check -> 1-2 targeted VectorDB queries.
+     - Phase 2 (Short report, 1 write call): Verdict first (Approve / Approve
+       with comments / Needs changes) -> Findings table (Severity, Confidence,
+       file:line, Scenario, Fix) -> Requirement table & test gaps -> Diagram
+       only when needed -> real current timestamp in footer.
+  2. Fast folder snapshot helper (`get_snapshot`: `{rel_path: [st_mtime, st_size]}`)
+     to pre-filter unchanged files before hashing/indexing in sync or Code Graph.
 ================================================================================
 END OF REPORT
 ================================================================================
