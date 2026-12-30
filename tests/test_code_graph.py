@@ -156,6 +156,14 @@ class TestCodeGraphToolAndRoutes(unittest.TestCase):
                     self.assertEqual(r_all.status_code, 200)
                     self.assertTrue(r_all.get_json()["ok"])
 
+                # Querying returns resolved abs_path when source_id matches configured source
+                with patch(
+                    "web.ai.telua_mcp_skill.get_all_configured_sources",
+                    return_value=[{"id": "s1", "dir": str(src_dir), "project": "aosp_aaos", "aosp_version": "v1", "enabled": True}],
+                ):
+                    q_abs = cg.query_code_graph("applyGain", base_dir=base_dir)
+                    self.assertTrue(q_abs["definitions"][0]["abs_path"].endswith("AudioFocus.java"))
+
     def test_cpp_kotlin_extraction_and_post_bm25_hook(self):
         with tempfile.TemporaryDirectory() as td:
             root = Path(td) / "src"

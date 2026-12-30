@@ -6614,7 +6614,7 @@ async function vscodeQueryCodeGraph(symbol) {
           const { label, sub, sym } = fmt(it);
           return `<div class="vscode-struct-item vscode-graph-hit" data-sym="${vscodeEscapeHtml(sym || "")}" data-file="${vscodeEscapeHtml(it.file)}" data-line="${it.line}" style="padding:4px 8px;cursor:pointer;" title="Click để mở Code Graph Tree cho ${vscodeEscapeHtml(sym || label)}">
             <span class="vscode-struct-name mono" style="font-size:11px;">${vscodeEscapeHtml(label)}</span>
-            <button type="button" class="btn btn-xs ghost vscode-graph-jump-btn mono" data-file="${vscodeEscapeHtml(it.file)}" data-line="${it.line}" style="font-size:10px;padding:0 4px;color:#79c0ff;" title="Nhảy tới ${vscodeEscapeHtml(it.file)}:${it.line}">${vscodeEscapeHtml(sub)}:${it.line}</button>
+            <button type="button" class="btn btn-xs ghost vscode-graph-jump-btn mono" data-file="${vscodeEscapeHtml(it.file)}" data-abs="${vscodeEscapeHtml(it.abs_path || "")}" data-line="${it.line}" style="font-size:10px;padding:0 4px;color:#79c0ff;" title="Nhảy tới ${vscodeEscapeHtml(it.abs_path || it.file)}:${it.line}">${vscodeEscapeHtml(sub)}:${it.line}</button>
           </div>`;
         }).join("");
     };
@@ -6635,9 +6635,13 @@ async function vscodeQueryCodeGraph(symbol) {
       jbtn.addEventListener("click", async (e) => {
         e.stopPropagation();
         const fp = jbtn.dataset.file || "";
+        const abs = jbtn.dataset.abs || "";
         const ln = parseInt(jbtn.dataset.line || "1", 10) || 1;
-        if (!fp || !activeRoot) return;
-        await vscodeJumpToLocation(activeRoot, fp, ln, 1, true);
+        if (abs) {
+          await vscodeJumpToLocation("indexed", abs, ln, 1, true);
+        } else if (fp && activeRoot) {
+          await vscodeJumpToLocation(activeRoot, fp, ln, 1, true);
+        }
       });
     });
   } catch (err) {
@@ -6781,7 +6785,7 @@ function _renderVscodeCodeGraphTree(res) {
     return;
   }
 
-  const _nodeRow = (icon, mainTxt, subTxt, file, line, focusSym = "") => `
+  const _nodeRow = (icon, mainTxt, subTxt, file, line, focusSym = "", absPath = "") => `
     <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;padding:4px 8px;border-radius:5px;border-left:2px solid var(--border);margin:3px 0 3px 12px;background:rgba(255,255,255,0.02);">
       <div style="display:flex;align-items:center;gap:6px;min-width:0;flex:1;">
         <span>${icon}</span>
@@ -6790,7 +6794,7 @@ function _renderVscodeCodeGraphTree(res) {
       </div>
       <div style="display:flex;align-items:center;gap:5px;flex-shrink:0;">
         ${focusSym ? `<button type="button" class="btn btn-xs ghost vsc-cg-focus" data-sym="${vscodeEscapeHtml(focusSym)}" title="Mở rộng cây theo symbol này">🔍</button>` : ""}
-        <button type="button" class="btn btn-xs ghost vsc-cg-jump mono" data-file="${vscodeEscapeHtml(file)}" data-line="${line}" style="color:#79c0ff;" title="Mở file và nhảy tới dòng ${line}">${vscodeEscapeHtml(file.split("/").pop())}:${line}</button>
+        <button type="button" class="btn btn-xs ghost vsc-cg-jump mono" data-file="${vscodeEscapeHtml(file)}" data-abs="${vscodeEscapeHtml(absPath || "")}" data-line="${line}" style="color:#79c0ff;" title="Mở file và nhảy tới dòng ${line}">${vscodeEscapeHtml(file.split("/").pop())}:${line}</button>
       </div>
     </div>`;
 
@@ -6817,19 +6821,19 @@ function _renderVscodeCodeGraphTree(res) {
 
   let html = `<div style="padding:8px 12px;border:1px solid rgba(88,166,255,0.45);border-radius:8px;background:rgba(56,139,253,0.08);margin-bottom:12px;">
     <div class="mono" style="font-size:13.5px;font-weight:700;color:#79c0ff;">🔷 ${vscodeEscapeHtml(res.symbol)}</div>
-    ${defs.map(d => _nodeRow("📍", `${d.kind} ${d.qname}`, d.sig || "", d.file, d.line, d.name)).join("")}
+    ${defs.map(d => _nodeRow("📍", `${d.kind} ${d.qname}`, d.sig || "", d.file, d.line, d.name, d.abs_path)).join("")}
   </div>`;
 
   html += _branchByHop("⬅️ Callers (Ai gọi)", "#3fb950", callers, "↳", (c, ic) =>
-    _nodeRow(ic, c.caller, `calls ${c.callee}`, c.file, c.line, String(c.caller || "").split(".").pop())
+    _nodeRow(ic, c.caller, `calls ${c.callee}`, c.file, c.line, String(c.caller || "").split(".").pop(), c.abs_path)
   );
   html += _branchByHop("➡️ Callees (Gọi tới)", "#d29922", callees, "→", (c, ic) =>
-    _nodeRow(ic, c.callee, `from ${c.caller}`, c.file, c.line, String(c.callee || "").split(".").pop())
+    _nodeRow(ic, c.callee, `from ${c.caller}`, c.file, c.line, String(c.callee || "").split(".").pop(), c.abs_path)
   );
   if (impls.length) {
     html += `<details open style="margin-bottom:10px;border:1px solid var(--border);border-radius:6px;padding:6px 10px;">
       <summary style="cursor:pointer;font-size:12.5px;font-weight:700;color:#a371f7;">🔷 Inheritance / AIDL (${impls.length})</summary>
-      ${impls.map(m => _nodeRow("🔗", `${m.sub} --(${m.kind})--> ${m.base}`, "", m.file, m.line, m.sub)).join("")}
+      ${impls.map(m => _nodeRow("🔗", `${m.sub} --(${m.kind})--> ${m.base}`, "", m.file, m.line, m.sub, m.abs_path)).join("")}
     </details>`;
   }
 
@@ -6839,10 +6843,14 @@ function _renderVscodeCodeGraphTree(res) {
   body.querySelectorAll(".vsc-cg-jump").forEach((btn) => {
     btn.addEventListener("click", async () => {
       const fp = btn.dataset.file || "";
+      const abs = btn.dataset.abs || "";
       const ln = parseInt(btn.dataset.line || "1", 10) || 1;
-      if (!fp || !activeRoot) return;
       $("#modal-vscode-code-graph")?.classList.add("hidden");
-      await vscodeJumpToLocation(activeRoot, fp, ln, 1, true);
+      if (abs) {
+        await vscodeJumpToLocation("indexed", abs, ln, 1, true);
+      } else if (fp && activeRoot) {
+        await vscodeJumpToLocation(activeRoot, fp, ln, 1, true);
+      }
     });
   });
   body.querySelectorAll(".vsc-cg-focus").forEach((btn) => {

@@ -557,13 +557,39 @@ def query_code_graph(
     seen_callee: Set[Tuple[str, int, str]] = set()
     seen_impl: Set[Tuple[str, int, str]] = set()
 
+    # Map source_id -> source root dir so results carry `abs_path` for Visual Code jump-to-line
+    src_dir_map: Dict[str, Path] = {}
+    try:
+        from ..telua_mcp_skill import get_all_configured_sources
+        for s in get_all_configured_sources():
+            sid_k = str(s.get("id") or s.get("uuid") or "")
+            sdir_v = str(s.get("dir") or "")
+            if sid_k and sdir_v:
+                src_dir_map[sid_k] = Path(sdir_v)
+    except Exception:
+        pass
+
+    def _abs_for(sid_val: str, rel_f: str) -> str:
+        if not rel_f:
+            return ""
+        base_s = src_dir_map.get(str(sid_val or ""))
+        if base_s:
+            cand = base_s / rel_f
+            if cand.is_file():
+                return cand.as_posix()
+        for cand_base in src_dir_map.values():
+            cand = cand_base / rel_f
+            if cand.is_file():
+                return cand.as_posix()
+        return ""
+
     for shard_key, dbp in dbs:
         conn = sqlite3.connect(str(dbp), timeout=10.0)
         conn.row_factory = sqlite3.Row
         try:
             # 1. Definitions
             rows = conn.execute(
-                "SELECT id, name, qname, kind, file, line, end_line, sig FROM nodes "
+                "SELECT id, source_id, name, qname, kind, file, line, end_line, sig FROM nodes "
                 "WHERE name = ? OR qname = ? OR qname LIKE ? LIMIT ?",
                 (short_sym, sym, f"%.{short_sym}", cap),
             ).fetchall()
@@ -582,6 +608,7 @@ def query_code_graph(
                         "qname": r["qname"],
                         "kind": r["kind"],
                         "file": r["file"],
+                        "abs_path": _abs_for(r["source_id"], r["file"]),
                         "line": int(r["line"]),
                         "sig": r["sig"],
                     })
@@ -614,7 +641,7 @@ def query_code_graph(
                             continue
                         visited_targets.add(tgt)
                         c_rows = conn.execute(
-                            "SELECT e.kind, e.file, e.line, e.dst_name, n.name AS caller_name, "
+                            "SELECT e.source_id, e.kind, e.file, e.line, e.dst_name, n.name AS caller_name, "
                             "n.qname AS caller_qname, n.kind AS caller_kind "
                             "FROM edges e LEFT JOIN nodes n ON e.src_id = n.id "
                             "WHERE e.kind = 'CALLS' AND (e.dst_name = ? OR e.dst_name LIKE ?) LIMIT ?",
@@ -632,6 +659,7 @@ def query_code_graph(
                                     "caller": cq,
                                     "callee": cr["dst_name"],
                                     "file": cr["file"],
+                                    "abs_path": _abs_for(cr["source_id"], cr["file"]),
                                     "line": int(cr["line"]),
                                 })
                                 if cname and cname not in visited_targets:
@@ -651,7 +679,7 @@ def query_code_graph(
                             continue
                         visited_ids.add(sid)
                         e_rows = conn.execute(
-                            "SELECT e.dst_name, e.kind, e.file, e.line, src.qname AS src_qname "
+                            "SELECT e.source_id, e.dst_name, e.kind, e.file, e.line, src.qname AS src_qname "
                             "FROM edges e JOIN nodes src ON e.src_id = src.id "
                             "WHERE e.src_id = ? AND e.kind = 'CALLS' LIMIT ?",
                             (sid, cap),
@@ -666,6 +694,7 @@ def query_code_graph(
                                     "caller": er["src_qname"],
                                     "callee": er["dst_name"],
                                     "file": er["file"],
+                                    "abs_path": _abs_for(er["source_id"], er["file"]),
                                     "line": int(er["line"]),
                                 })
                                 dst_short = er["dst_name"].split(".")[-1]
@@ -680,7 +709,7 @@ def query_code_graph(
 
             # 4. Extends / Implements / AIDL_IMPL
             i_rows = conn.execute(
-                "SELECT e.kind, e.dst_name, e.file, e.line, n.name AS sub_name, n.qname AS sub_qname "
+                "SELECT e.source_id, e.kind, e.dst_name, e.file, e.line, n.name AS sub_name, n.qname AS sub_qname "
                 "FROM edges e LEFT JOIN nodes n ON e.src_id = n.id "
                 "WHERE e.kind IN ('EXTENDS', 'IMPLEMENTS', 'AIDL_IMPL') "
                 "AND (e.dst_name = ? OR e.dst_name LIKE ? OR n.name = ?) LIMIT ?",
@@ -696,6 +725,7 @@ def query_code_graph(
                         "sub": ir["sub_name"] or ir["file"],
                         "base": ir["dst_name"],
                         "file": ir["file"],
+                        "abs_path": _abs_for(ir["source_id"], ir["file"]),
                         "line": int(ir["line"]),
                     })
         finally:
@@ -709,7 +739,7 @@ def query_code_graph(
             conn.row_factory = sqlite3.Row
             try:
                 f_rows = conn.execute(
-                    "SELECT name, qname, kind, file, line, sig FROM nodes "
+                    "SELECT source_id, name, qname, kind, file, line, sig FROM nodes "
                     "WHERE kind != 'file' AND (name LIKE ? OR qname LIKE ?) "
                     "ORDER BY CASE WHEN kind IN ('class','interface','aidl') THEN 0 ELSE 1 END, length(name) LIMIT ?",
                     (like_pat, like_pat, min(cap, 20)),
@@ -724,6 +754,7 @@ def query_code_graph(
                             "qname": r["qname"],
                             "kind": r["kind"],
                             "file": r["file"],
+                            "abs_path": _abs_for(r["source_id"], r["file"]),
                             "line": int(r["line"]),
                             "sig": r["sig"],
                         })
