@@ -6810,22 +6810,38 @@ function _renderVscodeCodeGraphTree(res) {
         ...callees.slice(0, 20).map(c => ({ src: c.caller, dst: c.callee, msg: `${String(c.callee).split(".").pop()}() [L${c.line}]`, hop: c.hop || 1, line: c.line || 0 })),
       ].sort((a, b) => (a.hop - b.hop) || (a.line - b.line));
 
+      const _wrapChunk = (txt, maxLen = 18) => {
+        const s = String(txt || "").replace(/["`;#]/g, "");
+        if (s.length <= maxLen) return s;
+        const parts = s.replace(/([a-z0-9])([A-Z])/g, "$1\u0001$2").split("\u0001");
+        const linesOut = [];
+        let cur = "";
+        for (const p of parts) {
+          if (cur && (cur + p).length > maxLen) {
+            linesOut.push(cur);
+            cur = p;
+          } else {
+            cur += p;
+          }
+        }
+        if (cur) linesOut.push(cur);
+        return linesOut.join("<br/>");
+      };
       const wrapSeqParticipant = (s) => {
-        const clean = escLbl(s);
+        const clean = escLbl(s).replace(/["`;#]/g, "");
         if (clean.includes(".")) {
           const i = clean.indexOf(".");
-          return `${clean.slice(0, i)}<br/>.${clean.slice(i + 1)}`;
+          return `${_wrapChunk(clean.slice(0, i))}<br/>.${_wrapChunk(clean.slice(i + 1))}`;
         }
         if (clean.includes("::")) {
           const i = clean.lastIndexOf("::");
-          return `${clean.slice(0, i).split("/").pop()}<br/>::${clean.slice(i + 2)}`;
+          return `${_wrapChunk(clean.slice(0, i).split("/").pop())}<br/>::${_wrapChunk(clean.slice(i + 2))}`;
         }
-        return clean.length > 26 ? `${clean.slice(0, 24)}<br/>${clean.slice(24)}` : clean;
+        return _wrapChunk(clean);
       };
       allSeqEdges.forEach((e) => { getPid(e.src); getPid(e.dst); });
       pOrder.forEach(([pid, lbl]) => {
-        seqLines.push(`    participant ${pid} as "${escLbl(lbl)}"`);
-        seqLines.push(`    participant ${pid} as "${wrapSeqParticipant(lbl)}"`);
+        seqLines.push(`    participant ${pid} as ${wrapSeqParticipant(lbl)}`);
       });
       const seenSeq = new Set();
       allSeqEdges.forEach((e) => {
@@ -6867,7 +6883,7 @@ function _renderVscodeCodeGraphTree(res) {
       mmdSrc = lines.join("\n");
     }
 
-    const mmdRenderSrc = `%%{init: {'theme': 'default', 'themeVariables': {'primaryTextColor': '#111111', 'lineColor': '#222222', 'textColor': '#111111'}}}%%\n${mmdSrc}`;
+    const mmdRenderSrc = `%%{init: {'theme': 'default', 'securityLevel': 'loose', 'sequence': {'wrap': true, 'width': 155, 'actorMargin': 32, 'useMaxWidth': false}, 'themeVariables': {'primaryTextColor': '#111111', 'lineColor': '#222222', 'textColor': '#111111'}}}%%\n${mmdSrc}`;
     body.innerHTML = `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
         <span class="meta">📊 Mermaid (${_vscCgMmdKind === "sequence" ? "Sequence" : "Flowchart"}) · <b>Chuột phải vào node</b> để <i>Go to source</i> (Ctrl+Scroll để zoom):</span>
         <div style="display:flex;align-items:center;gap:4px;">
@@ -6877,7 +6893,7 @@ function _renderVscodeCodeGraphTree(res) {
           <button type="button" class="btn btn-xs ghost" id="btn-vsc-cg-zoom-reset" title="Đặt lại 100%">100%</button>
         </div>
       </div>
-      <div id="vsc-cg-mermaid-wrap" style="overflow:auto;min-height:420px;max-height:66vh;background:#ffffff;color:#111111;border:1px solid var(--border);border-radius:8px;padding:14px;">
+      <div id="vsc-cg-mermaid-wrap" style="overflow:auto;min-height:64vh;max-height:78vh;background:#ffffff;color:#111111;border:1px solid var(--border);border-radius:8px;padding:14px;">
         <div id="vsc-cg-mermaid-render" style="transform-origin:top left;display:inline-block;min-width:100%;"></div>
       </div>
       <details style="margin-top:8px;">

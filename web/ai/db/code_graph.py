@@ -558,6 +558,9 @@ def _resolve_shard_dbs(
         if not sd.is_dir():
             continue
         key = sd.name
+        if key.startswith("ws__"):
+            # Legacy Visual-Code ad-hoc shard (superseded by Sync DB shards)
+            continue
         if proj_f and not key.lower().startswith(f"{proj_f}__"):
             continue
         if ver_f and not key.lower().endswith(f"__{ver_f}"):
@@ -720,8 +723,8 @@ def query_code_graph(
                             "SELECT e.source_id, e.kind, e.file, e.line, e.dst_name, n.name AS caller_name, "
                             "n.qname AS caller_qname, n.kind AS caller_kind "
                             "FROM edges e LEFT JOIN nodes n ON e.src_id = n.id "
-                            "WHERE e.kind = 'CALLS' AND (e.dst_name = ? OR e.dst_name = ? OR e.dst_name LIKE ?) LIMIT ?",
-                            (tgt, tgt_short, f"%.{tgt_short}", cap),
+                            "WHERE e.kind = 'CALLS' AND (e.dst_name = ? OR e.dst_name = ? OR e.dst_name LIKE ? OR e.dst_name LIKE ?) LIMIT ?",
+                            (tgt, tgt_short, f"%.{tgt_short}", f"{tgt}.%", cap),
                         ).fetchall()
                         for cr in c_rows:
                             # If target is from a known file (`tgt_file`), avoid false cross-file links when
