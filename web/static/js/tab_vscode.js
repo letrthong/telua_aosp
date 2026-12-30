@@ -6805,58 +6805,96 @@ function _renderVscodeCodeGraphTree(res) {
         }
         return pMap.get(clean);
       };
-      const allSeqEdges = [
-        ...callers.slice(0, 15).map(c => ({ src: c.caller, dst: c.callee, msg: `${String(c.callee).split(".").pop()}() [L${c.line}]`, hop: c.hop || 1, line: c.line || 0 })),
-        ...callees.slice(0, 20).map(c => ({ src: c.caller, dst: c.callee, msg: `${String(c.callee).split(".").pop()}() [L${c.line}]`, hop: c.hop || 1, line: c.line || 0 })),
-      ].sort((a, b) => (a.hop - b.hop) || (a.line - b.line));
-
-      const _wrapChunk = (txt, maxLen = 18) => {
-        const s = String(txt || "").replace(/["`;#]/g, "");
-        if (s.length <= maxLen) return s;
-        const parts = s.replace(/([a-z0-9])([A-Z])/g, "$1\u0001$2").split("\u0001");
-        const linesOut = [];
-        let cur = "";
-        for (const p of parts) {
-          if (cur && (cur + p).length > maxLen) {
-            linesOut.push(cur);
-            cur = p;
-          } else {
-            cur += p;
-          }
-        }
-        if (cur) linesOut.push(cur);
-        return linesOut.join("<br/>");
-      };
       const wrapSeqParticipant = (s) => {
         const clean = escLbl(s).replace(/["`;#]/g, "");
-        if (clean.includes(".")) {
-          const i = clean.indexOf(".");
-          return `${_wrapChunk(clean.slice(0, i))}<br/>.${_wrapChunk(clean.slice(i + 1))}`;
-        }
         if (clean.includes("::")) {
           const i = clean.lastIndexOf("::");
-          return `${_wrapChunk(clean.slice(0, i).split("/").pop())}<br/>::${_wrapChunk(clean.slice(i + 2))}`;
+          const left = clean.slice(0, i).split("/").pop().replace(/\.[^.]+$/, "");
+          const right = clean.slice(i + 2);
+          return `${left}<br/>::${right}`;
         }
-        return _wrapChunk(clean);
+        if (clean.includes(".")) {
+          const i = clean.indexOf(".");
+          return `${clean.slice(0, i)}<br/>.${clean.slice(i + 1)}`;
+        }
+        return clean;
       };
-      allSeqEdges.forEach((e) => { getPid(e.src); getPid(e.dst); });
-      pOrder.forEach(([pid, lbl]) => {
-        seqLines.push(`    participant ${pid} as ${wrapSeqParticipant(lbl)}`);
+
+      const _buildSeqBlock = (edges, emptyNote) => {
+        const seqLines = ["sequenceDiagram", "    autonumber"];
+        const pMap = new Map();
+        const pOrder = [];
+        const getPid = (lbl) => {
+          const clean = String(lbl || "Unknown").trim();
+          if (!pMap.has(clean)) {
+            const pid = `P${pMap.size}`;
+            pMap.set(clean, pid);
+            pOrder.push([pid, clean]);
+          }
+          return pMap.get(clean);
+        };
+        const sorted = [...edges].sort((a, b) => (a.hop - b.hop) || (a.line - b.line));
+        sorted.forEach((e) => { getPid(e.src); getPid(e.dst); });
+        pOrder.forEach(([pid, lbl]) => {
+          seqLines.push(`    participant ${pid} as ${wrapSeqParticipant(lbl)}`);
+        });
+        const seenSeq = new Set();
+        sorted.forEach((e) => {
+          const sPid = getPid(e.src);
+          const dPid = getPid(e.dst);
+          const k = `${sPid}->${dPid}:${e.msg}`;
+          if (seenSeq.has(k)) return;
+          seenSeq.add(k);
+          seqLines.push(`    ${sPid}->>${dPid}: ${escSeqMsg(e.msg)}`);
+        });
+        if (sorted.length === 0) {
+          const rPid = getPid(res.symbol);
+          seqLines.push(`    Note over ${rPid}: ${emptyNote}`);
+        }
+        return seqLines.join("\n");
+      };
+
+      const callerSeqEdges = callers.slice(0, 20).map(c => ({ src: c.caller, dst: c.callee, msg: `${String(c.callee).split(".").pop()}() [L${c.line}]`, hop: c.hop || 1, line: c.line || 0 }));
+      const calleeSeqEdges = callees.slice(0, 40).map(c => ({ src: c.caller, dst: c.callee, msg: `${String(c.callee).split(".").pop()}() [L${c.line}]`, hop: c.hop || 1, line: c.line || 0 }));
+
+      // Group Callees into per-entry-method flows when there are multiple hop-1 methods (e.g. init, publishNewTrack, stopPlayback, release)
+      const hop1Callers = [];
+      const hop1Set = new Set();
+      calleeSeqEdges.filter(e => e.hop === 1).forEach((e) => {
+        if (!hop1Set.has(e.src)) {
+          hop1Set.add(e.src);
+          hop1Callers.push(e.src);
+        }
       });
-      const seenSeq = new Set();
-      allSeqEdges.forEach((e) => {
-        const sPid = getPid(e.src);
-        const dPid = getPid(e.dst);
-        const k = `${sPid}->${dPid}:${e.msg}`;
-        if (seenSeq.has(k)) return;
-        seenSeq.add(k);
-        seqLines.push(`    ${sPid}->>${dPid}: ${escSeqMsg(e.msg)}`);
-      });
-      if (allSeqEdges.length === 0) {
-        const rPid = getPid(res.symbol);
-        seqLines.push(`    Note over ${rPid}: No CALLS edges found`);
+
+      const blocks = [];
+      if (callerSeqEdges.length) {
+        blocks.push({ title: `⬅️ Sequence — Callers (${callerSeqEdges.length})`, src: _buildSeqBlock(callerSeqEdges, "No callers") });
       }
-      mmdSrc = seqLines.join("\n");
+      if (hop1Callers.length > 1) {
+        // Build one compact Sequence Diagram per entry method (including its hop>=2 downstream calls)
+        hop1Callers.slice(0, 6).forEach((entryCaller, idx) => {
+          const flowEdges = calleeSeqEdges.filter(e => e.hop === 1 && e.src === entryCaller);
+          const frontier = new Set(flowEdges.map(e => String(e.dst).split(".").pop()));
+          calleeSeqEdges.filter(e => e.hop >= 2).forEach((e) => {
+            const srcShort = String(e.src).split(".").pop();
+            if (frontier.has(srcShort) || frontier.has(e.src)) {
+              flowEdges.push(e);
+              frontier.add(String(e.dst).split(".").pop());
+            }
+          });
+          if (flowEdges.length) {
+            const shortEntry = String(entryCaller).split("::").pop();
+            blocks.push({
+              title: `➡️ Sequence ${idx + 1} — ${shortEntry} (${flowEdges.length})`,
+              src: _buildSeqBlock(flowEdges, "No callees"),
+            });
+          }
+        });
+      } else if (calleeSeqEdges.length) {
+        blocks.push({ title: `➡️ Sequence — Callees (${calleeSeqEdges.length})`, src: _buildSeqBlock(calleeSeqEdges, "No callees") });
+      }
+      mmdSrc = blocks.length ? blocks : [{ title: "Sequence", src: _buildSeqBlock([], "No CALLS edges found") }];
     } else {
       const lines = ["flowchart LR"];
       const seenEdge = new Set();
@@ -6880,10 +6918,12 @@ function _renderVscodeCodeGraphTree(res) {
       callers.slice(0, 15).forEach((c) => addEdge(c.caller, "-->|CALLS|", c.callee));
       callees.slice(0, 15).forEach((c) => addEdge(c.caller, "-->|CALLS|", c.callee));
       impls.slice(0, 10).forEach((m) => addEdge(m.sub, `-.->|${m.kind}|`, m.base));
-      mmdSrc = lines.join("\n");
+      mmdSrc = [{ title: "", src: lines.join("\n") }];
     }
 
-    const mmdRenderSrc = `%%{init: {'theme': 'default', 'securityLevel': 'loose', 'sequence': {'wrap': true, 'width': 155, 'actorMargin': 32, 'useMaxWidth': false}, 'themeVariables': {'primaryTextColor': '#111111', 'lineColor': '#222222', 'textColor': '#111111'}}}%%\n${mmdSrc}`;
+    const mmdBlocks = Array.isArray(mmdSrc) ? mmdSrc : [{ title: "", src: String(mmdSrc || "") }];
+    const mmdCombinedText = mmdBlocks.map(b => (b.title ? `%% ${b.title}\n${b.src}` : b.src)).join("\n\n");
+    const initHeader = `%%{init: {'theme': 'default', 'securityLevel': 'loose', 'sequence': {'wrap': false, 'actorMargin': 32, 'useMaxWidth': false}, 'themeVariables': {'primaryTextColor': '#111111', 'lineColor': '#222222', 'textColor': '#111111'}}}%%\n`;
     body.innerHTML = `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
         <span class="meta">📊 Mermaid (${_vscCgMmdKind === "sequence" ? "Sequence" : "Flowchart"}) · <b>Chuột phải vào node</b> để <i>Go to source</i> (Ctrl+Scroll để zoom):</span>
         <div style="display:flex;align-items:center;gap:4px;">
@@ -6898,7 +6938,7 @@ function _renderVscodeCodeGraphTree(res) {
       </div>
       <details style="margin-top:8px;">
         <summary class="meta" style="cursor:pointer;font-size:11px;">📝 Mermaid Source (click để xem/copy)</summary>
-        <pre class="mono" style="margin-top:6px;padding:10px 12px;background:#ffffff;color:#111111;border:1px solid var(--border);border-radius:6px;font-size:11px;white-space:pre-wrap;">${vscodeEscapeHtml(mmdSrc)}</pre>
+        <pre class="mono" style="margin-top:6px;padding:10px 12px;background:#ffffff;color:#111111;border:1px solid var(--border);border-radius:6px;font-size:11px;white-space:pre-wrap;">${vscodeEscapeHtml(mmdCombinedText)}</pre>
       </details>`;
 
     const applyZoom = (nextZ) => {
@@ -6918,10 +6958,31 @@ function _renderVscodeCodeGraphTree(res) {
     }, { passive: false });
 
     if (window.mermaid?.render) {
-      window.mermaid.render(`cg_mmd_${Date.now()}`, mmdRenderSrc).then(({ svg }) => {
+      (async () => {
         const el = $("#vsc-cg-mermaid-render");
         if (!el) return;
-        el.innerHTML = svg;
+        el.innerHTML = "";
+        const baseTs = Date.now();
+        for (let bi = 0; bi < mmdBlocks.length; bi++) {
+          const blk = mmdBlocks[bi];
+          const secDiv = document.createElement("div");
+          secDiv.style.cssText = bi > 0 ? "margin-top:16px;padding-top:14px;border-top:1px dashed #d0d7de;" : "";
+          if (blk.title) {
+            const h = document.createElement("div");
+            h.style.cssText = "font-weight:700;font-size:12.5px;color:#111111;margin-bottom:6px;";
+            h.textContent = blk.title;
+            secDiv.appendChild(h);
+          }
+          const svgWrap = document.createElement("div");
+          secDiv.appendChild(svgWrap);
+          el.appendChild(secDiv);
+          try {
+            const { svg } = await window.mermaid.render(`cg_mmd_${baseTs}_${bi}`, initHeader + blk.src);
+            svgWrap.innerHTML = svg;
+          } catch (err) {
+            svgWrap.innerHTML = `<div style="color:#b42318;font-size:12px;">⚠️ Mermaid render error: ${vscodeEscapeHtml(err?.message || String(err))}</div>`;
+          }
+        }
         applyZoom(_vscCgMmdZoom);
         el.querySelectorAll(".node, .actor, g[id^='flowchart-']").forEach((nd) => {
           nd.style.cursor = "context-menu";
@@ -6935,10 +6996,7 @@ function _renderVscodeCodeGraphTree(res) {
             _showMermaidNodeCtxMenu(ev.clientX, ev.clientY, rawTxt, matches);
           });
         });
-      }).catch((err) => {
-        const el = $("#vsc-cg-mermaid-render");
-        if (el) el.innerHTML = `<div style="color:#b42318;font-size:12px;">⚠️ Mermaid render error: ${vscodeEscapeHtml(err?.message || String(err))}</div>`;
-      });
+      })();
     }
     return;
   }
