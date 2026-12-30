@@ -85,18 +85,39 @@ _CONTROL_KEYWORDS = {
     "print", "len", "range", "str", "int", "float", "bool", "list", "dict", "set",
 }
 
+_GENERIC_METHOD_NAMES = {
+    "init", "start", "stop", "run", "release", "close", "reset", "clear",
+    "build", "create", "update", "setup", "teardown", "dispose", "destroy",
+    "oncreate", "ondestroy", "onresume", "onpause", "tostring", "equals",
+    "hashcode", "getinstance", "log", "d", "i", "w", "e", "v",
+}
+
+_STRING_LITERAL_RE = re.compile(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|`(?:\\.|[^`\\])*`')
+_INLINE_COMMENT_RE = re.compile(r"//.*$|/\*.*?\*/")
+
+
+def _strip_strings_and_comments(line: str) -> str:
+    """Remove string literals and inline comments so text like `"skip init()"` never creates fake CALLS edges."""
+    s = _STRING_LITERAL_RE.sub('""', str(line or ""))
+    return _INLINE_COMMENT_RE.sub("", s)
+
+
+_SCHEMA_VERSION = 2
+
 
 def _init_schema(conn: sqlite3.Connection) -> None:
-    # Migrate legacy schema (without source_id) cleanly since code_graph.db is a derived cache
+    # Migrate legacy/outdated schema cleanly since code_graph.db is a derived cache
     cols = {row[1] for row in conn.execute("PRAGMA table_info(files)")}
-    if cols and "source_id" not in cols:
+    ver = conn.execute("PRAGMA user_version").fetchone()[0]
+    if (cols and "source_id" not in cols) or (cols and ver < _SCHEMA_VERSION):
         conn.executescript(
             "DROP TABLE IF EXISTS edges; DROP TABLE IF EXISTS nodes; DROP TABLE IF EXISTS files;"
         )
     conn.executescript(
-        """
+        f"""
         PRAGMA journal_mode=WAL;
         PRAGMA synchronous=NORMAL;
+        PRAGMA user_version={_SCHEMA_VERSION};
         CREATE TABLE IF NOT EXISTS files (
             source_id TEXT NOT NULL DEFAULT '',
             path      TEXT NOT NULL,
@@ -295,7 +316,7 @@ def _extract_brace_lang_graph(
             if "{" in raw_ln:
                 open_depth = max(1, brace_depth + (1 if "}" in raw_ln.split("{", 1)[1] else 0))
                 cur_method = (mq, open_depth)
-                inline_body = raw_ln.split("{", 1)[1]
+                inline_body = _strip_strings_and_comments(raw_ln.split("{", 1)[1])
                 if inline_body.strip():
                     for m_call in _CALL_RE.finditer(inline_body):
                         callee = m_call.group(1)
@@ -305,9 +326,10 @@ def _extract_brace_lang_graph(
                     cur_method = None
             continue
 
-        # Call edges inside current method (or file)
+        # Call edges inside current method (or file) — strip strings & inline comments first
         caller_q = cur_method[0] if cur_method else (f"{rel_path}::{cur_class[0]}" if cur_class else file_qname)
-        for m_call in _CALL_RE.finditer(raw_ln):
+        clean_call_ln = _strip_strings_and_comments(raw_ln)
+        for m_call in _CALL_RE.finditer(clean_call_ln):
             callee = m_call.group(1)
             short = callee.split(".")[-1]
             if short not in _CONTROL_KEYWORDS:
@@ -576,11 +598,11 @@ def query_code_graph(
         if base_s:
             cand = base_s / rel_f
             if cand.is_file():
-                return cand.as_posix()
+                return cand.resolve().as_posix()
         for cand_base in src_dir_map.values():
             cand = cand_base / rel_f
             if cand.is_file():
-                return cand.as_posix()
+                return cand.resolve().as_posix()
         return ""
 
     for shard_key, dbp in dbs:
@@ -599,7 +621,8 @@ def query_code_graph(
                 matched_ids.append(int(r["id"]))
                 if r["kind"] in ("class", "interface", "aidl") and r["name"]:
                     class_names.append(str(r["name"]))
-                dk = (r["file"], int(r["line"]), r["qname"])
+                abs_p = _abs_for(r["source_id"], r["file"])
+                dk = (abs_p or r["file"], int(r["line"]), r["qname"])
                 if dk not in seen_def:
                     seen_def.add(dk)
                     definitions.append({
@@ -608,49 +631,67 @@ def query_code_graph(
                         "qname": r["qname"],
                         "kind": r["kind"],
                         "file": r["file"],
-                        "abs_path": _abs_for(r["source_id"], r["file"]),
+                        "abs_path": abs_p,
                         "line": int(r["line"]),
                         "sig": r["sig"],
                     })
 
             # Roll up member methods when querying a class/interface/aidl so callers & callees link across classes
-            member_names: List[str] = []
+            member_targets: List[Tuple[str, str]] = []
             for cname in list(dict.fromkeys(class_names))[:5]:
                 m_rows = conn.execute(
-                    "SELECT id, name FROM nodes WHERE kind IN ('method', 'function') AND qname LIKE ? LIMIT 30",
+                    "SELECT id, qname, file FROM nodes WHERE kind IN ('method', 'function') AND qname LIKE ? LIMIT 30",
                     (f"{cname}.%",),
                 ).fetchall()
                 for mr in m_rows:
                     mid = int(mr["id"])
                     if mid not in matched_ids:
                         matched_ids.append(mid)
-                    if mr["name"]:
-                        member_names.append(str(mr["name"]))
+                    if mr["qname"]:
+                        member_targets.append((str(mr["qname"]), str(mr["file"] or "")))
 
-            # 2. Callers (edges whose dst_name matches short_sym, Class.short_sym, or member methods of queried class)
+            # 2. Callers (edges whose dst_name matches short_sym, Class.short_sym, or scoped member methods)
+            # Track qualified caller (`Class.method`, file) at ALL hops so generic names like `init` do NOT fan out
+            # into unrelated templates.
             if dir_mode in ("callers", "both"):
-                frontier = [short_sym] if sym == short_sym else [sym, short_sym]
-                for mn in member_names[:15]:
-                    if mn not in frontier:
-                        frontier.append(mn)
-                visited_targets: Set[str] = set()
+                # Each frontier item: (target_qname_or_sym, target_file_or_empty)
+                frontier: List[Tuple[str, str]] = [(sym, "")]
+                if short_sym != sym:
+                    frontier.append((short_sym, ""))
+                for mq, mfile in member_targets[:15]:
+                    if not any(f[0] == mq and f[1] == mfile for f in frontier):
+                        frontier.append((mq, mfile))
+                visited_targets: Set[Tuple[str, str]] = set()
                 for hop in range(1, max_depth + 1):
-                    next_frontier: List[str] = []
-                    for tgt in frontier:
-                        if tgt in visited_targets:
+                    next_frontier: List[Tuple[str, str]] = []
+                    for tgt, tgt_file in frontier:
+                        fkey = (tgt, tgt_file)
+                        if fkey in visited_targets:
                             continue
-                        visited_targets.add(tgt)
+                        visited_targets.add(fkey)
+                        tgt_short = tgt.split(".")[-1]
                         c_rows = conn.execute(
                             "SELECT e.source_id, e.kind, e.file, e.line, e.dst_name, n.name AS caller_name, "
                             "n.qname AS caller_qname, n.kind AS caller_kind "
                             "FROM edges e LEFT JOIN nodes n ON e.src_id = n.id "
-                            "WHERE e.kind = 'CALLS' AND (e.dst_name = ? OR e.dst_name LIKE ?) LIMIT ?",
-                            (tgt, f"%.{tgt.split('.')[-1]}", cap),
+                            "WHERE e.kind = 'CALLS' AND (e.dst_name = ? OR e.dst_name = ? OR e.dst_name LIKE ?) LIMIT ?",
+                            (tgt, tgt_short, f"%.{tgt_short}", cap),
                         ).fetchall()
                         for cr in c_rows:
+                            # For generic/common method names (e.g. `init`, `start`, `release`), reject unrelated
+                            # files calling an unqualified `method()` unless dst_name qualifies the owner class.
+                            if tgt_file and "." in tgt and tgt_short.lower() in _GENERIC_METHOD_NAMES:
+                                owner_cls = tgt.split(".", 1)[0]
+                                dst_val = str(cr["dst_name"] or "")
+                                same_file = (cr["file"] == tgt_file)
+                                qual_match = dst_val.startswith(f"{owner_cls}.") or dst_val.endswith(f".{tgt}")
+                                if not (same_file or qual_match):
+                                    continue
+
                             cname = cr["caller_name"] or cr["file"]
                             cq = cr["caller_qname"] or cr["file"]
-                            ck = (cr["file"], int(cr["line"]), cq)
+                            abs_p = _abs_for(cr["source_id"], cr["file"])
+                            ck = (abs_p or cr["file"], int(cr["line"]), cq)
                             if ck not in seen_caller:
                                 seen_caller.add(ck)
                                 callers.append({
@@ -659,18 +700,19 @@ def query_code_graph(
                                     "caller": cq,
                                     "callee": cr["dst_name"],
                                     "file": cr["file"],
-                                    "abs_path": _abs_for(cr["source_id"], cr["file"]),
+                                    "abs_path": abs_p,
                                     "line": int(cr["line"]),
                                 })
-                                if cname and cname not in visited_targets:
-                                    next_frontier.append(cname)
+                                next_key = (cq, cr["file"])
+                                if cq and next_key not in visited_targets:
+                                    next_frontier.append(next_key)
                     if not next_frontier or len(callers) >= cap:
                         break
                     frontier = next_frontier[:15]
 
             # 3. Callees (edges originating from matched node IDs)
             if dir_mode in ("callees", "both") and matched_ids:
-                frontier_ids = matched_ids[:15]
+                frontier_ids = matched_ids[:30]
                 visited_ids: Set[int] = set()
                 for hop in range(1, max_depth + 1):
                     next_ids: List[int] = []
@@ -685,7 +727,8 @@ def query_code_graph(
                             (sid, cap),
                         ).fetchall()
                         for er in e_rows:
-                            ek = (er["file"], int(er["line"]), f"{er['src_qname']}->{er['dst_name']}")
+                            abs_p = _abs_for(er["source_id"], er["file"])
+                            ek = (abs_p or er["file"], int(er["line"]), f"{er['src_qname']}->{er['dst_name']}")
                             if ek not in seen_callee:
                                 seen_callee.add(ek)
                                 callees.append({
@@ -694,7 +737,7 @@ def query_code_graph(
                                     "caller": er["src_qname"],
                                     "callee": er["dst_name"],
                                     "file": er["file"],
-                                    "abs_path": _abs_for(er["source_id"], er["file"]),
+                                    "abs_path": abs_p,
                                     "line": int(er["line"]),
                                 })
                                 dst_short = er["dst_name"].split(".")[-1]
@@ -716,7 +759,8 @@ def query_code_graph(
                 (short_sym, f"{short_sym}%", short_sym, cap),
             ).fetchall()
             for ir in i_rows:
-                ik = (ir["file"], int(ir["line"]), f"{ir['sub_name']}->{ir['dst_name']}")
+                abs_p = _abs_for(ir["source_id"], ir["file"])
+                ik = (abs_p or ir["file"], int(ir["line"]), f"{ir['sub_name']}->{ir['dst_name']}")
                 if ik not in seen_impl:
                     seen_impl.add(ik)
                     impls.append({
@@ -725,7 +769,7 @@ def query_code_graph(
                         "sub": ir["sub_name"] or ir["file"],
                         "base": ir["dst_name"],
                         "file": ir["file"],
-                        "abs_path": _abs_for(ir["source_id"], ir["file"]),
+                        "abs_path": abs_p,
                         "line": int(ir["line"]),
                     })
         finally:
@@ -745,7 +789,8 @@ def query_code_graph(
                     (like_pat, like_pat, min(cap, 20)),
                 ).fetchall()
                 for r in f_rows:
-                    dk = (r["file"], int(r["line"]), r["qname"])
+                    abs_p = _abs_for(r["source_id"], r["file"])
+                    dk = (abs_p or r["file"], int(r["line"]), r["qname"])
                     if dk not in seen_def:
                         seen_def.add(dk)
                         definitions.append({
@@ -754,7 +799,7 @@ def query_code_graph(
                             "qname": r["qname"],
                             "kind": r["kind"],
                             "file": r["file"],
-                            "abs_path": _abs_for(r["source_id"], r["file"]),
+                            "abs_path": abs_p,
                             "line": int(r["line"]),
                             "sig": r["sig"],
                         })

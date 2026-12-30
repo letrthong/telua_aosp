@@ -5918,7 +5918,6 @@ function vscodeWireFindAndPaletteEvents() {
       if (sym) vscodeQueryCodeGraph(sym);
     }
   });
-  $("#btn-vscode-graph-sync")?.addEventListener("click", () => vscodeSyncCodeGraph());
   $("#btn-vscode-graph-modal")?.addEventListener("click", () => {
     const sym = ($("#vscode-graph-symbol")?.value || "").trim() || vscodeGetActiveTab()?.path?.split("/").pop()?.replace(/\.[^.]+$/, "") || "";
     openVscodeCodeGraphModal(sym);
@@ -6604,7 +6603,7 @@ async function vscodeQueryCodeGraph(symbol) {
     const callees = Array.isArray(res?.callees) ? res.callees : [];
     const impls = Array.isArray(res?.impls) ? res.impls : [];
     if (!defs.length && !callers.length && !callees.length && !impls.length) {
-      box.innerHTML = `<div class="meta" style="padding:8px;font-size:11.5px;">Không tìm thấy <code>${vscodeEscapeHtml(sym)}</code> trong <code>code_graph.db</code>. Bấm <b>⚡</b> ở trên để index workspace hiện tại hoặc chạy Sync DB.</div>`;
+      box.innerHTML = `<div class="meta" style="padding:8px;font-size:11.5px;">Không tìm thấy <code>${vscodeEscapeHtml(sym)}</code> trong <code>code_graph.db</code> (chạy Sync DB trong tab AI Agent để cập nhật).</div>`;
       return;
     }
     const renderGroup = (title, items, fmt) => {
@@ -6752,27 +6751,38 @@ function _renderVscodeCodeGraphTree(res) {
   }
 
   if (_vscCgShowMermaid) {
-    const cleanId = (s) => String(s || "Node").replace(/[^A-Za-z0-9_]/g, "_").slice(0, 32) || "N";
+    const cleanId = (s) => String(s || "Node").replace(/[^A-Za-z0-9_]/g, "_").slice(0, 96) || "N";
+    const escLbl = (s) => String(s || "").replace(/"/g, "'");
     const lines = ["flowchart LR"];
+    const seenEdge = new Set();
+    const definedNodes = new Set();
+    const nodeDecl = (id, label) => {
+      if (definedNodes.has(id)) return id;
+      definedNodes.add(id);
+      return `${id}["${escLbl(label)}"]`;
+    };
+    const addEdge = (srcLabel, arrow, dstLabel) => {
+      const sId = cleanId(srcLabel);
+      const dId = cleanId(dstLabel);
+      if (sId === dId) return;
+      const eKey = `${sId}|${arrow}|${dId}`;
+      if (seenEdge.has(eKey)) return;
+      seenEdge.add(eKey);
+      lines.push(`    ${nodeDecl(sId, srcLabel)} ${arrow} ${nodeDecl(dId, dstLabel)}`);
+    };
+
     const rootId = cleanId(res.symbol);
-    lines.push(`    ${rootId}["🔷 ${String(res.symbol || "").replace(/"/g, "'")}"]`);
-    callers.slice(0, 15).forEach((c) => {
-      const cid = cleanId(c.caller);
-      lines.push(`    ${cid}["${String(c.caller).replace(/"/g, "'")}"] -->|CALLS| ${cleanId(c.callee)}`);
-    });
-    callees.slice(0, 15).forEach((c) => {
-      const cid = cleanId(c.callee);
-      lines.push(`    ${cleanId(c.caller)} -->|CALLS| ${cid}["${String(c.callee).replace(/"/g, "'")}"]`);
-    });
-    impls.slice(0, 10).forEach((m) => {
-      lines.push(`    ${cleanId(m.sub)}["${String(m.sub).replace(/"/g, "'")}"] -.->|${m.kind}| ${cleanId(m.base)}`);
-    });
+    lines.push(`    ${nodeDecl(rootId, `🔷 ${res.symbol}`)}`);
+    callers.slice(0, 15).forEach((c) => addEdge(c.caller, "-->|CALLS|", c.callee));
+    callees.slice(0, 15).forEach((c) => addEdge(c.caller, "-->|CALLS|", c.callee));
+    impls.slice(0, 10).forEach((m) => addEdge(m.sub, `-.->|${m.kind}|`, m.base));
     const mmdSrc = lines.join("\n");
+    const mmdRenderSrc = `%%{init: {'theme': 'default', 'themeVariables': {'primaryTextColor': '#111111', 'lineColor': '#222222', 'textColor': '#111111'}}}%%\n${mmdSrc}`;
     body.innerHTML = `<div class="meta" style="margin-bottom:8px;">📊 Mermaid Flowchart (copy hoặc xem trực tiếp):</div>
-      <div id="vsc-cg-mermaid-render" style="overflow:auto;"></div>
-      <pre class="mono" style="margin-top:10px;padding:8px;border:1px solid var(--border);border-radius:6px;font-size:11px;white-space:pre-wrap;">${vscodeEscapeHtml(mmdSrc)}</pre>`;
+      <div id="vsc-cg-mermaid-render" style="overflow:auto;background:#ffffff;color:#111111;border:1px solid var(--border);border-radius:8px;padding:14px;"></div>
+      <pre class="mono" style="margin-top:10px;padding:10px 12px;background:#ffffff;color:#111111;border:1px solid var(--border);border-radius:6px;font-size:11px;white-space:pre-wrap;">${vscodeEscapeHtml(mmdSrc)}</pre>`;
     if (window.mermaid?.render) {
-      window.mermaid.render(`cg_mmd_${Date.now()}`, mmdSrc).then(({ svg }) => {
+      window.mermaid.render(`cg_mmd_${Date.now()}`, mmdRenderSrc).then(({ svg }) => {
         const el = $("#vsc-cg-mermaid-render");
         if (el) el.innerHTML = svg;
       }).catch(() => {});

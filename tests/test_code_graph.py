@@ -77,6 +77,48 @@ class TestCodeGraphCore(unittest.TestCase):
             q2 = cg.query_code_graph("dispatchFocus", db_path=db_path, direction="callers")
             self.assertFalse(any("run_step" in c["caller"] for c in q2["callers"]))
 
+    def test_no_fake_edges_from_strings_and_scoped_hop2_callers(self):
+        """Regression: `"Skipping duplicate init() call."` must NOT create a CALLS edge to init(),
+        and hop-2 callers must NOT fan out to unrelated templates' init() methods."""
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "src"
+            root.mkdir()
+            db_path = Path(td) / "shards" / "aosp_aaos__shared" / "code_graph.db"
+
+            (root / "TemplateA.java").write_text(
+                "public class TemplateA {\n"
+                "    public void init() {\n"
+                "        AppLogger.d(TAG, \"Already initialized. Skipping duplicate init() call.\");\n"
+                "        onCarLifecycleChanged();\n"
+                "    }\n"
+                "    private void onCarLifecycleChanged() {}\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            (root / "UnrelatedTemplate.java").write_text(
+                "public class UnrelatedTemplate {\n"
+                "    public void boot() { init(); }\n"
+                "    public void init() {}\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            cg.index_directory_to_code_graph(root, db_path)
+
+            # 1. String literal `"duplicate init()"` must NOT appear as callee `init` from TemplateA.init
+            q_init = cg.query_code_graph("TemplateA.init", db_path=db_path, direction="callees", depth=1)
+            self.assertNotIn("init", [c["callee"] for c in q_init["callees"]])
+            self.assertIn("onCarLifecycleChanged", [c["callee"] for c in q_init["callees"]])
+
+            # 2. Hop-2 callers of onCarLifecycleChanged must NOT include UnrelatedTemplate.boot
+            q_lc = cg.query_code_graph("onCarLifecycleChanged", db_path=db_path, direction="callers", depth=3)
+            caller_qnames = [c["caller"] for c in q_lc["callers"]]
+            self.assertIn("TemplateA.init", caller_qnames)
+            self.assertNotIn("UnrelatedTemplate.boot", caller_qnames)
+
+            # 3. Class-level query for TemplateA must NOT include UnrelatedTemplate.boot calling its own init()
+            q_cls = cg.query_code_graph("TemplateA", db_path=db_path, direction="callers", depth=3)
+            self.assertNotIn("UnrelatedTemplate.boot", [c["caller"] for c in q_cls["callers"]])
+
 
 class TestCodeGraphToolAndRoutes(unittest.TestCase):
     def test_ai_tool_and_flask_routes(self):
