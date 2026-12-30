@@ -53,6 +53,16 @@ _SKIP_DIR_NAMES: Set[str] = {
 _GRAPH_SYNC_LOCK = threading.Lock()
 _GRAPH_SYNC_STATE: Dict[str, Any] = {"running": False, "last_run": "", "last_summary": {}}
 
+
+def _cg_logger():
+    """Return central rotating logger (`logs/telua_ai_debug.log`) for Code Graph."""
+    try:
+        from ..ai_log import get_logger as _get_ai_logger
+        return _get_ai_logger("code_graph")
+    except Exception:
+        import logging
+        return logging.getLogger("telua.ai.code_graph")
+
 _JAVA_CLASS_RE = re.compile(
     r"^\s*(?:public|private|protected|abstract|final|static|sealed|open|data|internal|\s)*"
     r"(class|interface|enum|@interface)\s+([A-Za-z_][A-Za-z0-9_]*)"
@@ -503,7 +513,11 @@ def index_directory_to_code_graph(
                 continue
 
             text = raw_bytes.decode("utf-8", errors="replace")
-            nodes, edges = extract_file_graph(rel, text)
+            try:
+                nodes, edges = extract_file_graph(rel, text)
+            except Exception as parse_exc:
+                _cg_logger().error("[Telua CodeGraph] PARSE_ERROR file=%s err=%s", rel, parse_exc, exc_info=True)
+                continue
 
             # Remove stale nodes/edges for this file within this source_id
             conn.execute("DELETE FROM edges WHERE source_id=? AND file=?", (sid, rel))
@@ -561,6 +575,17 @@ def index_directory_to_code_graph(
             "files": tot_files,
             "nodes": tot_nodes,
             "edges": tot_edges,
+            "elapsed_ms": int((time.monotonic() - t0) * 1000),
+        }
+    except Exception as exc:
+        _cg_logger().error("[Telua CodeGraph] INDEX_ERROR db=%s err=%s", db_path, exc, exc_info=True)
+        return {
+            "ok": False,
+            "db_path": str(db_path),
+            "error": f"{type(exc).__name__}: {exc}",
+            "indexed": 0,
+            "skipped": 0,
+            "deleted": 0,
             "elapsed_ms": int((time.monotonic() - t0) * 1000),
         }
     finally:
@@ -669,8 +694,8 @@ def query_code_graph(
             sdir_v = str(s.get("dir") or "")
             if sid_k and sdir_v:
                 src_dir_map[sid_k] = Path(sdir_v)
-    except Exception:
-        pass
+    except Exception as exc:
+        _cg_logger().debug("src_dir_map unavailable in query_code_graph: %s", exc, exc_info=True)
 
     def _abs_for(sid_val: str, rel_f: str) -> str:
         if not rel_f:
@@ -897,6 +922,8 @@ def query_code_graph(
                             "line": int(r["line"]),
                             "sig": r["sig"],
                         })
+            except Exception as exc:
+                _cg_logger().error("[Telua CodeGraph] QUERY_ERROR shard=%s sym=%s err=%s", shard_key, sym, exc, exc_info=True)
             finally:
                 conn.close()
 
@@ -947,7 +974,8 @@ def get_code_graph_status(base_dir: Optional[Path] = None) -> Dict[str, Any]:
             f_cnt = conn.execute("SELECT COUNT(*) FROM files").fetchone()[0]
             n_cnt = conn.execute("SELECT COUNT(*) FROM nodes").fetchone()[0]
             e_cnt = conn.execute("SELECT COUNT(*) FROM edges").fetchone()[0]
-        except Exception:
+        except Exception as exc:
+            _cg_logger().error("[Telua CodeGraph] STATUS_ERROR db=%s err=%s", dbp, exc, exc_info=True)
             f_cnt = n_cnt = e_cnt = 0
         finally:
             conn.close()

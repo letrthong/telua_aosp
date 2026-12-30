@@ -459,7 +459,10 @@ class ChromaVectorDB(VectorDB):
                         from ..code_graph import sync_code_graph_after_bm25
                         sync_code_graph_after_bm25(vdb=self, shard_keys=shard_keys)
                     except Exception as _cg_exc:
-                        _log.debug("code_graph post-bm25 hook skipped: %s", _cg_exc, exc_info=True)
+                        _log.error("[Telua CodeGraph] post-bm25 hook error: %s", _cg_exc, exc_info=True)
+                        if _bm25_log is not None:
+                            _bm25_log.error("[Telua CodeGraph] post-bm25 hook error: %s", _cg_exc, exc_info=True)
+                        self._emit_bm25_ui_event(f"❌ Code Graph hook error: {type(_cg_exc).__name__}: {str(_cg_exc)[:120]}", running=None)
                     finally:
                         self._emit_bm25_ui_event("🏁 Post-sync indexing finished.", running=False)
             except Exception as exc:

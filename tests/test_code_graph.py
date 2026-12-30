@@ -316,6 +316,27 @@ class TestCodeGraphToolAndRoutes(unittest.TestCase):
             emitted = [c.args[0] for c in bad_vdb._emit_bm25_ui_event.call_args_list]
             self.assertTrue(any("Code Graph error" in m for m in emitted))
 
+        # Verify per-file parse crash is logged and does NOT abort indexing remaining files
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "src"
+            root.mkdir()
+            (root / "Bad.java").write_text("public class Bad {}\n", encoding="utf-8")
+            (root / "Good.java").write_text("public class Good { public void ok() {} }\n", encoding="utf-8")
+            db_path = Path(td) / "cg.db"
+            orig_extract = cg.extract_file_graph
+
+            def _boom_on_bad(rel_p, txt):
+                if "Bad.java" in rel_p:
+                    raise ValueError("simulated parser crash")
+                return orig_extract(rel_p, txt)
+
+            with patch.object(cg, "extract_file_graph", side_effect=_boom_on_bad):
+                res = cg.index_directory_to_code_graph(root, db_path)
+                self.assertTrue(res["ok"])
+                self.assertEqual(res["indexed"], 1)
+                q = cg.query_code_graph("Good", db_path=db_path)
+                self.assertTrue(any(d["name"] == "Good" for d in q["definitions"]))
+
     def test_shared_shard_two_sources_do_not_wipe_each_other(self):
         """Regression: 2nd docs-only source in same shard must NOT delete 1st source's Code Graph."""
         with tempfile.TemporaryDirectory() as td:
