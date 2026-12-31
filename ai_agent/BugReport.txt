@@ -169,6 +169,40 @@ Show index freshness (sync time and commit), so stale results are visible.
 Trace a path between two symbols, such as from the key event to the gain change.
 Cover indirect calls, such as listeners, Handler messages, Binder/AIDL and JNI. I haven't checked how well these are handled today.
 Items 1 and 2 would help most with your current file. Until then, use file_hint and confirm important callers in the source.
+-----------------------------------------------------------------------------
+ Nên bổ sung (theo độ ưu tiên)
+1. get_code_snippet / read_file_chunk ⭐ quan trọng nhất
+
+Hiện tại query_code_graph chỉ trả về file:line, search_vectordb trả chunk đã index (có thể lag). Thiếu tool đọc code thực tế tại file:line (ví dụ đọc 50 dòng quanh line 299) → phải fallback sang grep/read mỗi lần, tốn token.
+2. find_references (usage search)
+
+query_code_graph mạnh về call edges nhưng field/method references (ví dụ ai đọc mSWCType, ai dùng constant SWC_SWITCH_TYPE_B) chưa rõ có hỗ trợ không. Tool riêng cho references sẽ bổ trợ.
+3. git_blame / git_history
+
+Khi debug regression, cần biết "hàm này đổi lúc nào, commit nào". Hiện phải chạy terminal git thủ công.
+4. list_symbols_in_file
+
+Tương tự file_symbols của codegraph cũ — liệt kê nhanh cấu trúc 1 file (classes/methods/fields) trước khi đọc sâu. Giúp tiết kiệm token khi khám phá file lạ.
+5. search_by_error (nice-to-have)
+
+Tìm theo log/error message (ví dụ paste onVolumeAdjustment: no valid volume group → tìm ngay vị trí code + context). Nên bổ sung (theo độ ưu tiên)
+1. get_code_snippet / read_file_chunk ⭐ quan trọng nhất
+
+Hiện tại query_code_graph chỉ trả về file:line, search_vectordb trả chunk đã index (có thể lag). Thiếu tool đọc code thực tế tại file:line (ví dụ đọc 50 dòng quanh line 299) → phải fallback sang grep/read mỗi lần, tốn token.
+2. find_references (usage search)
+
+query_code_graph mạnh về call edges nhưng field/method references (ví dụ ai đọc mSWCType, ai dùng constant SWC_SWITCH_TYPE_B) chưa rõ có hỗ trợ không. Tool riêng cho references sẽ bổ trợ.
+3. git_blame / git_history
+
+Khi debug regression, cần biết "hàm này đổi lúc nào, commit nào". Hiện phải chạy terminal git thủ công.
+4. list_symbols_in_file
+
+Tương tự file_symbols của codegraph cũ — liệt kê nhanh cấu trúc 1 file (classes/methods/fields) trước khi đọc sâu. Giúp tiết kiệm token khi khám phá file lạ.
+5. search_by_error (nice-to-have)
+
+Tìm theo log/error message (ví dụ paste onVolumeAdjustment: no valid volume group → tìm ngay vị trí code + context).
+
+
 
 
 --------------------------------------------------------------------------------
