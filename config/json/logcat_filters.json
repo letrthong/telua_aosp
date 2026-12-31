@@ -21,7 +21,7 @@
   },
   {
     "enabled": false,
-    "id": "rule-carservice",
+    "id": "rule-car_service",
     "level": "I",
     "locked": true,
     "name": "Car Service",
@@ -41,12 +41,22 @@
   },
   {
     "enabled": false,
-    "id": "rule-am",
+    "id": "rule-activity_manager",
     "level": "I",
     "locked": true,
     "name": "Activity Manager",
     "pid": "",
     "tag": "ActivityManager|ActivityTaskManager",
     "text": ""
+  },
+   {
+    "enabled": false,
+    "id": "rule-audio_focus",
+    "level": "D",
+    "locked": true,
+    "name": "CarAudioFocus",
+    "pid": "",
+    "tag": "CarAudioFocus",
+    "text": ""
   }
-]
+] 
