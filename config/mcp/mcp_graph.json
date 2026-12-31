@@ -1,0 +1,14 @@
+{
+  "servers": {
+    "telua-vectordb": {
+      "type": "http",
+      "url": "http://localhost:8788/mcp"
+    }
+	"tools": [
+        "codegraph_max_context",
+        "codegraph_max_impact",
+        "codegraph_max_symbol_graph",
+        "codegraph_max_explore"
+      ],
+  }
+}
