@@ -144,6 +144,33 @@ search_symbol(query)
 get_callers(symbol_id, depth=2)
 get_file_skeleton(file_path)
 get_symbol_source(symbol_id)
+
+-----------------------------------------------------------------------------------------------------
+Code Graph gives me one API, query_code_graph. The backend may have others that aren't exposed to me.
+Parameter	Required	Purpose
+symbol	Yes	Class, interface, AIDL or method name
+direction	No	both (default), callers or callees
+depth	No	1 to 3 hops (default 2)
+file_hint	No	Prioritizes a filename or path
+aosp_version	No	Filters by Android version, such as a16
+project	No	Filters by project shard
+It returns definitions, callers, callees and inheritance or AIDL implementations.
+TEXT
+📋 Copy
+
+query_code_graph(symbol="onVolumeAdjustment", direction="callers", depth=2,
+                 file_hint="AbcxyzHandler", aosp_version="a16")
+Suggested improvements, in priority order:
+Match by fully qualified name (package.Class#method(args)), so unrelated onVolumeAdjustment methods aren't mixed together.
+Page or filter large results, since only part of the 59 callers was listed.
+Separate test callers from production callers, to make coverage checks easier.
+Label each link's confidence as type-resolved or name-only.
+Show index freshness (sync time and commit), so stale results are visible.
+Trace a path between two symbols, such as from the key event to the gain change.
+Cover indirect calls, such as listeners, Handler messages, Binder/AIDL and JNI. I haven't checked how well these are handled today.
+Items 1 and 2 would help most with your current file. Until then, use file_hint and confirm important callers in the source.
+
+
 --------------------------------------------------------------------------------
 AI-002 [P2][Agent Loop Guard] [OPEN]
 Stop cleanly on `[PENDING USER APPROVAL]` instead of repeating `write_file`
