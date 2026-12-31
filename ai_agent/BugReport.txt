@@ -140,7 +140,10 @@ CLGH_CODEGRAPH_WORKSPACE
 nodes  edges 
 direction="callers" + file_hint="oemservice" → lọc về code tel
 depth=1 cho symbol lớn (tránh quá nhiều kết quả), depth=2-3 khi trace call chain
-
+search_symbol(query)
+get_callers(symbol_id, depth=2)
+get_file_skeleton(file_path)
+get_symbol_source(symbol_id)
 --------------------------------------------------------------------------------
 AI-002 [P2][Agent Loop Guard] [OPEN]
 Stop cleanly on `[PENDING USER APPROVAL]` instead of repeating `write_file`
