@@ -136,6 +136,8 @@ Suggested design & UI integration:
     `file:line`, quick symbol search, `⚡ Index Graph`, and optional Mermaid
     flow preview (`GET /api/ai/code-graph/query`).
 
+CLGH_CODEGRAPH_WORKSPACE 
+nodes  edges 
 --------------------------------------------------------------------------------
 AI-002 [P2][Agent Loop Guard] [OPEN]
 Stop cleanly on `[PENDING USER APPROVAL]` instead of repeating `write_file`
