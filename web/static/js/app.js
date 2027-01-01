@@ -656,9 +656,10 @@ function wire() {
     }
   });
 
-  // Warn before leaving with unsaved changes
+  // Warn before leaving with unsaved changes (including Visual Code dirty tabs)
   window.addEventListener("beforeunload", (e) => {
-    if (state.dirty || state.plDirty) { e.preventDefault(); e.returnValue = ""; }
+    const vscodeDirty = typeof vscodeHasDirtyTabs === "function" && vscodeHasDirtyTabs();
+    if (state.dirty || state.plDirty || vscodeDirty) { e.preventDefault(); e.returnValue = ""; }
   });
 }
 

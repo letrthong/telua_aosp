@@ -16,6 +16,7 @@
 """Unit tests for Telua Visual Code backend APIs + JS/HTML contract checks."""
 
 import json
+import os
 import re
 import sys
 import tempfile
@@ -68,26 +69,106 @@ class TestVisualCodeBackendAPIs(unittest.TestCase):
         return self.root, (self.root / rel) if rel else self.root, ""
 
     def test_references_finds_all_symbol_usages(self):
-        with patch.object(telua_web_code, "_resolve_safe_path", side_effect=self._mock_resolve):
+        with patch.object(telua_web_code, "_resolve_safe_path", side_effect=self._mock_resolve), \
+             patch.object(telua_web_code, "_bm25_search_for_vscode", return_value=[]):
             r = self.client.get("/api/code/references?root=test&symbol=setMute&lang=java")
             self.assertEqual(r.status_code, 200)
-            matches = r.get_json()["matches"]
+            body = r.get_json()
+            matches = body["matches"]
             self.assertEqual(len(matches), 2)
             self.assertEqual([m["line"] for m in matches], [3, 6])
+            self.assertFalse(body["truncated"])
 
     def test_references_rejects_invalid_symbol(self):
         r = self.client.get("/api/code/references?root=test&symbol=123bad!")
         self.assertEqual(r.status_code, 400)
 
     def test_global_grep_searches_code_and_docs(self):
-        with patch.object(telua_web_code, "_resolve_safe_path", side_effect=self._mock_resolve):
+        with patch.object(telua_web_code, "_resolve_safe_path", side_effect=self._mock_resolve), \
+             patch.object(telua_web_code, "_bm25_search_for_vscode", return_value=[]):
             r = self.client.get("/api/code/grep?root=test&q=setMute")
             self.assertEqual(r.status_code, 200)
-            matches = r.get_json()["matches"]
+            body = r.get_json()
+            matches = body["matches"]
             paths = {m["path"] for m in matches}
             self.assertIn("CoreService.java", paths)
             self.assertIn("README.md", paths)
             self.assertEqual(len(matches), 3)
+            self.assertFalse(body["truncated"])
+
+            # When limit is hit, truncated must be True
+            r_cap = self.client.get("/api/code/grep?root=test&q=setMute&limit=1")
+            self.assertEqual(r_cap.status_code, 200)
+            self.assertTrue(r_cap.get_json()["truncated"])
+
+    def test_file_save_conflict_returns_409_and_force_overwrites(self):
+        with patch.object(telua_web_code, "_resolve_safe_path", side_effect=self._mock_resolve):
+            r_get = self.client.get("/api/code/file?root=test&path=CoreService.java")
+            self.assertEqual(r_get.status_code, 200)
+            orig_mtime = r_get.get_json()["mtime"]
+
+            # Simulate external modification on disk (git checkout / AI agent)
+            target = self.root / "CoreService.java"
+            target.write_text("// changed externally\n", encoding="utf-8")
+            os.utime(target, (orig_mtime + 10.0, orig_mtime + 10.0))
+
+            r_conflict = self.client.post("/api/code/file", json={
+                "root": "test",
+                "path": "CoreService.java",
+                "content": "// my local edit\n",
+                "expected_mtime": orig_mtime,
+            })
+            self.assertEqual(r_conflict.status_code, 409)
+            self.assertTrue(r_conflict.get_json().get("conflict"))
+            self.assertEqual(target.read_text(encoding="utf-8"), "// changed externally\n")
+
+            # Force overwrite succeeds atomically with no leftover temp files
+            r_force = self.client.post("/api/code/file", json={
+                "root": "test",
+                "path": "CoreService.java",
+                "content": "// my forced edit\n",
+                "expected_mtime": orig_mtime,
+                "force": True,
+            })
+            self.assertEqual(r_force.status_code, 200)
+            self.assertEqual(target.read_text(encoding="utf-8"), "// my forced edit\n")
+            self.assertEqual(list(self.root.glob("*.tmp")), [])
+
+    def test_non_utf8_file_opens_readonly(self):
+        bad_file = self.root / "latin1.txt"
+        bad_file.write_bytes(b"int caf\xe9 = 1;\n")
+        with patch.object(telua_web_code, "_resolve_safe_path", side_effect=self._mock_resolve):
+            r = self.client.get("/api/code/file?root=test&path=latin1.txt")
+            self.assertEqual(r.status_code, 200)
+            body = r.get_json()
+            self.assertTrue(body["non_utf8"])
+            self.assertTrue(body["readonly"])
+
+    def test_bad_numeric_query_params_do_not_return_500(self):
+        with patch.object(telua_web_code, "_resolve_safe_path", side_effect=self._mock_resolve), \
+             patch.object(telua_web_code, "_bm25_search_for_vscode", return_value=[]):
+            for url in (
+                "/api/code/grep?root=test&q=setMute&limit=abc",
+                "/api/code/references?root=test&symbol=setMute&limit=xyz",
+                "/api/code/bm25-search?root=test&q=setMute&limit=bad",
+            ):
+                r = self.client.get(url)
+                self.assertEqual(r.status_code, 200, f"Unexpected status for {url}: {r.status_code}")
+
+    def test_create_rename_and_delete_routes(self):
+        with patch.object(telua_web_code, "_resolve_safe_path", side_effect=self._mock_resolve):
+            r_cr = self.client.post("/api/code/create", json={"root": "test", "parent": "src", "name": "Temp.java", "kind": "file"})
+            self.assertEqual(r_cr.status_code, 200)
+            self.assertTrue((self.root / "src" / "Temp.java").is_file())
+
+            r_ren = self.client.post("/api/code/rename", json={"root": "test", "path": "src/Temp.java", "new_name": "Temp2.java"})
+            self.assertEqual(r_ren.status_code, 200)
+            self.assertTrue((self.root / "src" / "Temp2.java").is_file())
+            self.assertFalse((self.root / "src" / "Temp.java").exists())
+
+            r_del = self.client.post("/api/code/delete", json={"root": "test", "path": "src/Temp2.java"})
+            self.assertEqual(r_del.status_code, 200)
+            self.assertFalse((self.root / "src" / "Temp2.java").exists())
 
     def test_switch_header_and_source_across_include_src(self):
         with patch.object(telua_web_code, "_resolve_safe_path", side_effect=self._mock_resolve):
@@ -174,6 +255,9 @@ class TestFrontendHtmlJsContracts(unittest.TestCase):
             "vscodeSaveSession",
         ):
             self.assertRegex(js, rf"\bfunction\s+{re.escape(fn)}\s*\(", f"Missing JS function: {fn}")
+
+class TestDocsBackendAPIs(unittest.TestCase):
+    """Backend API tests for Docs tree CRUD and path traversal protection."""
 
     def test_docs_tree_create_delete_and_traversal_guard(self):
         from web import telua_web_docs

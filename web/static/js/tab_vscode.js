@@ -1624,6 +1624,8 @@ function vscodeWireEvents() {
         tab.content = diskContent;
         tab.savedContent = diskContent;
         tab.readonly = Boolean(data.readonly);
+        tab.nonUtf8 = Boolean(data.non_utf8);
+        tab.mtime = data.mtime ?? null;
         tab.size = data.size || 0;
         if (data.language) tab.lang = data.language;
         reloaded += 1;
@@ -3274,11 +3276,16 @@ async function vscodeOpenFile(rootId, relPath) {
         content: data.content ?? "",
         savedContent: data.content ?? "",
         readonly: Boolean(data.readonly),
+        nonUtf8: Boolean(data.non_utf8),
+        mtime: data.mtime ?? null,
         size: data.size || 0,
       };
       vscodeState.openTabs.push(tab);
       vscodeState.activeTabKey = canonicalKey;
       vscodeActivateTabUI();
+      if (tab.nonUtf8) {
+        toast("File không phải UTF-8", `'${tab.name}' được mở ở chế độ chỉ đọc để tránh hỏng encoding.`, "warn", 4500);
+      }
     } catch (err) {
       toast("Không thể mở file", err.message, "err", 4000);
     } finally {
@@ -3538,9 +3545,18 @@ function vscodeUpdateCursorPos() {
   vscodeScheduleAutoImport();
 }
 
-async function vscodeSaveActiveFile() {
+function vscodeHasDirtyTabs() {
+  return (vscodeState.openTabs || []).some((t) => t.content !== t.savedContent);
+}
+
+async function vscodeSaveActiveFile(force = false) {
   const tab = vscodeGetActiveTab();
-  if (!tab || tab.readonly) return;
+  if (!tab || tab.readonly) {
+    if (tab?.nonUtf8) {
+      toast("Chỉ đọc (Non-UTF-8)", `'${tab.name}' không phải UTF-8 nên không thể ghi đè từ trình duyệt.`, "warn", 3500);
+    }
+    return;
+  }
   const formatted = vscodeFormatContent(tab.content, vscodeState.editorCfg, tab.lang, false);
   if (formatted !== tab.content) {
     tab.content = formatted;
@@ -3553,21 +3569,40 @@ async function vscodeSaveActiveFile() {
     vscodeSyncEditorRender();
     vscodeScheduleDiagnostics(true);
   }
-  if (tab.content === tab.savedContent) {
+  if (!force && tab.content === tab.savedContent) {
     toast("Visual Code", `'${tab.name}' không có thay đổi mới.`, "info", 1800);
     return;
   }
   try {
-    const res = await api("/api/code/file", {
+    const resp = await fetch("/api/code/file", {
       method: "POST",
+      headers: { "Content-Type": "application/json" },
       body: JSON.stringify({
         root: tab.root,
         path: tab.path,
         content: tab.content,
+        expected_mtime: tab.mtime ?? null,
+        force: Boolean(force),
       }),
     });
+    const res = await resp.json().catch(() => ({}));
+    if (resp.status === 409 && res.conflict) {
+      const overwrite = window.confirm(
+        `File '${tab.name}' đã thay đổi trên đĩa sau khi bạn mở (có thể do git / AI Agent / editor khác).\n\n` +
+        `• Bấm OK để GHI ĐÈ (Force Save).\n• Bấm Cancel để hủy lưu (bạn có thể bấm Reload để lấy bản mới).`
+      );
+      if (overwrite) {
+        return vscodeSaveActiveFile(true);
+      }
+      toast("Đã hủy lưu", `'${tab.name}' giữ nguyên thay đổi chưa lưu trong editor.`, "warn", 3200);
+      return;
+    }
+    if (!resp.ok || res.ok === false) {
+      throw new Error(res.error || `HTTP ${resp.status}`);
+    }
     tab.savedContent = tab.content;
     tab.size = res.size || tab.size;
+    if (res.mtime != null) tab.mtime = res.mtime;
     vscodeRenderOpenTabs();
     vscodeUpdateButtonsAndStatus();
     toast("Đã lưu file 💾", `${tab.path} (${res.lines} lines)`, "ok", 2500);
@@ -3579,11 +3614,21 @@ async function vscodeSaveActiveFile() {
 async function vscodeReloadActiveFile() {
   const tab = vscodeGetActiveTab();
   if (!tab) return;
+  if (tab.content !== tab.savedContent) {
+    const ok = window.confirm(
+      `'${tab.name}' đang có thay đổi chưa lưu. Tải lại từ đĩa sẽ bỏ các chỉnh sửa hiện tại — tiếp tục?`
+    );
+    if (!ok) return;
+  }
   try {
     const qs = new URLSearchParams({ root: tab.root, path: tab.path });
     const data = await api(`/api/code/file?${qs.toString()}`);
     tab.content = data.content ?? "";
     tab.savedContent = data.content ?? "";
+    tab.mtime = data.mtime ?? null;
+    tab.readonly = Boolean(data.readonly);
+    tab.nonUtf8 = Boolean(data.non_utf8);
+    tab.size = data.size || 0;
     vscodeActivateTabUI();
     toast("Đã tải lại ↺", tab.path, "info", 2000);
   } catch (err) {
@@ -5570,15 +5615,19 @@ function vscodeCloseQuickPalette() {
   $("#vscode-textarea")?.focus();
 }
 
+let _vscodeGrepReqSeq = 0;
+
 async function vscodeRunGlobalGrep(query) {
   const listEl = $("#vscode-qp-list");
   if (!listEl) return;
   const q = String(query || "").trim();
   if (q.length < 2) {
+    _vscodeGrepReqSeq += 1;
     _vscodeQpState.items = [];
     listEl.innerHTML = `<div class="meta" style="padding:12px;">Nhập ít nhất 2 ký tự để tìm nội dung toàn project…</div>`;
     return;
   }
+  const reqSeq = ++_vscodeGrepReqSeq;
   listEl.innerHTML = `<div class="meta" style="padding:12px;">⏳ Đang tìm '${vscodeEscapeHtml(q)}'…</div>`;
   try {
     const tab = vscodeGetActiveTab();
@@ -5590,7 +5639,7 @@ async function vscodeRunGlobalGrep(query) {
       limit: "100",
     });
     const data = await api(`/api/code/grep?${qs.toString()}`);
-    if (_vscodeQpState.mode !== "grep") return;
+    if (reqSeq !== _vscodeGrepReqSeq || _vscodeQpState.mode !== "grep") return;
     _vscodeQpState.items = (data.matches || []).map((m) => ({
       kind: m.source === "bm25s" ? "bm25" : "grep",
       label: m.preview || "",
@@ -5601,7 +5650,15 @@ async function vscodeRunGlobalGrep(query) {
     }));
     _vscodeQpState.activeIdx = 0;
     vscodeRenderQuickPaletteList();
+    if (data.truncated && listEl) {
+      const warn = document.createElement("div");
+      warn.className = "meta";
+      warn.style.cssText = "padding:6px 12px;color:#d29922;border-bottom:1px solid var(--border);font-size:11px;";
+      warn.textContent = `⚠️ Kết quả có thể chưa đầy đủ (đã quét ${data.scanned_files || 0} file theo giới hạn) — dùng #symbol để tra BM25s toàn repo.`;
+      listEl.prepend(warn);
+    }
   } catch (err) {
+    if (reqSeq !== _vscodeGrepReqSeq) return;
     listEl.innerHTML = `<div class="meta" style="padding:12px;color:#f85149;">✕ ${vscodeEscapeHtml(err.message)}</div>`;
   }
 }

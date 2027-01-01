@@ -24,6 +24,7 @@ import os
 import re
 import shutil
 import subprocess
+import tempfile
 import threading
 import time
 from datetime import datetime
@@ -35,6 +36,19 @@ from flask import Blueprint, jsonify, request
 from telua_web_aosp import _parse_aosp_info, _project_source_dir, get_root
 
 code_bp = Blueprint("code", __name__)
+
+
+def _safe_int(val, default: int, lo: Optional[int] = None, hi: Optional[int] = None) -> int:
+    """Parse an int query/JSON param safely without raising ValueError (HTTP 500)."""
+    try:
+        n = int(val) if val not in (None, "") else default
+    except (TypeError, ValueError):
+        n = default
+    if lo is not None:
+        n = max(lo, n)
+    if hi is not None:
+        n = min(hi, n)
+    return n
 
 MAX_FILE_BYTES = 2 * 1024 * 1024  # 2 MB safe cap for in-browser editing
 SKIP_DIRS = {".git", ".repo", "__pycache__", "node_modules", ".gradle", ".idea", "out"}
@@ -483,7 +497,12 @@ def api_code_file():
             raw = target.read_bytes()
             if _is_probably_binary(raw):
                 return jsonify({"ok": False, "error": "Binary file cannot be edited as text."}), 415
-            text = raw.decode("utf-8", errors="replace")
+            non_utf8 = False
+            try:
+                text = raw.decode("utf-8")
+            except UnicodeDecodeError:
+                text = raw.decode("utf-8", errors="replace")
+                non_utf8 = True
             return jsonify({
                 "ok": True,
                 "path": rel_path.replace("\\", "/").lstrip("/"),
@@ -493,7 +512,8 @@ def api_code_file():
                 "size": st.st_size,
                 "lines": text.count("\n") + (1 if text else 0),
                 "mtime": st.st_mtime,
-                "readonly": not os.access(target, os.W_OK),
+                "non_utf8": non_utf8,
+                "readonly": non_utf8 or (not os.access(target, os.W_OK)),
             })
         except Exception as exc:
             return jsonify({"ok": False, "error": str(exc)}), 500
@@ -512,13 +532,46 @@ def api_code_file():
     if target.is_dir():
         return jsonify({"ok": False, "error": "Cannot overwrite a directory."}), 400
 
+    force = bool(body.get("force", False))
+    expected_mtime = body.get("expected_mtime")
+    if target.is_file() and expected_mtime is not None and not force:
+        try:
+            exp_val = float(expected_mtime)
+            disk_mtime = target.stat().st_mtime
+            if abs(disk_mtime - exp_val) > 0.01:
+                return jsonify({
+                    "ok": False,
+                    "conflict": True,
+                    "disk_mtime": disk_mtime,
+                    "error": "File changed on disk since it was opened. Reload or force overwrite.",
+                }), 409
+        except (TypeError, ValueError):
+            pass
+
     try:
         text = str(content)
         raw = text.encode("utf-8")
         if len(raw) > MAX_FILE_BYTES:
             return jsonify({"ok": False, "error": "Content exceeds 2 MB save limit."}), 413
         target.parent.mkdir(parents=True, exist_ok=True)
-        target.write_bytes(raw)
+        # Atomic write: write to temp file in same directory, fsync, then os.replace
+        tmp_path = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="wb", dir=str(target.parent), prefix=f".{target.name}.", suffix=".tmp", delete=False
+            ) as tf:
+                tmp_path = tf.name
+                tf.write(raw)
+                tf.flush()
+                os.fsync(tf.fileno())
+            os.replace(tmp_path, str(target))
+            tmp_path = None
+        finally:
+            if tmp_path:
+                try:
+                    os.unlink(tmp_path)
+                except OSError:
+                    pass
         st = target.stat()
         return jsonify({
             "ok": True,
@@ -1165,8 +1218,11 @@ def api_code_definition():
     allowed_exts = _SOURCE_EXTS_BY_LANG.get(lang, _ALL_CODE_EXTS)
     pats = _build_def_patterns(symbol, lang)
     matches: List[dict] = []
+    max_scan = 260
+    scanned_files = 0
 
-    for fp in _iter_candidate_files(base, cur_fp, allowed_exts, max_files=260):
+    for fp in _iter_candidate_files(base, cur_fp, allowed_exts, max_files=max_scan):
+        scanned_files += 1
         is_cur = bool(cur_fp and fp == cur_fp.resolve())
         hits = _scan_file_for_definition(fp, base, symbol, pats, is_cur)
         matches.extend(hits)
@@ -1194,7 +1250,14 @@ def api_code_definition():
 
     # Prioritize: current file first, then local exact class/method/function/macro, then cross-module BM25s
     matches.sort(key=lambda m: (0 if m["is_current"] else 1, 1 if m.get("cross_module") else 0, 0 if m["kind"] in ("class", "method", "function") else 1, m["path"], m["line"]))
-    return jsonify({"ok": True, "symbol": symbol, "lang": lang, "matches": matches[:20]})
+    return jsonify({
+        "ok": True,
+        "symbol": symbol,
+        "lang": lang,
+        "matches": matches[:20],
+        "truncated": scanned_files >= max_scan or len(matches) >= 20,
+        "scanned_files": scanned_files,
+    })
 
 
 @code_bp.route("/api/code/symbols", methods=["GET"])
@@ -1251,7 +1314,7 @@ def api_code_references():
     symbol = (request.args.get("symbol") or "").strip()
     current_path = (request.args.get("current_path") or "").strip()
     lang = (request.args.get("lang") or "").strip().lower()
-    limit = max(1, min(int(request.args.get("limit") or 80), 200))
+    limit = _safe_int(request.args.get("limit"), 80, lo=1, hi=200)
 
     if not symbol or not re.match(r"^[A-Za-z_]\w*$", symbol):
         return jsonify({"ok": False, "error": "Invalid or empty symbol.", "matches": []}), 400
@@ -1269,8 +1332,11 @@ def api_code_references():
     allowed_exts = _SOURCE_EXTS_BY_LANG.get(lang, _ALL_CODE_EXTS) | {".aidl", ".xml", ".bp", ".mk"}
     sym_re = re.compile(rf"\b{re.escape(symbol)}\b")
     matches: List[dict] = []
+    max_scan = 320
+    scanned_files = 0
 
-    for fp in _iter_candidate_files(base, cur_fp, allowed_exts, max_files=320):
+    for fp in _iter_candidate_files(base, cur_fp, allowed_exts, max_files=max_scan):
+        scanned_files += 1
         try:
             if fp.stat().st_size > 768 * 1024:
                 continue
@@ -1320,7 +1386,13 @@ def api_code_references():
             })
 
     matches.sort(key=lambda m: (0 if m["is_current"] else 1, m["path"], m["line"]))
-    return jsonify({"ok": True, "symbol": symbol, "matches": matches[:limit]})
+    return jsonify({
+        "ok": True,
+        "symbol": symbol,
+        "matches": matches[:limit],
+        "truncated": scanned_files >= max_scan or len(matches) >= limit,
+        "scanned_files": scanned_files,
+    })
 
 
 def _bm25_search_for_vscode(
@@ -1427,7 +1499,10 @@ def _bm25_search_for_vscode(
     fut = get_vscode_pool().submit(_worker)
     try:
         return fut.result(timeout=timeout_s)
-    except (FuturesTimeoutError, Exception):
+    except FuturesTimeoutError:
+        fut.cancel()
+        return []
+    except Exception:
         return []
 
 
@@ -1438,7 +1513,7 @@ def api_code_bm25_search():
     root_id = (request.args.get("root") or "").strip()
     project = (request.args.get("project") or "").strip()
     aosp_version = (request.args.get("aosp_version") or "").strip()
-    limit = max(1, min(int(request.args.get("limit") or 25), 50))
+    limit = _safe_int(request.args.get("limit"), 25, lo=1, hi=50)
     if not q or len(q) < 2:
         return jsonify({"ok": True, "query": q, "matches": [], "engine": "bm25s"})
     t0 = time.perf_counter()
@@ -1674,7 +1749,7 @@ def api_code_grep():
     query = (request.args.get("q") or "").strip()
     case_sensitive = request.args.get("case", "0") in ("1", "true", "True")
     current_path = (request.args.get("current_path") or "").strip()
-    limit = max(1, min(int(request.args.get("limit") or 100), 200))
+    limit = _safe_int(request.args.get("limit"), 100, lo=1, hi=200)
 
     if len(query) < 2:
         return jsonify({"ok": False, "error": "Nhập ít nhất 2 ký tự để tìm kiếm nội dung.", "matches": []}), 400
@@ -1695,8 +1770,11 @@ def api_code_grep():
     }
     needle = query if case_sensitive else query.lower()
     matches: List[dict] = []
+    max_scan = 360
+    scanned_files = 0
 
-    for fp in _iter_candidate_files(base, cur_fp, grep_exts, max_files=360):
+    for fp in _iter_candidate_files(base, cur_fp, grep_exts, max_files=max_scan):
+        scanned_files += 1
         try:
             if fp.stat().st_size > 768 * 1024:
                 continue
@@ -1747,7 +1825,13 @@ def api_code_grep():
             })
 
     matches.sort(key=lambda m: (0 if m["is_current"] else 1, 1 if m.get("cross_module") else 0, m["path"], m["line"]))
-    return jsonify({"ok": True, "query": query, "matches": matches[:limit]})
+    return jsonify({
+        "ok": True,
+        "query": query,
+        "matches": matches[:limit],
+        "truncated": scanned_files >= max_scan or len(matches) >= limit,
+        "scanned_files": scanned_files,
+    })
 
 
 @code_bp.route("/api/code/switch-header", methods=["GET"])
@@ -1807,8 +1891,8 @@ def api_code_git_blame():
     """Run git blame around a specific line in the active file."""
     root_id = request.args.get("root", "")
     rel_path = (request.args.get("path") or "").strip()
-    line = max(1, int(request.args.get("line") or 1))
-    radius = max(0, min(int(request.args.get("radius") or 8), 25))
+    line = _safe_int(request.args.get("line"), 1, lo=1)
+    radius = _safe_int(request.args.get("radius"), 8, lo=0, hi=25)
     if not rel_path:
         return jsonify({"ok": False, "error": "Missing path."}), 400
     base, target, err = _resolve_safe_path(root_id, rel_path)
@@ -1910,9 +1994,9 @@ def api_code_ai_context():
             "abs_path": abs_path,
             "name": str(af.get("name") or Path(rel_path).name),
             "language": str(af.get("language") or detect_language(rel_path)),
-            "line": max(1, int(af.get("line") or 1)),
-            "col": max(1, int(af.get("col") or 1)),
-            "total_lines": max(0, int(af.get("total_lines") or 0)),
+            "line": _safe_int(af.get("line"), 1, lo=1),
+            "col": _safe_int(af.get("col"), 1, lo=1),
+            "total_lines": _safe_int(af.get("total_lines"), 0, lo=0),
             "dirty": bool(af.get("dirty")),
             "selected_text": str(af.get("selected_text") or "")[:4000],
             "content_snippet": str(af.get("content_snippet") or "")[:12000],
