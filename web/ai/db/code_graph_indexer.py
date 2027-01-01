@@ -86,6 +86,7 @@ def index_directory_to_code_graph(
     scan_dir: Optional[Path] = None,
     max_files: int = 15000,
     batch_size: int = 250,
+    lock_timeout_s: Optional[float] = None,
 ) -> Dict[str, Any]:
     """Incrementally scan `root_dir` (or `scan_dir` inside `root_dir`) and update SQLite `db_path`.
 
@@ -110,7 +111,18 @@ def index_directory_to_code_graph(
 
     db_path = Path(db_path)
     db_path.parent.mkdir(parents=True, exist_ok=True)
-    with _get_db_lock(db_path):
+    db_lock = _get_db_lock(db_path)
+    acquired = db_lock.acquire(timeout=lock_timeout_s) if lock_timeout_s is not None else db_lock.acquire()
+    if not acquired:
+        return {
+            "ok": False,
+            "busy": True,
+            "db_path": str(db_path),
+            "error": f"Code Graph DB busy (another sync is running): {db_path.name}",
+            "indexed": 0,
+            "skipped": 0,
+        }
+    try:
         return _index_directory_locked(
             root=root,
             scan_root=scan_root,
@@ -121,6 +133,8 @@ def index_directory_to_code_graph(
             batch_size=batch_size,
             t0=t0,
         )
+    finally:
+        db_lock.release()
 
 
 def _index_directory_locked(
@@ -188,6 +202,7 @@ def _index_directory_locked(
             prev = existing_files.get(rel)
             if prev and abs(prev[0] - mtime) < 1e-6 and prev[1] == size:
                 skipped += 1
+                pending_ops = _maybe_commit(pending_ops)
                 continue
 
             try:

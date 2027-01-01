@@ -584,10 +584,14 @@ def api_ai_code_graph_sync():
             shard_name = _shard_key(proj, ver)
 
         db_path = base_dir / "shards" / shard_name / "code_graph.db"
-        res = index_directory_to_code_graph(index_root, db_path, source_id=matched_sid, scan_dir=scan_sub)
-        # If a schema version bump recreated the shard DB, backfill any sibling configured
-        # sources in the same shard so they are not left empty until the next full sync.
+        res = index_directory_to_code_graph(
+            index_root, db_path, source_id=matched_sid, scan_dir=scan_sub, lock_timeout_s=5.0
+        )
+        # If a schema version bump recreated the shard DB, backfill sibling configured
+        # sources in the same shard and record any errors instead of discarding them.
         if res.get("ok") and res.get("schema_migrated"):
+            from ..db.code_graph_common import _cg_logger
+            backfill_errs = []
             try:
                 from ..telua_mcp_skill import get_all_configured_sources
                 for s in get_all_configured_sources():
@@ -598,13 +602,25 @@ def api_ai_code_graph_sync():
                     if not sdir or sid_other == matched_sid:
                         continue
                     if _shard_key(s.get("project"), s.get("aosp_version")) == shard_name and Path(sdir).is_dir():
-                        index_directory_to_code_graph(Path(sdir), db_path, source_id=sid_other)
-            except Exception:
-                pass
+                        bres = index_directory_to_code_graph(
+                            Path(sdir), db_path, source_id=sid_other, lock_timeout_s=5.0
+                        )
+                        if not bres.get("ok"):
+                            backfill_errs.append(f"{sid_other}: {bres.get('error')}")
+            except Exception as exc:
+                _cg_logger().warning("[Telua CodeGraph] sibling backfill error: %s", exc)
+                backfill_errs.append(str(exc))
+            if backfill_errs:
+                res["backfill_errors"] = backfill_errs
         res["shard"] = shard_name
-        return jsonify(res), (200 if res.get("ok") else 400)
+        status_code = 200 if res.get("ok") else (409 if res.get("busy") else 400)
+        return jsonify(res), status_code
 
     res = sync_code_graph_after_bm25(vdb=get_vector_db())
-    return jsonify(res), (200 if res.get("ok") else 400)
+    # Partial success (some shards succeeded, some failed) still returns 200 with ok=False/failed=N
+    # so the UI displays the per-shard summary cleanly instead of a generic HTTP 400 error.
+    has_any_ok = any(r.get("ok") for r in (res.get("shards") or []))
+    status_code = 200 if (res.get("ok") or has_any_ok) else 400
+    return jsonify(res), status_code
 
 

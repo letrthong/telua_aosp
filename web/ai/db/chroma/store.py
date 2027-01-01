@@ -565,22 +565,34 @@ class ChromaVectorDB(VectorDB):
     ) -> bool:
         sk = shard_key(project, aosp_version, part=shard_part)
         target = (self.shards_dir / sk).resolve()
+        cg_lock = None
+        try:
+            from ..code_graph_indexer import _get_db_lock
+            cg_lock = _get_db_lock(target / "code_graph.db")
+        except Exception:
+            cg_lock = None
         with self._get_shard_lock(sk):
-            with self._lock:
-                client = self._clients.pop(str(target), None)
-                self._bm25_indices.pop(str(target), None)
-            if client is not None:
-                _stop_chroma_client(client)
-                del client
-                gc.collect()
-            if target.is_dir():
-                try:
-                    shutil.rmtree(target)
-                except OSError as exc:
-                    _log.warning("drop_shard('%s') failed to delete '%s': %s", sk, target, exc)
-                    return False
-                return not target.exists()
-            return False
+            if cg_lock is not None:
+                cg_lock.acquire()
+            try:
+                with self._lock:
+                    client = self._clients.pop(str(target), None)
+                    self._bm25_indices.pop(str(target), None)
+                if client is not None:
+                    _stop_chroma_client(client)
+                    del client
+                    gc.collect()
+                if target.is_dir():
+                    try:
+                        shutil.rmtree(target)
+                    except OSError as exc:
+                        _log.warning("drop_shard('%s') failed to delete '%s': %s", sk, target, exc)
+                        return False
+                    return not target.exists()
+                return False
+            finally:
+                if cg_lock is not None:
+                    cg_lock.release()
 
     def status(self, collection_name: str = DEFAULT_COLLECTION_NAME) -> dict:
         ok, err = self.is_available()
@@ -645,10 +657,14 @@ class ChromaVectorDB(VectorDB):
         with self._lock:
             items = list(self._clients.items())
             self._clients.clear()
+        base_res = self.base_dir.resolve()
         for path_str, client in items:
-            shard_lbl = Path(path_str).name
+            p_res = Path(path_str).resolve()
+            shard_lbl = "legacy" if p_res == base_res else p_res.name
             slock = self._get_shard_lock(shard_lbl)
             acquired = slock.acquire(timeout=2.0)
+            if not acquired:
+                _log.warning("close(): timed out waiting for shard lock '%s'; stopping client anyway.", shard_lbl)
             try:
                 _stop_chroma_client(client)
             finally:
