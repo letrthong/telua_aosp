@@ -100,6 +100,44 @@
       assert(!pubMethods.includes("privOuter()"), "privOuter should not be public");
     });
 
+    // 3b. C++ out-of-line methods inside nested namespaces: must NOT leak ctor initializers, std::lock_guard, or return calls
+    test("C++ Structure skips ctor initializers, lock_guard, and return calls", () => {
+      const cppSrc = [
+        "namespace android {",
+        "namespace audio {",
+        "VehicleAudioHal::VehicleAudioHal(int v)",
+        "    : mNumber(v),",
+        "      mIsMuted(false) {}",
+        "bool VehicleAudioHal::initialize() {",
+        "    std::lock_guard<std::mutex> guard(mLock);",
+        "    return true;",
+        "}",
+        "int32_t VehicleAudioHal::applyGain(int32_t gainDb) {",
+        "    return applyGain(0, gainDb, false);",
+        "}",
+        "int32_t VehicleAudioHal::applyGain(int32_t zoneId, int32_t gainDb, bool forceSync) {",
+        "    std::lock_guard<std::mutex> guard(mLock);",
+        "    return clampGain(gainDb);",
+        "}",
+        "int32_t VehicleAudioHal::clampGain(int32_t gainDb) const {",
+        "    return std::max(0, std::min(100, gainDb));",
+        "}",
+        "}  // namespace audio",
+        "}  // namespace android",
+      ].join("\n");
+      const items = vscodeExtractClassStructure(cppSrc, "cpp");
+      const labels = items.map((x) => x.label);
+      assertEq(labels.length, 5, `Unexpected C++ items: ${JSON.stringify(labels)}`);
+      assert(labels.some((l) => l.startsWith("VehicleAudioHal::VehicleAudioHal(")), "Missing constructor");
+      assert(labels.some((l) => l.startsWith("VehicleAudioHal::initialize(")), "Missing initialize");
+      assert(labels.filter((l) => l.startsWith("VehicleAudioHal::applyGain(")).length === 2, "Expected 2 applyGain overloads");
+      assert(labels.some((l) => l.startsWith("VehicleAudioHal::clampGain(")), "Missing clampGain");
+      assert(!labels.some((l) => l.includes("mIsMuted")), `Leaked ctor initializer: ${labels}`);
+      assert(!labels.some((l) => l.includes("guard")), `Leaked std::lock_guard: ${labels}`);
+      assert(!labels.some((l) => l.includes("std::max")), `Leaked return std::max: ${labels}`);
+      assert(!labels.some((l) => l.startsWith("applyGain(")), `Leaked return applyGain call: ${labels}`);
+    });
+
     // 4. IntelliJ Generate: Getter/Setter, Constructor, toString, equals/hashCode (Java & C++)
     test("Generate Java Getter/Setter strips AOSP 'm' prefix & uses isXxx for boolean", () => {
       const fields = [

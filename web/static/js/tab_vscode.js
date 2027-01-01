@@ -6387,6 +6387,7 @@ function vscodeExtractClassStructure(text, lang) {
   const skipKw = new Set(["if", "for", "while", "switch", "catch", "return", "new", "throw", "else", "sizeof", "synchronized", "package", "import", "using", "typedef", "friend", "namespace", "break", "continue", "case", "default", "delete", "goto"]);
 
   const classStack = []; // [{ key, braceDepth, inInterface, cppAccess }]
+  const nsStack = [];    // [braceDepth] for C++ namespaces so function bodies are never misread as declarations
   let braceDepth = 0;
 
   lines.forEach((ln, i) => {
@@ -6396,6 +6397,16 @@ function vscodeExtractClassStructure(text, lang) {
     const closeBraces = (stripped.match(/\}/g) || []).length;
 
     if (trimmed && !trimmed.startsWith("//") && !trimmed.startsWith("*") && !trimmed.startsWith("/*") && !trimmed.startsWith("@")) {
+      // Track C++ namespace blocks so top-level out-of-line method definitions stay at member depth
+      if ((l === "cpp" || l === "c") && /^\s*namespace\b/.test(stripped) && openBraces > 0) {
+        nsStack.push(braceDepth + openBraces);
+        braceDepth = Math.max(0, braceDepth + openBraces - closeBraces);
+        while (nsStack.length && braceDepth < nsStack[nsStack.length - 1] && closeBraces > 0) {
+          nsStack.pop();
+        }
+        return;
+      }
+
       const topCls = classStack.length ? classStack[classStack.length - 1] : null;
       if ((l === "cpp" || l === "c") && topCls) {
         const acc = trimmed.match(/^(public|protected|private)\s*:/);
@@ -6438,15 +6449,17 @@ function vscodeExtractClassStructure(text, lang) {
 
       const ownerKey = topCls ? topCls.key : "";
       const memberDepth = classStack.length;
+      const nsBraceDepth = nsStack.length ? nsStack[nsStack.length - 1] : 0;
+      const atMemberLevel = topCls ? (braceDepth === topCls.braceDepth) : (braceDepth === nsBraceDepth);
 
       if (l === "kotlin") {
-        const km = ln.match(fnKtRe);
+        const km = atMemberLevel ? ln.match(fnKtRe) : null;
         if (km) {
           const vis = (km[1] || "public").trim();
           items.push({ kind: "method", isClass: false, vis, label: km[2].trim(), line: i + 1, col: ln.indexOf(km[2]) + 1, depth: memberDepth, ownerKey });
         }
       } else if (l === "javascript" || l === "typescript") {
-        const jm = ln.match(fnJsRe);
+        const jm = atMemberLevel ? ln.match(fnJsRe) : null;
         if (jm) {
           const sig = jm[2].trim();
           const fnName = sig.split("(")[0].trim();
@@ -6455,28 +6468,36 @@ function vscodeExtractClassStructure(text, lang) {
             items.push({ kind: "method", isClass: false, vis, label: sig, line: i + 1, col: ln.indexOf(fnName) + 1, depth: memberDepth, ownerKey });
           }
         }
-      } else {
-        const jm = ln.match(fnJavaCppRe);
-        if (jm && !skipKw.has(jm[3]) && (trimmed.includes("{") || trimmed.endsWith(")") || trimmed.endsWith(";"))) {
-          if (jm[1] || jm[2] || trimmed.includes("{")) {
-            let vis = (jm[1] || "").trim();
-            if (!vis) {
-              if (l === "cpp" || l === "c") vis = topCls ? topCls.cppAccess : "public";
-              else if (topCls && topCls.inInterface) vis = "public";
-              else vis = "package";
-            }
-            const shortParams = jm[4].length > 28 ? "(…)" : jm[4];
-            items.push({
-              kind: "method",
-              isClass: false,
-              vis,
-              label: `${jm[3]}${shortParams}`,
-              line: i + 1,
-              col: ln.indexOf(jm[3]) + 1,
-              depth: memberDepth,
-              ownerKey,
-            });
+      } else if (atMemberLevel) {
+        const jm = !trimmed.startsWith(":") ? ln.match(fnJavaCppRe) : null;
+        const retTok = (jm && jm[2] ? jm[2].trim() : "");
+        const isCppTopLevel = (l === "cpp" || l === "c") && !topCls;
+        const hasValidHeader = Boolean(
+          jm && (
+            jm[1] ||
+            (retTok && !skipKw.has(retTok)) ||
+            (isCppTopLevel && jm[3].includes("::")) ||
+            (!isCppTopLevel && trimmed.includes("{"))
+          )
+        );
+        if (jm && !skipKw.has(jm[3]) && !skipKw.has(retTok) && hasValidHeader && (trimmed.includes("{") || trimmed.endsWith(")") || trimmed.endsWith(";"))) {
+          let vis = (jm[1] || "").trim();
+          if (!vis) {
+            if (l === "cpp" || l === "c") vis = topCls ? topCls.cppAccess : "public";
+            else if (topCls && topCls.inInterface) vis = "public";
+            else vis = "package";
           }
+          const shortParams = jm[4].length > 28 ? "(…)" : jm[4];
+          items.push({
+            kind: "method",
+            isClass: false,
+            vis,
+            label: `${jm[3]}${shortParams}`,
+            line: i + 1,
+            col: ln.indexOf(jm[3]) + 1,
+            depth: memberDepth,
+            ownerKey,
+          });
         } else if (topCls && braceDepth === topCls.braceDepth && stripped.endsWith(";") && !stripped.startsWith("#")) {
           // Class member field / variable (Java & C++): e.g. `private final int mNumber = 0;` or `std::mutex mLock;`
           const beforeEq = stripped.split("=")[0];
@@ -6511,6 +6532,9 @@ function vscodeExtractClassStructure(text, lang) {
     braceDepth = Math.max(0, braceDepth + openBraces - closeBraces);
     while (classStack.length && braceDepth < classStack[classStack.length - 1].braceDepth && closeBraces > 0) {
       classStack.pop();
+    }
+    while (nsStack.length && braceDepth < nsStack[nsStack.length - 1] && closeBraces > 0) {
+      nsStack.pop();
     }
   });
   return items;
