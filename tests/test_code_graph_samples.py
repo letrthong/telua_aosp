@@ -29,13 +29,13 @@ class TestCodeGraphSamples(unittest.TestCase):
 
     def test_index_all_sample_files_cleanly(self):
         self.assertTrue(self.index_res["ok"])
-        self.assertEqual(self.index_res["indexed"], 14)
+        self.assertEqual(self.index_res["indexed"], 23)
         self.assertEqual(self.index_res["skipped"], 0)
         self.assertEqual(self.index_res.get("scan_errors", []), [])
-        self.assertGreater(self.index_res["nodes"], 70)
-        self.assertGreater(self.index_res["edges"], 70)
+        self.assertGreater(self.index_res["nodes"], 100)
+        self.assertGreater(self.index_res["edges"], 90)
 
-        # Incremental re-index must skip all 14 unchanged files
+        # Incremental re-index must skip all 23 unchanged files
         res2 = cg.index_directory_to_code_graph(
             SAMPLES_DIR,
             self.db_path,
@@ -43,7 +43,7 @@ class TestCodeGraphSamples(unittest.TestCase):
         )
         self.assertTrue(res2["ok"])
         self.assertEqual(res2["indexed"], 0)
-        self.assertEqual(res2["skipped"], 14)
+        self.assertEqual(res2["skipped"], 23)
 
     def test_java_aidl_stub_and_interface_inheritance(self):
         q_aidl = cg.query_code_graph("ICarVolumeCallback", db_path=self.db_path)
@@ -203,7 +203,7 @@ class TestCodeGraphSamples(unittest.TestCase):
                 SAMPLES_DIR, db_path, source_id="samples_sub"
             )
             self.assertTrue(r_all["ok"])
-            self.assertEqual(r_all["indexed"], 14)
+            self.assertEqual(r_all["indexed"], 23)
 
             # Re-index only cpp/ subfolder -> java/ definitions must stay intact
             r_cpp = cg.index_directory_to_code_graph(
@@ -265,6 +265,37 @@ class TestCodeGraphSamples(unittest.TestCase):
         svc_impls = {(i["kind"], i["sub"], i["base"]) for i in q_svc["impls"]}
         self.assertIn(("EXTENDS", "OrderApiController", "BaseController"), svc_impls)
         self.assertIn(("IMPLEMENTS", "SqlOrderRepository", "OrderRepository"), svc_impls)
+
+    def test_cpp_telemetry_5class_inheritance_and_multihop_flow(self):
+        # Query TelemetryCollector (depth=2) -> must surface USES_TYPE (SpeedSensor, ITelemetrySink),
+        # 2-hop C++ inheritance (BaseSensor <|-- SpeedSensor, ITelemetrySink <|-- CanBusTelemetrySink),
+        # members, and multi-hop callees across .h/.cpp
+        q_col = cg.query_code_graph("TelemetryCollector", db_path=self.db_path, depth=2)
+        self.assertTrue(q_col["ok"])
+        col_uses = {(t["sub"], t["base"]) for t in q_col["type_usages"]}
+        self.assertIn(("TelemetryCollector", "SpeedSensor"), col_uses)
+        self.assertIn(("TelemetryCollector", "ITelemetrySink"), col_uses)
+
+        col_impls = {(i["kind"], i["sub"], i["base"]) for i in q_col["impls"]}
+        self.assertIn(("EXTENDS", "SpeedSensor", "BaseSensor"), col_impls)
+        self.assertIn(("EXTENDS", "CanBusTelemetrySink", "ITelemetrySink"), col_impls)
+
+        member_names = {m["name"] for m in q_col.get("members", [])}
+        self.assertIn("collectAndPublish", member_names)
+        self.assertIn("validateReading", member_names)
+
+        callee_names = {c["callee"] for c in q_col["callees"]}
+        for expected in ("readSpeedKmh", "validateReading", "writeMetric", "flush"):
+            self.assertTrue(
+                any(name.endswith(expected) for name in callee_names),
+                f"Expected C++ callee '{expected}' in {callee_names}",
+            )
+
+        # Symmetrical 2-hop: querying CanBusTelemetrySink -> ITelemetrySink also surfaces TelemetryCollector uses ITelemetrySink
+        q_sink = cg.query_code_graph("CanBusTelemetrySink", db_path=self.db_path, depth=2)
+        self.assertTrue(q_sink["ok"])
+        sink_uses = {(t["sub"], t["base"]) for t in q_sink["type_usages"]}
+        self.assertIn(("TelemetryCollector", "ITelemetrySink"), sink_uses)
 
 
 class TestCodeGraphParserConfigAndTreeSitterFallback(unittest.TestCase):
