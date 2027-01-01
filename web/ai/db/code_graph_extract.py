@@ -25,10 +25,21 @@ _KT_FUN_RE = re.compile(
     r"^\s*(?:public|private|protected|internal|override|suspend|inline|open|final|\s)*"
     r"fun\s+(?:<[^>]+>\s+)?(?:[A-Za-z_][A-Za-z0-9_.]*\.)?([A-Za-z_][A-Za-z0-9_]*)\s*\(([^)]*)\)"
 )
+_CPP_CLASS_RE = re.compile(
+    r"^\s*(?:template\s*<[^>]*>\s*)?(class|struct)\s+(?:[A-Z0-9_]+\s+)*"
+    r"([A-Za-z_][A-Za-z0-9_]*)(?:\s+final)?"
+    r"(?:\s*:\s*([^{]+?))?\s*\{"
+)
 _CPP_FUNC_RE = re.compile(
     r"^\s*(?:virtual|static|inline|explicit|constexpr|\s)*"
     r"(?:[A-Za-z_][A-Za-z0-9_:*&<>\s]+\s+)?"
     r"(?:([A-Za-z_][A-Za-z0-9_]*)::)?([A-Za-z_~][A-Za-z0-9_]*)\s*\(([^;{}]*)\)\s*(?:const|override|noexcept|\s)*\{"
+)
+_CPP_DECL_RE = re.compile(
+    r"^\s*(?:(?:virtual|static|inline|explicit|constexpr|friend)\s+)*"
+    r"(?:(?:const\s+)?[A-Za-z_][A-Za-z0-9_:*&<>\s]*\s+)?"
+    r"([A-Za-z_~][A-Za-z0-9_]*)\s*\(([^;{}]*)\)\s*"
+    r"(?:(?:const|override|final|noexcept)\s*)*(?:=\s*(?:0|default|delete)\s*)?;\s*$"
 )
 _JS_FUNC_RE = re.compile(
     r"^\s*(?:export\s+)?(?:async\s+)?function\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*\(([^)]*)\)\s*\{"
@@ -232,6 +243,22 @@ def _extract_brace_lang_graph(
                 class_stack.append((cname, decl.depth, end_idx))
                 continue
 
+        if decl.has_body and ext in (".cpp", ".cc", ".cxx", ".c", ".h", ".hpp"):
+            m_ccls = _CPP_CLASS_RE.match(stmt)
+            if m_ccls:
+                kind_kw, cname, bases_raw = m_ccls.groups()
+                cq = f"{rel_path}::{cname}"
+                nodes.append((cname, cq, "class", rel_path, idx, end_idx, f"{kind_kw} {cname}"))
+                if bases_raw:
+                    for b in bases_raw.split(","):
+                        b_clean = re.sub(r"\b(?:public|private|protected|virtual)\b", "", b).strip()
+                        b_clean = b_clean.split("<")[0].strip()
+                        pn = b_clean.split("::")[-1].strip() if b_clean else ""
+                        if pn:
+                            edges.append((cq, pn, "EXTENDS", rel_path, idx))
+                class_stack.append((cname, decl.depth, end_idx))
+                continue
+
         # Method / function detection
         matched_fn = None
         cls_override = ""
@@ -282,8 +309,8 @@ def _extract_brace_lang_graph(
                             edges.append((mq, callee, "CALLS", rel_path, call_line))
             continue
 
-        # Interface / abstract method declarations ending with ';'
-        if not decl.has_body and ext in (".java", ".aidl", ".cpp", ".cc", ".cxx", ".c", ".h", ".hpp"):
+        # Interface / abstract / C++ header method declarations ending with ';'
+        if not decl.has_body and ext in (".java", ".aidl"):
             m_decl = _JAVA_DECL_RE.match(stmt)
             if m_decl and not ln_text.startswith(("return ", "throw ", "new ")):
                 m_sig = re.search(r"([A-Za-z_][A-Za-z0-9_]*)\s*\(([^;{}]*)\)", stmt)
@@ -292,6 +319,16 @@ def _extract_brace_lang_graph(
                     owner = class_stack[-1][0] if class_stack else Path(rel_path).stem
                     mq = f"{owner}.{fn_name}"
                     nodes.append((fn_name, mq, "method", rel_path, idx, end_idx, f"{fn_name}({m_sig.group(2).strip()[:80]})"))
+                continue
+
+        if not decl.has_body and ext in (".cpp", ".cc", ".cxx", ".c", ".h", ".hpp") and not method_stack:
+            m_cdecl = _CPP_DECL_RE.match(stmt)
+            if m_cdecl and not ln_text.startswith(("return ", "throw ", "new ")):
+                fn_name = m_cdecl.group(1)
+                if fn_name not in _CONTROL_KEYWORDS:
+                    owner = class_stack[-1][0] if class_stack else Path(rel_path).stem
+                    mq = f"{owner}.{fn_name}"
+                    nodes.append((fn_name, mq, "method", rel_path, idx, end_idx, f"{fn_name}({m_cdecl.group(2).strip()[:80]})"))
                 continue
 
         # Field type declarations inside a class (not inside a method)

@@ -1,0 +1,207 @@
+"""Unit tests verifying Code Graph indexing and queries against tests/code Java & C++ fixtures."""
+
+import tempfile
+import unittest
+from pathlib import Path
+
+from web.ai.db import code_graph as cg
+
+
+SAMPLES_DIR = Path(__file__).resolve().parent / "code"
+
+
+class TestCodeGraphSamples(unittest.TestCase):
+    """End-to-end Code Graph verification using real Java & C++ sample files in tests/code."""
+
+    @classmethod
+    def setUpClass(cls):
+        cls._td = tempfile.TemporaryDirectory()
+        cls.db_path = Path(cls._td.name) / "shards" / "aosp_aaos__samples" / "code_graph.db"
+        cls.index_res = cg.index_directory_to_code_graph(
+            SAMPLES_DIR,
+            cls.db_path,
+            source_id="tests_code_samples",
+        )
+
+    @classmethod
+    def tearDownClass(cls):
+        cls._td.cleanup()
+
+    def test_index_all_sample_files_cleanly(self):
+        self.assertTrue(self.index_res["ok"])
+        self.assertEqual(self.index_res["indexed"], 8)
+        self.assertEqual(self.index_res["skipped"], 0)
+        self.assertEqual(self.index_res.get("scan_errors", []), [])
+        self.assertGreater(self.index_res["nodes"], 50)
+        self.assertGreater(self.index_res["edges"], 50)
+
+        # Incremental re-index must skip all 8 unchanged files
+        res2 = cg.index_directory_to_code_graph(
+            SAMPLES_DIR,
+            self.db_path,
+            source_id="tests_code_samples",
+        )
+        self.assertTrue(res2["ok"])
+        self.assertEqual(res2["indexed"], 0)
+        self.assertEqual(res2["skipped"], 8)
+
+    def test_java_aidl_stub_and_interface_inheritance(self):
+        q_aidl = cg.query_code_graph("ICarVolumeCallback", db_path=self.db_path)
+        self.assertTrue(q_aidl["ok"])
+        self.assertTrue(
+            any(
+                i["kind"] == "AIDL_IMPL" and i["sub"] == "CarVolumeService"
+                for i in q_aidl["impls"]
+            ),
+            f"Expected AIDL_IMPL CarVolumeService -> ICarVolumeCallback, got {q_aidl['impls']}",
+        )
+
+        q_iface = cg.query_code_graph("AudioZoneListener", db_path=self.db_path)
+        self.assertTrue(q_iface["ok"])
+        self.assertTrue(
+            any(
+                i["kind"] == "IMPLEMENTS" and i["sub"] == "CarVolumeService"
+                for i in q_iface["impls"]
+            ),
+            f"Expected IMPLEMENTS CarVolumeService -> AudioZoneListener, got {q_iface['impls']}",
+        )
+
+    def test_java_chained_builder_exact_line_numbers(self):
+        q = cg.query_code_graph(
+            "CarVolumeService.setGroupVolume",
+            db_path=self.db_path,
+            direction="callees",
+            depth=1,
+        )
+        self.assertTrue(q["ok"])
+        callees_by_name = {c["callee"]: c["line"] for c in q["callees"]}
+
+        # Lines in CarVolumeService.java:
+        # 33: mPolicyEngine.newBuilder()
+        # 34:     .setZoneId(zoneId)
+        # 35:     .setGroupId(groupId)
+        # 36:     .setTargetGain(clamped)
+        # 37:     .build();
+        for name in ("newBuilder", "setZoneId", "setGroupId", "setTargetGain", "build"):
+            matching = [c for c in q["callees"] if c["callee"].endswith(name)]
+            self.assertTrue(matching, f"Missing chained callee {name} in {q['callees']}")
+
+        def _line_of(suffix: str) -> int:
+            for c in q["callees"]:
+                if c["callee"].endswith(suffix):
+                    return c["line"]
+            self.fail(f"Callee ending with {suffix} not found in {callees_by_name}")
+
+        l_new = _line_of("newBuilder")
+        l_zone = _line_of("setZoneId")
+        l_group = _line_of("setGroupId")
+        l_gain = _line_of("setTargetGain")
+        l_build = _line_of("build")
+        self.assertEqual([l_zone, l_group, l_gain, l_build], [l_new + 1, l_new + 2, l_new + 3, l_new + 4])
+
+    def test_java_cross_file_callers_and_location_lookup(self):
+        q = cg.query_code_graph(
+            "CarVolumeService.setGroupVolume",
+            db_path=self.db_path,
+            direction="callers",
+            depth=1,
+        )
+        self.assertTrue(q["ok"])
+        callers = {c["caller"] for c in q["callers"]}
+        self.assertTrue(
+            any("CarAudioFocusController.requestTransientDuck" in c for c in callers),
+            f"Expected CarAudioFocusController.requestTransientDuck in {callers}",
+        )
+        self.assertTrue(
+            any("CarAudioFocusController.abandonFocus" in c for c in callers),
+            f"Expected CarAudioFocusController.abandonFocus in {callers}",
+        )
+
+        # Location lookup (Search <-> Code Graph enrichment)
+        loc = cg.lookup_code_graph_for_location(
+            "java/CarVolumeService.java",
+            25,
+            45,
+            source_id="tests_code_samples",
+            db_path=self.db_path,
+        )
+        self.assertTrue(loc.get("ok"), f"Location lookup failed: {loc}")
+        methods = loc.get("methods") or []
+        self.assertTrue(methods, "Expected non-empty location lookup for CarVolumeService.java:25-45")
+        sym_names = [item.get("qname") or item.get("name", "") for item in methods]
+        self.assertTrue(any("setGroupVolume" in s for s in sym_names), f"Got symbols: {sym_names}")
+        has_focus_caller = any(
+            any("CarAudioFocusController" in c.get("caller", "") for c in (item.get("callers") or []))
+            or any("CarAudioFocusController" in c.get("caller", "") for c in (item.get("possible_callers") or []))
+            for item in methods
+        )
+        self.assertTrue(has_focus_caller, f"Expected CarAudioFocusController caller in {methods}")
+
+    def test_cpp_cross_file_calls_and_overloads(self):
+        q_hal = cg.query_code_graph(
+            "VehicleAudioHal",
+            db_path=self.db_path,
+            direction="both",
+            depth=1,
+        )
+        self.assertTrue(q_hal["ok"])
+        def_files = {d["file"] for d in q_hal["definitions"]}
+        self.assertTrue(
+            any(f.endswith("VehicleAudioHal.h") for f in def_files),
+            f"Expected VehicleAudioHal.h in {def_files}",
+        )
+
+        callee_names = {c["callee"] for c in q_hal["callees"]}
+        for expected in ("isConnected", "connect", "readZoneState", "writeAudioGain", "clampGain"):
+            self.assertTrue(
+                any(name.endswith(expected) for name in callee_names),
+                f"Expected C++ callee '{expected}' in {callee_names}",
+            )
+
+        # Query VhalPropertyClient.writeAudioGain callers -> VehicleAudioHal.applyGain & setMuted
+        q_vhal = cg.query_code_graph(
+            "VhalPropertyClient.writeAudioGain",
+            db_path=self.db_path,
+            direction="callers",
+            depth=1,
+        )
+        self.assertTrue(q_vhal["ok"])
+        vhal_callers = {c["caller"] for c in q_vhal["callers"]}
+        self.assertTrue(
+            any("VehicleAudioHal" in c and "applyGain" in c for c in vhal_callers),
+            f"Expected VehicleAudioHal.applyGain caller in {vhal_callers}",
+        )
+        self.assertTrue(
+            any("VehicleAudioHal" in c and "setMuted" in c for c in vhal_callers),
+            f"Expected VehicleAudioHal.setMuted caller in {vhal_callers}",
+        )
+
+    def test_subfolder_reindex_preserves_sibling_language_files(self):
+        with tempfile.TemporaryDirectory() as td:
+            db_path = Path(td) / "code_graph.db"
+            r_all = cg.index_directory_to_code_graph(
+                SAMPLES_DIR, db_path, source_id="samples_sub"
+            )
+            self.assertTrue(r_all["ok"])
+            self.assertEqual(r_all["indexed"], 8)
+
+            # Re-index only cpp/ subfolder -> java/ definitions must stay intact
+            r_cpp = cg.index_directory_to_code_graph(
+                SAMPLES_DIR,
+                db_path,
+                source_id="samples_sub",
+                scan_dir=SAMPLES_DIR / "cpp",
+            )
+            self.assertTrue(r_cpp["ok"])
+            self.assertEqual(r_cpp["deleted"], 0)
+
+            q_java = cg.query_code_graph("CarVolumeService", db_path=db_path)
+            self.assertTrue(q_java["ok"])
+            self.assertTrue(
+                any(d["name"] == "CarVolumeService" for d in q_java["definitions"]),
+                "Java CarVolumeService should still exist after re-indexing cpp/ subfolder",
+            )
+
+
+if __name__ == "__main__":
+    unittest.main()
