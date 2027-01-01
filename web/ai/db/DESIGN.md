@@ -65,7 +65,10 @@ Every knowledge source is partitioned by `(project, aosp_version)` using `shard_
 | `embeddings.py` | Local ONNX (`all-MiniLM-L6-v2`, `bge-m3`), Ollama HTTP, and Gemini API embeddings; RAM-bounded ONNX worker pool with generation guard (`_BGE_POOL_GEN`) for cancel safety. |
 | `bm25_index.py` | Per-shard `ShardBM25Index` (BM25s + pure-Python fallback), off-lock disk snapshot loading, async background rebuild on queries, `merge_bm25_shard_hits()` (cross-shard RRF), and `merge_hybrid_rrf()`. |
 | `reranker.py` | Second-stage heuristic / cross-encoder reranking (`candidate_pool_size`, `rerank_hits`). |
-| `chroma/store.py` | Sharded `ChromaVectorDB`: off-lock embedding, HNSW health pre-check (`_inspect_shard_health`), safe HNSW quarantine recovery, parallel Hybrid Vector+BM25 query, strict error propagation in `delete_by_source()`. |
+| `chroma/health.py` | HNSW health check (`_inspect_shard_health`), corruption detection (`is_hnsw_corruption_error`), read-only SQLite count, retry, client teardown & reader-priority guard (`wait_for_active_queries`). |
+| `chroma/warmup.py` | Dedicated BM25s warmup thread pool (`_get_bm25_pool`), per-source/post-sync warmup & Code Graph post-BM25 hook. |
+| `chroma/query.py` | Parallel Hybrid Vector + BM25s query pipeline (`execute_chroma_query`), busy-part skip, cross-shard BM25 RRF & reranking. |
+| `chroma/store.py` | Sharded `ChromaVectorDB` CRUD, off-lock embedding, safe HNSW `.corrupt-*` quarantine recovery, strict `delete_by_source()`, `status()` & backward-compatible re-exports. |
 | `weaviate/store.py` | Multi-tenant `WeaviateVectorDB`: deterministic UUIDv5 batch upsert with HTTP 200 per-object `result.errors` inspection, GraphQL `errors` warning capture, tenant `status()` with `"key"`, strict `delete_by_source()`. |
 | `code_graph.py` | Thin backward-compatible facade re-exporting the Code Graph public API. |
 | `code_graph_common.py` | Shared extensions, skip dirs, keyword/type sets, sync lock/state, and `_cg_logger()`. |
