@@ -256,11 +256,15 @@ class TestCodeGraphSamples(unittest.TestCase):
             f"Expected OrderService uses OrderRepository in {q_repo['type_usages']}",
         )
 
-        # 3. OrderService uses both OrderValidator and OrderRepository
+        # 3. OrderService uses both OrderValidator and OrderRepository, and at depth=2
+        #    also surfaces 2-hop inheritance (BaseController <|-- OrderApiController, OrderRepository <|.. SqlOrderRepository)
         q_svc = cg.query_code_graph("OrderService", db_path=self.db_path, depth=2)
         svc_uses = {(t["sub"], t["base"]) for t in q_svc["type_usages"]}
         self.assertIn(("OrderService", "OrderValidator"), svc_uses)
         self.assertIn(("OrderService", "OrderRepository"), svc_uses)
+        svc_impls = {(i["kind"], i["sub"], i["base"]) for i in q_svc["impls"]}
+        self.assertIn(("EXTENDS", "OrderApiController", "BaseController"), svc_impls)
+        self.assertIn(("IMPLEMENTS", "SqlOrderRepository", "OrderRepository"), svc_impls)
 
 
 class TestCodeGraphParserConfigAndTreeSitterFallback(unittest.TestCase):

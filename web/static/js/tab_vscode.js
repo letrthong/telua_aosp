@@ -7074,6 +7074,25 @@ function _renderVscodeCodeGraphTree(res) {
     });
     impls.forEach(m => regLoc(m.sub, m.file, m.abs_path, m.line, m.kind));
 
+    const _STD_NOISE_METHODS = /^(?:isEmpty|empty|startsWith|endsWith|length|size|equals|equalsIgnoreCase|toString|trim|strip|contains|indexOf|substring|charAt|split|replace|append|format|valueOf|hashCode|compareTo|get|put|add|remove|clear|containsKey|keySet|values|entrySet|push_back|emplace_back|c_str|data|begin|end|find|erase|insert|load|store|exchange|max|min|move|forward|swap|lock|unlock|notify_one|notify_all)$/;
+    const _isMermaidNoiseCall = (dstSym) => {
+      const raw = String(dstSym || "").trim();
+      if (!raw) return true;
+      const noFile = raw.includes("::") ? raw.split("::").pop() : raw;
+      const shortName = noFile.includes(".") ? noFile.split(".").pop() : noFile;
+      if (/(?:Exception|Error|Throwable)$/.test(shortName)) return true;
+      if (noFile.includes(".")) {
+        const parts = noFile.split(".");
+        const recv = parts[0] || "";
+        const meth = parts[parts.length - 1] || "";
+        if (/(?:Exception|Error|Throwable)$/.test(recv)) return true;
+        if ((/^[a-z_]/.test(recv) || recv === "std" || recv === "String" || recv === "Objects" || recv === "Math") && _STD_NOISE_METHODS.test(meth)) {
+          return true;
+        }
+      }
+      return false;
+    };
+
     let mmdSrc = "";
     if (_vscCgMmdKind === "sequence") {
       // Sequence Diagram with autonumber ordered by (hop, line) to show A -> B -> D -> C -> A flow
@@ -7164,8 +7183,14 @@ function _renderVscodeCodeGraphTree(res) {
         return seqLines.join("\n");
       };
 
-      const callerSeqEdges = callers.slice(0, 20).map(c => ({ src: c.caller, dst: c.callee, msg: `${String(c.callee).split(".").pop()}() [L${c.line}]`, hop: c.hop || 1, line: c.line || 0 }));
-      const calleeSeqEdges = callees.slice(0, 40).map(c => ({ src: c.caller, dst: c.callee, msg: `${String(c.callee).split(".").pop()}() [L${c.line}]`, hop: c.hop || 1, line: c.line || 0 }));
+      const callerSeqEdges = callers
+        .filter((c) => !_isMermaidNoiseCall(c.callee))
+        .slice(0, 20)
+        .map(c => ({ src: c.caller, dst: c.callee, msg: `${String(c.callee).split(".").pop()}() [L${c.line}]`, hop: c.hop || 1, line: c.line || 0 }));
+      const calleeSeqEdges = callees
+        .filter((c) => !_isMermaidNoiseCall(c.callee))
+        .slice(0, 40)
+        .map(c => ({ src: c.caller, dst: c.callee, msg: `${String(c.callee).split(".").pop()}() [L${c.line}]`, hop: c.hop || 1, line: c.line || 0 }));
 
       // Group Callees into per-entry-method flows when there are multiple hop-1 methods (e.g. init, publishNewTrack, stopPlayback, release)
       const hop1Callers = [];
@@ -7257,23 +7282,33 @@ function _renderVscodeCodeGraphTree(res) {
         }
       });
       const seenRel = new Set();
-      const addRel = (a, arrow, b, label = "") => {
+      const strongPairs = new Set();
+      const _isNoiseClass = (cid) => {
+        if (!cid) return true;
+        if (/(?:Exception|Error|Throwable)$/.test(cid)) return true;
+        return /^(?:String|Object|System|Math|Arrays|Collections|Objects|Optional|List|Map|Set|HashMap|ArrayList|Log|ALOG[DEIWV])$/.test(cid);
+      };
+      const addRel = (a, arrow, b, label = "", isStrong = true) => {
         const ca = clsId(a);
         const cb = clsId(b);
         if (!ca || !cb || ca === cb) return;
+        if (!isStrong && (_isNoiseClass(ca) || _isNoiseClass(cb) || strongPairs.has(`${ca}->${cb}`) || strongPairs.has(`${cb}->${ca}`))) {
+          return;
+        }
         const k = `${ca}|${arrow}|${cb}|${label}`;
         if (seenRel.has(k)) return;
         seenRel.add(k);
+        if (isStrong) strongPairs.add(`${ca}->${cb}`);
         lines.push(`    ${ca} ${arrow} ${cb}${label ? ` : ${label}` : ""}`);
       };
       impls.slice(0, 16).forEach((m) => {
         const baseClean = String(m.base || "").replace(/\.Stub$/, "");
-        if (m.kind === "EXTENDS") addRel(baseClean, "<|--", m.sub);
-        else if (m.kind === "AIDL_IMPL") addRel(baseClean, "<|..", m.sub, "AIDL");
-        else addRel(baseClean, "<|..", m.sub, "implements");
+        if (m.kind === "EXTENDS") addRel(baseClean, "<|--", m.sub, "", true);
+        else if (m.kind === "AIDL_IMPL") addRel(baseClean, "<|..", m.sub, "AIDL", true);
+        else addRel(baseClean, "<|..", m.sub, "implements", true);
       });
       typeUsages.slice(0, 16).forEach((t) => {
-        addRel(t.sub || t.owner || res.symbol, "-->", t.base || t.type || t.dst, "uses");
+        addRel(t.sub || t.owner || res.symbol, "-->", t.base || t.type || t.dst, "uses", true);
       });
       const isClassLike = (sym) => {
         const s = String(sym || "").trim();
@@ -7282,10 +7317,10 @@ function _renderVscodeCodeGraphTree(res) {
         return /^[A-Z]/.test(s);
       };
       callers.slice(0, 15).forEach((c) => {
-        if (isClassLike(c.caller) && isClassLike(c.callee)) addRel(c.caller, "..>", c.callee, "calls");
+        if (isClassLike(c.caller) && isClassLike(c.callee)) addRel(c.caller, "..>", c.callee, "calls", false);
       });
       callees.slice(0, 15).forEach((c) => {
-        if (isClassLike(c.caller) && isClassLike(c.callee)) addRel(c.caller, "..>", c.callee, "calls");
+        if (isClassLike(c.caller) && isClassLike(c.callee)) addRel(c.caller, "..>", c.callee, "calls", false);
       });
       mmdSrc = [{ title: `🏛️ Class Diagram — ${res.symbol}`, src: lines.join("\n") }];
     } else {
@@ -7321,8 +7356,8 @@ function _renderVscodeCodeGraphTree(res) {
       };
       const rootId = cleanId(res.symbol);
       lines.push(`    ${nodeDecl(rootId, `🔷 ${res.symbol}`)}`);
-      callers.slice(0, 15).forEach((c) => addEdge(c.caller, "-->|CALLS|", c.callee));
-      callees.slice(0, 15).forEach((c) => addEdge(c.caller, "-->|CALLS|", c.callee));
+      callers.filter((c) => !_isMermaidNoiseCall(c.callee)).slice(0, 15).forEach((c) => addEdge(c.caller, "-->|CALLS|", c.callee));
+      callees.filter((c) => !_isMermaidNoiseCall(c.callee)).slice(0, 15).forEach((c) => addEdge(c.caller, "-->|CALLS|", c.callee));
       impls.slice(0, 10).forEach((m) => addEdge(m.sub, `-.->|${m.kind}|`, m.base));
       typeUsages.slice(0, 10).forEach((t) => addEdge(t.sub || t.owner || res.symbol, "-.->|USES_TYPE|", t.base || t.type || t.dst));
       // Link root class box to its member methods in the graph so it doesn't float disconnected

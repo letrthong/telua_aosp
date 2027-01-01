@@ -386,6 +386,40 @@ def query_code_graph(
                         type_usages.append(entry)
                     else:
                         impls.append(entry)
+
+            # 4b. At depth >= 2, also pull EXTENDS/IMPLEMENTS/AIDL_IMPL for related classes in type_usages
+            # (e.g. querying OrderService also surfaces BaseController <|-- OrderApiController & OrderRepository <|.. SqlOrderRepository)
+            if max_depth >= 2 and type_usages:
+                rel_classes: List[str] = []
+                for tu in type_usages:
+                    for cand in (tu.get("sub"), tu.get("base")):
+                        c = str(cand or "").strip()
+                        if c and c != short_sym and c[0].isupper() and c not in rel_classes:
+                            rel_classes.append(c)
+                if rel_classes:
+                    rel_batch = rel_classes[:10]
+                    ph = ",".join("?" for _ in rel_batch)
+                    r_rows = conn.execute(
+                        "SELECT e.source_id, e.kind, e.dst_name, e.file, e.line, n.name AS sub_name, n.qname AS sub_qname "
+                        "FROM edges e LEFT JOIN nodes n ON e.src_id = n.id "
+                        f"WHERE e.kind IN ('EXTENDS', 'IMPLEMENTS', 'AIDL_IMPL') "
+                        f"AND (e.dst_name IN ({ph}) OR n.name IN ({ph})) LIMIT ?",
+                        (*rel_batch, *rel_batch, cap),
+                    ).fetchall()
+                    for ir in r_rows:
+                        abs_p = _abs_for(ir["source_id"], ir["file"])
+                        ik = (abs_p or ir["file"], int(ir["line"]), f"{ir['sub_name']}->{ir['dst_name']}")
+                        if ik not in seen_impl:
+                            seen_impl.add(ik)
+                            impls.append({
+                                "shard": shard_key,
+                                "kind": ir["kind"],
+                                "sub": ir["sub_name"] or ir["file"],
+                                "base": ir["dst_name"],
+                                "file": ir["file"],
+                                "abs_path": abs_p,
+                                "line": int(ir["line"]),
+                            })
         except Exception as exc:
             _cg_logger().error("[Telua CodeGraph] QUERY_ERROR shard=%s sym=%s err=%s", shard_key, sym, exc, exc_info=True)
             shard_warnings.append(f"{shard_key}: {exc}")
