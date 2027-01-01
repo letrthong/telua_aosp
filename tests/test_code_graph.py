@@ -578,6 +578,36 @@ class TestCodeGraphScannerOverloads(unittest.TestCase):
             self.assertIn("aosp_aaos__broken", res["markdown"])
             self.assertNotIn("No matching symbols or edges found", res["markdown"])
 
+    def test_code_graph_sync_root_dir_is_queryable_not_ws_skipped(self):
+        """POST /api/ai/code-graph/sync with root_dir must write to a queryable shard (not skipped ws__*)."""
+        from flask import Flask
+        from web.ai import telua_web_ai
+
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            ws_dir = base / "my_module"
+            ws_dir.mkdir()
+            (ws_dir / "DemoSvc.java").write_text(
+                "public class DemoSvc { public void pingDemo() {} }\n", encoding="utf-8"
+            )
+            fake_vdb = MagicMock()
+            fake_vdb.base_dir = base
+
+            app = Flask(__name__)
+            app.register_blueprint(telua_web_ai.ai_bp)
+            client = app.test_client()
+
+            with patch("web.ai.db.get_vector_db", return_value=fake_vdb), \
+                 patch("web.ai.telua_mcp_skill.get_all_configured_sources", return_value=[]):
+                resp = client.post("/api/ai/code-graph/sync", json={"root_dir": str(ws_dir)})
+                self.assertEqual(resp.status_code, 200)
+                body = resp.get_json()
+                self.assertTrue(body["ok"])
+                self.assertFalse(body["shard"].startswith("ws__"))
+
+                q = cg.query_code_graph("pingDemo", base_dir=base)
+                self.assertTrue(any(d["name"] == "pingDemo" for d in q["definitions"]))
+
 
 if __name__ == "__main__":
     unittest.main()

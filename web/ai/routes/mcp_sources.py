@@ -554,9 +554,33 @@ def api_ai_code_graph_sync():
             return jsonify({"ok": False, "error": f"Directory not found: {root_dir}"}), 400
         vdb = get_vector_db()
         base_dir = Path(getattr(vdb, "base_dir", Path("ai_agent/vectordb")))
-        shard_name = f"ws__{p.name.lower()}"
+        from ..db import shard_key as _shard_key
+
+        # Map `p` to its configured MCP source shard if it matches one (avoids duplicate shards);
+        # otherwise index into a queryable workspace shard (NOT `ws__*`, which queries skip).
+        shard_name = ""
+        matched_sid = ""
+        try:
+            from ..telua_mcp_skill import get_all_configured_sources
+            p_res = p.resolve()
+            for s in get_all_configured_sources():
+                sdir = str(s.get("dir") or "").strip()
+                if not sdir:
+                    continue
+                sp = Path(sdir).resolve()
+                if p_res == sp or sp in p_res.parents:
+                    shard_name = _shard_key(s.get("project"), s.get("aosp_version"))
+                    matched_sid = str(s.get("id") or s.get("uuid") or "")
+                    break
+        except Exception:
+            pass
+        if not shard_name:
+            proj = str(data.get("project") or "workspace").strip()
+            ver = str(data.get("aosp_version") or p.name.lower()).strip()
+            shard_name = _shard_key(proj, ver)
+
         db_path = base_dir / "shards" / shard_name / "code_graph.db"
-        res = index_directory_to_code_graph(p, db_path)
+        res = index_directory_to_code_graph(p, db_path, source_id=matched_sid)
         res["shard"] = shard_name
         return jsonify(res), (200 if res.get("ok") else 400)
 
