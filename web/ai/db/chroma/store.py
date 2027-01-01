@@ -1052,6 +1052,7 @@ class ChromaVectorDB(VectorDB):
         if not sid:
             return 0
         deleted = 0
+        errors: List[str] = []
         for _key, path, _is_legacy in self._matching_shards(project=project, aosp_version=aosp_version):
             try:
                 with self._get_shard_lock(_key):
@@ -1065,8 +1066,13 @@ class ChromaVectorDB(VectorDB):
                     if after == 0:
                         self._get_bm25_index(path, _key).invalidate(drop_snapshot=True)
                     deleted += max(0, before - after)
-            except Exception:
-                continue
+            except Exception as exc:
+                _log.warning("delete_by_source('%s') failed on shard '%s': %s", sid, _key, exc)
+                errors.append(f"{_key}: {exc}")
+        if errors:
+            raise RuntimeError(
+                f"delete_by_source('{sid}') failed on {len(errors)} shard(s): {'; '.join(errors)}"
+            )
         return deleted
 
     def drop_shard(

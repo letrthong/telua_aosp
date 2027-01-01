@@ -53,6 +53,8 @@ def purge_removed_sources(removed_sources: List[dict], collection_name: str = "t
     removed_ids = []
 
     db_ok, _ = vdb.is_available()
+    purged_ok_ids: List[str] = []
+    failed_sources: List[dict] = []
     for src in removed_sources:
         s_id = str(src.get("id") or "").strip()
         if not s_id:
@@ -69,8 +71,12 @@ def purge_removed_sources(removed_sources: List[dict], collection_name: str = "t
                     aosp_version=ver,
                     collection_name=collection_name,
                 )
+                purged_ok_ids.append(s_id)
             except Exception as _exc:
-                _log.debug("purge_removed_sources ignored error: %s", _exc, exc_info=True)
+                _log.warning("purge_removed_sources failed for source '%s': %s", s_id, _exc)
+                failed_sources.append({"source_id": s_id, "error": str(_exc)})
+        else:
+            purged_ok_ids.append(s_id)
 
     # Drop any affected shard that now has 0 docs remaining
     if db_ok and affected_shards:
@@ -84,11 +90,11 @@ def purge_removed_sources(removed_sources: List[dict], collection_name: str = "t
         except Exception as _exc:
             _log.debug("purge_removed_sources ignored error: %s", _exc, exc_info=True)
 
-    # Purge hash cache entries for deleted sources so re-adding later indexes cleanly
+    # Purge hash cache entries ONLY for sources whose DB delete succeeded (prevents orphan chunks)
     purged_hashes = 0
-    if removed_ids:
+    if purged_ok_ids:
         hashes = _load_skill_hashes(backend=backend)
-        prefixes = tuple(f"skill_{sid}_" for sid in removed_ids)
+        prefixes = tuple(f"skill_{sid}_" for sid in purged_ok_ids)
         to_del = [k for k in hashes if k.startswith(prefixes)]
         for k in to_del:
             hashes.pop(k, None)
@@ -105,6 +111,7 @@ def purge_removed_sources(removed_sources: List[dict], collection_name: str = "t
         "deleted_docs": deleted_docs,
         "dropped_shards": dropped_shards,
         "purged_hashes": purged_hashes,
+        "failed_sources": failed_sources,
     }
 
 

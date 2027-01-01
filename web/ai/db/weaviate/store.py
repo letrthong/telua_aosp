@@ -90,6 +90,13 @@ class WeaviateVectorDB(VectorDB):
         self._lock = threading.Lock()
         self._ensured_classes: Set[str] = set()
         self._ensured_tenants: Set[Tuple[str, str]] = set()
+        self._thread_local = threading.local()
+
+    def _set_last_query_warnings(self, warnings: List[str]) -> None:
+        self._thread_local.last_query_warnings = list(warnings or [])
+
+    def get_last_query_warnings(self) -> List[str]:
+        return list(getattr(self._thread_local, "last_query_warnings", []) or [])
 
     # ------------------------------------------------------------------
     # Low-level HTTP helpers
@@ -276,6 +283,28 @@ class WeaviateVectorDB(VectorDB):
             code, body = self._request("POST", "/v1/batch/objects", payload={"objects": batch}, timeout=30)
             if code not in (200, 201):
                 raise RuntimeError(f"Weaviate batch upsert failed (HTTP {code}): {body}")
+            # Weaviate can return HTTP 200 with per-object errors inside the response list
+            obj_errors: List[str] = []
+            if isinstance(body, list):
+                for item in body:
+                    if not isinstance(item, dict):
+                        continue
+                    res = item.get("result") or {}
+                    errs = res.get("errors")
+                    status = str(res.get("status") or "").upper()
+                    if errs or status == "FAILED":
+                        if isinstance(errs, dict) and isinstance(errs.get("error"), list):
+                            msgs = [str(e.get("message") or e) for e in errs["error"] if isinstance(e, dict)]
+                            obj_errors.append("; ".join(msgs) or str(errs))
+                        else:
+                            obj_errors.append(str(errs or f"status={status}"))
+            elif isinstance(body, dict) and body.get("error"):
+                obj_errors.append(str(body.get("error")))
+            if obj_errors:
+                sample = "; ".join(obj_errors[:3])
+                raise RuntimeError(
+                    f"Weaviate batch upsert reported {len(obj_errors)} object error(s): {sample}"
+                )
 
     def add(
         self,
@@ -335,6 +364,7 @@ class WeaviateVectorDB(VectorDB):
 
         records = []
         queried = []
+        warnings: List[str] = []
         for t in tenants:
             gql = (
                 f'{{ Get {{ {cls_name}(tenant: "{_gql_escape(t)}", {search_clause}, limit: {limit}{where_clause}) {{ '
@@ -344,7 +374,17 @@ class WeaviateVectorDB(VectorDB):
             )
             code, body = self._request("POST", "/v1/graphql", payload={"query": gql}, timeout=15)
             if code != 200 or not isinstance(body, dict):
+                warnings.append(f"weaviate query failed on tenant '{t}': HTTP {code}")
                 continue
+            gql_errors = body.get("errors")
+            if gql_errors:
+                err_msgs = [
+                    str(e.get("message") or e) if isinstance(e, dict) else str(e)
+                    for e in (gql_errors if isinstance(gql_errors, list) else [gql_errors])
+                ]
+                warnings.append(f"weaviate GraphQL error on tenant '{t}': {'; '.join(err_msgs[:2])}")
+                if not ((body.get("data") or {}).get("Get") or {}).get(cls_name):
+                    continue
             queried.append(t)
             items = (((body.get("data") or {}).get("Get") or {}).get(cls_name) or [])
             for it in items:
@@ -381,6 +421,7 @@ class WeaviateVectorDB(VectorDB):
                     "shard": t,
                 })
 
+        self._set_last_query_warnings(warnings)
         records.sort(key=lambda r: r.get("distance", 1.0))
         return records[:limit], queried
 
@@ -417,6 +458,7 @@ class WeaviateVectorDB(VectorDB):
         cls_name = _to_weaviate_class(collection_name)
         tenants = self._matching_tenants(cls_name, project=project, aosp_version=aosp_version)
         total = 0
+        errors: List[str] = []
         for t in tenants:
             payload = {
                 "match": {
@@ -431,8 +473,19 @@ class WeaviateVectorDB(VectorDB):
             }
             qs = urllib.parse.urlencode({"tenant": t})
             code, body = self._request("DELETE", f"/v1/batch/objects?{qs}", payload=payload, timeout=20)
-            if code in (200, 204) and isinstance(body, dict):
-                total += int(((body.get("results") or {}).get("successful") or 0))
+            if code not in (200, 204):
+                errors.append(f"{t}: HTTP {code} ({body})")
+                continue
+            if isinstance(body, dict):
+                results = body.get("results") or {}
+                total += int(results.get("successful") or 0)
+                failed = int(results.get("failed") or 0)
+                if failed > 0:
+                    errors.append(f"{t}: {failed} object(s) failed to delete")
+        if errors:
+            raise RuntimeError(
+                f"Weaviate delete_by_source('{src}') failed on {len(errors)} tenant(s): {'; '.join(errors)}"
+            )
         return total
 
     def drop_shard(
