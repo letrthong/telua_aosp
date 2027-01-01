@@ -96,6 +96,7 @@ from telua_web_aosp import (  # noqa: E402
     _upsert_bash_var,
     _project_source_dir,
 )
+from telua_web_aosp_jobs import aosp_jobs_bp  # noqa: E402
 from telua_web_bi import (  # noqa: E402
     bi_bp,
 )
@@ -171,6 +172,7 @@ app.register_blueprint(logcat_bp)
 app.register_blueprint(pipelines_bp)
 app.register_blueprint(docs_bp)
 app.register_blueprint(aosp_bp)
+app.register_blueprint(aosp_jobs_bp)
 app.register_blueprint(bi_bp)
 app.register_blueprint(mirror_bp)
 app.register_blueprint(power_bp)

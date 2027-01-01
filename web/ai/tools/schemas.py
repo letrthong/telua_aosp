@@ -940,6 +940,67 @@ TOOL_SCHEMAS = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "trigger_aosp_job",
+            "description": (
+                "Trigger a safe AOSP CLI command (`tel b`, `tel t`, `tel ...`) so it runs and streams live logs in the AOSP tab. "
+                "With wait=false (default for long builds/tests), returns immediately so you can do other work, and automatically "
+                "sends a callback back to you with exit_code + error lines + tail log when finished."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "command": {
+                        "type": "string",
+                        "description": "AOSP CLI command starting with 'tel' or 'telua' (e.g. 'tel b', 'tel t').",
+                    },
+                    "wait": {
+                        "type": "boolean",
+                        "description": "If false (default), run asynchronously in background and callback when done. If true, wait up to timeout_s.",
+                    },
+                    "timeout_s": {
+                        "type": "integer",
+                        "description": "Max seconds to wait when wait=true (default 120, max 600).",
+                    },
+                    "callback_note": {
+                        "type": "string",
+                        "description": "Optional note reminding you what to verify when the completion callback arrives.",
+                    },
+                    "cwd": {
+                        "type": "string",
+                        "description": "Optional working directory (defaults to active AOSP project source dir).",
+                    },
+                },
+                "required": ["command"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "read_aosp_job_log",
+            "description": "Read status, exit_code, extracted error lines, and tail or grep-filtered log output of an AOSP background job.",
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "job_id": {
+                        "type": "string",
+                        "description": "Job ID returned by trigger_aosp_job (omit to inspect the most recent job).",
+                    },
+                    "tail": {
+                        "type": "integer",
+                        "description": "Number of tail log lines to return (default 120, max 400).",
+                    },
+                    "grep": {
+                        "type": "string",
+                        "description": "Optional regex or substring filter (e.g. 'error:|FAILED').",
+                    },
+                },
+            },
+        },
+    },
 ]
 
 

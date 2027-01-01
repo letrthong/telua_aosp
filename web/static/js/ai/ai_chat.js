@@ -654,6 +654,57 @@ function restoreAIChatCache() {
   if (typeof updateAIContextMeter === "function") updateAIContextMeter();
 }
 
+const _aiPendingAospCallbacks = [];
+
+function _aiFormatAospCallbackPrompt(job) {
+  const ok = job.exit_code === 0 && job.status === "done";
+  const parts = [
+    `[AOSP Job Callback] job_id=${job.job_id} | command="${job.command}" | status=${job.status} | exit_code=${job.exit_code} | elapsed=${job.elapsed_s || 0}s`,
+  ];
+  if (job.callback_note) {
+    parts.push(`Callback note: ${job.callback_note}`);
+  }
+  const errs = Array.isArray(job.error_lines) ? job.error_lines.slice(-25) : [];
+  if (errs.length > 0) {
+    parts.push(`\n--- Error Lines (${errs.length}) ---\n${errs.join("\n")}`);
+  }
+  const tail = Array.isArray(job.tail_lines) ? job.tail_lines.slice(-40) : [];
+  if (tail.length > 0) {
+    parts.push(`\n--- Tail Log (${tail.length} lines) ---\n${tail.join("\n")}`);
+  }
+  parts.push(
+    ok
+      ? "\nJob thành công. Hãy tóm tắt ngắn gọn kết quả hoặc thực hiện bước tiếp theo nếu cần."
+      : "\nJob bị lỗi. Hãy phân tích nguyên nhân từ log trên (có thể dùng read_aosp_job_log hoặc Code Graph nếu cần) và đề xuất hướng sửa."
+  );
+  return parts.join("\n");
+}
+
+function _aiDispatchNextAospCallback() {
+  if (_aiBusy || _aiPendingAospCallbacks.length === 0) return;
+  const nextJob = _aiPendingAospCallbacks.shift();
+  const input = $("#ai-input");
+  if (!input) return;
+  input.value = _aiFormatAospCallbackPrompt(nextJob);
+  aiSend();
+}
+
+window.aiHandleAospJobCallback = function (job) {
+  if (!job || !job.job_id) return;
+  if (_aiBusy) {
+    _aiPendingAospCallbacks.push(job);
+    toast(
+      "📬 AOSP Callback Queued",
+      `'${job.command}' đã xong (exit ${job.exit_code}) — AI Agent sẽ tự kiểm tra log ngay khi xong lượt hiện tại.`,
+      "info",
+      4500
+    );
+    return;
+  }
+  _aiPendingAospCallbacks.push(job);
+  _aiDispatchNextAospCallback();
+};
+
 function aiSetBusy(busy) {
   _aiBusy = busy;
   const btn = $("#btn-ai-send");
@@ -670,6 +721,9 @@ function aiSetBusy(busy) {
   if (badge) {
     badge.textContent = busy ? "Agent streaming…" : "Idle";
     badge.className = busy ? "run-badge running" : "run-badge";
+  }
+  if (!busy && _aiPendingAospCallbacks.length > 0) {
+    setTimeout(_aiDispatchNextAospCallback, 250);
   }
 }
 

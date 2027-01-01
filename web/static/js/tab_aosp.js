@@ -673,3 +673,119 @@ async function deleteAospProfile(profileId) {
   }
 }
 
+/* ==============================================================================
+   AI Agent <-> AOSP Tab Shared Background Job Live Stream (SSE)
+   ============================================================================== */
+let _aospJobEventSource = null;
+let _aospBgJobId = null;
+let _aospBgTimerId = null;
+
+function _aospStopBgJob() {
+  if (!_aospBgJobId) return;
+  const jid = _aospBgJobId;
+  fetch(`/api/aosp/jobs/${encodeURIComponent(jid)}/stop`, { method: "POST" }).catch(() => {});
+}
+
+function initAospJobEventStream() {
+  if (_aospJobEventSource || typeof EventSource === "undefined") return;
+  try {
+    const es = new EventSource("/api/aosp/jobs/events");
+    _aospJobEventSource = es;
+
+    es.addEventListener("job_started", (ev) => {
+      try {
+        const job = JSON.parse(ev.data || "{}");
+        _aospBgJobId = job.job_id || null;
+        const outEl = $("#aosp-output");
+        const badge = $("#aosp-status-badge");
+        const stopBtn = $("#btn-aosp-stop");
+        if (outEl) {
+          const sep = outEl.innerHTML.trim() ? "\n" : "";
+          const tag = job.triggered_by === "ai_agent" ? `<span style="color:#d2a8ff;font-weight:700">[🤖 AI Agent]</span> ` : "";
+          const dirHint = job.cwd ? `<span style="opacity:.65"> (cd ${esc(job.cwd)})</span>` : "";
+          outEl.innerHTML += `${sep}${tag}<span style="color:#3fb950;font-weight:700">tel:aosp $</span> <span style="color:#58a6ff;font-weight:700">${esc(job.command || "")}</span>${dirHint}\n`;
+          outEl.scrollTop = outEl.scrollHeight;
+        }
+        if (stopBtn) {
+          stopBtn.disabled = false;
+          stopBtn.classList.add("danger-solid");
+          if (!stopBtn.dataset.boundBgStop) {
+            stopBtn.dataset.boundBgStop = "1";
+            stopBtn.addEventListener("click", _aospStopBgJob);
+          }
+        }
+        if (_aospBgTimerId) clearInterval(_aospBgTimerId);
+        let secs = 0;
+        if (badge) {
+          badge.textContent = `🤖 Running… (0s)`;
+          badge.className = "run-badge running";
+        }
+        _aospBgTimerId = setInterval(() => {
+          secs++;
+          if (badge && _aospBgJobId) badge.textContent = `🤖 Running… (${secs}s)`;
+        }, 1000);
+        if (job.triggered_by === "ai_agent") {
+          toast("🤖 AOSP Job Started", `AI Agent đã kích hoạt '${job.command}' — đang stream log ở tab AOSP.`, "info", 3500);
+        }
+      } catch { /* ignore parse error */ }
+    });
+
+    es.addEventListener("job_log", (ev) => {
+      try {
+        const msg = JSON.parse(ev.data || "{}");
+        const outEl = $("#aosp-output");
+        if (outEl && typeof msg.line === "string") {
+          outEl.innerHTML += `${esc(msg.line)}\n`;
+          outEl.scrollTop = outEl.scrollHeight;
+        }
+      } catch { /* ignore */ }
+    });
+
+    es.addEventListener("job_done", (ev) => {
+      try {
+        const job = JSON.parse(ev.data || "{}");
+        if (_aospBgTimerId) { clearInterval(_aospBgTimerId); _aospBgTimerId = null; }
+        _aospBgJobId = null;
+        const badge = $("#aosp-status-badge");
+        const stopBtn = $("#btn-aosp-stop");
+        const outEl = $("#aosp-output");
+        const ok = job.exit_code === 0 && job.status === "done";
+        if (outEl) {
+          const icon = ok ? "✅" : (job.status === "stopped" ? "⏹" : "❌");
+          outEl.innerHTML += `<span style="color:${ok ? "#3fb950" : "#f85149"};font-weight:700">${icon} [${esc(job.command || "")}] finished (${esc(job.status || "")}, exit ${job.exit_code}, ${job.elapsed_s || 0}s)</span>\n`;
+          outEl.scrollTop = outEl.scrollHeight;
+        }
+        if (badge) {
+          badge.textContent = ok ? `✔ Done (${job.elapsed_s || 0}s)` : `✕ Exit ${job.exit_code} (${job.elapsed_s || 0}s)`;
+          badge.className = ok ? "run-badge ok" : "run-badge error";
+        }
+        if (stopBtn && !_aospRunning) {
+          stopBtn.disabled = true;
+          stopBtn.classList.remove("danger-solid");
+        }
+        toast(
+          ok ? "✅ AOSP Job Done" : "❌ AOSP Job Failed",
+          `${job.command} (exit ${job.exit_code}, ${job.elapsed_s || 0}s)`,
+          ok ? "ok" : "warn",
+          4500
+        );
+        if (job.callback_requested && typeof window.aiHandleAospJobCallback === "function") {
+          window.aiHandleAospJobCallback(job);
+        }
+      } catch { /* ignore */ }
+    });
+
+    es.onerror = () => {
+      try { es.close(); } catch { /* ignore */ }
+      _aospJobEventSource = null;
+      setTimeout(initAospJobEventStream, 5000);
+    };
+  } catch { /* EventSource unavailable */ }
+}
+
+if (document.readyState === "loading") {
+  document.addEventListener("DOMContentLoaded", initAospJobEventStream);
+} else {
+  initAospJobEventStream();
+}
+
