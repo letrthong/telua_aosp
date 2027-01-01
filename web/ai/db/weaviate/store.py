@@ -468,6 +468,7 @@ class WeaviateVectorDB(VectorDB):
                 cnt = self._count_tenant(cls_name, t)
                 proj, ver = parse_shard_key(t)
                 shards.append({
+                    "key": t,
                     "shard": t,
                     "project": proj,
                     "aosp_version": ver,

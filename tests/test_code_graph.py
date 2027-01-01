@@ -18,7 +18,7 @@ class TestCodeGraphCore(unittest.TestCase):
 
             (root / "CarAudioService.java").write_text(
                 "package com.android.car.audio;\n"
-                "public class CarAudioService extends Object implements ICarAudio.Stub {\n"
+                "public class CarAudioService extends ICarAudio.Stub {\n"
                 "    public void onAudioFocusChange(int focusChange) {\n"
                 "        dispatchFocus(focusChange);\n"
                 "    }\n"

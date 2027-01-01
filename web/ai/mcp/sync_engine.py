@@ -954,6 +954,7 @@ def _run_sync_pipeline(
                 ids, metas, pending = group.ids, group.metas, group.pending
                 stale_ids, stale_other_map = group.stale_ids, group.stale_other
                 ok = True
+                shard_recovered: set = set()
                 if stale_ids or stale_other_map or ids:
                     # Reader-priority: pause cleanly between batches while any VectorDB query() is active
                     _wait_for_active_queries(timeout_s=5.0, should_stop=stopped)
@@ -1000,6 +1001,22 @@ def _run_sync_pipeline(
                             if s_part > 0:
                                 up_kwargs["shard_part"] = s_part
                             vdb.upsert(**up_kwargs)
+                            consume_rec = getattr(vdb, "consume_recovered_shards", None)
+                            recovered = consume_rec() if callable(consume_rec) else set()
+                            if recovered:
+                                shard_recovered.update(recovered)
+                                _prog_event(
+                                    f"🩹 Quarantined corrupted ChromaDB shard(s): {', '.join(sorted(recovered))} "
+                                    "(recreated cleanly; cleared shard hashes so next sync backfills all sources)"
+                                )
+                                with hash_lock:
+                                    stale_hash_keys = [
+                                        k for k, v in current_hashes.items()
+                                        if isinstance(v, dict)
+                                        and (v.get("shard") in recovered or v.get("shard_key") in recovered)
+                                    ]
+                                    for k in stale_hash_keys:
+                                        current_hashes.pop(k, None)
                             _prog_inc(chunks_written=len(b_ids), batches_written=1)
                             b_num = _SYNC_PROGRESS.get("batches_written", 0)
                             if b_num <= 5 or (b_num % 4 == 0):
@@ -1038,7 +1055,7 @@ def _run_sync_pipeline(
                 n_files = sum(1 for p in pending if p[2])
                 with hash_lock:
                     for did, he, is_file, _psid in pending:
-                        if ok:
+                        if ok and s_key not in shard_recovered:
                             current_hashes[did] = he
                         elif is_file:
                             current_hashes[did] = _retry_hash_entry(current_hashes.get(did), he)

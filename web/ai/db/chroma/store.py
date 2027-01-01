@@ -19,6 +19,7 @@
 import atexit
 import contextlib
 import gc
+import logging
 import os
 import shutil
 import sqlite3
@@ -30,6 +31,12 @@ from concurrent.futures import ThreadPoolExecutor, TimeoutError as FutureTimeout
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 from urllib.parse import quote as _url_quote
+
+try:
+    from ...ai_log import get_logger as _get_ai_logger
+    _log = _get_ai_logger("chroma_store")
+except Exception:
+    _log = logging.getLogger("telua.chroma_store")
 
 from ..base import (
     DEFAULT_COLLECTION_NAME,
@@ -51,6 +58,21 @@ from ..utils import (
 
 _HNSW_BIN_NAMES = ("link_lists.bin", "data_level0.bin", "header.bin", "length.bin")
 _HNSW_CORRUPT_LOGICAL_BYTES = 32 * 1024 * 1024 * 1024  # 32 GB logical size guard (catches sparse TB corruption)
+_HNSW_CORRUPTION_MARKERS = (
+    "hnsw segment writer",
+    "failed to apply logs",
+    "error in compaction",
+    "backfill request to compactor",
+    "corrupted/bloated hnsw segment",
+    "database disk image is malformed",
+)
+_NON_RESYNCABLE_PROJECTS = frozenset({"work_experience"})
+
+
+def is_hnsw_corruption_error(exc: BaseException) -> bool:
+    """Return True if *exc* indicates fatal ChromaDB HNSW/compactor corruption that requires shard rebuild."""
+    msg = str(exc or "").lower()
+    return any(marker in msg for marker in _HNSW_CORRUPTION_MARKERS)
 
 
 def _inspect_shard_health(db_path: Path) -> Tuple[bool, str]:
@@ -301,6 +323,86 @@ class ChromaVectorDB(VectorDB):
         self._clients: Dict[str, object] = {}
         self._bm25_indices: Dict[str, ShardBM25Index] = {}
         self._shard_locks: Dict[str, threading.RLock] = {}
+        self._auto_recovered_shards: set = set()
+
+    def consume_recovered_shards(self) -> set:
+        """Return and clear shard keys that were auto-dropped & recreated due to HNSW corruption."""
+        with self._lock:
+            out = set(self._auto_recovered_shards)
+            self._auto_recovered_shards.clear()
+            return out
+
+    def _auto_recover_corrupted_shard(
+        self,
+        project: str,
+        aosp_version: str,
+        collection_name: str,
+        shard_part: int,
+        exc: BaseException,
+    ):
+        """Quarantine a corrupted re-syncable ChromaDB shard (rename, never delete) and recreate cleanly.
+
+        Preserves `code_graph.db` and refuses to touch non-resyncable shards (e.g. `work_experience`).
+        """
+        proj_tag = clean_tag(project, "")
+        sk = shard_key(project, aosp_version, part=shard_part)
+        if proj_tag in _NON_RESYNCABLE_PROJECTS:
+            _log.warning(
+                "ChromaDB corruption on non-resyncable shard '%s' (%s) — refusing auto-quarantine to protect manual notes.",
+                sk,
+                exc,
+            )
+            raise exc
+
+        target = (self.shards_dir / sk).resolve()
+        with self._lock:
+            client = self._clients.pop(str(target), None)
+            self._bm25_indices.pop(str(target), None)
+        if client is not None:
+            _stop_chroma_client(client)
+            del client
+            gc.collect()
+
+        ts = time.strftime("%Y%m%d-%H%M%S")
+        quarantine = self.shards_dir / f"{sk}.corrupt-{ts}"
+        suffix = 1
+        while quarantine.exists():
+            quarantine = self.shards_dir / f"{sk}.corrupt-{ts}-{suffix}"
+            suffix += 1
+
+        if target.is_dir():
+            try:
+                target.rename(quarantine)
+            except OSError as rename_exc:
+                _log.error(
+                    "Failed to quarantine corrupted shard '%s' -> '%s': %s",
+                    target,
+                    quarantine,
+                    rename_exc,
+                )
+                raise exc from rename_exc
+
+            # Preserve code_graph.db inside the recreated shard directory if present
+            old_cg = quarantine / "code_graph.db"
+            if old_cg.is_file():
+                target.mkdir(parents=True, exist_ok=True)
+                try:
+                    shutil.move(str(old_cg), str(target / "code_graph.db"))
+                except OSError:
+                    pass
+
+        _log.warning(
+            "ChromaDB HNSW corruption on shard '%s' (%s) — quarantined to '%s' & recreating clean shard.",
+            sk,
+            exc,
+            quarantine.name,
+        )
+        with self._lock:
+            self._auto_recovered_shards.add(sk)
+        self._emit_bm25_ui_event(
+            f"🩹 Quarantined corrupted ChromaDB shard [{sk}] → {quarantine.name} & recreated cleanly"
+        )
+        return self._get_collection(project, aosp_version, collection_name, shard_part=shard_part)
 
     def _get_shard_lock(self, key: str) -> threading.RLock:
         k = str(key or "default")
@@ -532,6 +634,8 @@ class ChromaVectorDB(VectorDB):
         out: List[Tuple[str, Path, bool]] = []
         if self.shards_dir.is_dir():
             for child in sorted(self.shards_dir.iterdir()):
+                if ".corrupt-" in child.name:
+                    continue
                 if child.is_dir() and (child / "chroma.sqlite3").is_file():
                     out.append((child.name, child, False))
         if (self.base_dir / "chroma.sqlite3").is_file():
@@ -631,14 +735,26 @@ class ChromaVectorDB(VectorDB):
         sk = shard_key(project, aosp_version, part=shard_part)
         # Pre-compute embeddings OUTSIDE the shard lock so heavy ONNX/API embedding (1-30s)
         # never blocks concurrent AI Agent query() calls on this shard.
-        col = self._get_collection(project, aosp_version, collection_name, shard_part=shard_part)
+        try:
+            col = self._get_collection(project, aosp_version, collection_name, shard_part=shard_part)
+        except Exception as exc:
+            if not is_hnsw_corruption_error(exc):
+                raise
+            with self._get_shard_lock(sk):
+                col = self._auto_recover_corrupted_shard(project, aosp_version, collection_name, shard_part, exc)
         if embeddings is None:
             embeddings = self._compute_embeddings_off_lock(documents, col=col)
         kwargs: Dict[str, Any] = {"ids": ids, "documents": documents, "metadatas": metadatas}
         if embeddings is not None:
             kwargs["embeddings"] = embeddings
         with self._get_shard_lock(sk):
-            _with_sqlite_retry(lambda: col.upsert(**kwargs))
+            try:
+                _with_sqlite_retry(lambda: col.upsert(**kwargs))
+            except Exception as exc:
+                if not is_hnsw_corruption_error(exc):
+                    raise
+                col = self._auto_recover_corrupted_shard(project, aosp_version, collection_name, shard_part, exc)
+                _with_sqlite_retry(lambda: col.upsert(**kwargs))
             self._invalidate_bm25(self.shards_dir / sk)
 
     def add(

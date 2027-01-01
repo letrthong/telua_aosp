@@ -307,9 +307,18 @@ def _extract_brace_lang_graph(
             nodes.append((cname, cq, kind, rel_path, idx, idx, f"{kind_kw} {cname}"))
             if ext_cls:
                 for p in ext_cls.split(","):
-                    pn = p.strip().split("<")[0].strip().split(".")[-1]
+                    raw_p = p.strip().split("<")[0].strip()
+                    if not raw_p:
+                        continue
+                    is_stub = raw_p.endswith(".Stub")
+                    if is_stub:
+                        parts_p = [x for x in raw_p.split(".") if x]
+                        pn = ".".join(parts_p[-2:]) if len(parts_p) >= 2 else raw_p
+                    else:
+                        pn = raw_p.split(".")[-1]
                     if pn:
-                        edges.append((cq, pn, "EXTENDS", rel_path, idx))
+                        ekind = "AIDL_IMPL" if is_stub else "EXTENDS"
+                        edges.append((cq, pn, ekind, rel_path, idx))
             if impl_cls:
                 for p in impl_cls.split(","):
                     raw_p = p.strip().split("<")[0].strip()
@@ -523,19 +532,28 @@ def index_directory_to_code_graph(
             conn.execute("DELETE FROM edges WHERE source_id=? AND file=?", (sid, rel))
             conn.execute("DELETE FROM nodes WHERE source_id=? AND file=?", (sid, rel))
 
-            qname_to_id: Dict[str, int] = {}
+            # Overloads share a qname, so keep every (line, end_line, id) per qname.
+            qname_to_spans: Dict[str, List[Tuple[int, int, int]]] = {}
+            fallback_id = 0
             cur = conn.cursor()
             for name, qname, kind, fpath, ln, end_ln, sig in nodes:
                 cur.execute(
                     "INSERT INTO nodes (source_id, name, qname, kind, file, line, end_line, sig) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
                     (sid, name, qname, kind, fpath, ln, end_ln, sig),
                 )
-                qname_to_id[qname] = int(cur.lastrowid)
+                node_id = int(cur.lastrowid)
+                fallback_id = fallback_id or node_id
+                qname_to_spans.setdefault(qname, []).append((ln, end_ln, node_id))
 
             edge_rows: List[Tuple[str, int, str, str, str, int]] = []
-            fallback_id = next(iter(qname_to_id.values()), 0)
             for src_qname, dst_name, ekind, fpath, ln in edges:
-                src_id = qname_to_id.get(src_qname, fallback_id)
+                spans = qname_to_spans.get(src_qname, [])
+                # Prefer the innermost (latest starting) overload that contains the call line.
+                containing = [s for s in spans if s[0] <= ln <= s[1]]
+                if containing:
+                    src_id = max(containing)[2]
+                else:
+                    src_id = spans[-1][2] if spans else fallback_id
                 if src_id:
                     edge_rows.append((sid, src_id, dst_name, ekind, fpath, ln))
             if edge_rows:
@@ -711,10 +729,12 @@ def query_code_graph(
                 return cand.resolve().as_posix()
         return ""
 
+    shard_warnings: List[str] = []
     for shard_key, dbp in dbs:
-        conn = sqlite3.connect(str(dbp), timeout=10.0)
-        conn.row_factory = sqlite3.Row
+        conn = None
         try:
+            conn = sqlite3.connect(str(dbp), timeout=10.0)
+            conn.row_factory = sqlite3.Row
             # 1. Definitions
             rows = conn.execute(
                 "SELECT id, source_id, name, qname, kind, file, line, end_line, sig FROM nodes "
@@ -891,8 +911,12 @@ def query_code_graph(
                         type_usages.append(entry)
                     else:
                         impls.append(entry)
+        except Exception as exc:
+            _cg_logger().error("[Telua CodeGraph] QUERY_ERROR shard=%s sym=%s err=%s", shard_key, sym, exc, exc_info=True)
+            shard_warnings.append(f"{shard_key}: {exc}")
         finally:
-            conn.close()
+            if conn is not None:
+                conn.close()
 
     if not (definitions or callers or callees or impls) and len(short_sym) >= 2:
         # Fallback: case-insensitive partial symbol match (e.g. "audio" -> CarAudioService, onAudioFocusChange)
@@ -954,6 +978,7 @@ def query_code_graph(
 
     return {
         "ok": True,
+        "warnings": shard_warnings,
         "symbol": sym,
         "shards_searched": [k for k, _ in dbs],
         "definitions": definitions[:cap],

@@ -506,12 +506,15 @@ def save_embedding_model_config(
     elif "gemini_api_key" in updates and str(updates["gemini_api_key"] or "").strip():
         new_gemini_key = str(updates["gemini_api_key"]).strip()
 
-    dims_changed = (
+    gemini_cfg_changed = (
         target_model == "gemini-embedding-2"
         and cur_emb["model"] == "gemini-embedding-2"
-        and target_gemini_dims != int(cur_emb.get("gemini_dims") or 1536)
+        and (
+            target_gemini_dims != int(cur_emb.get("gemini_dims") or 1536)
+            or target_gemini_mid != str(cur_emb.get("gemini_model_id") or "gemini-embedding-2").strip()
+        )
     )
-    model_changed = (target_model != cur_emb["model"]) or dims_changed
+    model_changed = (target_model != cur_emb["model"]) or gemini_cfg_changed
     if model_changed and not confirm_wipe:
         return (
             False,
