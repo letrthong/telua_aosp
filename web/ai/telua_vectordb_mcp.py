@@ -245,6 +245,98 @@ def _get_tool_definitions() -> List[Dict[str, Any]]:
             "required": ["symbol"],
         },
     })
+    tools.extend([
+        {
+            "name": "read_file_chunk",
+            "description": (
+                "Read actual on-disk source code lines around a target `line` (default ±25 lines = ~50 lines) "
+                "or explicit `start_line`..`end_line` (max 250 lines). Use right after `query_code_graph` or "
+                "`search_vectordb` to inspect live code without reading entire files."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string", "description": "Absolute path or relative path inside a configured source/workspace."},
+                    "line": {"type": "integer", "description": "Center line number to read around (marks line with `>>>`)."},
+                    "context_lines": {"type": "integer", "description": "Lines before & after `line` (default 25, max 120).", "default": 25},
+                    "start_line": {"type": "integer", "description": "Optional explicit start line (1-based)."},
+                    "end_line": {"type": "integer", "description": "Optional explicit end line (1-based, max 250 lines)."},
+                    "source_id": {"type": "string", "description": "Optional configured source_id hint when passing a relative path."},
+                },
+                "required": ["path"],
+            },
+        },
+        {
+            "name": "find_references",
+            "description": (
+                "Find all usages/references of a field, constant, class, or method (e.g. `mSWCType`, "
+                "`SWC_SWITCH_TYPE_B`) across configured Knowledge Sources or a specific file/folder."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "symbol": {"type": "string", "description": "Exact identifier/symbol to search for."},
+                    "path": {"type": "string", "description": "Optional file or subfolder path to narrow search."},
+                    "source_id": {"type": "string", "description": "Optional configured source_id filter."},
+                    "whole_word": {"type": "boolean", "description": "Match whole word boundaries (default true).", "default": True},
+                    "ignore_case": {"type": "boolean", "description": "Case-insensitive search (default false).", "default": False},
+                    "max_results": {"type": "integer", "description": "Maximum matches to return (default 40, max 100).", "default": 40},
+                },
+                "required": ["symbol"],
+            },
+        },
+        {
+            "name": "git_history",
+            "description": (
+                "Inspect `git log` commit history and/or `git blame` for a source file (optionally scoped to "
+                "`start_line`..`end_line`) to trace when a method changed or debug regressions."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string", "description": "Absolute or relative path to the file."},
+                    "mode": {"type": "string", "enum": ["log", "blame", "both"], "description": "Git output mode (default 'log').", "default": "log"},
+                    "max_commits": {"type": "integer", "description": "Max commits for log mode (default 10, max 30).", "default": 10},
+                    "start_line": {"type": "integer", "description": "Optional start line for git blame."},
+                    "end_line": {"type": "integer", "description": "Optional end line for git blame."},
+                    "source_id": {"type": "string", "description": "Optional configured source_id hint."},
+                },
+                "required": ["path"],
+            },
+        },
+        {
+            "name": "list_symbols_in_file",
+            "description": (
+                "List classes, interfaces, AIDL declarations, methods/functions, and field type dependencies "
+                "in a file with line numbers — fast token-saving outline before reading full code."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "path": {"type": "string", "description": "Absolute or relative path to the source file."},
+                    "source_id": {"type": "string", "description": "Optional configured source_id hint."},
+                },
+                "required": ["path"],
+            },
+        },
+        {
+            "name": "search_by_error",
+            "description": (
+                "Locate the source code producing a logcat or error message (e.g. `onVolumeAdjustment: no valid volume group`) "
+                "and return matching file:line locations with surrounding code context (falls back to VectorDB if formatted)."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "error_message": {"type": "string", "description": "Raw logcat line or error/log message string."},
+                    "source_id": {"type": "string", "description": "Optional configured source_id filter."},
+                    "path": {"type": "string", "description": "Optional subfolder/file scope."},
+                    "context_lines": {"type": "integer", "description": "Context lines before & after each match (default 6).", "default": 6},
+                },
+                "required": ["error_message"],
+            },
+        },
+    ])
     return tools
 
 
@@ -700,6 +792,16 @@ def handle_mcp_request(request: Dict[str, Any]) -> Optional[Dict[str, Any]]:
                 text = _exec_save_knowledge(args)
             elif tool_name == "query_code_graph":
                 text = _exec_query_code_graph(args)
+            elif tool_name in ("read_file_chunk", "find_references", "git_history", "list_symbols_in_file", "search_by_error"):
+                from . import mcp_code_tools as _mct
+                _dispatch = {
+                    "read_file_chunk": _mct.exec_read_file_chunk,
+                    "find_references": _mct.exec_find_references,
+                    "git_history": _mct.exec_git_history,
+                    "list_symbols_in_file": _mct.exec_list_symbols_in_file,
+                    "search_by_error": _mct.exec_search_by_error,
+                }
+                text = _dispatch[tool_name](args)
             else:
                 return {
                     "jsonrpc": "2.0",
