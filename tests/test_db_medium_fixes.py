@@ -160,6 +160,38 @@ class TestDBMediumFixes(unittest.TestCase):
             q14 = cg.query_code_graph("AudioV14", project="aosp_aaos", aosp_version="a14", base_dir=base)
             self.assertTrue(any(d["kind"] == "class" and d["name"] == "AudioV14" for d in q14["definitions"]))
 
+    def test_code_graph_unreadable_folder_walk_error_does_not_delete_existing_files(self):
+        """If os.walk hits PermissionError on a subfolder, existing graph data in that folder must NOT be deleted."""
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "src"
+            sub = src / "locked_sub"
+            sub.mkdir(parents=True)
+            (src / "Ok.java").write_text("public class Ok { void okFn() {} }\n", encoding="utf-8")
+            (sub / "Secret.java").write_text("public class Secret { void secretFn() {} }\n", encoding="utf-8")
+            dbp = Path(tmp) / "shards" / "aosp_aaos__a15" / "code_graph.db"
+
+            # 1. Full clean index -> 2 files
+            r1 = cg.index_directory_to_code_graph(src, dbp)
+            self.assertEqual(r1["files"], 2)
+
+            # 2. Simulate PermissionError on `locked_sub` during os.walk (only root Ok.java yielded)
+            def fake_walk(top, onerror=None):
+                if onerror is not None:
+                    onerror(PermissionError(13, "Permission denied", str(sub)))
+                yield str(top), [], ["Ok.java"]
+
+            with mock.patch("web.ai.db.code_graph_indexer.os.walk", side_effect=fake_walk):
+                r2 = cg.index_directory_to_code_graph(src, dbp)
+
+            self.assertTrue(r2["ok"])
+            self.assertEqual(r2["deleted"], 0)
+            self.assertEqual(r2["files"], 2)
+            self.assertTrue(r2["scan_errors"])
+            self.assertIn("scan/read error", r2.get("warning", ""))
+            # Secret.java is still intact in the graph
+            qs = cg.query_code_graph("secretFn", db_path=dbp)
+            self.assertTrue(any(d["name"] == "secretFn" for d in qs["definitions"]))
+
 
 if __name__ == "__main__":
     unittest.main()

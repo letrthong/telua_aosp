@@ -13,9 +13,20 @@ from .code_graph_common import CODE_GRAPH_EXTENSIONS, _SKIP_DIR_NAMES, _cg_logge
 from .code_graph_schema import _init_schema
 
 
-def _iter_code_files(root_dir: Path, max_files: int = 15000) -> Iterable[Tuple[str, Path, float, int]]:
+def _iter_code_files(
+    root_dir: Path,
+    max_files: int = 15000,
+    scan_errors: Optional[List[str]] = None,
+) -> Iterable[Tuple[str, Path, float, int]]:
     count = 0
-    for dirpath, dirnames, filenames in os.walk(root_dir):
+
+    def _on_walk_error(exc: OSError) -> None:
+        msg = f"walk error: {exc}"
+        _cg_logger().warning("[Telua CodeGraph] SCAN_ERROR %s", msg)
+        if scan_errors is not None:
+            scan_errors.append(msg)
+
+    for dirpath, dirnames, filenames in os.walk(root_dir, onerror=_on_walk_error):
         dirnames[:] = sorted(d for d in dirnames if d not in _SKIP_DIR_NAMES and not d.startswith("."))
         for fn in sorted(filenames):
             p = Path(dirpath) / fn
@@ -23,7 +34,11 @@ def _iter_code_files(root_dir: Path, max_files: int = 15000) -> Iterable[Tuple[s
                 continue
             try:
                 st = p.stat()
-            except OSError:
+            except OSError as exc:
+                msg = f"stat error ({p}): {exc}"
+                _cg_logger().warning("[Telua CodeGraph] SCAN_ERROR %s", msg)
+                if scan_errors is not None:
+                    scan_errors.append(msg)
                 continue
             if st.st_size > 1_500_000:
                 continue
@@ -103,9 +118,12 @@ def index_directory_to_code_graph(
         pending_ops = 0
         truncated = False
         scan_count = 0
+        scan_errors: List[str] = []
         extract_fn = _resolve_extractor()
 
-        for _sub_rel, full_p, mtime, size in _iter_code_files(scan_root, max_files=max_files + 1):
+        for _sub_rel, full_p, mtime, size in _iter_code_files(
+            scan_root, max_files=max_files + 1, scan_errors=scan_errors
+        ):
             scan_count += 1
             if scan_count > max_files:
                 truncated = True
@@ -124,7 +142,10 @@ def index_directory_to_code_graph(
 
             try:
                 raw_bytes = full_p.read_bytes()
-            except OSError:
+            except OSError as exc:
+                msg = f"read error ({full_p}): {exc}"
+                _cg_logger().warning("[Telua CodeGraph] SCAN_ERROR %s", msg)
+                scan_errors.append(msg)
                 continue
             sha = hashlib.sha256(raw_bytes).hexdigest()
             if prev and prev[2] == sha:
@@ -185,12 +206,21 @@ def index_directory_to_code_graph(
                 conn.commit()
                 pending_ops = 0
 
-        # When truncated by `max_files`, `seen_paths` is incomplete — only delete files
-        # that were genuinely removed from disk so existing graph data is never wiped.
-        removed = [
-            p for p in existing_files.keys()
-            if p not in seen_paths and (not truncated or not (root / p).is_file())
-        ]
+        # When truncated by `max_files` OR when any walk/stat/read error occurred,
+        # `seen_paths` is incomplete — only delete files we can positively confirm
+        # no longer exist on disk, so unreadable folders never wipe existing graph data.
+        incomplete_scan = truncated or bool(scan_errors)
+        removed: List[str] = []
+        for p in existing_files.keys():
+            if p in seen_paths:
+                continue
+            if incomplete_scan:
+                try:
+                    if (root / p).exists():
+                        continue
+                except OSError:
+                    continue
+            removed.append(p)
         if removed:
             for rpath in removed:
                 conn.execute("DELETE FROM edges WHERE source_id=? AND file=?", (sid, rpath))
@@ -211,12 +241,20 @@ def index_directory_to_code_graph(
             "nodes": tot_nodes,
             "edges": tot_edges,
             "truncated": truncated,
+            "scan_errors": scan_errors[:10],
             "elapsed_ms": int((time.monotonic() - t0) * 1000),
         }
+        warn_parts: List[str] = []
         if truncated:
-            res_out["warning"] = (
+            warn_parts.append(
                 f"Code Graph hit max_files limit ({max_files}) in '{root}'; remaining files were skipped."
             )
+        if scan_errors:
+            warn_parts.append(
+                f"Code Graph encountered {len(scan_errors)} scan/read error(s) (preserving unseen files)."
+            )
+        if warn_parts:
+            res_out["warning"] = " ".join(warn_parts)
         return res_out
     except Exception as exc:
         _cg_logger().error("[Telua CodeGraph] INDEX_ERROR db=%s err=%s", db_path, exc, exc_info=True)
