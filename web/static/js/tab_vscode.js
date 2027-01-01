@@ -6019,7 +6019,8 @@ function vscodeWireFindAndPaletteEvents() {
   $("#btn-vsc-cg-query")?.addEventListener("click", () => queryVscodeCodeGraphModal(true));
   $("#btn-vsc-cg-mermaid")?.addEventListener("click", () => toggleVscodeCodeGraphMermaid());
   $("#vsc-cg-mmd-kind")?.addEventListener("change", (e) => {
-    _vscCgMmdKind = e.target.value === "sequence" ? "sequence" : "flowchart";
+    const v = e.target.value;
+    _vscCgMmdKind = (v === "sequence" || v === "class") ? v : "flowchart";
     _vscCgShowMermaid = true;
     if (_vscCgLastRes) _renderVscodeCodeGraphTree(_vscCgLastRes);
   });
@@ -6957,6 +6958,10 @@ function backVscodeCodeGraphModal() {
 
 function toggleVscodeCodeGraphMermaid() {
   _vscCgShowMermaid = !_vscCgShowMermaid;
+  if (_vscCgShowMermaid) {
+    const v = $("#vsc-cg-mmd-kind")?.value;
+    if (v === "sequence" || v === "class" || v === "flowchart") _vscCgMmdKind = v;
+  }
   if (_vscCgLastRes) _renderVscodeCodeGraphTree(_vscCgLastRes);
 }
 
@@ -7062,6 +7067,25 @@ function _renderVscodeCodeGraphTree(res) {
         return clean;
       };
 
+      const _seqParticipant = (sym, fallbackOwner = "") => {
+        const raw = String(sym || "").trim();
+        if (!raw) return fallbackOwner || "Unknown";
+        const noFile = raw.includes("::") ? raw.split("::").pop() : raw;
+        if (noFile.includes(".")) {
+          const parts = noFile.split(".").filter(Boolean);
+          if (parts.length >= 2) {
+            const owners = parts.slice(0, -1);
+            const pascal = [...owners].reverse().find((p) => /^[A-Z]/.test(p));
+            return pascal || owners[owners.length - 1];
+          }
+        }
+        // Unqualified lowercase call (e.g. clampGain, applyGain) is a same-class self-call, not a separate class
+        if (/^[a-z_]/.test(noFile) && fallbackOwner) {
+          return fallbackOwner;
+        }
+        return noFile;
+      };
+
       const _buildSeqBlock = (edges, emptyNote) => {
         const seqLines = ["sequenceDiagram", "    autonumber"];
         const pMap = new Map();
@@ -7075,22 +7099,29 @@ function _renderVscodeCodeGraphTree(res) {
           }
           return pMap.get(clean);
         };
-        const sorted = [...edges].sort((a, b) => (a.hop - b.hop) || (a.line - b.line));
-        sorted.forEach((e) => { getPid(e.src); getPid(e.dst); });
+        const rootOwner = _seqParticipant(res.symbol, res.symbol);
+        const sorted = [...edges]
+          .sort((a, b) => (a.hop - b.hop) || (a.line - b.line))
+          .map((e) => {
+            const srcP = _seqParticipant(e.src, rootOwner);
+            const dstP = _seqParticipant(e.dst, srcP);
+            return { ...e, srcP, dstP };
+          });
+        sorted.forEach((e) => { getPid(e.srcP); getPid(e.dstP); });
         pOrder.forEach(([pid, lbl]) => {
           seqLines.push(`    participant ${pid} as ${wrapSeqParticipant(lbl)}`);
         });
         const seenSeq = new Set();
         sorted.forEach((e) => {
-          const sPid = getPid(e.src);
-          const dPid = getPid(e.dst);
+          const sPid = getPid(e.srcP);
+          const dPid = getPid(e.dstP);
           const k = `${sPid}->${dPid}:${e.msg}`;
           if (seenSeq.has(k)) return;
           seenSeq.add(k);
           seqLines.push(`    ${sPid}->>${dPid}: ${escSeqMsg(e.msg)}`);
         });
         if (sorted.length === 0) {
-          const rPid = getPid(res.symbol);
+          const rPid = getPid(rootOwner);
           seqLines.push(`    Note over ${rPid}: ${emptyNote}`);
         }
         return seqLines.join("\n");
@@ -7162,6 +7193,11 @@ function _renderVscodeCodeGraphTree(res) {
           if (cid && !methodsByClass.has(cid)) methodsByClass.set(cid, new Set());
         }
       });
+      const members = Array.isArray(res.members) ? res.members : [];
+      members.forEach((m) => {
+        const owner = (m.qname && m.qname.includes(".")) ? m.qname.split(".")[0] : res.symbol;
+        if (m.name) addMethod(owner, `${m.name}()`);
+      });
       // Also populate methods from qualified callers/callees (e.g. VehicleAudioHal.initialize)
       const harvestQualified = (sym) => {
         const raw = String(sym || "").trim();
@@ -7200,7 +7236,7 @@ function _renderVscodeCodeGraphTree(res) {
         else addRel(baseClean, "<|..", m.sub, "implements");
       });
       typeUsages.slice(0, 16).forEach((t) => {
-        addRel(t.owner || res.symbol, "-->", t.type || t.dst || t.base, "uses");
+        addRel(t.sub || t.owner || res.symbol, "-->", t.base || t.type || t.dst, "uses");
       });
       const isClassLike = (sym) => {
         const s = String(sym || "").trim();

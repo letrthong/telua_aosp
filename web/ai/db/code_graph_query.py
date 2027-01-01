@@ -104,12 +104,14 @@ def query_code_graph(
         }
 
     definitions: List[Dict[str, Any]] = []
+    members: List[Dict[str, Any]] = []
     callers: List[Dict[str, Any]] = []
     callees: List[Dict[str, Any]] = []
     impls: List[Dict[str, Any]] = []
     type_usages: List[Dict[str, Any]] = []
 
     seen_def: Set[Tuple[str, int, str]] = set()
+    seen_member: Set[Tuple[str, str]] = set()
     seen_caller: Set[Tuple[str, int, str]] = set()
     seen_callee: Set[Tuple[str, int, str]] = set()
     seen_impl: Set[Tuple[str, int, str]] = set()
@@ -185,11 +187,15 @@ def query_code_graph(
                     })
 
             # Roll up member methods when querying a class/interface/aidl
+            # (also include PascalCase short_sym in case file_hint pointed to .cpp while class is in .h)
+            if not class_names and short_sym and short_sym[0].isupper():
+                class_names.append(short_sym)
             member_targets: List[Tuple[str, str]] = []
             for cname in list(dict.fromkeys(class_names))[:5]:
                 m_rows = conn.execute(
-                    f"SELECT id, qname, file FROM nodes WHERE kind IN ('method', 'function') AND qname LIKE ?{file_clause} LIMIT 30",
-                    (f"{cname}.%", *file_params),
+                    "SELECT id, source_id, name, qname, kind, file, line, sig FROM nodes "
+                    "WHERE kind IN ('method', 'function') AND qname LIKE ? LIMIT 30",
+                    (f"{cname}.%",),
                 ).fetchall()
                 for mr in m_rows:
                     mid = int(mr["id"])
@@ -197,6 +203,19 @@ def query_code_graph(
                         matched_ids.append(mid)
                     if mr["qname"]:
                         member_targets.append((str(mr["qname"]), str(mr["file"] or "")))
+                        mk = (shard_key, str(mr["qname"]))
+                        if mk not in seen_member:
+                            seen_member.add(mk)
+                            members.append({
+                                "shard": shard_key,
+                                "name": mr["name"],
+                                "qname": mr["qname"],
+                                "kind": mr["kind"],
+                                "file": mr["file"],
+                                "abs_path": _abs_for(mr["source_id"], mr["file"]),
+                                "line": int(mr["line"]),
+                                "sig": mr["sig"],
+                            })
 
             # 2. Callers
             if dir_mode in ("callers", "both"):
@@ -422,6 +441,7 @@ def query_code_graph(
         "symbol": sym,
         "shards_searched": shard_keys,
         "definitions": definitions[:cap],
+        "members": members[:cap],
         "callers": callers[:cap],
         "callees": callees[:cap],
         "impls": impls[:cap],

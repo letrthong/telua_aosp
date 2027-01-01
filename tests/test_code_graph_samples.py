@@ -176,6 +176,26 @@ class TestCodeGraphSamples(unittest.TestCase):
             f"Expected VehicleAudioHal.setMuted caller in {vhal_callers}",
         )
 
+        # Query VhalPropertyClient class with .cpp file_hint -> must still return .h/.cpp members & USES_TYPE
+        q_vhal_cls = cg.query_code_graph(
+            "VhalPropertyClient",
+            db_path=self.db_path,
+            file_hint="cpp/VhalPropertyClient.cpp",
+            direction="both",
+            depth=2,
+        )
+        self.assertTrue(q_vhal_cls["ok"])
+        member_names = {m["name"] for m in q_vhal_cls.get("members", [])}
+        for expected in ("connect", "writeAudioGain", "readZoneState", "isConnected"):
+            self.assertIn(expected, member_names, f"Expected member '{expected}' in {member_names}")
+        type_pairs = {(t["sub"], t["base"]) for t in q_vhal_cls.get("type_usages", [])}
+        self.assertIn(("VehicleAudioHal", "VhalPropertyClient"), type_pairs)
+
+        # Regression guard: #vsc-cg-mmd-kind change listener must preserve "class" mode
+        repo_root = Path(__file__).resolve().parents[1]
+        vscode_js = (repo_root / "web" / "static" / "js" / "tab_vscode.js").read_text(encoding="utf-8")
+        self.assertIn('_vscCgMmdKind = (v === "sequence" || v === "class") ? v : "flowchart"', vscode_js)
+
     def test_subfolder_reindex_preserves_sibling_language_files(self):
         with tempfile.TemporaryDirectory() as td:
             db_path = Path(td) / "code_graph.db"
