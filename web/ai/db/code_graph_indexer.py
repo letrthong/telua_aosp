@@ -230,8 +230,29 @@ def _index_directory_locked(
                 continue
 
             text = raw_bytes.decode("utf-8", errors="replace")
+            extra_ft: Optional[Dict[str, str]] = None
+            if full_p.suffix.lower() in (".cpp", ".cc", ".cxx", ".c"):
+                from .code_graph_extract import (
+                    extract_cpp_header_field_types,
+                    extract_file_graph as _default_extract_file_graph,
+                )
+                if extract_fn is _default_extract_file_graph:
+                    for hdr_ext in (".h", ".hpp"):
+                        hdr_p = full_p.with_suffix(hdr_ext)
+                        try:
+                            if hdr_p.is_file() and hdr_p.stat().st_size <= 256 * 1024:
+                                extra_ft = extract_cpp_header_field_types(
+                                    hdr_p.read_bytes().decode("utf-8", errors="replace")
+                                )
+                                break
+                        except OSError:
+                            pass
             try:
-                nodes, edges = extract_fn(rel, text)
+                nodes, edges = (
+                    extract_fn(rel, text, extra_field_types=extra_ft)
+                    if extra_ft
+                    else extract_fn(rel, text)
+                )
             except Exception as parse_exc:
                 _cg_logger().error("[Telua CodeGraph] PARSE_ERROR file=%s err=%s", rel, parse_exc, exc_info=True)
                 # Record file metadata so an unchanged unparseable file is not re-parsed on every sync

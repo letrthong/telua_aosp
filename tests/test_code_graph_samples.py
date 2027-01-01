@@ -266,6 +266,12 @@ class TestCodeGraphSamples(unittest.TestCase):
         self.assertIn(("EXTENDS", "OrderApiController", "BaseController"), svc_impls)
         self.assertIn(("IMPLEMENTS", "SqlOrderRepository", "OrderRepository"), svc_impls)
 
+        # 4. Polymorphic callers: querying SqlOrderRepository finds OrderService calling OrderRepository.*
+        q_sql_repo = cg.query_code_graph("SqlOrderRepository", db_path=self.db_path, depth=2)
+        sql_callers = {c["caller"] for c in q_sql_repo["callers"]}
+        self.assertIn("OrderService.createOrder", sql_callers)
+        self.assertIn("OrderService.cancelOrder", sql_callers)
+
     def test_cpp_telemetry_5class_inheritance_and_multihop_flow(self):
         # Query TelemetryCollector (depth=2) -> must surface USES_TYPE (SpeedSensor, ITelemetrySink),
         # 2-hop C++ inheritance (BaseSensor <|-- SpeedSensor, ITelemetrySink <|-- CanBusTelemetrySink),
@@ -285,17 +291,17 @@ class TestCodeGraphSamples(unittest.TestCase):
         self.assertIn("validateReading", member_names)
 
         callee_names = {c["callee"] for c in q_col["callees"]}
-        for expected in ("readSpeedKmh", "validateReading", "writeMetric", "flush"):
-            self.assertTrue(
-                any(name.endswith(expected) for name in callee_names),
-                f"Expected C++ callee '{expected}' in {callee_names}",
-            )
+        for expected in ("SpeedSensor.readSpeedKmh", "validateReading", "ITelemetrySink.writeMetric", "ITelemetrySink.flush"):
+            self.assertIn(expected, callee_names, f"Expected resolved C++ callee '{expected}' in {callee_names}")
 
-        # Symmetrical 2-hop: querying CanBusTelemetrySink -> ITelemetrySink also surfaces TelemetryCollector uses ITelemetrySink
+        # Symmetrical 2-hop + polymorphic callers: querying CanBusTelemetrySink -> ITelemetrySink
+        # also surfaces TelemetryCollector uses ITelemetrySink AND TelemetryCollector.collectAndPublish caller
         q_sink = cg.query_code_graph("CanBusTelemetrySink", db_path=self.db_path, depth=2)
         self.assertTrue(q_sink["ok"])
         sink_uses = {(t["sub"], t["base"]) for t in q_sink["type_usages"]}
         self.assertIn(("TelemetryCollector", "ITelemetrySink"), sink_uses)
+        sink_callers = {c["caller"] for c in q_sink["callers"]}
+        self.assertIn("TelemetryCollector.collectAndPublish", sink_callers)
 
 
 class TestCodeGraphParserConfigAndTreeSitterFallback(unittest.TestCase):

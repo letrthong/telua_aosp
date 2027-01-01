@@ -219,6 +219,24 @@ def query_code_graph(
 
             # 2. Callers
             if dir_mode in ("callers", "both"):
+                base_types_cache: Dict[str, Set[str]] = {}
+
+                def _get_base_types(cls_name: str) -> Set[str]:
+                    if cls_name in base_types_cache:
+                        return base_types_cache[cls_name]
+                    b_rows = conn.execute(
+                        "SELECT e.dst_name FROM edges e JOIN nodes n ON e.src_id = n.id "
+                        "WHERE e.kind IN ('EXTENDS', 'IMPLEMENTS', 'AIDL_IMPL') AND n.name = ? LIMIT 10",
+                        (cls_name,),
+                    ).fetchall()
+                    bases = {
+                        str(r["dst_name"] or "").replace(".Stub", "").strip()
+                        for r in b_rows
+                        if r["dst_name"]
+                    }
+                    base_types_cache[cls_name] = bases
+                    return bases
+
                 frontier: List[Tuple[str, str]] = []
                 if matched_files:
                     for mf in matched_files[:5]:
@@ -254,12 +272,23 @@ def query_code_graph(
                             dst_val = str(cr["dst_name"] or "")
                             if "." in tgt:
                                 owner_cls = tgt.split(".", 1)[0]
+                                base_types = _get_base_types(owner_cls) if (owner_cls and owner_cls[0].isupper()) else set()
                                 if "." in dst_val:
                                     dst_owner = dst_val.split(".", 1)[0]
-                                    if dst_owner and dst_owner[0].isupper() and dst_owner != owner_cls and not dst_val.endswith(f".{tgt}"):
+                                    if (
+                                        dst_owner
+                                        and dst_owner[0].isupper()
+                                        and dst_owner != owner_cls
+                                        and dst_owner not in base_types
+                                        and not dst_val.endswith(f".{tgt}")
+                                    ):
                                         continue
                                 same_file = bool(tgt_file) and (cr["file"] == tgt_file or (fhint and fhint in str(cr["file"] or "")))
-                                qual_match = dst_val.startswith(f"{owner_cls}.") or dst_val.endswith(f".{tgt}")
+                                qual_match = (
+                                    dst_val.startswith(f"{owner_cls}.")
+                                    or dst_val.endswith(f".{tgt}")
+                                    or any(dst_val.startswith(f"{bt}.") for bt in base_types)
+                                )
                                 if not (same_file or qual_match):
                                     if tgt_short.lower() in _GENERIC_METHOD_NAMES:
                                         continue
@@ -412,6 +441,39 @@ def query_code_graph(
                         if ik not in seen_impl:
                             seen_impl.add(ik)
                             impls.append({
+                                "shard": shard_key,
+                                "kind": ir["kind"],
+                                "sub": ir["sub_name"] or ir["file"],
+                                "base": ir["dst_name"],
+                                "file": ir["file"],
+                                "abs_path": abs_p,
+                                "line": int(ir["line"]),
+                            })
+
+            # 4c. Symmetrically at depth >= 2, pull USES_TYPE for base/sub classes in impls
+            # (e.g. querying CanBusTelemetrySink -> ITelemetrySink also surfaces TelemetryCollector --> ITelemetrySink : uses)
+            if max_depth >= 2 and impls:
+                impl_classes: List[str] = []
+                for im in impls:
+                    for cand in (im.get("base"), im.get("sub")):
+                        c = str(cand or "").replace(".Stub", "").strip()
+                        if c and c != short_sym and c[0].isupper() and c not in impl_classes:
+                            impl_classes.append(c)
+                if impl_classes:
+                    ib = impl_classes[:10]
+                    ph = ",".join("?" for _ in ib)
+                    u_rows = conn.execute(
+                        "SELECT e.source_id, e.kind, e.dst_name, e.file, e.line, n.name AS sub_name, n.qname AS sub_qname "
+                        "FROM edges e LEFT JOIN nodes n ON e.src_id = n.id "
+                        f"WHERE e.kind = 'USES_TYPE' AND (e.dst_name IN ({ph}) OR n.name IN ({ph})) LIMIT ?",
+                        (*ib, *ib, cap),
+                    ).fetchall()
+                    for ir in u_rows:
+                        abs_p = _abs_for(ir["source_id"], ir["file"])
+                        ik = (abs_p or ir["file"], int(ir["line"]), f"{ir['sub_name']}->{ir['dst_name']}")
+                        if ik not in seen_impl:
+                            seen_impl.add(ik)
+                            type_usages.append({
                                 "shard": shard_key,
                                 "kind": ir["kind"],
                                 "sub": ir["sub_name"] or ir["file"],

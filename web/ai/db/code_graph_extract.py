@@ -142,8 +142,44 @@ def _extract_python_graph(
     return nodes, edges
 
 
+def extract_cpp_header_field_types(text: str) -> Dict[str, str]:
+    """Extract C++ member field name -> core class type mappings from a paired .h/.hpp header."""
+    out: Dict[str, str] = {}
+    if not text:
+        return out
+    masked = mask_source(text, ".h")
+    decls = scan_declarations(masked, ".h")
+    class_stack: List[Tuple[str, int, int]] = []
+    for decl in decls:
+        while class_stack and decl.depth <= class_stack[-1][1]:
+            class_stack.pop()
+        ln_text = decl.text.strip()
+        if not ln_text:
+            continue
+        stmt = f"{ln_text} {{" if decl.has_body else (f"{ln_text};" if decl.terminator == ";" else ln_text)
+        if decl.has_body:
+            m_ccls = _CPP_CLASS_RE.match(stmt)
+            if m_ccls:
+                class_stack.append((m_ccls.group(2), decl.depth, max(decl.line, decl.end_line)))
+            continue
+        if class_stack and not ln_text.startswith(("return ", "using ", "typedef ", "friend ")):
+            m_cfld = _CPP_FIELD_RE.match(stmt)
+            if m_cfld:
+                raw_t, fname = m_cfld.group(1).strip(), m_cfld.group(2).strip()
+                m_inner = _CPP_WRAPPER_TYPE_RE.search(raw_t)
+                core_t = m_inner.group(1).split(",")[0].strip() if m_inner else raw_t
+                core_t = re.sub(r"\b(?:const|volatile|struct|class)\b", "", core_t).strip().rstrip("*&").strip()
+                ftype = core_t.split("::")[-1].strip()
+                if ftype and ftype not in _PRIMITIVE_TYPES and ftype[0].isupper() and fname not in _CONTROL_KEYWORDS:
+                    out[fname] = ftype
+    return out
+
+
 def _extract_brace_lang_graph(
-    rel_path: str, text: str, ext: str
+    rel_path: str,
+    text: str,
+    ext: str,
+    extra_field_types: Optional[Dict[str, str]] = None,
 ) -> Tuple[List[Tuple[str, str, str, str, int, int, str]], List[Tuple[str, str, str, str, int]]]:
     """Scanner-backed structural extractor for Java, Kotlin, AIDL, C/C++, and JS/TS.
 
@@ -165,7 +201,7 @@ def _extract_brace_lang_graph(
 
     class_stack: List[Tuple[str, int, int]] = []
     method_stack: List[Tuple[str, int, int, Dict[str, str]]] = []
-    field_types: Dict[str, str] = {}
+    field_types: Dict[str, str] = dict(extra_field_types or {})
 
     def _parse_param_types(params_str: str) -> Dict[str, str]:
         out: Dict[str, str] = {}
@@ -390,7 +426,10 @@ def _extract_brace_lang_graph(
 
 
 def extract_file_graph(
-    rel_path: str, text: str, parser_mode: str = ""
+    rel_path: str,
+    text: str,
+    parser_mode: str = "",
+    extra_field_types: Optional[Dict[str, str]] = None,
 ) -> Tuple[List[Tuple[str, str, str, str, int, int, str]], List[Tuple[str, str, str, str, int]]]:
     """Extract (nodes, edges) from a single source file.
 
@@ -418,4 +457,4 @@ def extract_file_graph(
     ext = Path(rel_path).suffix.lower()
     if ext == ".py":
         return _extract_python_graph(rel_path, text)
-    return _extract_brace_lang_graph(rel_path, text, ext)
+    return _extract_brace_lang_graph(rel_path, text, ext, extra_field_types=extra_field_types)
