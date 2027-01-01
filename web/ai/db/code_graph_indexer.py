@@ -157,7 +157,7 @@ def index_directory_to_code_graph(
                 fallback_id = fallback_id or node_id
                 qname_to_spans.setdefault(qname, []).append((ln, end_ln, node_id))
 
-            edge_rows: List[Tuple[str, int, str, str, str, int]] = []
+            edge_rows: List[Tuple[str, int, str, str, str, str, int]] = []
             for src_qname, dst_name, ekind, fpath, ln in edges:
                 spans = qname_to_spans.get(src_qname, [])
                 containing = [s for s in spans if s[0] <= ln <= s[1]]
@@ -166,10 +166,11 @@ def index_directory_to_code_graph(
                 else:
                     src_id = spans[-1][2] if spans else fallback_id
                 if src_id:
-                    edge_rows.append((sid, src_id, dst_name, ekind, fpath, ln))
+                    dst_short = str(dst_name or "").split(".")[-1].split("::")[-1]
+                    edge_rows.append((sid, src_id, dst_name, dst_short, ekind, fpath, ln))
             if edge_rows:
                 conn.executemany(
-                    "INSERT INTO edges (source_id, src_id, dst_name, kind, file, line) VALUES (?, ?, ?, ?, ?, ?)",
+                    "INSERT INTO edges (source_id, src_id, dst_name, dst_short, kind, file, line) VALUES (?, ?, ?, ?, ?, ?, ?)",
                     edge_rows,
                 )
 

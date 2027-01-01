@@ -748,6 +748,36 @@ class TestCodeGraphScannerOverloads(unittest.TestCase):
                 self.assertTrue(any(d["file"] == "sub/C.java" for d in qc["definitions"]))
                 self.assertEqual(qd["definitions"], [])
 
+    def test_callers_query_uses_sqlite_index_no_full_scan(self):
+        """Callers SQL must use idx_edges_dst_short / idx_edges_dst instead of scanning edges."""
+        import sqlite3
+
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td) / "src"
+            src.mkdir()
+            (src / "Svc.java").write_text(
+                "public class Svc { void a() { b(); } void b() {} }\n", encoding="utf-8"
+            )
+            dbp = Path(td) / "shards" / "aosp_aaos__v1" / "code_graph.db"
+            cg.index_directory_to_code_graph(src, dbp)
+
+            conn = sqlite3.connect(str(dbp))
+            try:
+                plan_rows = conn.execute(
+                    "EXPLAIN QUERY PLAN "
+                    "SELECT e.dst_name FROM edges e "
+                    "WHERE e.kind = 'CALLS' AND ("
+                    "  e.dst_short = ? OR e.dst_name = ? OR (e.dst_name >= ? AND e.dst_name < ?)"
+                    ") LIMIT 35",
+                    ("b", "Svc.b", "Svc.b.", "Svc.b/"),
+                ).fetchall()
+                plan_txt = "\n".join(str(r) for r in plan_rows)
+                self.assertIn("USING INDEX", plan_txt)
+                self.assertNotIn("SCAN e", plan_txt)
+                self.assertNotIn("SCAN edges", plan_txt)
+            finally:
+                conn.close()
+
 
 if __name__ == "__main__":
     unittest.main()

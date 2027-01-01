@@ -209,13 +209,19 @@ def query_code_graph(
                         if fkey in visited_targets:
                             continue
                         visited_targets.add(fkey)
-                        tgt_short = tgt.split(".")[-1]
+                        tgt_short = tgt.split(".")[-1].split("::")[-1]
+                        # Use indexed lookups on idx_edges_dst_short(kind, dst_short) and idx_edges_dst(dst_name)
+                        # instead of leading-wildcard `LIKE '%.name'` (which forces a full table scan).
                         c_rows = conn.execute(
                             "SELECT e.source_id, e.kind, e.file, e.line, e.dst_name, n.name AS caller_name, "
                             "n.qname AS caller_qname, n.kind AS caller_kind "
                             "FROM edges e LEFT JOIN nodes n ON e.src_id = n.id "
-                            "WHERE e.kind = 'CALLS' AND (e.dst_name = ? OR e.dst_name = ? OR e.dst_name LIKE ? OR e.dst_name LIKE ?) LIMIT ?",
-                            (tgt, tgt_short, f"%.{tgt_short}", f"{tgt}.%", cap),
+                            "WHERE e.kind = 'CALLS' AND ("
+                            "  e.dst_short = ? "
+                            "  OR e.dst_name = ? "
+                            "  OR (e.dst_name >= ? AND e.dst_name < ?)"
+                            ") LIMIT ?",
+                            (tgt_short, tgt, f"{tgt}.", f"{tgt}/", cap),
                         ).fetchall()
                         for cr in c_rows:
                             dst_val = str(cr["dst_name"] or "")

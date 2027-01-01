@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 
-_SCHEMA_VERSION = 7
+_SCHEMA_VERSION = 8
 
 
 def _init_schema(conn: sqlite3.Connection) -> None:
@@ -43,15 +43,17 @@ def _init_schema(conn: sqlite3.Connection) -> None:
             source_id TEXT NOT NULL DEFAULT '',
             src_id    INTEGER NOT NULL,
             dst_name  TEXT NOT NULL,
+            dst_short TEXT NOT NULL DEFAULT '',
             kind      TEXT NOT NULL,
             file      TEXT NOT NULL,
             line      INTEGER NOT NULL
         );
-        CREATE INDEX IF NOT EXISTS idx_nodes_name  ON nodes(name);
-        CREATE INDEX IF NOT EXISTS idx_nodes_qname ON nodes(qname);
-        CREATE INDEX IF NOT EXISTS idx_nodes_file  ON nodes(source_id, file);
-        CREATE INDEX IF NOT EXISTS idx_edges_src   ON edges(src_id);
-        CREATE INDEX IF NOT EXISTS idx_edges_dst   ON edges(dst_name);
-        CREATE INDEX IF NOT EXISTS idx_edges_file  ON edges(source_id, file);
+        CREATE INDEX IF NOT EXISTS idx_nodes_name      ON nodes(name);
+        CREATE INDEX IF NOT EXISTS idx_nodes_qname     ON nodes(qname);
+        CREATE INDEX IF NOT EXISTS idx_nodes_file      ON nodes(source_id, file);
+        CREATE INDEX IF NOT EXISTS idx_edges_src       ON edges(src_id);
+        CREATE INDEX IF NOT EXISTS idx_edges_dst       ON edges(dst_name);
+        CREATE INDEX IF NOT EXISTS idx_edges_dst_short ON edges(kind, dst_short);
+        CREATE INDEX IF NOT EXISTS idx_edges_file      ON edges(source_id, file);
         """
     )
