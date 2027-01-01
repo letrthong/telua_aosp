@@ -730,23 +730,33 @@ class TestDocsHardeningAndFidelity(unittest.TestCase):
             shutil.rmtree(td, ignore_errors=True)
 
     def test_raw_html_neutralized_and_fallback_escaped(self):
-        # #6: User-written `.. raw:: html` (top-level, indented, or multi-format) must not inject XSS
+        # Allow-list sanitizer must block ALL raw:: html variants, custom roles, event handlers, and dangerous URIs
         rst = (
             "Title\n=====\n\n"
             ".. raw:: html\n\n"
             "   <script>alert(1)</script>\n\n"
-            "* List item\n\n"
-            "  .. raw:: html\n\n"
+            "* .. raw:: html\n\n"
             "     <img src=x onerror=alert(2)>\n\n"
+            ".. |x| raw:: html\n\n"
+            "   <img src=x onerror=alert(3)>\n\n"
+            "|x|\n\n"
+            ".. role:: rh(raw)\n"
+            "   :format: html\n\n"
+            ":rh:`<img src=x onerror=alert(4)>`\n\n"
             ".. raw:: latex html\n\n"
-            "   <svg onload=alert(3)>\n\n"
-            "`click <javascript:alert(4)>`_\n"
+            "   <svg onload=alert(5)>\n\n"
+            "`click <javascript:alert(6)>`_\n\n"
+            "`data <data:text/html,hello>`_\n"
         )
         out = twd.rst_to_html(rst)
-        self.assertNotIn("<script>alert(1)</script>", out)
-        self.assertNotIn("<img src=x onerror=alert(2)>", out)
-        self.assertNotIn("<svg onload=alert(3)>", out)
-        self.assertNotIn("javascript:alert(4)", out)
+        soup = twd.BeautifulSoup(out, "html.parser")
+        self.assertEqual(soup.find_all(["script", "svg", "iframe", "object", "embed"]), [])
+        for tag in soup.find_all(True):
+            for attr, val in tag.attrs.items():
+                self.assertFalse(attr.lower().startswith("on"), f"Event handler leaked on <{tag.name}>: {attr}={val}")
+                if attr.lower() in ("href", "src"):
+                    sval = str(val).lower()
+                    self.assertFalse(sval.startswith(("javascript:", "vbscript:", "data:")), f"Unsafe URI on <{tag.name}>: {sval}")
 
         # Fallback when publish_parts is None must HTML-escape input
         from unittest.mock import patch

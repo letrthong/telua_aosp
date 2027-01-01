@@ -130,6 +130,69 @@ def _protect_rst_directives(rst_text: str) -> str:
     return rst_text
 
 
+_SAFE_HTML_TAGS = {
+    "p", "br", "hr", "div", "span", "section", "aside", "article", "main", "header", "footer",
+    "h1", "h2", "h3", "h4", "h5", "h6", "strong", "b", "em", "i", "u", "s", "del", "ins",
+    "sub", "sup", "small", "mark", "abbr", "cite", "code", "pre", "kbd", "samp", "var",
+    "blockquote", "ul", "ol", "li", "dl", "dt", "dd",
+    "table", "thead", "tbody", "tfoot", "tr", "th", "td", "colgroup", "col", "caption",
+    "figure", "figcaption", "a", "img", "button", "textarea", "input", "label",
+}
+_SAFE_HTML_ATTRS = {
+    "class", "id", "title", "contenteditable", "spellcheck", "placeholder",
+    "colspan", "rowspan", "scope", "width", "height", "loading", "alt",
+    "type", "value", "name", "readonly", "disabled", "start",
+    "data-mermaid", "data-plantuml", "data-toctree", "data-lang", "data-caption",
+    "href", "src", "style",
+}
+
+
+def _is_safe_url(url: str) -> bool:
+    u = str(url or "").strip()
+    if not u:
+        return True
+    # Strip ASCII control characters / whitespace that browsers ignore inside schemes
+    norm = re.sub(r"[\x00-\x20]+", "", u).lower()
+    if norm.startswith(("#", "/", "./", "../", "http://", "https://", "mailto:")):
+        return True
+    # Relative path with no scheme colon (or colon only after '/')
+    colon = norm.find(":")
+    slash = norm.find("/")
+    if colon == -1 or (slash != -1 and slash < colon):
+        return True
+    return False
+
+
+def _sanitize_rendered_html(html_str: str) -> str:
+    """Allow-list HTML sanitizer for rst_to_html output (closes all raw:: html / role / data: URI bypasses)."""
+    if not html_str or BeautifulSoup is None:
+        return html_str
+    soup = BeautifulSoup(html_str, "html.parser")
+    for tag in list(soup.find_all(True)):
+        name = (tag.name or "").lower()
+        if name not in _SAFE_HTML_TAGS:
+            tag.decompose()
+            continue
+        for attr in list(tag.attrs.keys()):
+            alow = attr.lower()
+            if alow not in _SAFE_HTML_ATTRS or alow.startswith("on"):
+                del tag.attrs[attr]
+                continue
+            val = tag.attrs.get(attr)
+            if alow in ("href", "src"):
+                sval = " ".join(val) if isinstance(val, list) else str(val or "")
+                if not _is_safe_url(sval):
+                    if alow == "href":
+                        tag.attrs[attr] = "#"
+                    else:
+                        del tag.attrs[attr]
+            elif alow == "style":
+                sval = " ".join(val) if isinstance(val, list) else str(val or "")
+                if re.search(r"url\s*\(|expression\s*\(|javascript:|vbscript:|behavior\s*:", sval, re.IGNORECASE):
+                    del tag.attrs[attr]
+    return str(soup)
+
+
 def rst_to_html(rst_text: str) -> str:
     """Convert reStructuredText (RST) to HTML using docutils."""
     if not rst_text or not rst_text.strip():
@@ -156,13 +219,7 @@ def rst_to_html(rst_text: str) -> str:
         # Remove outermost <main ...> and </main> if present to let Quill edit smoothly
         body = re.sub(r"^<main[^>]*>\s*", "", body, flags=re.IGNORECASE)
         body = re.sub(r"\s*</main>$", "", body, flags=re.IGNORECASE)
-        # Neutralize dangerous javascript:/vbscript:/data:text/html hrefs
-        body = re.sub(
-            r'''href\s*=\s*(["'])\s*(?:javascript|vbscript|data\s*:\s*text/html)\s*:.*?\1''',
-            'href="#"',
-            body,
-            flags=re.IGNORECASE,
-        )
+        body = _sanitize_rendered_html(body)
         return body or "<p></p>"
     except Exception as exc:
         return (

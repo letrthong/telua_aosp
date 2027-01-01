@@ -788,22 +788,35 @@ def api_docs_start():
             "        if 'If-None-Match' in self.headers:\n"
             "            del self.headers['If-None-Match']\n"
             "        return super().send_head()\n"
+            "    def log_message(self, format, *args):\n"
+            "        pass\n"
             "server = http.server.ThreadingHTTPServer(('127.0.0.1', port), NoCacheHandler)\n"
             "server.serve_forever()\n"
         )
-        proc = subprocess.Popen(
-            [sys.executable, "-c", server_script, str(port), str(html_dir)],
-            stdout=subprocess.DEVNULL,
-            stderr=subprocess.PIPE,
+        # Send stderr to a temp log file (never subprocess.PIPE, which deadlocks once the 64KB buffer fills)
+        err_log_tf = tempfile.NamedTemporaryFile(
+            mode="wb", prefix="telua_docs_srv_", suffix=".log", delete=False
         )
+        err_log_path = err_log_tf.name
+        try:
+            proc = subprocess.Popen(
+                [sys.executable, "-c", server_script, str(port), str(html_dir)],
+                stdout=subprocess.DEVNULL,
+                stderr=err_log_tf,
+            )
+        finally:
+            err_log_tf.close()
         # Verify the server actually bound the port and did not exit immediately (e.g. port busy)
         time.sleep(0.25)
         if proc.poll() is not None:
             err_msg = ""
             try:
-                if proc.stderr:
-                    err_msg = proc.stderr.read().decode("utf-8", errors="replace").strip()[-300:]
-            except Exception:
+                err_msg = Path(err_log_path).read_text(encoding="utf-8", errors="replace").strip()[-300:]
+            except OSError:
+                pass
+            try:
+                os.unlink(err_log_path)
+            except OSError:
                 pass
             return jsonify({
                 "ok": False,
