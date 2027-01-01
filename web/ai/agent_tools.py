@@ -989,10 +989,19 @@ except ImportError:
     from tools.aosp_jobs import _tool_trigger_aosp_job, _tool_read_aosp_job_log  # noqa: F401
 
 
+try:
+    from .tools.logcat_tools import _tool_read_logcat, _tool_watch_logcat, _tool_control_logcat  # noqa: F401
+except ImportError:
+    from tools.logcat_tools import _tool_read_logcat, _tool_watch_logcat, _tool_control_logcat  # noqa: F401
+
+
 TOOL_EXECUTORS = {
     "run_tel": _tool_run_tel,
     "trigger_aosp_job": lambda args: _tool_trigger_aosp_job(args),
     "read_aosp_job_log": lambda args: _tool_read_aosp_job_log(args),
+    "read_logcat": lambda args: _tool_read_logcat(args),
+    "watch_logcat": lambda args: _tool_watch_logcat(args),
+    "control_logcat": lambda args: _tool_control_logcat(args),
     "get_aosp_project_info": _tool_get_aosp_project_info,
     "get_sphinx_templates": _tool_get_sphinx_templates,
     "read_file": _tool_read_file,

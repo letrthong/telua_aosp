@@ -680,19 +680,36 @@ function _aiFormatAospCallbackPrompt(job) {
   return parts.join("\n");
 }
 
+function _aiFormatLogcatCallbackPrompt(w) {
+  const parts = [
+    `[Logcat Watch Callback] watch_id=${w.watch_id} | pattern="${w.pattern}" | device=${w.device || "(default)"}`,
+  ];
+  if (w.note) parts.push(`Watch note: ${w.note}`);
+  if (w.matched_line) parts.push(`\n--- Matched Line ---\n${w.matched_line}`);
+  const ctx = Array.isArray(w.context_lines) ? w.context_lines.slice(-40) : [];
+  if (ctx.length > 0) {
+    parts.push(`\n--- Surrounding Logcat Context (${ctx.length} lines) ---\n${ctx.join("\n")}`);
+  }
+  parts.push("\nHãy phân tích sự kiện Logcat vừa bắt được ở trên (có thể dùng read_logcat hoặc Code Graph để truy ngược code nếu cần).");
+  return parts.join("\n");
+}
+
 function _aiDispatchNextAospCallback() {
   if (_aiBusy || _aiPendingAospCallbacks.length === 0) return;
-  const nextJob = _aiPendingAospCallbacks.shift();
+  const item = _aiPendingAospCallbacks.shift();
   const input = $("#ai-input");
   if (!input) return;
-  input.value = _aiFormatAospCallbackPrompt(nextJob);
+  input.value = item._kind === "logcat"
+    ? _aiFormatLogcatCallbackPrompt(item)
+    : _aiFormatAospCallbackPrompt(item);
   aiSend();
 }
 
 window.aiHandleAospJobCallback = function (job) {
   if (!job || !job.job_id) return;
+  const item = { ...job, _kind: "aosp_job" };
   if (_aiBusy) {
-    _aiPendingAospCallbacks.push(job);
+    _aiPendingAospCallbacks.push(item);
     toast(
       "📬 AOSP Callback Queued",
       `'${job.command}' đã xong (exit ${job.exit_code}) — AI Agent sẽ tự kiểm tra log ngay khi xong lượt hiện tại.`,
@@ -701,7 +718,24 @@ window.aiHandleAospJobCallback = function (job) {
     );
     return;
   }
-  _aiPendingAospCallbacks.push(job);
+  _aiPendingAospCallbacks.push(item);
+  _aiDispatchNextAospCallback();
+};
+
+window.aiHandleLogcatWatchCallback = function (payload) {
+  if (!payload || !payload.watch_id) return;
+  const item = { ...payload, _kind: "logcat" };
+  if (_aiBusy) {
+    _aiPendingAospCallbacks.push(item);
+    toast(
+      "📬 Logcat Callback Queued",
+      `Bắt được '${payload.pattern}' — AI Agent sẽ phân tích ngay khi xong lượt hiện tại.`,
+      "info",
+      4500
+    );
+    return;
+  }
+  _aiPendingAospCallbacks.push(item);
   _aiDispatchNextAospCallback();
 };
 

@@ -22,21 +22,381 @@ from collections import deque
 import json
 import logging
 import os
+import queue
+import re
 import shutil
 import subprocess
 import threading
 import time
+import uuid
 from pathlib import Path
-from typing import Optional
+from typing import Any, Dict, List, Optional, Tuple
 
 from flask import Blueprint, Response, abort, jsonify, request, stream_with_context
-from telua_web_core import adb_devices
-from telua_web_terminal import _kill_term_proc
+try:
+    from .telua_web_core import adb_devices
+    from .telua_web_terminal import _kill_term_proc
+except ImportError:
+    from telua_web_core import adb_devices
+    from telua_web_terminal import _kill_term_proc
 
 logcat_bp = Blueprint("logcat", __name__)
 
 _ACTIVE_LOGCAT_PROCS = set()
 _ACTIVE_LOGCAT_LOCK = threading.Lock()
+
+# Shared ring-buffer & event watches for AI Agent <-> Tab Logcat 2-way sync
+_LOGCAT_SYNC_LOCK = threading.Lock()
+_LOGCAT_RING: deque = deque(maxlen=4000)
+_LOGCAT_META: Dict[str, Any] = {"device": "", "buffer": "default", "total_lines": 0}
+_LOGCAT_WATCHES: Dict[str, Dict[str, Any]] = {}
+_LOGCAT_SUB_LOCK = threading.Lock()
+_LOGCAT_SUBSCRIBERS: List[queue.Queue] = []
+
+_LEVEL_RANK = {"V": 0, "D": 1, "I": 2, "W": 3, "E": 4, "F": 5, "A": 5}
+_THREADTIME_RE = re.compile(
+    r"^\d{2}-\d{2}\s+\d{2}:\d{2}:\d{2}\.\d+\s+\d+\s+\d+\s+([VDIWEFA])\s+([^:]+):\s*(.*)$"
+)
+_CRITICAL_LOGCAT_RE = re.compile(
+    r"(?:FATAL EXCEPTION|ANR in |Caused by:|Tombstone|SIGSEGV|SIGABRT)",
+    re.IGNORECASE,
+)
+
+
+def _broadcast_logcat_event(event_type: str, payload: Dict[str, Any]) -> None:
+    msg = {"event": event_type, "data": payload}
+    with _LOGCAT_SUB_LOCK:
+        dead = []
+        for q in _LOGCAT_SUBSCRIBERS:
+            try:
+                q.put_nowait(msg)
+            except queue.Full:
+                try:
+                    q.get_nowait()
+                    q.put_nowait(msg)
+                except Exception:
+                    dead.append(q)
+        for q in dead:
+            if q in _LOGCAT_SUBSCRIBERS:
+                _LOGCAT_SUBSCRIBERS.remove(q)
+
+
+def _record_logcat_line(line: str, device: str = "", buffer: str = "default") -> None:
+    """Append a live logcat line into the shared ring-buffer and evaluate active AI watches."""
+    clean = str(line or "").rstrip("\r\n")
+    if not clean:
+        return
+    now = time.monotonic()
+    triggered_payloads: List[Dict[str, Any]] = []
+    with _LOGCAT_SYNC_LOCK:
+        _LOGCAT_RING.append(clean)
+        _LOGCAT_META["device"] = device or _LOGCAT_META.get("device", "")
+        _LOGCAT_META["buffer"] = buffer or _LOGCAT_META.get("buffer", "default")
+        _LOGCAT_META["total_lines"] = int(_LOGCAT_META.get("total_lines", 0)) + 1
+
+        expired_ids = []
+        for wid, w in list(_LOGCAT_WATCHES.items()):
+            if w["status"] != "watching":
+                continue
+            if now >= w["expires_at"]:
+                w["status"] = "expired"
+                expired_ids.append(wid)
+                continue
+            if w["regex"].search(clean):
+                ctx_n = int(w.get("context_lines", 25))
+                ctx = list(_LOGCAT_RING)[-max(1, ctx_n):]
+                w["status"] = "triggered"
+                w["matched_line"] = clean
+                w["context"] = ctx
+                triggered_payloads.append({
+                    "watch_id": wid,
+                    "pattern": w["pattern"],
+                    "note": w["note"],
+                    "device": device or _LOGCAT_META.get("device", ""),
+                    "matched_line": clean,
+                    "context_lines": ctx,
+                })
+        for wid in expired_ids:
+            _LOGCAT_WATCHES.pop(wid, None)
+
+    for payload in triggered_payloads:
+        _broadcast_logcat_event("watch_triggered", payload)
+
+
+def _collapse_repeated_lines(lines: List[str]) -> List[str]:
+    """Collapse consecutive logcat lines with the same (level, tag, message) ignoring timestamps."""
+    def _sig(ln: str) -> str:
+        m = _THREADTIME_RE.match(ln)
+        if m:
+            return f"{m.group(1)}|{m.group(2).strip()}|{m.group(3).strip()}"
+        return ln
+
+    out: List[str] = []
+    prev_sig = None
+    repeat_cnt = 0
+    for ln in lines:
+        sig = _sig(ln)
+        if sig == prev_sig:
+            repeat_cnt += 1
+            continue
+        if repeat_cnt > 0:
+            out.append(f"  ... (previous line repeated {repeat_cnt} more time(s))")
+            repeat_cnt = 0
+        out.append(ln)
+        prev_sig = sig
+    if repeat_cnt > 0:
+        out.append(f"  ... (previous line repeated {repeat_cnt} more time(s))")
+    return out
+
+
+def read_logcat_snapshot(
+    tags: str = "",
+    level: str = "",
+    grep: str = "",
+    max_lines: int = 150,
+    device: str = "",
+    fallback_adb: bool = True,
+) -> Dict[str, Any]:
+    """Read filtered logcat lines from the live Tab Logcat ring-buffer (0ms) or fallback to `adb logcat -d`."""
+    max_lines = max(10, min(int(max_lines or 150), 400))
+    with _LOGCAT_SYNC_LOCK:
+        ring_lines = list(_LOGCAT_RING)
+        meta = dict(_LOGCAT_META)
+    with _ACTIVE_LOGCAT_LOCK:
+        streaming = len(_ACTIVE_LOGCAT_PROCS) > 0
+
+    source = "tab_logcat_buffer"
+    raw_lines = ring_lines
+
+    if not raw_lines and fallback_adb:
+        adb = _resolve_adb_binary()
+        if not adb:
+            return {
+                "ok": False,
+                "error": "Tab Logcat buffer is empty and ADB binary was not found.",
+                "lines": [],
+                "source": "none",
+                "streaming": streaming,
+            }
+        dump_n = min(max_lines * 4, 800)
+        cmd = [adb]
+        eff_dev = str(device or "").strip() or meta.get("device", "")
+        if eff_dev:
+            cmd.extend(["-s", eff_dev])
+        cmd.extend(["logcat", "-d", "-v", "threadtime", "-t", str(dump_n)])
+        try:
+            proc = subprocess.run(cmd, capture_output=True, text=True, encoding="utf-8", errors="replace", timeout=10)
+            if proc.returncode != 0:
+                return {
+                    "ok": False,
+                    "error": (proc.stderr or proc.stdout or f"adb logcat -d failed (exit {proc.returncode})").strip()[:240],
+                    "lines": [],
+                    "source": "adb_dump",
+                    "streaming": streaming,
+                }
+            raw_lines = [ln.rstrip("\r\n") for ln in proc.stdout.splitlines() if ln.strip()]
+            source = "adb_dump"
+        except Exception as exc:
+            return {"ok": False, "error": str(exc), "lines": [], "source": "adb_dump", "streaming": streaming}
+
+    tag_set = {t.strip().lower() for t in re.split(r"[,;\s]+", str(tags or "")) if t.strip()}
+    min_rank = _LEVEL_RANK.get(str(level or "").strip().upper()[:1], -1)
+    grep_pat = None
+    grep_clean = str(grep or "").strip()
+    if grep_clean:
+        try:
+            grep_pat = re.compile(grep_clean, re.IGNORECASE)
+        except re.error:
+            grep_pat = re.compile(re.escape(grep_clean), re.IGNORECASE)
+
+    filtered: List[str] = []
+    critical_hits: List[str] = []
+    for ln in raw_lines:
+        is_crit = bool(_CRITICAL_LOGCAT_RE.search(ln))
+        if is_crit:
+            critical_hits.append(ln)
+        m = _THREADTIME_RE.match(ln)
+        ln_lvl = m.group(1) if m else ""
+        ln_tag = m.group(2).strip().lower() if m else ""
+
+        if min_rank >= 0 and ln_lvl and _LEVEL_RANK.get(ln_lvl, 0) < min_rank and not is_crit:
+            continue
+        if tag_set and not is_crit:
+            if not any(t in ln_tag or t in ln.lower() for t in tag_set):
+                continue
+        if grep_pat is not None and not grep_pat.search(ln):
+            continue
+        filtered.append(ln)
+
+    collapsed = _collapse_repeated_lines(filtered)
+    return {
+        "ok": True,
+        "source": source,
+        "streaming": streaming,
+        "device": device or meta.get("device", ""),
+        "buffer_total": len(raw_lines),
+        "matched_count": len(filtered),
+        "critical_lines": critical_hits[-25:],
+        "lines": collapsed[-max_lines:],
+    }
+
+
+def register_logcat_watch(
+    pattern: str,
+    context_lines: int = 25,
+    timeout_s: float = 300.0,
+    note: str = "",
+) -> Tuple[Optional[Dict[str, Any]], str]:
+    """Register a regex watch on the live Tab Logcat stream; triggers SSE callback on first match."""
+    pat_str = str(pattern or "").strip()
+    if not pat_str:
+        return None, "Watch 'pattern' cannot be empty (e.g. 'FATAL EXCEPTION|onAudioFocusChange')."
+    try:
+        compiled = re.compile(pat_str, re.IGNORECASE)
+    except re.error as exc:
+        return None, f"Invalid regex pattern: {exc}"
+
+    wid = f"lcw_{uuid.uuid4().hex[:8]}"
+    ctx_n = max(5, min(int(context_lines or 25), 80))
+    ttl = max(10.0, min(float(timeout_s or 300.0), 1800.0))
+    entry = {
+        "watch_id": wid,
+        "pattern": pat_str,
+        "regex": compiled,
+        "context_lines": ctx_n,
+        "note": str(note or "").strip()[:300],
+        "status": "watching",
+        "expires_at": time.monotonic() + ttl,
+        "timeout_s": int(ttl),
+    }
+    with _LOGCAT_SYNC_LOCK:
+        _LOGCAT_WATCHES[wid] = entry
+    with _ACTIVE_LOGCAT_LOCK:
+        streaming = len(_ACTIVE_LOGCAT_PROCS) > 0
+
+    pub = {
+        "watch_id": wid,
+        "pattern": pat_str,
+        "context_lines": ctx_n,
+        "note": entry["note"],
+        "timeout_s": int(ttl),
+        "status": "watching",
+        "streaming": streaming,
+    }
+    _broadcast_logcat_event("watch_started", pub)
+    return pub, ""
+
+
+def cancel_logcat_watch(watch_id: str) -> bool:
+    with _LOGCAT_SYNC_LOCK:
+        if watch_id == "all":
+            had = bool(_LOGCAT_WATCHES)
+            _LOGCAT_WATCHES.clear()
+            return had
+        return _LOGCAT_WATCHES.pop(watch_id, None) is not None
+
+
+def control_logcat(
+    action: str,
+    device: str = "",
+    buffer: str = "",
+    tags: str = "",
+    level: str = "",
+    text: str = "",
+    watch_id: str = "",
+) -> Dict[str, Any]:
+    """Programmatic Logcat control (status/start/stop/clear/set_filter/cancel_watch) synced with Tab Logcat."""
+    act = str(action or "").strip().lower()
+    if act not in ("status", "start", "stop", "clear", "set_filter", "cancel_watch"):
+        return {
+            "ok": False,
+            "error": f"Unknown logcat action '{act}'. Use: status, start, stop, clear, set_filter, cancel_watch.",
+        }
+
+    if act == "status":
+        adb = _resolve_adb_binary()
+        with _ACTIVE_LOGCAT_LOCK:
+            streaming = len(_ACTIVE_LOGCAT_PROCS) > 0
+        with _LOGCAT_SYNC_LOCK:
+            buf_cnt = len(_LOGCAT_RING)
+            meta = dict(_LOGCAT_META)
+            watches = [
+                {"watch_id": w["watch_id"], "pattern": w["pattern"], "status": w["status"]}
+                for w in _LOGCAT_WATCHES.values()
+            ]
+        return {
+            "ok": True,
+            "action": "status",
+            "adb_available": bool(adb),
+            "devices": adb_devices() if adb else [],
+            "streaming": streaming,
+            "buffer_lines": buf_cnt,
+            "device": meta.get("device", ""),
+            "buffer": meta.get("buffer", "default"),
+            "watches": watches,
+        }
+
+    if act == "start":
+        payload = {
+            "device": str(device or "").strip(),
+            "buffer": str(buffer or "").strip(),
+            "tags": str(tags or "").strip(),
+            "level": str(level or "").strip().upper(),
+            "text": str(text or "").strip(),
+        }
+        _broadcast_logcat_event("control_start", payload)
+        return {"ok": True, "action": "start", "message": "Sent start signal to Tab Logcat.", **payload}
+
+    if act == "stop":
+        stopped_procs = 0
+        with _ACTIVE_LOGCAT_LOCK:
+            procs = list(_ACTIVE_LOGCAT_PROCS)
+            _ACTIVE_LOGCAT_PROCS.clear()
+        for p in procs:
+            _kill_term_proc(p)
+            stopped_procs += 1
+        _broadcast_logcat_event("control_stop", {"stopped_procs": stopped_procs})
+        return {"ok": True, "action": "stop", "stopped_procs": stopped_procs, "message": "Stopped Logcat stream."}
+
+    if act == "clear":
+        with _LOGCAT_SYNC_LOCK:
+            cleared_lines = len(_LOGCAT_RING)
+            _LOGCAT_RING.clear()
+        adb_cleared = False
+        adb = _resolve_adb_binary()
+        if adb:
+            cmd = [adb]
+            if str(device or "").strip():
+                cmd.extend(["-s", str(device).strip()])
+            cmd.extend(["logcat", "-c"])
+            try:
+                p = subprocess.run(cmd, capture_output=True, timeout=5)
+                adb_cleared = p.returncode == 0
+            except Exception:
+                adb_cleared = False
+        _broadcast_logcat_event("control_clear", {"cleared_lines": cleared_lines, "adb_cleared": adb_cleared})
+        return {
+            "ok": True,
+            "action": "clear",
+            "cleared_lines": cleared_lines,
+            "adb_cleared": adb_cleared,
+            "message": f"Cleared {cleared_lines} buffered lines (adb -c: {adb_cleared}).",
+        }
+
+    if act == "set_filter":
+        payload = {
+            "tags": str(tags or "").strip(),
+            "level": str(level or "").strip().upper(),
+            "text": str(text or "").strip(),
+        }
+        _broadcast_logcat_event("control_filter", payload)
+        return {"ok": True, "action": "set_filter", "message": "Updated Tab Logcat toolbar filters.", **payload}
+
+    # cancel_watch
+    wid = str(watch_id or "").strip() or "all"
+    cancelled = cancel_logcat_watch(wid)
+    _broadcast_logcat_event("control_cancel_watch", {"watch_id": wid, "cancelled": cancelled})
+    return {"ok": True, "action": "cancel_watch", "watch_id": wid, "cancelled": cancelled}
 
 
 def _logcat_logger() -> logging.Logger:
@@ -281,6 +641,7 @@ def api_logcat_stream():
                     stripped = line.strip()
                     if stripped:
                         tail_lines.append(stripped[:200])
+                    _record_logcat_line(line, device=device, buffer=buffer or "default")
                     yield line
                 proc.stdout.close()
             code = proc.wait()
@@ -439,3 +800,99 @@ def api_logcat_filters_post():
                         "personal": not use_shared})
     except Exception as exc:
         return jsonify({"ok": False, "error": str(exc)}), 500
+
+
+@logcat_bp.get("/api/logcat/snapshot")
+def api_logcat_snapshot():
+    """Return filtered snapshot from the live Tab Logcat ring-buffer (or adb logcat -d fallback)."""
+    tags = str(request.args.get("tags") or "").strip()
+    level = str(request.args.get("level") or "").strip()
+    grep = str(request.args.get("grep") or "").strip()
+    device = str(request.args.get("device") or "").strip()
+    try:
+        max_lines = int(request.args.get("max_lines") or 150)
+    except (TypeError, ValueError):
+        max_lines = 150
+    res = read_logcat_snapshot(tags=tags, level=level, grep=grep, max_lines=max_lines, device=device)
+    return jsonify(res), (200 if res.get("ok") else 400)
+
+
+@logcat_bp.get("/api/logcat/watches")
+def api_logcat_watches_list():
+    with _LOGCAT_SYNC_LOCK:
+        items = [
+            {
+                "watch_id": w["watch_id"],
+                "pattern": w["pattern"],
+                "note": w["note"],
+                "status": w["status"],
+                "context_lines": w["context_lines"],
+                "timeout_s": w["timeout_s"],
+            }
+            for w in _LOGCAT_WATCHES.values()
+        ]
+    return jsonify({"ok": True, "watches": items})
+
+
+@logcat_bp.post("/api/logcat/watches")
+def api_logcat_watches_create():
+    data = request.get_json(silent=True) or {}
+    watch, err = register_logcat_watch(
+        pattern=str(data.get("pattern") or ""),
+        context_lines=data.get("context_lines", 25),
+        timeout_s=data.get("timeout_s", 300),
+        note=str(data.get("note") or ""),
+    )
+    if err or not watch:
+        return jsonify({"ok": False, "error": err or "Invalid watch"}), 400
+    return jsonify({"ok": True, "watch": watch})
+
+
+@logcat_bp.delete("/api/logcat/watches/<watch_id>")
+def api_logcat_watches_delete(watch_id: str):
+    ok = cancel_logcat_watch(watch_id)
+    return jsonify({"ok": ok}), (200 if ok else 404)
+
+
+@logcat_bp.post("/api/logcat/control")
+def api_logcat_control():
+    """Control Tab Logcat (status / start / stop / clear / set_filter / cancel_watch)."""
+    data = request.get_json(silent=True) or {}
+    res = control_logcat(
+        action=str(data.get("action") or ""),
+        device=str(data.get("device") or ""),
+        buffer=str(data.get("buffer") or ""),
+        tags=str(data.get("tags") or ""),
+        level=str(data.get("level") or ""),
+        text=str(data.get("text") or ""),
+        watch_id=str(data.get("watch_id") or ""),
+    )
+    return jsonify(res), (200 if res.get("ok") else 400)
+
+
+@logcat_bp.get("/api/logcat/events")
+def api_logcat_events():
+    """SSE stream for Logcat AI watches (auto-start Tab Logcat & trigger AI callbacks on pattern match)."""
+    sub_q: queue.Queue = queue.Queue(maxsize=200)
+    with _LOGCAT_SUB_LOCK:
+        _LOGCAT_SUBSCRIBERS.append(sub_q)
+
+    def generate():
+        try:
+            yield ": connected\n\n"
+            while True:
+                try:
+                    msg = sub_q.get(timeout=20.0)
+                    yield f"event: {msg['event']}\ndata: {json.dumps(msg['data'], ensure_ascii=False)}\n\n"
+                except queue.Empty:
+                    yield ": keepalive\n\n"
+        finally:
+            with _LOGCAT_SUB_LOCK:
+                if sub_q in _LOGCAT_SUBSCRIBERS:
+                    _LOGCAT_SUBSCRIBERS.remove(sub_q)
+
+    return Response(
+        stream_with_context(generate()),
+        mimetype="text/event-stream",
+        headers={"Cache-Control": "no-cache", "X-Accel-Buffering": "no"},
+    )

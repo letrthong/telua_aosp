@@ -1001,6 +1001,73 @@ TOOL_SCHEMAS = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "read_logcat",
+            "description": (
+                "Read filtered Android logcat lines directly from Tab Logcat's live ring-buffer (0ms, synced with what the user sees), "
+                "or fall back to `adb logcat -d` if Tab Logcat is not streaming. Collapses repeated spam and highlights crashes/ANRs."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "tags": {"type": "string", "description": "Optional comma/space-separated tag filters (e.g. 'CarAudioService,VehicleHal')."},
+                    "level": {"type": "string", "description": "Minimum log level: V, D, I, W, E, or F."},
+                    "grep": {"type": "string", "description": "Optional regex or substring filter."},
+                    "max_lines": {"type": "integer", "description": "Max lines to return (default 150, max 400)."},
+                    "device": {"type": "string", "description": "Optional ADB device serial."},
+                },
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "watch_logcat",
+            "description": (
+                "Register an async regex watch on Tab Logcat's live stream (e.g. 'FATAL EXCEPTION|ANR in|onAudioFocusChange'). "
+                "Returns immediately so you can do other work; when the pattern matches, automatically sends a callback with the matched line + surrounding context."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "pattern": {"type": "string", "description": "Regex pattern to watch for in live logcat."},
+                    "context_lines": {"type": "integer", "description": "Number of preceding lines to include on match (default 25, max 80)."},
+                    "timeout_s": {"type": "integer", "description": "Watch TTL in seconds (default 300, max 1800)."},
+                    "note": {"type": "string", "description": "Optional reminder of what to investigate when triggered."},
+                },
+                "required": ["pattern"],
+            },
+        },
+    },
+    {
+        "type": "function",
+        "function": {
+            "name": "control_logcat",
+            "description": (
+                "Control Tab Logcat directly: check status, start streaming, stop streaming, clear buffer (`adb logcat -c` + UI), "
+                "set toolbar filters (tags/level/text), or cancel an active watch."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "action": {
+                        "type": "string",
+                        "enum": ["status", "start", "stop", "clear", "set_filter", "cancel_watch"],
+                        "description": "Action to perform on Tab Logcat.",
+                    },
+                    "device": {"type": "string", "description": "Optional ADB device serial (for start/clear)."},
+                    "buffer": {"type": "string", "description": "Optional logcat buffer (main, system, crash, radio, events, all)."},
+                    "tags": {"type": "string", "description": "Optional tag filter (for start/set_filter)."},
+                    "level": {"type": "string", "description": "Optional minimum level V/D/I/W/E/F (for start/set_filter)."},
+                    "text": {"type": "string", "description": "Optional text/regex filter (for start/set_filter)."},
+                    "watch_id": {"type": "string", "description": "Watch ID to cancel (or 'all') when action='cancel_watch'."},
+                },
+                "required": ["action"],
+            },
+        },
+    },
 ]
 
 
