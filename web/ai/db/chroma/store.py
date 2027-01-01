@@ -47,6 +47,7 @@ from ..base import (
 )
 from ..bm25_index import (
     ShardBM25Index,
+    merge_bm25_shard_hits,
     merge_hybrid_rrf,
 )
 from ..reranker import candidate_pool_size, rerank_hits
@@ -971,16 +972,18 @@ class ChromaVectorDB(VectorDB):
                 return []
 
         def _run_bm25_search() -> List[dict]:
-            b_hits: List[dict] = []
+            per_shard_hits: List[List[dict]] = []
             if len(shard_cols) >= 3:
                 with ThreadPoolExecutor(max_workers=min(4, len(shard_cols)), thread_name_prefix="telua-bm25-sh") as bex:
                     for part_hits in bex.map(_query_one_bm25_shard, shard_cols):
-                        b_hits.extend(part_hits)
+                        if part_hits:
+                            per_shard_hits.append(part_hits)
             else:
                 for entry in shard_cols:
-                    b_hits.extend(_query_one_bm25_shard(entry))
-            b_hits.sort(key=lambda h: -float(h.get("bm25_score") or 0.0))
-            return b_hits
+                    part_hits = _query_one_bm25_shard(entry)
+                    if part_hits:
+                        per_shard_hits.append(part_hits)
+            return merge_bm25_shard_hits(per_shard_hits)
 
         if use_vector and use_bm25:
             # Parallel 2-thread execution: VectorDB + BM25s sidecar, then Weighted RRF merge

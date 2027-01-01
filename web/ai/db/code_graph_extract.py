@@ -42,7 +42,7 @@ _JAVA_FIELD_RE = re.compile(
     r"^\s*(?:(?:public|private|protected|static|final|volatile|transient)\s+)*"
     r"([A-Za-z_][A-Za-z0-9_]*)(?:<[^>]*>)?(?:\[\])*\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:=[^;]*)?;\s*$"
 )
-_CALL_RE = re.compile(r"\b([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)?)\s*\(")
+_CALL_RE = re.compile(r"\b([A-Za-z_][A-Za-z0-9_]*(?:\s*\.\s*[A-Za-z_][A-Za-z0-9_]*)?)\s*\(")
 _IMPORT_RE = re.compile(r"^\s*(?:import|from|#include)\s+[\"<]?([A-Za-z0-9_./\\-]+)")
 
 _STRING_LITERAL_RE = re.compile(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|`(?:\\.|[^`\\])*`')
@@ -88,7 +88,8 @@ def _extract_python_graph(
                     else:
                         callee = sub.func.attr
                 if callee and callee.split(".")[-1] not in _CONTROL_KEYWORDS:
-                    edges.append((owner_qname, callee, "CALLS", rel_path, getattr(sub, "lineno", 1)))
+                    call_line = getattr(sub.func, "end_lineno", None) or getattr(sub, "lineno", 1)
+                    edges.append((owner_qname, callee, "CALLS", rel_path, call_line))
 
     for node in tree.body:
         if isinstance(node, ast.ClassDef):
@@ -266,16 +267,19 @@ def _extract_brace_lang_graph(
             if decl.has_body:
                 method_stack.append((mq, decl.depth, end_idx, ptypes))
             elif "=" in ln_text:
-                rhs = ln_text.split("=", 1)[1]
-                for m_call in _CALL_RE.finditer(rhs):
-                    callee = m_call.group(1)
-                    if callee.split(".")[-1] not in _CONTROL_KEYWORDS:
-                        if "." in callee:
-                            recv, meth = callee.split(".", 1)
-                            rtype = ptypes.get(recv) or field_types.get(recv)
-                            if rtype:
-                                callee = f"{rtype}.{meth}"
-                        edges.append((mq, callee, "CALLS", rel_path, idx))
+                raw_decl = masked[decl.start:decl.stop]
+                eq_pos = raw_decl.find("=")
+                if eq_pos >= 0:
+                    for m_call in _CALL_RE.finditer(raw_decl, eq_pos + 1):
+                        callee = re.sub(r"\s*\.\s*", ".", m_call.group(1))
+                        if callee.split(".")[-1] not in _CONTROL_KEYWORDS:
+                            if "." in callee:
+                                recv, meth = callee.split(".", 1)
+                                rtype = ptypes.get(recv) or field_types.get(recv)
+                                if rtype:
+                                    callee = f"{rtype}.{meth}"
+                            call_line = decl.line + raw_decl.count("\n", 0, m_call.end(1))
+                            edges.append((mq, callee, "CALLS", rel_path, call_line))
             continue
 
         # Interface / abstract method declarations ending with ';'
@@ -308,14 +312,15 @@ def _extract_brace_lang_graph(
                 if ltype not in _PRIMITIVE_TYPES and ltype[0].isupper():
                     local_types[lname] = ltype
 
-        # Call edges inside current method (or class/file)
+        # Call edges inside current method (or class/file) — scan masked raw slice to preserve exact call lines
         caller_q = (
             method_stack[-1][0]
             if method_stack
             else (f"{rel_path}::{class_stack[-1][0]}" if class_stack else file_qname)
         )
-        for m_call in _CALL_RE.finditer(ln_text):
-            callee = m_call.group(1)
+        raw_decl = masked[decl.start:decl.stop]
+        for m_call in _CALL_RE.finditer(raw_decl):
+            callee = re.sub(r"\s*\.\s*", ".", m_call.group(1))
             short = callee.split(".")[-1]
             if short not in _CONTROL_KEYWORDS:
                 if "." in callee:
@@ -323,7 +328,8 @@ def _extract_brace_lang_graph(
                     rtype = local_types.get(recv) or field_types.get(recv)
                     if rtype:
                         callee = f"{rtype}.{meth}"
-                edges.append((caller_q, callee, "CALLS", rel_path, idx))
+                call_line = decl.line + raw_decl.count("\n", 0, m_call.end(1))
+                edges.append((caller_q, callee, "CALLS", rel_path, call_line))
 
     return nodes, edges
 

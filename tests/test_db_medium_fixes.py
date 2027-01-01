@@ -107,6 +107,22 @@ class TestDBMediumFixes(unittest.TestCase):
             self.assertLess(elapsed, 0.15)
             self.assertTrue(rebuild_done.wait(timeout=2.0))
 
+    def test_bm25_cross_shard_merge_does_not_compare_raw_idf_scores(self):
+        # Huge shard has high raw BM25 scores (14.0, 9.5); small shard's exact #1 hit has raw 3.2
+        huge_shard = [
+            {"id": "big1", "shard": "huge", "bm25_score": 14.0},
+            {"id": "big2", "shard": "huge", "bm25_score": 9.5},
+        ]
+        small_shard = [
+            {"id": "small1", "shard": "small", "bm25_score": 3.2},
+            {"id": "small2", "shard": "small", "bm25_score": 1.1},
+        ]
+        merged = bm25_index.merge_bm25_shard_hits([huge_shard, small_shard])
+        ids = [h["id"] for h in merged]
+        # Both #1 hits (big1 and small1) must outrank #2 hit (big2), despite big2's raw 9.5 > small1's 3.2
+        self.assertEqual(set(ids[:2]), {"big1", "small1"})
+        self.assertLess(ids.index("small1"), ids.index("big2"))
+
     def test_code_graph_max_files_limit_sets_truncated_and_warning(self):
         with tempfile.TemporaryDirectory() as tmp:
             src = Path(tmp) / "src"

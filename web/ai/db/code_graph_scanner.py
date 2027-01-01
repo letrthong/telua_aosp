@@ -59,6 +59,7 @@ class Declaration:
     terminator: str  # "{", ";", "\n" or "" (closed by "}" or end of file)
     depth: int  # number of enclosing blocks
     start: int  # offset of ``text`` in the source
+    stop: int  # end offset (exclusive) of the declaration in the source
 
     @property
     def has_body(self) -> bool:
@@ -157,6 +158,7 @@ class _DeclarationScanner:
             terminator=terminator,
             depth=len(self._stack),
             start=start,
+            stop=pos,
         )
         self._found.append(declaration)
         return declaration

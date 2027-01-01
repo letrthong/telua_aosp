@@ -534,3 +534,33 @@ def merge_hybrid_rrf(
         rec["rrf_score"] = round(rrf_score, 6)
         out.append(rec)
     return out
+
+
+def merge_bm25_shard_hits(per_shard_lists: List[List[dict]], rrf_k: int = 60) -> List[dict]:
+    """Merge BM25 hits across multiple shards without comparing raw shard-specific IDF scores.
+
+    Raw BM25 scores depend on each shard's corpus size and average document length, so a
+    mediocre hit in a huge shard can have a larger raw score than an exact #1 hit in a small
+    shard. Uses scale-invariant Reciprocal Rank Fusion (per-shard rank) with a small
+    per-shard normalized-score tie-breaker (`score / max_shard_score`).
+    """
+    non_empty = [lst for lst in (per_shard_lists or []) if lst]
+    if not non_empty:
+        return []
+    if len(non_empty) == 1:
+        return list(non_empty[0])
+
+    scored: List[Tuple[float, float, dict]] = []
+    for lst in non_empty:
+        ordered = sorted(lst, key=lambda h: -float(h.get("bm25_score") or 0.0))
+        max_raw = max(float(ordered[0].get("bm25_score") or 0.0), 1e-9)
+        for rank, h in enumerate(ordered, start=1):
+            raw = float(h.get("bm25_score") or 0.0)
+            norm = raw / max_raw
+            fused = (1.0 / (rrf_k + rank)) + 1e-4 * norm
+            rec = dict(h)
+            rec["bm25_norm_score"] = round(norm, 4)
+            scored.append((fused, norm, rec))
+
+    scored.sort(key=lambda item: (-item[0], -item[1]))
+    return [item[2] for item in scored]

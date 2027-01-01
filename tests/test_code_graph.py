@@ -608,6 +608,80 @@ class TestCodeGraphScannerOverloads(unittest.TestCase):
                 q = cg.query_code_graph("pingDemo", base_dir=base)
                 self.assertTrue(any(d["name"] == "pingDemo" for d in q["definitions"]))
 
+    def test_chained_and_multiline_call_line_numbers(self):
+        """Chained calls, multi-line ifs, Kotlin expr functions, Python chains & duplicate calls report exact lines."""
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "src"
+            root.mkdir()
+            db_path = Path(td) / "shards" / "aosp_aaos__v1" / "code_graph.db"
+
+            # 1. Java builder chain + multi-line if + same method called twice on different lines + break after var
+            (root / "Chain.java").write_text(
+                "class Chain {\n"                         # L1
+                "    private Builder mBuilder;\n"         # L2
+                "    void run() {\n"                      # L3
+                "        mBuilder.setName(\"x\")\n"       # L4
+                "            .setAge(3)\n"                # L5
+                "            .build();\n"                 # L6
+                "        if (checkFirst()\n"              # L7
+                "                && checkSecond()) {\n"   # L8
+                "            mBuilder\n"                  # L9
+                "                .commit();\n"            # L10
+                "        }\n"                             # L11
+                "        combine(\n"                      # L12
+                "            fetchVal(1),\n"              # L13
+                "            fetchVal(2)\n"               # L14
+                "        );\n"                            # L15
+                "    }\n"                                 # L16
+                "}\n",                                    # L17
+                encoding="utf-8",
+            )
+            # 2. Kotlin multi-line expression-body function
+            (root / "KtChain.kt").write_text(
+                "class KtChain {\n"                       # L1
+                "    fun make() =\n"                      # L2
+                "        stepOne()\n"                     # L3
+                "            .stepTwo()\n"                # L4
+                "}\n",                                    # L5
+                encoding="utf-8",
+            )
+            # 3. Python chained call
+            (root / "py_chain.py").write_text(
+                "def go(obj):\n"                          # L1
+                "    return (\n"                          # L2
+                "        obj.pyFirst()\n"                 # L3
+                "        .pySecond()\n"                   # L4
+                "    )\n",                                # L5
+                encoding="utf-8",
+            )
+
+            res = cg.index_directory_to_code_graph(root, db_path)
+            self.assertTrue(res["ok"])
+
+            q_java = cg.query_code_graph("Chain.run", db_path=db_path, direction="callees", depth=1)
+            by_callee = {}
+            for c in q_java["callees"]:
+                by_callee.setdefault(c["callee"], []).append(c["line"])
+            self.assertEqual(by_callee.get("Builder.setName"), [4])
+            self.assertEqual(by_callee.get("setAge"), [5])
+            self.assertEqual(by_callee.get("build"), [6])
+            self.assertEqual(by_callee.get("checkFirst"), [7])
+            self.assertEqual(by_callee.get("checkSecond"), [8])
+            # Receiver type preserved even across newline break `mBuilder\n.commit()`!
+            self.assertEqual(by_callee.get("Builder.commit"), [10])
+            # Same method called twice on lines 13 & 14 -> BOTH lines reported (not collapsed into 1!)
+            self.assertEqual(sorted(by_callee.get("fetchVal", [])), [13, 14])
+
+            q_kt = cg.query_code_graph("KtChain.make", db_path=db_path, direction="callees", depth=1)
+            kt_lines = {c["callee"]: c["line"] for c in q_kt["callees"]}
+            self.assertEqual(kt_lines.get("stepOne"), 3)
+            self.assertEqual(kt_lines.get("stepTwo"), 4)
+
+            q_py = cg.query_code_graph("py_chain.go", db_path=db_path, direction="callees", depth=1)
+            py_lines = {c["callee"]: c["line"] for c in q_py["callees"]}
+            self.assertEqual(py_lines.get("obj.pyFirst"), 3)
+            self.assertEqual(py_lines.get("pySecond"), 4)
+
 
 if __name__ == "__main__":
     unittest.main()
