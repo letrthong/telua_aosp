@@ -2,11 +2,13 @@
 
 from __future__ import annotations
 
+import re
 import sqlite3
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Set, Tuple
+from urllib.parse import quote as _url_quote
 
-from .code_graph_common import _GENERIC_METHOD_NAMES, _cg_logger
+from .code_graph_common import CODE_GRAPH_EXTENSIONS, _GENERIC_METHOD_NAMES, _cg_logger
 from .code_graph_render import format_code_graph_markdown
 
 
@@ -420,3 +422,195 @@ def query_code_graph(
         "type_usages": type_usages[:cap],
         "markdown": markdown,
     }
+
+
+def lookup_code_graph_for_location(
+    rel_path: str,
+    start_line: int,
+    end_line: int,
+    *,
+    source_id: str = "",
+    shard: str = "",
+    project: str = "",
+    aosp_version: str = "",
+    base_dir: Optional[Path] = None,
+    db_path: Optional[Path] = None,
+    max_callers: int = 5,
+    max_callees: int = 5,
+    max_methods: int = 4,
+) -> Dict[str, Any]:
+    """Look up direct callers, possible callers, and callees for methods overlapping `rel_path:start_line..end_line`.
+
+    Designed for fast (<3ms) read-only enrichment of top VectorDB/BM25 code search hits.
+    Never raises; returns `{"ok": False, "methods": []}` on locked/corrupt DB so search results still succeed.
+    """
+    rel = str(rel_path or "").strip().replace("\\", "/").lstrip("/")
+    if not rel or Path(rel).suffix.lower() not in CODE_GRAPH_EXTENSIONS:
+        return {"ok": True, "skipped": True, "methods": [], "text": ""}
+
+    try:
+        s_ln = max(1, int(start_line or 1))
+        e_ln = max(s_ln, int(end_line or s_ln))
+    except (TypeError, ValueError):
+        return {"ok": True, "skipped": True, "methods": [], "text": ""}
+
+    target_db: Optional[Path] = None
+    if db_path is not None:
+        cand = Path(db_path)
+        if cand.is_file():
+            target_db = cand
+    else:
+        if base_dir is None:
+            try:
+                from . import get_vector_db
+                vdb = get_vector_db()
+                base_dir = Path(getattr(vdb, "base_dir", Path("ai_agent/vectordb")))
+            except Exception:
+                base_dir = Path("ai_agent/vectordb")
+        sh = str(shard or "").strip()
+        if sh:
+            # Strip optional shard-part suffix (e.g. `aosp_aaos__a15__p1` -> `aosp_aaos__a15`)
+            base_sh = re.sub(r"__p\d+$", "", sh)
+            cand = Path(base_dir) / "shards" / base_sh / "code_graph.db"
+            if cand.is_file():
+                target_db = cand
+        if target_db is None:
+            dbs = _resolve_shard_dbs(base_dir=base_dir, project=project, aosp_version=aosp_version)
+            if not dbs and aosp_version and project:
+                dbs = _resolve_shard_dbs(base_dir=base_dir, project=project, aosp_version="shared")
+            if dbs:
+                target_db = dbs[0][1]
+
+    if target_db is None or not target_db.is_file():
+        return {"ok": True, "methods": [], "text": ""}
+
+    sid = str(source_id or "").strip()
+    conn = None
+    try:
+        uri = f"file:{_url_quote(str(target_db.resolve()))}?mode=ro"
+        conn = sqlite3.connect(uri, uri=True, timeout=1.5)
+        conn.row_factory = sqlite3.Row
+
+        m_rows = []
+        if sid:
+            m_rows = conn.execute(
+                "SELECT id, name, qname, kind, file, line, end_line FROM nodes "
+                "WHERE source_id = ? AND file = ? AND kind IN ('method', 'function') "
+                "AND line <= ? AND end_line >= ? ORDER BY line ASC LIMIT ?",
+                (sid, rel, e_ln, s_ln, max_methods),
+            ).fetchall()
+        if not m_rows:
+            m_rows = conn.execute(
+                "SELECT id, name, qname, kind, file, line, end_line FROM nodes "
+                "WHERE file = ? AND kind IN ('method', 'function') "
+                "AND line <= ? AND end_line >= ? ORDER BY line ASC LIMIT ?",
+                (rel, e_ln, s_ln, max_methods),
+            ).fetchall()
+
+        if not m_rows:
+            return {"ok": True, "methods": [], "text": ""}
+
+        methods_out: List[Dict[str, Any]] = []
+        text_blocks: List[str] = []
+
+        for mr in m_rows:
+            mid = int(mr["id"])
+            m_name = str(mr["name"] or "")
+            m_qname = str(mr["qname"] or m_name)
+            m_file = str(mr["file"] or rel)
+            owner_cls = m_qname.split(".", 1)[0] if "." in m_qname else ""
+
+            # 1. Direct callees
+            callee_rows = conn.execute(
+                "SELECT dst_name, line FROM edges WHERE src_id = ? AND kind = 'CALLS' ORDER BY line ASC LIMIT ?",
+                (mid, max_callees * 2),
+            ).fetchall()
+            seen_ce: Set[str] = set()
+            callees: List[str] = []
+            for cr in callee_rows:
+                dn = str(cr["dst_name"] or "").strip()
+                if dn and dn not in seen_ce:
+                    seen_ce.add(dn)
+                    callees.append(dn)
+                    if len(callees) >= max_callees:
+                        break
+
+            # 2. Direct callers vs possible (short-name-only) callers
+            caller_rows = conn.execute(
+                "SELECT e.dst_name, e.file, e.line, n.qname AS caller_qname, n.name AS caller_name "
+                "FROM edges e LEFT JOIN nodes n ON e.src_id = n.id "
+                "WHERE e.kind = 'CALLS' AND (e.dst_short = ? OR e.dst_name = ?) LIMIT ?",
+                (m_name, m_qname, max(20, max_callers * 4)),
+            ).fetchall()
+
+            direct_callers: List[Dict[str, Any]] = []
+            possible_callers: List[Dict[str, Any]] = []
+            seen_cl: Set[Tuple[str, int, str]] = set()
+            is_generic = m_name.lower() in _GENERIC_METHOD_NAMES
+
+            for cr in caller_rows:
+                cq = str(cr["caller_qname"] or cr["caller_name"] or cr["file"] or "").strip()
+                cfile = str(cr["file"] or "")
+                cline = int(cr["line"] or 0)
+                if not cq:
+                    continue
+                ck = (cfile, cline, cq)
+                if ck in seen_cl:
+                    continue
+                dst_val = str(cr["dst_name"] or "")
+                same_file = (cfile == m_file)
+                qual_match = bool(
+                    dst_val == m_qname
+                    or dst_val.endswith(f".{m_qname}")
+                    or (owner_cls and dst_val.startswith(f"{owner_cls}."))
+                )
+                # Reject explicit qualification on a DIFFERENT uppercase class (e.g. `B.init` for `A.init`)
+                if "." in dst_val and owner_cls:
+                    dst_owner = dst_val.split(".", 1)[0]
+                    if dst_owner and dst_owner[0].isupper() and dst_owner != owner_cls and not dst_val.endswith(f".{m_qname}"):
+                        continue
+
+                seen_cl.add(ck)
+                item = {"caller": cq, "file": cfile, "line": cline}
+                if qual_match or same_file:
+                    if len(direct_callers) < max_callers:
+                        direct_callers.append(item)
+                elif not is_generic:
+                    if len(possible_callers) < max_callers:
+                        possible_callers.append(item)
+
+            # Cap combined callers to max_callers
+            rem = max(0, max_callers - len(direct_callers))
+            possible_callers = possible_callers[:rem]
+
+            methods_out.append({
+                "qname": m_qname,
+                "line": int(mr["line"]),
+                "end_line": int(mr["end_line"]),
+                "callers": direct_callers,
+                "possible_callers": possible_callers,
+                "callees": callees,
+            })
+
+            lines_fmt = [f"Code Graph ({m_qname}):"]
+            if direct_callers:
+                lines_fmt.append(
+                    "  Callers: " + ", ".join(f"{c['caller']} ({Path(c['file']).name}:{c['line']})" for c in direct_callers)
+                )
+            if possible_callers:
+                lines_fmt.append(
+                    "  Possible callers: " + ", ".join(f"{c['caller']} ({Path(c['file']).name}:{c['line']})" for c in possible_callers)
+                )
+            if not direct_callers and not possible_callers:
+                lines_fmt.append("  Callers: none found in graph")
+            if callees:
+                lines_fmt.append("  Callees: " + ", ".join(callees))
+            text_blocks.append("\n".join(lines_fmt))
+
+        return {"ok": True, "methods": methods_out, "text": "\n".join(text_blocks)}
+    except Exception as exc:
+        _cg_logger().warning("[Telua CodeGraph] LOCATION_LOOKUP_ERROR db=%s file=%s err=%s", target_db, rel, exc)
+        return {"ok": False, "error": str(exc), "methods": [], "text": ""}
+    finally:
+        if conn is not None:
+            conn.close()

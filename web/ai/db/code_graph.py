@@ -47,6 +47,7 @@ from .code_graph_indexer import (  # noqa: F401
 )
 from .code_graph_query import (  # noqa: F401
     _resolve_shard_dbs,
+    lookup_code_graph_for_location,
     query_code_graph,
 )
 from .code_graph_render import (  # noqa: F401
@@ -67,6 +68,7 @@ __all__ = [
     "format_code_graph_markdown",
     "get_code_graph_status",
     "index_directory_to_code_graph",
+    "lookup_code_graph_for_location",
     "query_code_graph",
     "sync_code_graph_after_bm25",
 ]

@@ -37,6 +37,7 @@ When assisting a developer, **ALWAYS prefer using `telua` (or `./build_apk.sh`) 
 │   ├── telua_web.py          # Flask application entrypoint & REST routing
 │   ├── telua_web_bi.py       # Business Intelligence & multi-tab workbook engine
 │   ├── telua_web_power_controls.py # Dual-output hardware relay control (Main Power + ACC)
+│   ├── telua_web_logcat.py   # Realtime ADB Logcat SSE streaming, filters & rotating crash/stop debug logging
 │   ├── ai/                   # AI Agent, Spec-Kit Flow, Bugs Triage & Hybrid RAG subsystem
 │   │   ├── telua_web_ai.py   # Flask `ai_bp` core (hooks, token usage/pricing, provider config, guardrails & route registration)
 │   │   ├── routes/           # Modular REST & SSE route handlers registered on `ai_bp`
@@ -48,7 +49,7 @@ When assisting a developer, **ALWAYS prefer using `telua` (or `./build_apk.sh`) 
 │   │   ├── tools/            # Modular AI Agent tool implementations & schemas
 │   │   │   ├── schemas.py    # `TOOL_SCHEMAS` (OpenAI / Anthropic JSON tool definitions)
 │   │   │   ├── file_ops.py   # `run_tel`, `read_file`, staging writes, `grep_search`
-│   │   │   ├── knowledge.py  # `search_knowledge` impl, `save_training_knowledge`, `get/list_telua_skills`
+│   │   │   ├── knowledge.py  # `search_knowledge` (with top-3 Code Graph enrichment), `query_code_graph` (`_CHAT_CTX` scope), `save_training_knowledge`, `get/list_telua_skills`
 │   │   │   ├── rst_docs.py   # Sphinx / reST / Mermaid validation, auto toctree & templates
 │   │   │   ├── devops.py     # Git history/diff, GitHub issue & fix-branch tools
 │   │   │   └── tasks_schedules.py # BI Studio, Visual Code, Tasks & Schedules tools
@@ -60,20 +61,25 @@ When assisting a developer, **ALWAYS prefer using `telua` (or `./build_apk.sh`) 
 │   │   │   ├── folder_tree.py # `_adaptive_split_folder_tree`, `list_source_subfolders`
 │   │   │   ├── aosp_detect.py # `detect_aosp_version_from_path` (AOSP version / API level / branch)
 │   │   │   └── scheduler.py  # Startup & periodic background sync scheduler
-│   │   ├── db/               # Pluggable VectorDB & Hybrid Search layer
+│   │   ├── db/               # Pluggable VectorDB, Hybrid Search & Code Graph layer (see `web/ai/db/DESIGN.md`)
+│   │   │   ├── __init__.py   # Backend registry, atomic config save (`_CFG_LOCK` + `os.replace`) & wipe guards
 │   │   │   ├── base.py       # Abstract `VectorDB` interface & shard key helpers
-│   │   │   ├── chroma/store.py # Sharded ChromaDB, parallel Vector+BM25s RRF, non-blocking busy-part skip, SQLite retry
-│   │   │   ├── bm25_index.py # Per-shard BM25s index, disk snapshots, `stale` marker & `merge_hybrid_rrf`
+│   │   │   ├── chroma/store.py # Sharded ChromaDB, parallel Vector+BM25s RRF, safe `.corrupt-*` HNSW quarantine recovery, strict `delete_by_source`
+│   │   │   ├── bm25_index.py # Per-shard BM25s index, off-lock disk load, async query rebuild, `merge_bm25_shard_hits` & `merge_hybrid_rrf`
+│   │   │   ├── code_graph.py # Thin facade for 9-module SQLite Code Graph (Schema v8): `code_graph_{common,schema,scanner,extract,indexer,query,render,sync}.py`
 │   │   │   ├── reranker.py   # Second-stage reranker (`heuristic` default / optional `cross_encoder` / `off`, env `TELUA_RERANK`)
-│   │   │   ├── embeddings.py # Thread-local ONNX (`all-MiniLM-L6-v2` / `bge-m3`) & API embeddings
-│   │   │   ├── weaviate/     # Optional Weaviate backend
-│   │   │   └── utils.py      # Query param resolution, chunk header stripping & metadata filter helpers
+│   │   │   ├── embeddings.py # Thread-local ONNX (`all-MiniLM-L6-v2` / `bge-m3`, `_BGE_POOL_GEN` cancel guard) & API embeddings
+│   │   │   ├── weaviate/     # Optional Weaviate backend (HTTP 200 per-object/GraphQL error checks & `"key"` status)
+│   │   │   ├── utils.py      # Query param resolution, chunk header stripping & metadata filter helpers
+│   │   │   └── DESIGN.md     # Full DB & Code Graph architecture and data-safety design document
+│   │   ├── mcp_code_tools.py # 5 HTTP MCP code-navigation tools (`read_file_chunk`, `find_references`, `git_history`, `list_symbols_in_file`, `search_by_error`)
 │   │   ├── hash_store.py / sync_cleanup.py / sync_embed_window.py / mcp_git_sync.py / mcp_sync_snapshot.py
 │   │   ├── ai_agent_session.py # Session tool cache, loop breaker & New Session reset
 │   │   ├── telua_web_flow.py # Spec-Kit Flow engine (HLD/LLD Plan, Clarify A/B/C, Sphinx .rst export)
 │   │   ├── telua_web_bugs.py # Bugs & Logcat Triage `bugs_bp` facade & constants
-│   │   ├── bugs/             # Modular Bugs & Logcat Triage subsystem
+│   │   ├── bugs/             # Modular Bugs & Logcat Triage subsystem (see `web/ai/bugs/DESIGN.md`)
 │   │   │   ├── logcat_diff.py # ADB logcat pull & OK-vs-FAIL Drain-style diff engine
+│   │   │   ├── dumpsys_compare.py # 3-step `Before → Action → After` dumpsys capture, diff & counter delta engine
 │   │   │   ├── workflow.py   # 5-stage triage CRUD, Sphinx `.rst` export & AI bug tools
 │   │   │   └── routes.py     # `/api/bugs/*` Flask routes registered on `bugs_bp`
 │   │   ├── ai_gerrit.py      # Remote Gerrit HTTPS client with plain multi-line .diff/.txt disk cache & pagination

@@ -228,6 +228,12 @@ def index_directory_to_code_graph(
                 conn.execute("DELETE FROM files WHERE source_id=? AND path=?", (sid, rpath))
 
         conn.commit()
+        if indexed > 0 or removed:
+            try:
+                from ..agent_tools import invalidate_search_knowledge_cache
+                invalidate_search_knowledge_cache()
+            except Exception:
+                pass
         tot_nodes = conn.execute("SELECT COUNT(*) FROM nodes").fetchone()[0]
         tot_edges = conn.execute("SELECT COUNT(*) FROM edges").fetchone()[0]
         tot_files = conn.execute("SELECT COUNT(*) FROM files").fetchone()[0]

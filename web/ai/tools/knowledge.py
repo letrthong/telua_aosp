@@ -118,11 +118,23 @@ def _tool_search_knowledge_impl_with_refs(
         return "[ERROR] missing 'query' parameter", [], []
     seen_chunks = sess_state.get("chunks") if isinstance(sess_state, dict) else None
 
-    def _render_records(recs: list) -> Tuple[str, List[str], List[Tuple[str, str, str]]]:
+    def _render_records(
+        recs: list,
+        *,
+        enrich_project: str = "",
+        enrich_version: str = "",
+        base_dir: Optional[Path] = None,
+    ) -> Tuple[str, List[str], List[Tuple[str, str, str]]]:
         s_map = _get_configured_source_dir_map()
         blocks: List[str] = []
         refs_out: List[str] = []
         ckeys_out: List[Tuple[str, str, str]] = []
+        cg_enriched = 0
+        try:
+            from ..db.code_graph import lookup_code_graph_for_location
+        except Exception:
+            lookup_code_graph_for_location = None
+
         for i, rec in enumerate(recs, 1):
             ck = _knowledge_chunk_key(rec)
             ref_ln = _format_knowledge_ref(i, rec, source_dirs=s_map)
@@ -131,7 +143,30 @@ def _tool_search_knowledge_impl_with_refs(
             if seen_chunks is not None and ck in seen_chunks:
                 blocks.append(f"{ref_ln}\n[ALREADY SHOWN IN SESSION — body omitted; refer to earlier context above]")
             else:
-                blocks.append(_format_knowledge_hit(i, rec, source_dirs=s_map))
+                hit_txt = _format_knowledge_hit(i, rec, source_dirs=s_map)
+                if lookup_code_graph_for_location is not None and cg_enriched < 3:
+                    meta = rec.get("meta") or {}
+                    rel_f = str(meta.get("rel_path") or meta.get("file") or meta.get("source") or "").strip()
+                    s_ln = meta.get("start_line")
+                    e_ln = meta.get("end_line") or s_ln
+                    if rel_f and s_ln:
+                        try:
+                            cg_info = lookup_code_graph_for_location(
+                                rel_f,
+                                int(s_ln),
+                                int(e_ln),
+                                source_id=str(meta.get("source_id") or ""),
+                                shard=str(rec.get("shard") or ""),
+                                project=enrich_project,
+                                aosp_version=enrich_version,
+                                base_dir=base_dir,
+                            )
+                            if cg_info.get("text"):
+                                hit_txt = f"{hit_txt}\n{cg_info['text']}"
+                                cg_enriched += 1
+                        except Exception:
+                            pass
+                blocks.append(hit_txt)
         return "\n\n---\n\n".join(blocks), refs_out, ckeys_out
 
     try:
@@ -173,7 +208,9 @@ def _tool_search_knowledge_impl_with_refs(
                 if not recs:
                     sections.append(f"=== AOSP VERSION: {ver} (0 matches) ===")
                 else:
-                    body, v_refs, v_ckeys = _render_records(recs)
+                    body, v_refs, v_ckeys = _render_records(
+                        recs, enrich_project=project, enrich_version=ver, base_dir=_effective_chroma_data_dir()
+                    )
                     all_refs.extend(f"[{ver}] {r}" for r in v_refs)
                     all_ckeys.extend(v_ckeys)
                     sections.append(f"=== AOSP VERSION: {ver} ({len(recs)} match(es)) ===\n{body}")
@@ -235,7 +272,9 @@ def _tool_search_knowledge_impl_with_refs(
                 "Do NOT retry similar VectorDB queries in a loop — stop searching and ask the user for missing code/docs "
                 "or inspect the exact file directly (gerrit_get_file_content / read_file)."
             ), [], []
-        body, refs, ckeys = _render_records(records)
+        body, refs, ckeys = _render_records(
+            records, enrich_project=project, enrich_version=aosp_version, base_dir=_effective_chroma_data_dir()
+        )
 
         # Auto-enrich with top 2 lessons from `work_experience` shard when searching another project
         # (e.g. `aosp_aaos`) so the AI Agent automatically recalls past bugfixes & review pitfalls
@@ -476,8 +515,11 @@ def _tool_query_code_graph(args: dict) -> str:
         depth = max(1, min(3, int(args.get("depth") or 2)))
     except (TypeError, ValueError):
         depth = 2
-    project = str(args.get("project") or "").strip()
-    aosp_version = str(args.get("aosp_version") or "").strip()
+    _at = _tools_facade()
+    _CHAT_CTX = _at._CHAT_CTX
+    _clean_filter_val = _at._clean_filter_val
+    project = _clean_filter_val(args.get("project")) or _clean_filter_val(getattr(_CHAT_CTX, "project", ""))
+    aosp_version = _clean_filter_val(args.get("aosp_version")) or _clean_filter_val(getattr(_CHAT_CTX, "aosp_version", ""))
     file_hint = str(args.get("file_hint") or "").strip()
     try:
         from ..db.code_graph import query_code_graph

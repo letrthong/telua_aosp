@@ -112,9 +112,16 @@ def sync_code_graph_after_bm25(
                 )
 
         tot_idx = sum(int(r.get("indexed") or 0) for r in results)
+        tot_del = sum(int(r.get("deleted") or 0) for r in results)
         tot_n = sum(int(r.get("nodes") or 0) for r in results)
         tot_e = sum(int(r.get("edges") or 0) for r in results)
         tot_ms = sum(int(r.get("elapsed_ms") or 0) for r in results)
+        if tot_idx > 0 or tot_del > 0:
+            try:
+                from ..agent_tools import invalidate_search_knowledge_cache
+                invalidate_search_knowledge_cache()
+            except Exception:
+                pass
         _emit_ui(
             f"✅ Code Graph ({tag}) done: {len(results)} source(s), {tot_idx} updated · {tot_n} nodes · {tot_e} edges ({tot_ms / 1000.0:.1f}s)"
         )

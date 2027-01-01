@@ -793,6 +793,97 @@ class TestCodeGraphScannerOverloads(unittest.TestCase):
             finally:
                 conn.close()
 
+    def test_lookup_code_graph_for_location_and_search_enrichment(self):
+        """Location lookup distinguishes Callers vs Possible callers, handles multi-method chunks, docs, and corrupt DB."""
+        from web.ai.tools import knowledge as ktools
+
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            src = base / "src"
+            src.mkdir()
+            (src / "CarAudioService.java").write_text(
+                "public class CarAudioService {\n"          # L1
+                "    public void requestFocus() {\n"        # L2
+                "        evaluateFocus();\n"                # L3
+                "    }\n"                                   # L4
+                "    public void abandonFocus() {\n"        # L5
+                "        clearFocus();\n"                   # L6
+                "    }\n"                                   # L7
+                "}\n",                                      # L8
+                encoding="utf-8",
+            )
+            (src / "CarAudioManager.java").write_text(
+                "public class CarAudioManager {\n"
+                "    void ask(CarAudioService svc) {\n"
+                "        svc.requestFocus();\n"
+                "    }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            (src / "FocusTest.java").write_text(
+                "public class FocusTest {\n"
+                "    void run() {\n"
+                "        requestFocus();\n"
+                "    }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+
+            dbp = base / "shards" / "aosp_aaos__a15" / "code_graph.db"
+            cg.index_directory_to_code_graph(src, dbp, source_id="s1")
+
+            # 1. Chunk spanning BOTH methods (L2..L7)
+            loc = cg.lookup_code_graph_for_location(
+                "CarAudioService.java", 2, 7, source_id="s1", shard="aosp_aaos__a15", base_dir=base
+            )
+            self.assertTrue(loc["ok"])
+            self.assertEqual(len(loc["methods"]), 2)
+            m_req, m_ab = loc["methods"]
+            self.assertEqual(m_req["qname"], "CarAudioService.requestFocus")
+            self.assertTrue(any(c["caller"] == "CarAudioManager.ask" for c in m_req["callers"]))
+            self.assertTrue(any(c["caller"] == "FocusTest.run" for c in m_req["possible_callers"]))
+            self.assertIn("evaluateFocus", m_req["callees"])
+            self.assertIn("Callers: CarAudioManager.ask", loc["text"])
+            self.assertIn("Possible callers: FocusTest.run", loc["text"])
+            # abandonFocus has no callers -> says "none found in graph" (not "unused")
+            self.assertIn("Callers: none found in graph", loc["text"])
+
+            # 2. Document (.md) is skipped immediately
+            doc_res = cg.lookup_code_graph_for_location("README.md", 1, 50, base_dir=base)
+            self.assertTrue(doc_res.get("skipped"))
+            self.assertEqual(doc_res["text"], "")
+
+            # 3. Corrupt DB fails gracefully without raising
+            bad_db = base / "shards" / "aosp_aaos__bad" / "code_graph.db"
+            bad_db.parent.mkdir(parents=True, exist_ok=True)
+            bad_db.write_bytes(b"corrupt")
+            bad_res = cg.lookup_code_graph_for_location("CarAudioService.java", 2, 4, db_path=bad_db)
+            self.assertFalse(bad_res["ok"])
+            self.assertEqual(bad_res["text"], "")
+
+            # 4. _tool_query_code_graph inherits default project & aosp_version from _CHAT_CTX
+            fake_ctx = MagicMock()
+            fake_ctx.project = "aosp_aaos"
+            fake_ctx.aosp_version = "a15"
+            fake_at = MagicMock()
+            fake_at._CHAT_CTX = fake_ctx
+            fake_at._clean_filter_val = lambda v: str(v or "").strip()
+            with patch.object(ktools, "_tools_facade", return_value=fake_at), \
+                 patch("web.ai.db.code_graph.query_code_graph", return_value={"ok": True, "markdown": "ok"}) as mock_qcg:
+                ktools._tool_query_code_graph({"symbol": "requestFocus"})
+                _, kw = mock_qcg.call_args
+                self.assertEqual(kw["project"], "aosp_aaos")
+                self.assertEqual(kw["aosp_version"], "a15")
+
+            # 5. Updating Code Graph clears search_knowledge TTL cache so stale callers never linger
+            (src / "CarAudioService.java").write_text(
+                "public class CarAudioService { public void requestFocus() { newCallee(); } }\n",
+                encoding="utf-8",
+            )
+            with patch("web.ai.agent_tools.invalidate_search_knowledge_cache") as mock_inv:
+                cg.index_directory_to_code_graph(src, dbp, source_id="s1")
+                mock_inv.assert_called_once()
+
 
 if __name__ == "__main__":
     unittest.main()
