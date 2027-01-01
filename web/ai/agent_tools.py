@@ -984,9 +984,9 @@ except ImportError:
 
 
 try:
-    from .tools.aosp_jobs import _tool_trigger_aosp_job, _tool_read_aosp_job_log  # noqa: F401
+    from .tools.aosp_jobs import _tool_trigger_aosp_job, _tool_read_aosp_job_log, _tool_list_tel_commands  # noqa: F401
 except ImportError:
-    from tools.aosp_jobs import _tool_trigger_aosp_job, _tool_read_aosp_job_log  # noqa: F401
+    from tools.aosp_jobs import _tool_trigger_aosp_job, _tool_read_aosp_job_log, _tool_list_tel_commands  # noqa: F401
 
 
 try:
@@ -999,6 +999,7 @@ TOOL_EXECUTORS = {
     "run_tel": _tool_run_tel,
     "trigger_aosp_job": lambda args: _tool_trigger_aosp_job(args),
     "read_aosp_job_log": lambda args: _tool_read_aosp_job_log(args),
+    "list_tel_commands": lambda args: _tool_list_tel_commands(args),
     "read_logcat": lambda args: _tool_read_logcat(args),
     "watch_logcat": lambda args: _tool_watch_logcat(args),
     "control_logcat": lambda args: _tool_control_logcat(args),

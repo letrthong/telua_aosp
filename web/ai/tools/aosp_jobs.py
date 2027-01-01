@@ -98,3 +98,75 @@ def _tool_read_aosp_job_log(args: dict) -> str:
     grep = str(args.get("grep") or "").strip()
     summary = mod.extract_job_log_summary(jid, tail=tail, grep=grep)
     return _format_job_summary(summary)
+
+
+_CORE_TEL_COMMANDS = [
+    ("build", "tel b", "Build active AOSP module (use trigger_aosp_job with wait=false)"),
+    ("build", "tel b -y", "Non-interactive build of active AOSP module (use trigger_aosp_job)"),
+    ("build", "tel b -n", "Build & deploy APK/module to connected device (use trigger_aosp_job)"),
+    ("test", "tel t", "Run AOSP unit/instrumentation tests for active project (use trigger_aosp_job)"),
+    ("info", "tel --info", "Show active AOSP project, device, lunch target, and paths (use run_tel)"),
+    ("init", "tel init", "Initialize project config / overlays from *.example templates"),
+    ("update", "tel update", "Update Telua toolkit safely while preserving local config overlays"),
+    ("logcat", "tel logcat", "Stream Android logcat (prefer read_logcat / watch_logcat / control_logcat tools)"),
+    ("dump", "tel dump <target>", "Run AOSP dumpsys diagnostics (see live dump pipelines below)"),
+    ("car", "tel car <action>", "Android Automotive (AAOS) CarService / VHAL / audio helpers (see car pipelines below)"),
+    ("my", "tel my <name>", "Run personal project pipeline from MY_GROUP_LIST (see my pipelines below)"),
+    ("run", "tel run <group>", "Run multi-step pipeline from MULTI_GROUP_LIST (see multi pipelines below)"),
+    ("system", "tel system <action>", "Host/Docker/system utilities (ram, disk, docker, etc.)"),
+    ("docs", "tel docs build|start|clean|init", "Build, preview, or clean Sphinx documentation"),
+    ("git", "tel --git-diff | --git-amend | --git-help", "Git inspection & amend helpers"),
+    ("repo", "tel --repo-sync | --repo-reset", "AOSP repo sync / reset helpers"),
+    ("clean", "tel clean-java [target]", "Clean unused imports / format Java files"),
+    ("security", "tel sec <action>", "Encrypt/decrypt local secrets & config tokens"),
+    ("web", "tel web start|stop|status", "Manage Telua Web UI server"),
+]
+
+
+def _tool_list_tel_commands(args: dict) -> str:
+    """List available `tel` / `telua` CLI subcommands and live configured pipelines (my/multi/system/car/dump)."""
+    filt = str(args.get("filter") or "").strip().lower()
+    out_lines = ["=== Telua (`tel` / `telua`) CLI Commands ==="]
+
+    core_hits = []
+    for cat, cmd, desc in _CORE_TEL_COMMANDS:
+        row = f"- `{cmd}` [{cat}] — {desc}"
+        if not filt or filt in row.lower():
+            core_hits.append(row)
+    if core_hits:
+        out_lines.append("\n## Core Commands")
+        out_lines.extend(core_hits)
+
+    # Dynamically load live pipelines from telua_web_pipelines.py
+    try:
+        try:
+            from ... import telua_web_pipelines as twp
+        except ImportError:
+            import telua_web_pipelines as twp
+        sub_prefix = {"my": "tel my", "multi": "tel run", "system": "tel system", "car": "tel car", "dump": "tel dump"}
+        for key in ("my", "multi", "car", "dump", "system"):
+            try:
+                items = twp.parse_pipelines(key) or []
+            except Exception:
+                items = []
+            matched = []
+            prefix = sub_prefix[key]
+            for p in items:
+                name = str(p.get("name") or "").strip()
+                desc = str(p.get("desc") or p.get("description") or "").strip()
+                if not name:
+                    continue
+                row = f"- `{prefix} {name}`" + (f" — {desc}" if desc else "")
+                if not filt or filt in row.lower() or filt == key:
+                    matched.append(row)
+            if matched:
+                out_lines.append(f"\n## Pipelines: `{prefix} <name>` ({len(matched)})")
+                out_lines.extend(matched[:40])
+                if len(matched) > 40:
+                    out_lines.append(f"  ... (+{len(matched) - 40} more; pass a narrower `filter`)")
+    except Exception:
+        pass
+
+    if len(out_lines) == 1:
+        return f"No `tel` CLI commands matched filter '{filt}'. Call `list_tel_commands` with no filter to see all categories."
+    return "\n".join(out_lines)

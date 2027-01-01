@@ -229,6 +229,66 @@ class TestLogcatSyncAndWatch(unittest.TestCase):
                 if sub_q in lc._LOGCAT_SUBSCRIBERS:
                     lc._LOGCAT_SUBSCRIBERS.remove(sub_q)
 
+    def test_list_tel_commands_returns_core_and_filtered_commands(self):
+        self.assertIn("list_tel_commands", agent_tools.TOOL_EXECUTORS)
+        schema_names = {t["function"]["name"] for t in schemas.TOOL_SCHEMAS}
+        self.assertIn("list_tel_commands", schema_names)
+
+        out_all = agent_tools.TOOL_EXECUTORS["list_tel_commands"]({})
+        self.assertIn("tel b", out_all)
+        self.assertIn("tel t", out_all)
+        self.assertIn("tel dump", out_all)
+
+        out_dump = agent_tools.TOOL_EXECUTORS["list_tel_commands"]({"filter": "dump"})
+        self.assertIn("tel dump", out_dump)
+        self.assertNotIn("tel docs", out_dump)
+
+    def test_mcp_server_exposes_and_executes_aosp_and_logcat_tools(self):
+        from web.ai import telua_vectordb_mcp as mcp_srv
+
+        # Write mode: all 5 tools exposed
+        with patch.object(mcp_srv, "_is_read_only_mode", return_value=False):
+            r_list = mcp_srv.handle_mcp_request({"jsonrpc": "2.0", "id": 1, "method": "tools/list"})
+            names = {t["name"] for t in r_list["result"]["tools"]}
+            for tname in ("list_tel_commands", "read_logcat", "read_aosp_job_log", "trigger_aosp_job", "control_logcat"):
+                self.assertIn(tname, names)
+
+            r_cmd = mcp_srv.handle_mcp_request({
+                "jsonrpc": "2.0",
+                "id": 2,
+                "method": "tools/call",
+                "params": {"name": "list_tel_commands", "arguments": {"filter": "build"}},
+            })
+            self.assertFalse(r_cmd["result"]["isError"])
+            self.assertIn("tel b", r_cmd["result"]["content"][0]["text"])
+
+            r_lc = mcp_srv.handle_mcp_request({
+                "jsonrpc": "2.0",
+                "id": 3,
+                "method": "tools/call",
+                "params": {"name": "control_logcat", "arguments": {"action": "status"}},
+            })
+            self.assertFalse(r_lc["result"]["isError"])
+            self.assertIn('"action": "status"', r_lc["result"]["content"][0]["text"])
+
+        # Read-only mode: mutating tools hidden & blocked
+        with patch.object(mcp_srv, "_is_read_only_mode", return_value=True):
+            r_ro = mcp_srv.handle_mcp_request({"jsonrpc": "2.0", "id": 4, "method": "tools/list"})
+            ro_names = {t["name"] for t in r_ro["result"]["tools"]}
+            self.assertIn("list_tel_commands", ro_names)
+            self.assertIn("read_logcat", ro_names)
+            self.assertIn("read_aosp_job_log", ro_names)
+            self.assertNotIn("trigger_aosp_job", ro_names)
+            self.assertNotIn("control_logcat", ro_names)
+
+            r_blk = mcp_srv.handle_mcp_request({
+                "jsonrpc": "2.0",
+                "id": 5,
+                "method": "tools/call",
+                "params": {"name": "trigger_aosp_job", "arguments": {"command": "tel b"}},
+            })
+            self.assertIn("read-only", r_blk["result"]["content"][0]["text"])
+
 
 if __name__ == "__main__":
     unittest.main()

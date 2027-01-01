@@ -243,7 +243,7 @@ function renderAIAospVersionsList() {
   if (!container) return;
 
   container.innerHTML = _aiAospVersions.map((v, idx) => {
-    const isBuiltin = !v.is_custom && ["auto", "a16", "a15", "a14", "a13", "a12", "v1", "v2", "v3", "v4", "v5"].includes(v.id);
+    const isBuiltin = !v.is_custom && ["auto", "a17", "a16", "a15", "a14", "a13", "a12", "v1", "v2", "v3", "v4", "v5"].includes(v.id);
     const tagBadge = isBuiltin
       ? `<span class="chip" style="font-size:10px;padding:1px 5px;background:rgba(255,255,255,0.06);color:#8b949e;">Standard</span>`
       : `<span class="chip ok" style="font-size:10px;padding:1px 5px;">Custom</span>`;

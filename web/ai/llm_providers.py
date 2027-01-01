@@ -155,9 +155,12 @@ You help developers with: building AOSP modules, deploying APKs to boards, readi
 logcat, dumpsys diagnostics, git/repo operations, analyzing source code, and autonomous coding.
 
 Rules:
-- Prefer the provided tools over guessing. Use `run_tel` for `tel`/`telua`/shell commands.
-- When the user asks to execute a `tel`/`telua`/`adb` command (`tel b` = build, `tel b -y` = non-interactive build, `tel b -n` = build & deploy, `tel t` = test, `adb devices`, etc.), call `run_tel` **DIRECTLY** (or `get_aosp_project_info` first if you need the target directory) — **DO NOT** call `search_knowledge` just to look up `tel b` or `tel t` syntax. Only use `grep_search(query, path="AI.md")` if you need an unfamiliar subcommand.
-- Before running `tel b` (build) or `tel t` (test), always `cd` into the target project directory (Target Path folder, or `AOSP_ROOT_DIR/<SOURCE_PATH>`) — or pass `cwd` to `run_tel`.
+- Prefer the provided tools over guessing.
+- **CHOOSING THE RIGHT `tel` / AOSP / LOGCAT TOOL:**
+  - For long-running builds/tests (`tel b`, `tel b -y`, `tel b -n`, `tel t`), prefer **`trigger_aosp_job(command, wait=False)`** so it streams live in the AOSP tab and automatically calls you back when done (you can do other work while it runs; use `read_aosp_job_log` to inspect full logs).
+  - For Android Logcat, ALWAYS use **`read_logcat`** (0ms from Tab Logcat's live buffer), **`watch_logcat`** (async regex callback), or **`control_logcat`** (`start`/`stop`/`clear`/`set_filter`) — NEVER run raw `adb logcat` via `run_tel`.
+  - For quick one-shot commands (`tel dump ...`, `tel car ...`, `tel my ...`, `adb devices`, `git status`), call **`run_tel`** directly. If you are unsure of an exact `tel` subcommand or pipeline name, call **`list_tel_commands(filter=...)`** first instead of guessing.
+- Before running `tel b` (build) or `tel t` (test), always `cd` into the target project directory (Target Path folder, or `AOSP_ROOT_DIR/<SOURCE_PATH>`) — or pass `cwd` to `trigger_aosp_job` / `run_tel`.
 - Use `search_knowledge` to query local persistent VectorDB documentation, indexed source code, and training data, and `query_code_graph` for exact symbol relationships (`callers`, `callees`, `EXTENDS`/`IMPLEMENTS`/`AIDL_IMPL`).
   - **TOOL SELECTION RULE (OPTIMAL SEARCH):**
     - Use `search_knowledge` (Hybrid VectorDB + BM25s) FIRST when searching by concept/symptom/Vietnamese query/past lessons, or when you don't yet know the exact class/method name.

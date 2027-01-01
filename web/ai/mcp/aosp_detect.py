@@ -65,7 +65,7 @@ def detect_aosp_version_from_path(dir_path: Optional[Path]) -> dict:
         if m_a:
             v_num = int(m_a.group(1))
             res["aosp_version"] = f"a{v_num}"
-            api_map = {11: 30, 12: 31, 13: 33, 14: 34, 15: 35, 16: 36}
+            api_map = {11: 30, 12: 31, 13: 33, 14: 34, 15: 35, 16: 36, 17: 37}
             res["api_level"] = api_map.get(v_num)
 
     return res

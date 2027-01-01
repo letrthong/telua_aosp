@@ -69,7 +69,8 @@ DEFAULT_SOURCES = [
 _DEFAULT_PROJECT_BY_SOURCE_ID = {s["id"]: s["project"] for s in DEFAULT_SOURCES if s.get("id") and s.get("project")}
 
 DEFAULT_AOSP_VERSIONS = [
-    {"id": "auto", "name": "⚡ Auto-detect (A12-A16+)", "is_auto": True},
+    {"id": "auto", "name": "⚡ Auto-detect (A12-A17+)", "is_auto": True},
+    {"id": "a17", "name": "Android 17 (Cinnamon Bun)"},
     {"id": "a16", "name": "Android 16 (Baklava)"},
     {"id": "a15", "name": "Android 15 (VanillaIceCream)"},
     {"id": "a14", "name": "Android 14 (UpsideDownCake)"},
@@ -398,7 +399,7 @@ def save_mcp_skill_config(cfg: dict) -> dict:
             v_name = str(v.get("name") or v_id).strip()
             v_api = int(v["api_level"]) if v.get("api_level") else None
             is_auto = bool(v_id == "auto" or v.get("is_auto"))
-            is_custom = bool(v_id not in {"auto", "a16", "a15", "a14", "a13", "a12"})
+            is_custom = bool(v_id not in {"auto", "a17", "a16", "a15", "a14", "a13", "a12"})
             sanitized_versions.append({
                 "id": v_id,
                 "name": v_name,

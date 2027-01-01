@@ -1068,6 +1068,25 @@ TOOL_SCHEMAS = [
             },
         },
     },
+    {
+        "type": "function",
+        "function": {
+            "name": "list_tel_commands",
+            "description": (
+                "Discover available `tel` / `telua` CLI subcommands and live configured pipelines "
+                "(my, run/multi, car, dump, system). Call this whenever you are unsure of an exact `tel` subcommand or pipeline name."
+            ),
+            "parameters": {
+                "type": "object",
+                "properties": {
+                    "filter": {
+                        "type": "string",
+                        "description": "Optional category or keyword filter (e.g. 'dump', 'car', 'my', 'build', 'docs', 'system'). Omit to list all.",
+                    },
+                },
+            },
+        },
+    },
 ]
 
 

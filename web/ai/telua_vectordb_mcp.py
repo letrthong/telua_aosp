@@ -336,7 +336,90 @@ def _get_tool_definitions() -> List[Dict[str, Any]]:
                 "required": ["error_message"],
             },
         },
+        {
+            "name": "list_tel_commands",
+            "description": (
+                "Discover available `tel` / `telua` CLI subcommands and live configured pipelines "
+                "(my, run/multi, car, dump, system)."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "filter": {"type": "string", "description": "Optional category or keyword filter (e.g. 'dump', 'car', 'my', 'build')."},
+                },
+            },
+        },
+        {
+            "name": "read_logcat",
+            "description": (
+                "Read filtered Android logcat lines from Tab Logcat's live ring-buffer (0ms) or fallback `adb logcat -d`. "
+                "Collapses repeated spam and highlights crashes/ANRs."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "tags": {"type": "string", "description": "Optional comma/space-separated tag filters."},
+                    "level": {"type": "string", "description": "Minimum log level: V, D, I, W, E, or F."},
+                    "grep": {"type": "string", "description": "Optional regex or substring filter."},
+                    "max_lines": {"type": "integer", "description": "Max lines to return (default 150, max 400).", "default": 150},
+                    "device": {"type": "string", "description": "Optional ADB device serial."},
+                },
+            },
+        },
+        {
+            "name": "read_aosp_job_log",
+            "description": "Read status, exit_code, error lines, and tail/grep log output of an AOSP background job.",
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "job_id": {"type": "string", "description": "Job ID (omit for latest job)."},
+                    "tail": {"type": "integer", "description": "Tail line count (default 120, max 400).", "default": 120},
+                    "grep": {"type": "string", "description": "Optional regex or substring filter."},
+                },
+            },
+        },
     ])
+    if not _is_read_only_mode():
+        tools.extend([
+            {
+                "name": "trigger_aosp_job",
+                "description": (
+                    "Trigger a safe `tel` / `telua` AOSP command (`tel b`, `tel t`, ...) in the background "
+                    "(streams live to the AOSP tab). Pass wait=true to wait for completion and return error/tail logs."
+                ),
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "command": {"type": "string", "description": "AOSP CLI command starting with 'tel' or 'telua'."},
+                        "wait": {"type": "boolean", "description": "Wait for completion (default false).", "default": False},
+                        "timeout_s": {"type": "integer", "description": "Max seconds when wait=true (default 120).", "default": 120},
+                        "callback_note": {"type": "string", "description": "Optional note for completion summary."},
+                        "cwd": {"type": "string", "description": "Optional working directory."},
+                    },
+                    "required": ["command"],
+                },
+            },
+            {
+                "name": "control_logcat",
+                "description": "Control Tab Logcat (status / start / stop / clear / set_filter / cancel_watch).",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "action": {
+                            "type": "string",
+                            "enum": ["status", "start", "stop", "clear", "set_filter", "cancel_watch"],
+                        },
+                        "device": {"type": "string"},
+                        "buffer": {"type": "string"},
+                        "tags": {"type": "string"},
+                        "level": {"type": "string"},
+                        "text": {"type": "string"},
+                        "watch_id": {"type": "string"},
+                    },
+                    "required": ["action"],
+                },
+            },
+        ])
     return tools
 
 
@@ -802,6 +885,33 @@ def handle_mcp_request(request: Dict[str, Any]) -> Optional[Dict[str, Any]]:
                     "search_by_error": _mct.exec_search_by_error,
                 }
                 text = _dispatch[tool_name](args)
+            elif tool_name in ("list_tel_commands", "read_aosp_job_log", "trigger_aosp_job"):
+                if tool_name == "trigger_aosp_job" and _is_read_only_mode():
+                    text = "[ERROR] trigger_aosp_job is disabled in read-only MCP mode."
+                else:
+                    try:
+                        from .tools import aosp_jobs as _aj_tools
+                    except ImportError:
+                        from ai.tools import aosp_jobs as _aj_tools
+                    _aj_dispatch = {
+                        "list_tel_commands": _aj_tools._tool_list_tel_commands,
+                        "read_aosp_job_log": _aj_tools._tool_read_aosp_job_log,
+                        "trigger_aosp_job": _aj_tools._tool_trigger_aosp_job,
+                    }
+                    text = _aj_dispatch[tool_name](args)
+            elif tool_name in ("read_logcat", "control_logcat"):
+                if tool_name == "control_logcat" and _is_read_only_mode():
+                    text = "[ERROR] control_logcat is disabled in read-only MCP mode."
+                else:
+                    try:
+                        from .tools import logcat_tools as _lc_tools
+                    except ImportError:
+                        from ai.tools import logcat_tools as _lc_tools
+                    _lc_dispatch = {
+                        "read_logcat": _lc_tools._tool_read_logcat,
+                        "control_logcat": _lc_tools._tool_control_logcat,
+                    }
+                    text = _lc_dispatch[tool_name](args)
             else:
                 return {
                     "jsonrpc": "2.0",
