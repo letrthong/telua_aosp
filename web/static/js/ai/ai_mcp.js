@@ -2892,3 +2892,67 @@ async function syncAIMcpTrelloToTasks() {
     });
   });
 })();
+
+/* ---------------- Code Graph Parser Engine (Built-in AST vs py-tree-sitter) ---------------- */
+(function _initCodeGraphParserConfigUI() {
+  function _renderCgParserUI(cgCfg) {
+    const parser = (cgCfg?.parser || "ast").toLowerCase();
+    const astRadio = $("#ai-cg-parser-ast");
+    const tsRadio = $("#ai-cg-parser-ts");
+    if (astRadio) astRadio.checked = parser !== "tree_sitter";
+    if (tsRadio) tsRadio.checked = parser === "tree_sitter";
+
+    const ts = cgCfg?.treesitter || {};
+    const chip = $("#ai-cg-ts-status-chip");
+    const hint = $("#ai-cg-ts-hint");
+    if (chip) {
+      if (ts.installed) {
+        chip.className = "chip ok";
+        chip.textContent = `✓ Installed (${(ts.languages || []).join(", ")})`;
+      } else {
+        chip.className = "chip warn";
+        chip.textContent = "Not installed (auto-fallback to Built-in)";
+      }
+    }
+    if (hint) {
+      hint.textContent = ts.installed
+        ? `Ready grammars: ${(ts.languages || []).join(", ")}`
+        : `Install optional grammars: ${ts.install_hint || "pip install tree-sitter tree-sitter-java tree-sitter-cpp"}`;
+    }
+  }
+
+  async function _loadCgParser() {
+    try {
+      const res = await api("/api/ai/vectordb/config");
+      const cgCfg = res?.vectordb?.code_graph || res?.code_graph;
+      if (cgCfg) _renderCgParserUI(cgCfg);
+    } catch { /* ignore */ }
+  }
+
+  async function _saveCgParser() {
+    const btn = $("#btn-ai-cg-parser-save");
+    const resEl = $("#ai-cg-parser-result");
+    const parser = $("#ai-cg-parser-ts")?.checked ? "tree_sitter" : "ast";
+    if (btn) { btn.disabled = true; btn.textContent = "⏳ Saving…"; }
+    try {
+      const res = await api("/api/ai/vectordb/code-graph-parser", {
+        method: "POST",
+        body: JSON.stringify({ parser }),
+      });
+      if (res?.vectordb?.code_graph) _renderCgParserUI(res.vectordb.code_graph);
+      if (resEl) resEl.innerHTML = `<span style="color:#3fb950;">✓ ${esc(res?.message || "Saved")}</span>`;
+      toast("Code Graph Parser Saved 🕸️", res?.message || `Parser: ${parser}`, "ok", 3500);
+    } catch (err) {
+      if (resEl) resEl.innerHTML = `<span style="color:#f85149;">✕ ${esc(err.message)}</span>`;
+      toast("Save Parser Failed", err.message, "err", 4000);
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = "💾 Save Parser"; }
+    }
+  }
+
+  document.addEventListener("DOMContentLoaded", () => {
+    $("#btn-ai-vdb-subtab-codegraph")?.addEventListener("click", _loadCgParser);
+    $("#btn-ai-cg-parser-save")?.addEventListener("click", _saveCgParser);
+    _loadCgParser();
+  });
+})();

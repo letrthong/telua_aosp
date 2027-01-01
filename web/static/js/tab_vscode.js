@@ -7137,6 +7137,84 @@ function _renderVscodeCodeGraphTree(res) {
         blocks.push({ title: `➡️ Sequence — Callees (${calleeSeqEdges.length})`, src: _buildSeqBlock(calleeSeqEdges, "No callees") });
       }
       mmdSrc = blocks.length ? blocks : [{ title: "Sequence", src: _buildSeqBlock([], "No CALLS edges found") }];
+    } else if (_vscCgMmdKind === "class") {
+      // Class Diagram: classes, methods, EXTENDS / IMPLEMENTS / AIDL_IMPL, USES_TYPE, and class-level CALLS
+      const lines = ["classDiagram"];
+      const clsId = (s) => {
+        const raw = String(s || "").trim();
+        const afterColon = raw.includes("::") ? raw.split("::").pop() : raw;
+        const base = afterColon.includes(".") ? afterColon.split(".")[0] : afterColon;
+        return cleanId(base || raw);
+      };
+      const methodsByClass = new Map();
+      const addMethod = (cls, mName) => {
+        const cid = clsId(cls);
+        if (!cid || !mName) return;
+        if (!methodsByClass.has(cid)) methodsByClass.set(cid, new Set());
+        methodsByClass.get(cid).add(String(mName).replace(/[<>"{};]/g, "").slice(0, 48));
+      };
+      defs.forEach((d) => {
+        if (d.kind === "method" || d.kind === "function") {
+          const owner = (d.qname && d.qname.includes(".")) ? d.qname.split(".")[0] : res.symbol;
+          addMethod(owner, `${d.name}()`);
+        } else if (d.kind === "class" || d.kind === "interface" || d.kind === "aidl") {
+          const cid = clsId(d.name);
+          if (cid && !methodsByClass.has(cid)) methodsByClass.set(cid, new Set());
+        }
+      });
+      // Also populate methods from qualified callers/callees (e.g. VehicleAudioHal.initialize)
+      const harvestQualified = (sym) => {
+        const raw = String(sym || "").trim();
+        if (raw.includes(".") && !raw.includes("::")) {
+          const [cls, meth] = raw.split(".", 2);
+          if (cls && meth && /^[A-Z]/.test(cls)) addMethod(cls, `${meth}()`);
+        }
+      };
+      callers.slice(0, 20).forEach((c) => { harvestQualified(c.caller); harvestQualified(c.callee); });
+      callees.slice(0, 30).forEach((c) => { harvestQualified(c.caller); harvestQualified(c.callee); });
+      const rootCid = clsId(res.symbol);
+      if (rootCid && !methodsByClass.has(rootCid)) methodsByClass.set(rootCid, new Set());
+      methodsByClass.forEach((mSet, cid) => {
+        if (mSet.size > 0) {
+          lines.push(`    class ${cid} {`);
+          Array.from(mSet).slice(0, 14).forEach((m) => lines.push(`        +${m}`));
+          lines.push("    }");
+        } else {
+          lines.push(`    class ${cid}`);
+        }
+      });
+      const seenRel = new Set();
+      const addRel = (a, arrow, b, label = "") => {
+        const ca = clsId(a);
+        const cb = clsId(b);
+        if (!ca || !cb || ca === cb) return;
+        const k = `${ca}|${arrow}|${cb}|${label}`;
+        if (seenRel.has(k)) return;
+        seenRel.add(k);
+        lines.push(`    ${ca} ${arrow} ${cb}${label ? ` : ${label}` : ""}`);
+      };
+      impls.slice(0, 16).forEach((m) => {
+        const baseClean = String(m.base || "").replace(/\.Stub$/, "");
+        if (m.kind === "EXTENDS") addRel(baseClean, "<|--", m.sub);
+        else if (m.kind === "AIDL_IMPL") addRel(baseClean, "<|..", m.sub, "AIDL");
+        else addRel(baseClean, "<|..", m.sub, "implements");
+      });
+      typeUsages.slice(0, 16).forEach((t) => {
+        addRel(t.owner || res.symbol, "-->", t.type || t.dst || t.base, "uses");
+      });
+      const isClassLike = (sym) => {
+        const s = String(sym || "").trim();
+        if (s.includes("::")) return true;
+        if (s.includes(".")) return /^[A-Z]/.test(s.split(".")[0]);
+        return /^[A-Z]/.test(s);
+      };
+      callers.slice(0, 15).forEach((c) => {
+        if (isClassLike(c.caller) && isClassLike(c.callee)) addRel(c.caller, "..>", c.callee, "calls");
+      });
+      callees.slice(0, 15).forEach((c) => {
+        if (isClassLike(c.caller) && isClassLike(c.callee)) addRel(c.caller, "..>", c.callee, "calls");
+      });
+      mmdSrc = [{ title: `🏛️ Class Diagram — ${res.symbol}`, src: lines.join("\n") }];
     } else {
       const lines = ["flowchart LR"];
       const seenEdge = new Set();
@@ -7166,9 +7244,14 @@ function _renderVscodeCodeGraphTree(res) {
     const mmdBlocks = Array.isArray(mmdSrc) ? mmdSrc : [{ title: "", src: String(mmdSrc || "") }];
     const mmdCombinedText = mmdBlocks.map(b => (b.title ? `%% ${b.title}\n${b.src}` : b.src)).join("\n\n");
     const initHeader = `%%{init: {'theme': 'default', 'securityLevel': 'loose', 'sequence': {'wrap': false, 'actorMargin': 32, 'useMaxWidth': false}, 'themeVariables': {'primaryTextColor': '#111111', 'lineColor': '#222222', 'textColor': '#111111'}}}%%\n`;
+    const kindTitle = _vscCgMmdKind === "sequence" ? "Sequence" : (_vscCgMmdKind === "class" ? "Class Diagram" : "Flowchart");
     body.innerHTML = `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
-        <span class="meta">📊 Mermaid (${_vscCgMmdKind === "sequence" ? "Sequence" : "Flowchart"}) · <b>Chuột phải vào node</b> để <i>Go to source</i> (Ctrl+Scroll để zoom):</span>
-        <div style="display:flex;align-items:center;gap:4px;">
+        <span class="meta">📊 Mermaid (${kindTitle}) · <b>Chuột phải vào node</b> để <i>Go to source</i> (Ctrl+Scroll để zoom):</span>
+        <div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;">
+          <button type="button" class="btn btn-xs${_vscCgMmdKind === "sequence" ? " primary" : ""}" id="btn-vsc-cg-kind-seq" title="Sequence Diagram">🔀 Sequence</button>
+          <button type="button" class="btn btn-xs${_vscCgMmdKind === "class" ? " primary" : ""}" id="btn-vsc-cg-kind-cls" title="Class Diagram">🏛️ Class</button>
+          <button type="button" class="btn btn-xs${_vscCgMmdKind === "flowchart" ? " primary" : ""}" id="btn-vsc-cg-kind-flow" title="Flowchart">📊 Flow</button>
+          <span style="width:1px;height:14px;background:var(--border);margin:0 2px;"></span>
           <button type="button" class="btn btn-xs" id="btn-vsc-cg-zoom-out" title="Thu nhỏ (Zoom Out)">➖</button>
           <span id="vsc-cg-zoom-lbl" class="mono meta" style="min-width:44px;text-align:center;font-size:11px;">${Math.round(_vscCgMmdZoom * 100)}%</span>
           <button type="button" class="btn btn-xs" id="btn-vsc-cg-zoom-in" title="Phóng to (Zoom In)">➕</button>
@@ -7190,6 +7273,15 @@ function _renderVscodeCodeGraphTree(res) {
       if (rEl) rEl.style.transform = `scale(${_vscCgMmdZoom})`;
       if (lbl) lbl.textContent = `${Math.round(_vscCgMmdZoom * 100)}%`;
     };
+    const _setKind = (k) => {
+      _vscCgMmdKind = k;
+      const sel = $("#vsc-cg-mmd-kind");
+      if (sel) sel.value = k;
+      _renderVscodeCodeGraphTree(res);
+    };
+    $("#btn-vsc-cg-kind-seq")?.addEventListener("click", () => _setKind("sequence"));
+    $("#btn-vsc-cg-kind-cls")?.addEventListener("click", () => _setKind("class"));
+    $("#btn-vsc-cg-kind-flow")?.addEventListener("click", () => _setKind("flowchart"));
     $("#btn-vsc-cg-zoom-out")?.addEventListener("click", () => applyZoom(_vscCgMmdZoom - 0.2));
     $("#btn-vsc-cg-zoom-in")?.addEventListener("click", () => applyZoom(_vscCgMmdZoom + 0.2));
     $("#btn-vsc-cg-zoom-reset")?.addEventListener("click", () => applyZoom(1.0));

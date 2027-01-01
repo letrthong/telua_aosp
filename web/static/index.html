@@ -35,8 +35,8 @@
       <div class="brand">
         <span class="logo">⚙</span>
         <div>
-          <h1>Tel Web <span class="tag" id="btn-brand-config-manager" role="button" tabindex="0"
-              style="cursor:pointer;" title="Open Settings — toggle tab visibility &amp; switch UI theme">Config
+          <h1>Tel Web <span class="tag" id="btn-brand-config-manager" role="button" tabindex="0" style="cursor:pointer;"
+              title="Open Settings — toggle tab visibility &amp; switch UI theme">Config
               Manager</span></h1>
           <p class="sub">AOSP &amp; Automotive Toolkit</p>
         </div>
@@ -1159,9 +1159,11 @@
             style="font-size:11px;cursor:pointer;background:rgba(255,255,255,0.06);"
             title="Click to open config &amp; view detailed token statistics">📊 This month: 0 tokens</span>
           <span id="ai-ctx-meter" class="chip ai-ctx-meter"
-            title="Context Window của session hiện tại (so với giới hạn model). Vàng ≥ 60% (0.6M/1M), Đỏ ≥ 85% / vượt 100%">🧠 0 / 1.0M (0%)</span>
+            title="Context Window của session hiện tại (so với giới hạn model). Vàng ≥ 60% (0.6M/1M), Đỏ ≥ 85% / vượt 100%">🧠
+            0 / 1.0M (0%)</span>
           <button type="button" id="btn-ai-compact" class="btn btn-xs ai-compact-btn hidden"
-            title="Tóm tắt các lượt chat cũ để giải phóng Context Window mà không mất mạch công việc">🗜 Compact</button>
+            title="Tóm tắt các lượt chat cũ để giải phóng Context Window mà không mất mạch công việc">🗜
+            Compact</button>
           <button type="button" id="ai-vscode-link-chip" class="chip hidden"
             style="font-size:11px;cursor:pointer;border:1px solid rgba(56,189,248,0.5);background:rgba(56,189,248,0.14);color:var(--accent);font-weight:600;"
             title="File đang mở trong Visual Code (AI Agent đã tự nhận ngữ cảnh file này). Click để quay lại Visual Code">🧩
@@ -1265,7 +1267,8 @@
               title="Tìm kiếm nội dung code/hàm toàn project (Ctrl+Shift+F)">🌐 Grep</button>
             <button class="btn btn-xs btn-3d-subtle hidden" id="btn-vscode-preview"
               title="Xem trước file Markdown (.md) / Sphinx (.rst) trực tiếp">👁 Preview</button>
-            <button class="btn btn-xs ghost" id="btn-vscode-refresh" title="Reload folder tree and open file tabs from disk">⟳ Refresh</button>
+            <button class="btn btn-xs ghost" id="btn-vscode-refresh"
+              title="Reload folder tree and open file tabs from disk">⟳ Refresh</button>
             <button class="btn btn-xs ghost" id="btn-vscode-config"
               title="Cấu hình trình soạn thảo Visual Code (format theo ngôn ngữ, khoảng trắng cuối dòng, Tab size, EOL...)">⚙
               Config</button>
@@ -1278,7 +1281,8 @@
       <div class="vscode-workbench">
         <!-- Left Sidebar: AOSP Folder Tree -->
         <aside class="vscode-sidebar">
-          <div class="vscode-sidebar-head" title="Nhấp chuột phải để mở menu thư mục gốc (Git Diff toàn bộ / New File / Refresh)">
+          <div class="vscode-sidebar-head"
+            title="Nhấp chuột phải để mở menu thư mục gốc (Git Diff toàn bộ / New File / Refresh)">
             <span class="vscode-sidebar-title">EXPLORER</span>
             <div style="display:flex;align-items:center;gap:3px;">
               <button class="btn btn-xs ghost" id="btn-vscode-collapse-all" title="Thu gọn tất cả thư mục">⊟</button>
@@ -1330,10 +1334,12 @@
             <button type="button" class="vscode-ctx-item" id="btn-vscode-tab-close">✕ Close</button>
             <button type="button" class="vscode-ctx-item" id="btn-vscode-tab-close-others">⊘ Close Others</button>
             <button type="button" class="vscode-ctx-item" id="btn-vscode-tab-close-right">⇥ Close to the Right</button>
-            <button type="button" class="vscode-ctx-item" id="btn-vscode-tab-close-all" style="color:#f85149;">✕ Close All</button>
+            <button type="button" class="vscode-ctx-item" id="btn-vscode-tab-close-all" style="color:#f85149;">✕ Close
+              All</button>
             <div class="vscode-ctx-sep"></div>
             <button type="button" class="vscode-ctx-item" id="btn-vscode-tab-copy-path">📋 Copy Path</button>
-            <button type="button" class="vscode-ctx-item" id="btn-vscode-tab-copy-rel-path">📄 Copy Relative Path</button>
+            <button type="button" class="vscode-ctx-item" id="btn-vscode-tab-copy-rel-path">📄 Copy Relative
+              Path</button>
           </div>
           <div class="vscode-breadcrumb">
             <span id="vscode-breadcrumb-path" class="mono">—</span>
@@ -1347,7 +1353,8 @@
               <div style="font-weight:700;font-size:14px;color:var(--text);">Telua Visual Code</div>
               <div class="meta" style="font-size:12px;margin-top:4px;max-width:440px;text-align:center;">
                 Duyệt cây thư mục bên trái hoặc bấm <b>📂 Open Folder…</b> để mở dự án bất kỳ (<code>.java</code>,
-                <code>.kt</code>, <code>.py</code>, <code>.cpp</code>, <code>.js</code>, <code>.xml</code>, <code>.sh</code>,
+                <code>.kt</code>, <code>.py</code>, <code>.cpp</code>, <code>.js</code>, <code>.xml</code>,
+                <code>.sh</code>,
                 <code>Android.bp</code>) và nhấn <code>Ctrl+S</code> để lưu.
               </div>
             </div>
@@ -1524,9 +1531,11 @@
         <aside id="vscode-structure-panel" class="vscode-structure-panel hidden">
           <div class="vscode-structure-head">
             <span class="vscode-sidebar-title">📐 STRUCTURE</span>
-            <label style="display:inline-flex;align-items:center;gap:4px;font-size:10.5px;color:var(--muted);cursor:pointer;margin-left:auto;margin-right:6px;user-select:none;"
+            <label
+              style="display:inline-flex;align-items:center;gap:4px;font-size:10.5px;color:var(--muted);cursor:pointer;margin-left:auto;margin-right:6px;user-select:none;"
               title="Sắp xếp hàm Public lên trước, rồi Protected, rồi Private (mặc định tắt — giữ thứ tự dòng trong file)">
-              <input type="checkbox" id="chk-vscode-struct-sort" style="width:13px;height:13px;accent-color:var(--accent,#58a6ff);cursor:pointer;">
+              <input type="checkbox" id="chk-vscode-struct-sort"
+                style="width:13px;height:13px;accent-color:var(--accent,#58a6ff);cursor:pointer;">
               <span>Sort</span>
             </label>
             <button type="button" class="vscode-tab-close" id="btn-vscode-structure-close"
@@ -1538,8 +1547,9 @@
                 title="Chỉ hiện các hàm Public &amp; Class">🟢 Public</button>
               <button type="button" class="btn btn-xs vscode-struct-vis" data-vis="all"
                 title="Hiện tất cả (Public / Protected / Private)">📋 All</button>
-              <button type="button" class="btn btn-xs vscode-struct-vis" data-vis="graph" id="btn-vscode-struct-graph-tab"
-                title="Tra cứu Callers / Callees / AIDL từ Code Graph">🕸️ Graph</button>
+              <button type="button" class="btn btn-xs vscode-struct-vis" data-vis="graph"
+                id="btn-vscode-struct-graph-tab" title="Tra cứu Callers / Callees / AIDL từ Code Graph">🕸️
+                Graph</button>
             </div>
             <input type="search" id="vscode-structure-filter" class="term-input mono" placeholder="Lọc tên hàm…"
               autocomplete="off" style="width:100%;box-sizing:border-box;font-size:11px;padding:4px 7px;">
@@ -1547,15 +1557,20 @@
           <div id="vscode-structure-list" class="vscode-structure-list">
             <div class="meta" style="padding:10px;font-size:11.5px;">Mở file code để xem cấu trúc class.</div>
           </div>
-          <div id="vscode-graph-pane" class="hidden" style="flex:1;min-height:0;display:flex;flex-direction:column;gap:6px;padding:8px;">
+          <div id="vscode-graph-pane" class="hidden"
+            style="flex:1;min-height:0;display:flex;flex-direction:column;gap:6px;padding:8px;">
             <div style="display:flex;gap:4px;align-items:center;">
-              <input type="search" id="vscode-graph-symbol" class="term-input mono" placeholder="Symbol (class / method)…"
-                autocomplete="off" style="flex:1;min-width:0;font-size:11px;padding:4px 7px;">
-              <button type="button" class="btn btn-xs primary" id="btn-vscode-graph-query" title="Query Code Graph">🔍</button>
-              <button type="button" class="btn btn-xs" id="btn-vscode-graph-modal" title="Mở hộp thoại Tree View lớn &amp; đẹp cho Code Graph">⤢</button>
+              <input type="search" id="vscode-graph-symbol" class="term-input mono"
+                placeholder="Symbol (class / method)…" autocomplete="off"
+                style="flex:1;min-width:0;font-size:11px;padding:4px 7px;">
+              <button type="button" class="btn btn-xs primary" id="btn-vscode-graph-query"
+                title="Query Code Graph">🔍</button>
+              <button type="button" class="btn btn-xs" id="btn-vscode-graph-modal"
+                title="Mở hộp thoại Tree View lớn &amp; đẹp cho Code Graph">⤢</button>
             </div>
             <div id="vscode-graph-results" class="vscode-structure-list" style="flex:1;min-height:0;overflow-y:auto;">
-              <div class="meta" style="padding:8px;font-size:11.5px;">Bấm 🕸️ cạnh tên hàm trong Structure hoặc nhập symbol để tra Callers / Callees.</div>
+              <div class="meta" style="padding:8px;font-size:11.5px;">Bấm 🕸️ cạnh tên hàm trong Structure hoặc nhập
+                symbol để tra Callers / Callees.</div>
             </div>
           </div>
         </aside>
@@ -1569,7 +1584,9 @@
         <div class="editor-title" style="flex-wrap:wrap;gap:6px;align-items:center;">
           <div style="display:inline-flex;flex-direction:column;align-items:flex-start;gap:2px;line-height:1.15;">
             <span class="mono" style="color:#f85149;font-weight:700;font-size:13px;">🐛 Bugs · Triage</span>
-            <span class="chip" style="font-size:9.5px;padding:0 6px;line-height:1.45;color:#f85149;border-color:rgba(248,81,73,0.4);">5-Stage Root-Cause &amp; Docs</span>
+            <span class="chip"
+              style="font-size:9.5px;padding:0 6px;line-height:1.45;color:#f85149;border-color:rgba(248,81,73,0.4);">5-Stage
+              Root-Cause &amp; Docs</span>
           </div>
           <fieldset class="flow-spec-selector-box"
             style="position:relative;margin:0 0 4px 0;min-width:0;padding:3px 8px 9px;border:1px solid rgba(248,81,73,0.45);border-radius:8px;background:rgba(248,81,73,0.06);"
@@ -1582,7 +1599,8 @@
                 title="Select active Bug workspace">
                 <option value="">— No bugs yet (click ➕ New Bug) —</option>
               </select>
-              <span class="chip mono" style="font-size:10px;padding:2px 6px;" title="Total bug workspaces">🐛 <span id="bugs-total-count">0</span></span>
+              <span class="chip mono" style="font-size:10px;padding:2px 6px;" title="Total bug workspaces">🐛 <span
+                  id="bugs-total-count">0</span></span>
             </div>
             <span id="bugs-status-badge" class="run-badge"
               style="position:absolute;left:10px;bottom:-8px;font-size:9.5px;line-height:1.2;padding:1px 6px;background:var(--bg-soft);border:1px solid rgba(248,81,73,0.45);border-radius:999px;white-space:nowrap;z-index:2;">Ready</span>
@@ -1592,11 +1610,14 @@
           <button type="button" class="btn primary" id="btn-bugs-new"
             title="Create a new Bug-Fix workspace from Logcat, Stacktrace, or Bug/RTC ID">➕ New Bug</button>
           <button type="button" class="btn" id="btn-bugs-import-logcat-top"
-            title="Upload 1 FAIL logcat (filtered extract) or 2 files (OK vs FAIL diff) into evidence.md">📂 Add Logcat</button>
+            title="Upload 1 FAIL logcat (filtered extract) or 2 files (OK vs FAIL diff) into evidence.md">📂 Add
+            Logcat</button>
           <button type="button" class="btn" id="btn-bugs-dumpsys-compare-top"
-            title="3-Step Dumpsys Compare: Step 1 Dump BEFORE -> Step 2 Run Action/Trigger -> Step 3 Dump AFTER &amp; Diff">⚖️ Dumpsys Compare</button>
+            title="3-Step Dumpsys Compare: Step 1 Dump BEFORE -> Step 2 Run Action/Trigger -> Step 3 Dump AFTER &amp; Diff">⚖️
+            Dumpsys Compare</button>
           <button type="button" class="btn" id="btn-bugs-export-rst"
-            title="Export Bug Report &amp; Post-Mortem to Sphinx .rst and open in Docs tab">📚 Sync to Docs (.rst)</button>
+            title="Export Bug Report &amp; Post-Mortem to Sphinx .rst and open in Docs tab">📚 Sync to Docs
+            (.rst)</button>
           <button type="button" class="btn ghost" id="btn-bugs-delete" style="color:#f85149;"
             title="Delete currently selected bug workspace">🗑</button>
           <button type="button" class="btn ghost" id="btn-bugs-refresh" title="Reload Bug workspaces">⟳</button>
@@ -1624,17 +1645,23 @@
         <!-- Main Split Workspace (matches Flow layout) -->
         <div class="flow-speckit-split">
           <div class="flow-card flow-speckit-left">
-            <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
+            <div
+              style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
               <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-                <span id="bugs-stage-title" style="font-size:13.5px;font-weight:700;color:var(--text);">📋 Step 01: Evidence</span>
+                <span id="bugs-stage-title" style="font-size:13.5px;font-weight:700;color:var(--text);">📋 Step 01:
+                  Evidence</span>
                 <span id="bugs-stage-file-chip" class="chip mono" style="font-size:10.5px;">evidence.md</span>
                 <span id="bugs-stage-state-chip" class="chip" style="font-size:10.5px;">IDLE</span>
               </div>
               <div style="display:flex;align-items:center;gap:5px;flex-wrap:wrap;">
-                <button type="button" class="btn btn-xs active" id="btn-bugs-view-edit" title="Edit Markdown source">✏️ Edit</button>
-                <button type="button" class="btn btn-xs" id="btn-bugs-view-preview" title="Rendered Markdown + Mermaid + clickable file links">👁 Preview</button>
-                <button type="button" class="btn btn-xs" id="btn-bugs-full-view" title="Open Full View in a new window (Mermaid Zoom + Print / PDF)">🖥 Full View</button>
-                <button type="button" class="btn btn-xs primary" id="btn-bugs-save-artifact" title="Save current artifact (Ctrl+S)">💾 Save</button>
+                <button type="button" class="btn btn-xs active" id="btn-bugs-view-edit" title="Edit Markdown source">✏️
+                  Edit</button>
+                <button type="button" class="btn btn-xs" id="btn-bugs-view-preview"
+                  title="Rendered Markdown + Mermaid + clickable file links">👁 Preview</button>
+                <button type="button" class="btn btn-xs" id="btn-bugs-full-view"
+                  title="Open Full View in a new window (Mermaid Zoom + Print / PDF)">🖥 Full View</button>
+                <button type="button" class="btn btn-xs primary" id="btn-bugs-save-artifact"
+                  title="Save current artifact (Ctrl+S)">💾 Save</button>
                 <button type="button" class="btn btn-xs hidden" id="btn-bugs-reopen"
                   style="background:rgba(227,179,65,0.16);border-color:rgba(227,179,65,0.5);color:#e3b341;"
                   title="Re-open completed Step 05 (Verify &amp; Docs) for revision">🔓 Re-open</button>
@@ -1653,15 +1680,18 @@
           </div>
 
           <div class="flow-card flow-speckit-right">
-            <div style="font-size:12px;font-weight:700;color:#f85149;margin-bottom:6px;">🩺 Bug Triage Actions &amp; Integrations</div>
+            <div style="font-size:12px;font-weight:700;color:#f85149;margin-bottom:6px;">🩺 Bug Triage Actions &amp;
+              Integrations</div>
             <div id="bugs-meta-summary" class="meta" style="font-size:11px;margin-bottom:8px;line-height:1.5;">
-              Create or select a bug workspace to start 5-stage cross-team triage, root cause analysis, regression testing, and Docs export.
+              Create or select a bug workspace to start 5-stage cross-team triage, root cause analysis, regression
+              testing, and Docs export.
             </div>
 
             <div id="bugs-stage-actions" style="display:flex;gap:6px;flex-wrap:wrap;margin-bottom:10px;"></div>
 
             <div style="border-top:1px solid var(--border);padding-top:8px;margin-bottom:10px;">
-              <label class="meta" style="font-size:10.5px;display:block;margin-bottom:4px;">🤖 Custom instruction for AI Agent (with active Bug context):</label>
+              <label class="meta" style="font-size:10.5px;display:block;margin-bottom:4px;">🤖 Custom instruction for AI
+                Agent (with active Bug context):</label>
               <div style="display:flex;gap:6px;">
                 <input type="text" id="bugs-ai-note" class="term-input" style="flex:1;font-size:11.5px;padding:5px 8px;"
                   placeholder="e.g. Trace Binder timeout between Team A and HAL…">
@@ -1670,12 +1700,15 @@
             </div>
 
             <div id="bugs-linked-files-wrap" class="hidden" style="margin-bottom:10px;">
-              <div class="meta" style="font-size:10.5px;font-weight:600;margin-bottom:4px;">🧩 Referenced Source Files (click to open in Visual Code):</div>
+              <div class="meta" style="font-size:10.5px;font-weight:600;margin-bottom:4px;">🧩 Referenced Source Files
+                (click to open in Visual Code):</div>
               <div id="bugs-linked-files" style="display:flex;gap:5px;flex-wrap:wrap;"></div>
             </div>
 
-            <div class="meta" style="margin-top:auto;padding-top:8px;border-top:1px dashed var(--border);font-size:10.5px;line-height:1.45;">
-              <b>Standard 5-Stage Bug-Fix Flow:</b> 01 Evidence (Logcat/Dumpsys) → 02 Cross-Team Trace (VectorDB) → 03 Root Cause &amp; Options → 04 Fix + Regression Test → 05 Verify, Docs (.rst) &amp; VectorDB Lesson.
+            <div class="meta"
+              style="margin-top:auto;padding-top:8px;border-top:1px dashed var(--border);font-size:10.5px;line-height:1.45;">
+              <b>Standard 5-Stage Bug-Fix Flow:</b> 01 Evidence (Logcat/Dumpsys) → 02 Cross-Team Trace (VectorDB) → 03
+              Root Cause &amp; Options → 04 Fix + Regression Test → 05 Verify, Docs (.rst) &amp; VectorDB Lesson.
             </div>
           </div>
         </div>
@@ -1783,7 +1816,8 @@
                   title="Save current artifact to disk (Ctrl+S)">💾 Save</button>
                 <button type="button" class="btn btn-xs hidden" id="btn-flow-reopen"
                   style="background:rgba(227,179,65,0.16);border-color:rgba(227,179,65,0.5);color:#e3b341;"
-                  title="Re-open completed Step 07 (Review &amp; Docs) so you can revise or reject backward">🔓 Re-open</button>
+                  title="Re-open completed Step 07 (Review &amp; Docs) so you can revise or reject backward">🔓
+                  Re-open</button>
                 <button type="button" class="btn btn-xs" id="btn-flow-reject-prev"
                   style="background:rgba(248,81,73,0.14);border-color:rgba(248,81,73,0.45);color:#f85149;"
                   title="Reject current stage and return to previous stage for revision">↩ Reject ← Prev</button>
@@ -1852,7 +1886,8 @@
             </div>
 
             <div id="flow-retry-loop" class="flow-retry-loop" style="margin-top:auto;font-size:10.5px;">
-              <span>↩ Verification Retry Loop: if <b>06 Build &amp; Verify</b> fails → send error directly to <b>AI Agent
+              <span>↩ Verification Retry Loop: if <b>06 Build &amp; Verify</b> fails → send error directly to <b>AI
+                  Agent
                   (05 Implement)</b> → rebuild &amp; re-verify (max 3 retries)</span>
             </div>
           </div>
@@ -2521,10 +2556,12 @@
         <button type="button" class="btn btn-xs ghost" id="btn-vscode-folder-close">✕</button>
       </div>
       <p class="meta" style="margin:0 0 10px 0;font-size:12px;">
-        Duyệt thư mục trên máy (vd <code>/home/user/...</code>) hoặc nhập trực tiếp đường dẫn để mở nhiều dự án độc lập ngoài AOSP.
+        Duyệt thư mục trên máy (vd <code>/home/user/...</code>) hoặc nhập trực tiếp đường dẫn để mở nhiều dự án độc lập
+        ngoài AOSP.
       </p>
       <div style="display:flex;gap:6px;align-items:center;margin-bottom:8px;">
-        <button type="button" class="btn btn-xs ghost" id="btn-vscode-folder-home" title="Về thư mục Home (~)">🏠 Home</button>
+        <button type="button" class="btn btn-xs ghost" id="btn-vscode-folder-home" title="Về thư mục Home (~)">🏠
+          Home</button>
         <button type="button" class="btn btn-xs ghost" id="btn-vscode-folder-up" title="Lên thư mục cha">⬆️ Up</button>
         <input type="text" id="vscode-folder-path-input" class="term-input mono" style="flex:1;font-size:12px;"
           placeholder="/home/user/workspace/my_project">
@@ -2538,7 +2575,8 @@
           placeholder="Tên hiển thị tùy chọn (để trống sẽ lấy tên thư mục)">
         <button type="button" class="btn primary" id="btn-vscode-folder-select">📂 Open This Folder</button>
       </div>
-      <div id="vscode-saved-ws-wrap" class="hidden" style="margin-top:12px;padding-top:10px;border-top:1px solid var(--border);">
+      <div id="vscode-saved-ws-wrap" class="hidden"
+        style="margin-top:12px;padding-top:10px;border-top:1px solid var(--border);">
         <div class="meta" style="font-size:11px;margin-bottom:6px;font-weight:600;">Workspace tùy chỉnh đã lưu:</div>
         <div id="vscode-saved-ws-list" class="vscode-saved-ws-list"></div>
       </div>
@@ -3218,7 +3256,8 @@
         <div class="aosp-profiles-section">
           <div class="aosp-overlay-upload-head" style="margin-bottom:8px;">
             <span>🧩 Project Profiles (<code>case "$ACTIVE_PROJECT"</code>)</span>
-            <button type="button" class="btn ghost" id="btn-aosp-prof-add" style="padding:3px 9px;font-size:11.5px;">➕ Add Profile</button>
+            <button type="button" class="btn ghost" id="btn-aosp-prof-add" style="padding:3px 9px;font-size:11.5px;">➕
+              Add Profile</button>
           </div>
           <div id="aosp-profiles-list" class="aosp-profiles-list">
             <span class="meta" style="font-size:11.5px;">Loading profiles…</span>
@@ -3228,14 +3267,16 @@
           <div id="aosp-profile-editor" class="aosp-profile-editor hidden">
             <div class="aosp-profile-editor-head">
               <span id="aosp-prof-form-title" style="font-weight:700;font-size:12.5px;">➕ Add New Profile</span>
-              <select id="aosp-prof-target" class="theme-select mono" style="font-size:11px;padding:2px 6px;" title="File lưu profile">
+              <select id="aosp-prof-target" class="theme-select mono" style="font-size:11px;padding:2px 6px;"
+                title="File lưu profile">
                 <option value="overlay">apk_overlays.config (Private)</option>
                 <option value="base">config/apk.config (Shared)</option>
               </select>
             </div>
             <div class="aosp-profile-grid">
               <div class="aosp-form-group">
-                <label class="aosp-label" for="aosp-prof-id">Profile ID <span class="meta">(vd: demo_spec_kit)</span></label>
+                <label class="aosp-label" for="aosp-prof-id">Profile ID <span class="meta">(vd:
+                    demo_spec_kit)</span></label>
                 <input type="text" id="aosp-prof-id" class="term-input mono" placeholder="my_car_service">
               </div>
               <div class="aosp-form-group">
@@ -3262,15 +3303,18 @@
               </div>
               <div class="aosp-form-group">
                 <label class="aosp-label" for="aosp-prof-src-path">SOURCE_CODE_RELATIVE_PATH</label>
-                <input type="text" id="aosp-prof-src-path" class="term-input mono" placeholder="packages/apps/Car/MyCarService">
+                <input type="text" id="aosp-prof-src-path" class="term-input mono"
+                  placeholder="packages/apps/Car/MyCarService">
               </div>
               <div class="aosp-form-group">
                 <label class="aosp-label" for="aosp-prof-out-path">OUTPUT_RELATIVE_PATH</label>
-                <input type="text" id="aosp-prof-out-path" class="term-input mono" placeholder="out/target/product/qssi/system/priv-app/MyCarService">
+                <input type="text" id="aosp-prof-out-path" class="term-input mono"
+                  placeholder="out/target/product/qssi/system/priv-app/MyCarService">
               </div>
               <div class="aosp-form-group">
                 <label class="aosp-label" for="aosp-prof-deploy">DEPLOY_PATH</label>
-                <input type="text" id="aosp-prof-deploy" class="term-input mono" placeholder="/system/priv-app/MyCarService">
+                <input type="text" id="aosp-prof-deploy" class="term-input mono"
+                  placeholder="/system/priv-app/MyCarService">
               </div>
               <div class="aosp-form-group">
                 <label class="aosp-label" for="aosp-prof-logcat">DEFAULT_LOGCAT_FILTER</label>
@@ -3282,12 +3326,15 @@
               </div>
             </div>
             <div class="aosp-profile-editor-actions">
-              <label style="display:inline-flex;align-items:center;gap:5px;font-size:11.5px;color:var(--text-dim);cursor:pointer;">
+              <label
+                style="display:inline-flex;align-items:center;gap:5px;font-size:11.5px;color:var(--text-dim);cursor:pointer;">
                 <input type="checkbox" id="aosp-prof-set-active" checked> Đặt làm ACTIVE_PROJECT sau khi lưu
               </label>
               <div style="display:flex;gap:6px;">
-                <button type="button" class="btn ghost" id="btn-aosp-prof-cancel" style="padding:4px 10px;font-size:11.5px;">Cancel</button>
-                <button type="button" class="btn primary" id="btn-aosp-prof-save" style="padding:4px 12px;font-size:11.5px;">💾 Save Profile</button>
+                <button type="button" class="btn ghost" id="btn-aosp-prof-cancel"
+                  style="padding:4px 10px;font-size:11.5px;">Cancel</button>
+                <button type="button" class="btn primary" id="btn-aosp-prof-save"
+                  style="padding:4px 12px;font-size:11.5px;">💾 Save Profile</button>
               </div>
             </div>
           </div>
@@ -3359,7 +3406,8 @@
             title="About AI Provider Configuration &amp; config file paths" aria-label="About"
             style="display:inline-flex;align-items:center;justify-content:center;gap:4px;height:24px;padding:0 8px;border-radius:999px;font-size:11.5px;font-weight:600;color:#79c0ff;background:rgba(56,139,253,0.16);border:1px solid rgba(88,166,255,0.48);box-shadow:0 1px 4px rgba(0,0,0,0.25);">
             <svg width="13" height="13" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true">
-              <path d="M8 1a7 7 0 1 0 0 14A7 7 0 0 0 8 1Zm0 1.3A5.7 5.7 0 1 1 8 13.7 5.7 5.7 0 0 1 8 2.3Zm0 2.2a.85.85 0 1 0 0 1.7.85.85 0 0 0 0-1.7Zm-.7 2.8v4.2h1.4V7.3H7.3Z"/>
+              <path
+                d="M8 1a7 7 0 1 0 0 14A7 7 0 0 0 8 1Zm0 1.3A5.7 5.7 0 1 1 8 13.7 5.7 5.7 0 0 1 8 2.3Zm0 2.2a.85.85 0 1 0 0 1.7.85.85 0 0 0 0-1.7Zm-.7 2.8v4.2h1.4V7.3H7.3Z" />
             </svg>
             <span>About</span>
           </button>
@@ -3369,8 +3417,10 @@
       </div>
       <div id="ai-cfg-about-box" class="meta hidden"
         style="margin:0 0 8px;padding:7px 10px;border-radius:6px;background:rgba(88,166,255,0.08);border:1px solid rgba(88,166,255,0.28);font-size:11.5px;line-height:1.45;">
-        Configure LLM endpoints, MCP knowledge sources, VectorDB / embedding models, token guardrails, and usage statistics.<br>
-        Shared config: <code>config/ai_agent/</code> · Personal/keys: <code>config/overlay/ai_agent/</code> (git-ignored).
+        Configure LLM endpoints, MCP knowledge sources, VectorDB / embedding models, token guardrails, and usage
+        statistics.<br>
+        Shared config: <code>config/ai_agent/</code> · Personal/keys: <code>config/overlay/ai_agent/</code>
+        (git-ignored).
       </div>
 
       <!-- 8 Sub-tabs -->
@@ -3400,13 +3450,15 @@
 
           <div style="display:flex;flex-direction:column;gap:12px;">
             <div>
-              <label for="ai-cfg-provider-select" class="meta" style="display:block;margin-bottom:4px;font-weight:600;">Provider (endpoint)</label>
+              <label for="ai-cfg-provider-select" class="meta"
+                style="display:block;margin-bottom:4px;font-weight:600;">Provider (endpoint)</label>
               <select id="ai-cfg-provider-select" class="theme-select" style="width:100%;"></select>
               <div class="meta" style="margin-top:4px;" id="ai-cfg-provider-info"></div>
             </div>
 
             <div>
-              <label for="ai-cfg-model-select" class="meta" style="display:block;margin-bottom:4px;font-weight:600;">Model</label>
+              <label for="ai-cfg-model-select" class="meta"
+                style="display:block;margin-bottom:4px;font-weight:600;">Model</label>
               <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
                 <select id="ai-cfg-model-select" class="theme-select" style="flex:1;min-width:200px;"></select>
                 <button type="button" class="btn" id="btn-ai-model-save"
@@ -3416,17 +3468,22 @@
             </div>
 
             <div>
-              <label for="ai-cfg-key-input" class="meta" style="display:block;margin-bottom:4px;font-weight:600;">API Key</label>
-              <input type="password" id="ai-cfg-key-input" class="term-input mono" style="width:100%;box-sizing:border-box;"
-                placeholder="Paste API key… (leave empty for local endpoints)" autocomplete="off">
+              <label for="ai-cfg-key-input" class="meta" style="display:block;margin-bottom:4px;font-weight:600;">API
+                Key</label>
+              <input type="password" id="ai-cfg-key-input" class="term-input mono"
+                style="width:100%;box-sizing:border-box;" placeholder="Paste API key… (leave empty for local endpoints)"
+                autocomplete="off">
               <div class="meta" style="margin-top:4px;" id="ai-cfg-key-status"></div>
             </div>
           </div>
 
-          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:12px;padding-top:10px;border-top:1px solid var(--border, rgba(255,255,255,0.1));">
-            <button type="button" class="btn" id="btn-ai-key-save" title="Save API key for selected provider">💾 Save key</button>
+          <div
+            style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:12px;padding-top:10px;border-top:1px solid var(--border, rgba(255,255,255,0.1));">
+            <button type="button" class="btn" id="btn-ai-key-save" title="Save API key for selected provider">💾 Save
+              key</button>
             <button type="button" class="btn" id="btn-ai-model-test"
-              title="Kiểm tra kết nối với Provider / Model và API key đang nhập (hoặc key đã lưu)">🔌 Test connect</button>
+              title="Kiểm tra kết nối với Provider / Model và API key đang nhập (hoặc key đã lưu)">🔌 Test
+              connect</button>
             <span class="meta" id="ai-cfg-test-status" style="margin-left:4px;"></span>
           </div>
         </div>
@@ -3443,13 +3500,14 @@
               <span>Hiện thống kê token &amp; chi phí tháng (<code>📊 This month: …</code>)</span>
             </label>
           </div>
-          <div class="meta" style="margin-top:6px;">Bỏ tick để ẩn thông tin nhạy cảm khi chia sẻ màn hình hoặc demo (lưu tự động).</div>
+          <div class="meta" style="margin-top:6px;">Bỏ tick để ẩn thông tin nhạy cảm khi chia sẻ màn hình hoặc demo (lưu
+            tự động).</div>
         </div>
 
         <div class="settings-section">
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;gap:8px;">
-            <button type="button" class="btn btn-xs ghost" id="btn-ai-json-toggle"
-              aria-expanded="false" title="Ẩn / hiện Raw JSON (advanced)"
+            <button type="button" class="btn btn-xs ghost" id="btn-ai-json-toggle" aria-expanded="false"
+              title="Ẩn / hiện Raw JSON (advanced)"
               style="padding:2px 6px;font-weight:600;display:inline-flex;align-items:center;gap:6px;">
               <span id="ai-cfg-json-toggle-icon">▶</span>
               <span>Raw JSON (advanced)</span>
@@ -3461,7 +3519,8 @@
             <textarea id="ai-cfg-json" class="term-input mono"
               style="width:100%;min-height:220px;box-sizing:border-box;font-size:11px;" spellcheck="false"
               placeholder='[{ "name": "DeepSeek (litellm)", "apiType": "chat-completions", "apiKey": "", "models": [ … ] }]'></textarea>
-            <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:8px;padding-top:8px;border-top:1px solid var(--border, rgba(255,255,255,0.1));">
+            <div
+              style="display:flex;justify-content:flex-end;gap:8px;margin-top:8px;padding-top:8px;border-top:1px solid var(--border, rgba(255,255,255,0.1));">
               <button type="button" class="btn primary" id="btn-ai-cfg-save"
                 title="Save entire provider JSON registry">💾 Save JSON</button>
             </div>
@@ -3505,7 +3564,8 @@
             <!-- Dynamic Sources List -->
             <div class="ai-card-3d ai-card-3d-titled" style="padding:12px 13px;">
               <span class="ai-card-border-title ai-card-title-blue">📂 Configured Knowledge Sources</span>
-              <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:7px;gap:8px;flex-wrap:wrap;">
+              <div
+                style="display:flex;justify-content:space-between;align-items:center;margin-bottom:7px;gap:8px;flex-wrap:wrap;">
                 <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
                   <span class="chip" id="ai-mcp-db-size-badge" style="font-size:10px;padding:1px 7px;"
                     title="Total local disk usage of VectorDB and BM25s shards">💾 Total DB: —</span>
@@ -3516,14 +3576,16 @@
               </div>
               <div id="ai-mcp-sources-list"
                 style="display:flex;flex-direction:column;gap:6px;max-height:240px;overflow-y:auto;background:rgba(0,0,0,0.15);padding:6px;border-radius:6px;border:1px solid var(--border);">
-                <div class="meta" style="padding:8px;text-align:center;">⏳ Loading Configured Knowledge Sources from backend…</div>
+                <div class="meta" style="padding:8px;text-align:center;">⏳ Loading Configured Knowledge Sources from
+                  backend…</div>
               </div>
               <div id="ai-mcp-sources-toolbar" class="hidden"
                 style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-top:6px;flex-wrap:wrap;">
                 <span class="meta" style="font-size:10px;opacity:0.85;">All changes (Add / Edit / Toggle / Delete) are
                   persisted directly via backend API.</span>
                 <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
-                  <button class="btn btn-3d btn-3d-emerald" id="btn-ai-mcp-open-add-modal" style="font-size:11px;padding:5px 12px;"
+                  <button class="btn btn-3d btn-3d-emerald" id="btn-ai-mcp-open-add-modal"
+                    style="font-size:11px;padding:5px 12px;"
                     title="Add a new local folder or Git repository Knowledge Source">➕ Add New Source</button>
                   <button class="btn btn-xs ghost" id="btn-ai-mcp-export-bundle"
                     title="Download one .zip bundle: knowledge sources + AI provider config + sync state">⬇ Export
@@ -3535,7 +3597,8 @@
                   <button class="btn btn-3d" id="btn-ai-mcp-refresh-sources" style="font-size:11px;padding:5px 12px;"
                     title="Reload Configured Knowledge Sources from backend">⟳ Refresh</button>
                   <button class="btn btn-xs ghost" id="btn-ai-mcp-prune-db"
-                    title="Delete renamed or unused VectorDB and BM25s shard folders that no longer match any configured source">🧹 Clean Unused DB</button>
+                    title="Delete renamed or unused VectorDB and BM25s shard folders that no longer match any configured source">🧹
+                    Clean Unused DB</button>
                 </div>
               </div>
             </div>
@@ -3545,12 +3608,14 @@
               style="position:fixed;inset:0;z-index:10040;background:rgba(0,0,0,0.62);display:flex;align-items:center;justify-content:center;padding:16px;">
               <div id="ai-mcp-add-source-box"
                 style="width:96vw;max-width:1100px;height:92vh;max-height:92vh;display:flex;flex-direction:column;background:var(--surface, #161b22);border:1px solid var(--border);border-radius:10px;box-shadow:0 18px 48px rgba(0,0,0,0.55);overflow:hidden;">
-                <div style="display:flex;align-items:center;justify-content:space-between;padding:12px 16px;border-bottom:1px solid var(--border);flex-shrink:0;">
+                <div
+                  style="display:flex;align-items:center;justify-content:space-between;padding:12px 16px;border-bottom:1px solid var(--border);flex-shrink:0;">
                   <div style="display:flex;align-items:center;gap:8px;">
                     <span style="font-size:15px;">➕</span>
                     <strong style="font-size:13.5px;color:var(--text);">Add New Knowledge Source</strong>
                   </div>
-                  <button type="button" class="btn btn-xs ghost" id="btn-ai-mcp-add-modal-close" title="Close">✕</button>
+                  <button type="button" class="btn btn-xs ghost" id="btn-ai-mcp-add-modal-close"
+                    title="Close">✕</button>
                 </div>
                 <div style="flex:1;overflow-y:auto;padding:18px 20px;display:flex;flex-direction:column;gap:14px;">
                   <div style="display:flex;justify-content:space-between;align-items:center;flex-wrap:wrap;gap:8px;">
@@ -3575,7 +3640,8 @@
                       style="font-size:12.5px;padding:6px 10px;height:36px;box-sizing:border-box;width:100%;"
                       placeholder="Git URL (e.g. https://github.com/org/repo.git or Gerrit HTTPS URL)">
                   </div>
-                  <div id="ai-mcp-new-row2" style="display:grid;grid-template-columns:1fr 1.15fr 150px;gap:10px;align-items:center;">
+                  <div id="ai-mcp-new-row2"
+                    style="display:grid;grid-template-columns:1fr 1.15fr 150px;gap:10px;align-items:center;">
                     <div style="display:flex;gap:4px;align-items:center;min-width:0;">
                       <select id="ai-mcp-new-project" class="theme-select"
                         style="flex:1;min-width:0;font-size:12.5px;padding:6px 10px;height:36px;line-height:1.4;box-sizing:border-box;"
@@ -3592,7 +3658,8 @@
                         title="Manage / Add custom AOSP versions"
                         style="height:36px;padding:0 9px;font-size:12px;white-space:nowrap;">⚙️</button>
                     </div>
-                    <div id="ai-mcp-new-branch-wrap" class="hidden" style="position:relative;display:flex;align-items:center;width:100%;">
+                    <div id="ai-mcp-new-branch-wrap" class="hidden"
+                      style="position:relative;display:flex;align-items:center;width:100%;">
                       <input type="text" id="ai-mcp-new-branch" list="ai-mcp-branch-presets" class="term-input mono"
                         style="font-size:12.5px;padding:6px 26px 6px 10px;height:36px;box-sizing:border-box;width:100%;"
                         placeholder="🌿 Branch (main)"
@@ -3615,18 +3682,19 @@
                     </select>
                   </div>
                 </div>
-                <div style="display:flex;justify-content:flex-end;align-items:center;gap:8px;padding:10px 16px;border-top:1px solid var(--border);background:rgba(255,255,255,0.02);">
+                <div
+                  style="display:flex;justify-content:flex-end;align-items:center;gap:8px;padding:10px 16px;border-top:1px solid var(--border);background:rgba(255,255,255,0.02);">
                   <button type="button" class="btn btn-xs" id="btn-ai-mcp-add-modal-cancel">Cancel</button>
                   <button class="btn btn-3d btn-3d-emerald" id="btn-ai-mcp-add-source"
                     style="font-size:11.5px;padding:6px 16px;white-space:nowrap;"
-                    title="Add source to list and save immediately (large folders are automatically split into smaller VectorDB shards during Sync based on Auto-Split Folder threshold)">➕ Add Source</button>
+                    title="Add source to list and save immediately (large folders are automatically split into smaller VectorDB shards during Sync based on Auto-Split Folder threshold)">➕
+                    Add Source</button>
                 </div>
               </div>
             </div>
 
             <!-- Dedicated ChromaDB Sync Card (info + live progress + footer actions) -->
-            <div class="ai-card-3d ai-card-3d-accent ai-card-3d-titled"
-              style="padding:12px 13px;">
+            <div class="ai-card-3d ai-card-3d-accent ai-card-3d-titled" style="padding:12px 13px;">
               <span class="ai-card-border-title">🧠 ChromaDB Vector Sync</span>
               <div>
                 <div class="meta" style="font-size:10.5px;">Index all enabled sources into local ChromaDB in the
@@ -3679,7 +3747,8 @@
                   Auto-Sync
                   &amp; Indexing Schedule:</label>
                 <select id="ai-mcp-schedule-select" class="theme-select" style="width:100%;font-size:12px;">
-                  <option value="delay1_every3" selected>⏱ Sync 1h after startup + Every 3 hours (Default / Recommended)</option>
+                  <option value="delay1_every3" selected>⏱ Sync 1h after startup + Every 3 hours (Default / Recommended)
+                  </option>
                   <option value="3">⚡ Immediate startup + Trigger every 3 hours</option>
                   <option value="6">⚡ Immediate startup + Trigger every 6 hours</option>
                   <option value="12">⚡ Immediate startup + Trigger every 12 hours</option>
@@ -3715,7 +3784,8 @@
                 </select>
               </div>
               <div style="align-self:flex-end;">
-                <button class="btn btn-3d btn-3d-amber" id="btn-ai-mcp-save-schedule" title="Save sync schedule, RAM limit, and Auto-Split threshold">💾 Save
+                <button class="btn btn-3d btn-3d-amber" id="btn-ai-mcp-save-schedule"
+                  title="Save sync schedule, RAM limit, and Auto-Split threshold">💾 Save
                   Sync Config</button>
               </div>
             </div>
@@ -3734,12 +3804,18 @@
             <!-- MCP Server Quick Check & IDE Client Helper -->
             <div id="ai-mcp-quick-check-box"
               style="margin-top:10px;padding:10px 12px;border:1px solid var(--border);border-radius:8px;background:rgba(56,139,253,0.04);">
-              <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
-                <span style="font-size:11.5px;font-weight:600;color:var(--text);">🔌 HTTP MCP Quick Check &amp; IDE Connect</span>
+              <div
+                style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:6px;">
+                <span style="font-size:11.5px;font-weight:600;color:var(--text);">🔌 HTTP MCP Quick Check &amp; IDE
+                  Connect</span>
                 <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
-                  <a id="ai-mcp-endpoint-url" href="/mcp" target="_blank" rel="noopener noreferrer" class="mono" style="font-size:10.5px;padding:2px 6px;background:var(--bg);border:1px solid var(--border);border-radius:4px;color:#79c0ff;text-decoration:none;" title="Open HTTP MCP endpoint in a new tab">/mcp ↗</a>
-                  <button type="button" class="btn btn-xs ghost" id="btn-ai-mcp-copy-url" title="Copy HTTP MCP URL">📋 Copy URL</button>
-                  <button type="button" class="btn btn-xs ghost" id="btn-ai-mcp-copy-json" title="Copy mcp.json snippet for VS Code / Cursor / Claude Code">📋 Copy IDE JSON</button>
+                  <a id="ai-mcp-endpoint-url" href="/mcp" target="_blank" rel="noopener noreferrer" class="mono"
+                    style="font-size:10.5px;padding:2px 6px;background:var(--bg);border:1px solid var(--border);border-radius:4px;color:#79c0ff;text-decoration:none;"
+                    title="Open HTTP MCP endpoint in a new tab">/mcp ↗</a>
+                  <button type="button" class="btn btn-xs ghost" id="btn-ai-mcp-copy-url" title="Copy HTTP MCP URL">📋
+                    Copy URL</button>
+                  <button type="button" class="btn btn-xs ghost" id="btn-ai-mcp-copy-json"
+                    title="Copy mcp.json snippet for VS Code / Cursor / Claude Code">📋 Copy IDE JSON</button>
                 </div>
               </div>
               <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
@@ -3755,7 +3831,8 @@
                 <button type="button" class="btn btn-xs primary" id="btn-ai-mcp-quick-test">🧪 Quick Test MCP</button>
               </div>
               <div class="meta" style="font-size:10px;margin-top:5px;">
-                Compatible with <b>VS Code (Copilot Agent)</b>, <b>Cursor</b>, <b>Claude Code</b>, <b>Antigravity</b> · Debug logs: <code>logs/telua_ai_debug.log</code> &amp; <code>logs/telua_web.log</code>
+                Compatible with <b>VS Code (Copilot Agent)</b>, <b>Cursor</b>, <b>Claude Code</b>, <b>Antigravity</b> ·
+                Debug logs: <code>logs/telua_ai_debug.log</code> &amp; <code>logs/telua_web.log</code>
               </div>
               <pre id="ai-mcp-quick-test-result" class="mono hidden"
                 style="margin:7px 0 0;padding:8px 10px;font-size:10.5px;line-height:1.45;max-height:190px;overflow-y:auto;background:var(--bg);border:1px solid var(--border);border-radius:6px;color:var(--text);white-space:pre-wrap;"></pre>
@@ -4365,7 +4442,7 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
             </div>
           </div>
 
-          <!-- VectorDB Sub-tabs: Backend | Embedding Model | Reranker -->
+          <!-- VectorDB Sub-tabs: Backend | Embedding Model | Reranker | Code Graph -->
           <div class="ai-mcp-subtabs" role="tablist">
             <button type="button" class="btn btn-3d-subtle primary active ai-vdb-subtab" id="btn-ai-vdb-subtab-backend"
               data-ai-vdb-subtab="backend" role="tab" aria-selected="true">🗄️ VectorDB Backend</button>
@@ -4373,6 +4450,8 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
               data-ai-vdb-subtab="model" role="tab" aria-selected="false">🧬 Embedding Model</button>
             <button type="button" class="btn btn-3d-subtle ai-vdb-subtab" id="btn-ai-vdb-subtab-reranker"
               data-ai-vdb-subtab="reranker" role="tab" aria-selected="false">🎯 Reranker</button>
+            <button type="button" class="btn btn-3d-subtle ai-vdb-subtab" id="btn-ai-vdb-subtab-codegraph"
+              data-ai-vdb-subtab="code_graph" role="tab" aria-selected="false">🕸️ Code Graph</button>
           </div>
 
           <!-- Sub-pane 1: VectorDB Backend (ChromaDB | Weaviate) -->
@@ -4409,13 +4488,15 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
                   <div
                     style="border:1px solid var(--border);border-radius:8px;padding:10px 12px;background:rgba(255,255,255,0.02);display:flex;flex-direction:column;gap:8px;flex:1;">
                     <div>
-                      <label class="meta" for="ai-vdb-chroma-dir" style="font-size:10.5px;display:block;margin-bottom:3px;">Storage
+                      <label class="meta" for="ai-vdb-chroma-dir"
+                        style="font-size:10.5px;display:block;margin-bottom:3px;">Storage
                         Directory (absolute path, empty = repo default)</label>
                       <input type="text" id="ai-vdb-chroma-dir" class="term-input mono"
                         style="width:100%;box-sizing:border-box;"
                         placeholder="ai_agent/data (empty = repo default, e.g. /home/user/vectordb)"
                         title="Absolute path for local ChromaDB storage (auto-created if missing). Leave empty to use repo default ai_agent/data/shards/.">
-                      <div id="ai-vdb-chroma-dir-hint" class="meta mono" style="font-size:10px;margin-top:3px;opacity:0.8;word-break:break-all;">
+                      <div id="ai-vdb-chroma-dir-hint" class="meta mono"
+                        style="font-size:10px;margin-top:3px;opacity:0.8;word-break:break-all;">
                         Shards: ai_agent/data/shards/
                       </div>
                     </div>
@@ -4546,8 +4627,10 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
                         style="width:100%;box-sizing:border-box;opacity:0.72;cursor:not-allowed;"
                         value="./ai_agent/models/install_model.sh" disabled>
                     </div>
-                    <div class="meta" style="font-size:10.5px;line-height:1.45;margin-top:auto;padding-top:6px;border-top:1px dashed var(--border);">
-                      ⚡ <b>22M params</b> (6 layers, 384d). ~10–15× faster CPU sync, low RAM (&lt;2 GB), ~3× DB size — great for large AOSP codebases paired with Hybrid BM25s.
+                    <div class="meta"
+                      style="font-size:10.5px;line-height:1.45;margin-top:auto;padding-top:6px;border-top:1px dashed var(--border);">
+                      ⚡ <b>22M params</b> (6 layers, 384d). ~10–15× faster CPU sync, low RAM (&lt;2 GB), ~3× DB size —
+                      great for large AOSP codebases paired with Hybrid BM25s.
                     </div>
                   </div>
                 </div>
@@ -4604,10 +4687,12 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
                           value="./ai_agent/models/start_bge_m3_docker.sh" readonly>
                       </div>
                     </div>
-                    <div class="meta" style="font-size:10.5px;line-height:1.45;margin-top:auto;padding-top:6px;border-top:1px dashed var(--border);">
+                    <div class="meta"
+                      style="font-size:10.5px;line-height:1.45;margin-top:auto;padding-top:6px;border-top:1px dashed var(--border);">
                       🧠 <b>BAAI/bge-m3</b> (568M params, 24-layer Transformer, MIT, 100% offline).<br>
                       • <b>Best for:</b> Deep VN/EN multilingual &amp; long-context code search (1024d · 8K ctx).<br>
-                      • <b>CPU trade-off:</b> ~5–10× slower initial sync, ~2–2.5 GB RAM/session &amp; ~5–6× DB size (incremental syncs take seconds; fast on GPU/Ollama).
+                      • <b>CPU trade-off:</b> ~5–10× slower initial sync, ~2–2.5 GB RAM/session &amp; ~5–6× DB size
+                      (incremental syncs take seconds; fast on GPU/Ollama).
                     </div>
                   </div>
                 </div>
@@ -4672,35 +4757,45 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
               <button type="button" class="btn primary" id="btn-ai-emb-save">💾 Save &amp; Switch Model</button>
               <span id="ai-emb-result" class="meta" style="font-size:11px;"></span>
               <button type="button" class="btn danger" id="btn-ai-vdb-wipe" style="margin-left:auto;"
-                title="Permanently delete all local VectorDB shards, BM25 indices, and incremental sync hash caches">🗑️ Delete All DB</button>
+                title="Permanently delete all local VectorDB shards, BM25 indices, and incremental sync hash caches">🗑️
+                Delete All DB</button>
             </div>
           </div>
 
           <!-- Sub-pane 3: Second-Stage Reranker (Disabled by default) -->
           <div class="ai-vdb-subpane hidden" id="ai-vdb-pane-reranker" data-ai-vdb-pane="reranker">
             <p class="meta" style="margin-bottom:12px;">
-              Optional second-stage reranker for Hybrid search (Vector + BM25s RRF → wide candidate pool → rerank → top-N).
-              <b>Disabled by default</b> (pure RRF). Changing reranker settings takes effect immediately without wiping or re-indexing VectorDB.
-              Stored privately in <code>config/overlay/ai_agent/ai_vectordb.json</code> (env <code>TELUA_RERANK</code> overrides if set).
+              Optional second-stage reranker for Hybrid search (Vector + BM25s RRF → wide candidate pool → rerank →
+              top-N).
+              <b>Disabled by default</b> (pure RRF). Changing reranker settings takes effect immediately without wiping
+              or re-indexing VectorDB.
+              Stored privately in <code>config/overlay/ai_agent/ai_vectordb.json</code> (env <code>TELUA_RERANK</code>
+              overrides if set).
             </p>
 
-            <div class="settings-section" style="margin-bottom:12px;padding:12px;border:1px solid var(--border);border-radius:8px;">
-              <label style="display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:600;font-size:13px;margin-bottom:10px;">
-                <input type="checkbox" id="ai-rerank-enabled" style="width:16px;height:16px;accent-color:var(--accent,#58a6ff);flex-shrink:0;cursor:pointer;">
+            <div class="settings-section"
+              style="margin-bottom:12px;padding:12px;border:1px solid var(--border);border-radius:8px;">
+              <label
+                style="display:flex;align-items:center;gap:8px;cursor:pointer;font-weight:600;font-size:13px;margin-bottom:10px;">
+                <input type="checkbox" id="ai-rerank-enabled"
+                  style="width:16px;height:16px;accent-color:var(--accent,#58a6ff);flex-shrink:0;cursor:pointer;">
                 <span>🎯 Enable Second-Stage Reranker</span>
                 <span class="chip" id="ai-rerank-env-note" style="font-size:10px;display:none;"></span>
               </label>
 
               <div id="ai-rerank-options" style="display:grid;grid-template-columns:1fr 1fr;gap:10px;opacity:0.5;">
                 <div>
-                  <label class="meta" for="ai-rerank-mode" style="display:block;margin-bottom:4px;font-size:11px;font-weight:600;">Reranker Mode:</label>
+                  <label class="meta" for="ai-rerank-mode"
+                    style="display:block;margin-bottom:4px;font-size:11px;font-weight:600;">Reranker Mode:</label>
                   <select id="ai-rerank-mode" class="theme-select" style="width:100%;font-size:12px;">
                     <option value="heuristic">⚡ Heuristic (Code-aware, 0 deps, &lt;1 ms)</option>
                     <option value="cross_encoder">🧠 Cross-Encoder (BAAI/bge-reranker-v2-m3, auto-fallback)</option>
                   </select>
                 </div>
                 <div>
-                  <label class="meta" for="ai-rerank-pool" style="display:block;margin-bottom:4px;font-size:11px;font-weight:600;">Candidate Pool Multiplier:</label>
+                  <label class="meta" for="ai-rerank-pool"
+                    style="display:block;margin-bottom:4px;font-size:11px;font-weight:600;">Candidate Pool
+                    Multiplier:</label>
                   <select id="ai-rerank-pool" class="theme-select" style="width:100%;font-size:12px;">
                     <option value="2">2× top-N (Faster)</option>
                     <option value="3" selected>3× top-N (Balanced, default)</option>
@@ -4709,7 +4804,9 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
                   </select>
                 </div>
                 <div id="ai-rerank-model-wrap" style="grid-column:1 / -1;display:none;">
-                  <label class="meta" for="ai-rerank-model" style="display:block;margin-bottom:4px;font-size:11px;font-weight:600;">Cross-Encoder Model ID (requires <code>sentence-transformers</code>):</label>
+                  <label class="meta" for="ai-rerank-model"
+                    style="display:block;margin-bottom:4px;font-size:11px;font-weight:600;">Cross-Encoder Model ID
+                    (requires <code>sentence-transformers</code>):</label>
                   <input type="text" id="ai-rerank-model" class="text-input" style="width:100%;font-size:12px;"
                     placeholder="BAAI/bge-reranker-v2-m3" value="BAAI/bge-reranker-v2-m3">
                 </div>
@@ -4722,9 +4819,11 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
             </div>
 
             <div class="settings-section" style="padding:12px;border:1px solid var(--border);border-radius:8px;">
-              <div style="font-weight:600;font-size:12px;margin-bottom:6px;">🧪 Test &amp; Compare (Pure RRF vs RRF + Reranker)</div>
+              <div style="font-weight:600;font-size:12px;margin-bottom:6px;">🧪 Test &amp; Compare (Pure RRF vs RRF +
+                Reranker)</div>
               <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;margin-bottom:8px;">
-                <input type="text" id="ai-rerank-test-query" class="text-input" style="flex:1;min-width:220px;font-size:12px;"
+                <input type="text" id="ai-rerank-test-query" class="text-input"
+                  style="flex:1;min-width:220px;font-size:12px;"
                   placeholder="Enter a test query (e.g. CarAudioFocusManager abandonAudioFocus)...">
                 <select id="ai-rerank-test-k" class="theme-select" style="width:auto;font-size:12px;">
                   <option value="5" selected>Top 5</option>
@@ -4733,7 +4832,49 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
                 </select>
                 <button type="button" class="btn" id="btn-ai-rerank-test">⚖️ Test &amp; Compare</button>
               </div>
-              <pre id="ai-rerank-test-log" style="margin:0;padding:8px 10px;max-height:260px;overflow:auto;font-size:11px;line-height:1.45;background:var(--bg-elev,rgba(0,0,0,0.22));border:1px solid var(--border);border-radius:6px;white-space:pre-wrap;color:var(--muted);">Enter a query above and click "⚖️ Test &amp; Compare" to compare Pure RRF vs Reranker side-by-side on your live VectorDB.</pre>
+              <pre id="ai-rerank-test-log"
+                style="margin:0;padding:8px 10px;max-height:260px;overflow:auto;font-size:11px;line-height:1.45;background:var(--bg-elev,rgba(0,0,0,0.22));border:1px solid var(--border);border-radius:6px;white-space:pre-wrap;color:var(--muted);">Enter a query above and click "⚖️ Test &amp; Compare" to compare Pure RRF vs Reranker side-by-side on your live VectorDB.</pre>
+            </div>
+          </div>
+
+          <!-- Sub-pane 4: Code Graph Parser Engine (Built-in AST/Scanner | py-tree-sitter) -->
+          <div class="ai-vdb-subpane hidden" id="ai-vdb-pane-code_graph" data-ai-vdb-pane="code_graph">
+            <p class="meta" style="margin-bottom:12px;">
+              Choose the AST parser engine used to index Java / C++ / Kotlin / Python / JS/TS files into
+              <code>code_graph.db</code>. Switching parser does <b>not</b> wipe VectorDB; if
+              <code>py-tree-sitter</code> or a language grammar is not installed, Telua automatically falls back to
+              the Built-in AST/Scanner engine.
+            </p>
+            <div style="display:flex;flex-direction:column;gap:8px;margin-bottom:12px;">
+              <label
+                style="display:flex;align-items:flex-start;gap:8px;padding:10px 12px;border:1px solid var(--border);border-radius:8px;cursor:pointer;">
+                <input type="radio" name="ai-cg-parser" id="ai-cg-parser-ast" value="ast" checked
+                  style="margin-top:2px;">
+                <div>
+                  <div style="font-weight:600;font-size:12.5px;">⚡ Built-in (Python AST + Brace Scanner) <span
+                      class="chip ok" style="font-size:10px;">Default · Zero Deps</span></div>
+                  <div class="meta" style="font-size:11px;margin-top:2px;">Fast, zero external dependencies, supports
+                    Python AST + Java/C++/Kotlin/AIDL/JS/TS scanner with overloads &amp; exact chained-call lines.</div>
+                </div>
+              </label>
+              <label
+                style="display:flex;align-items:flex-start;gap:8px;padding:10px 12px;border:1px solid var(--border);border-radius:8px;cursor:pointer;">
+                <input type="radio" name="ai-cg-parser" id="ai-cg-parser-ts" value="tree_sitter"
+                  style="margin-top:2px;">
+                <div style="flex:1;">
+                  <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+                    <span style="font-weight:600;font-size:12.5px;">🌳 py-tree-sitter (Full AST)</span>
+                    <span class="chip" id="ai-cg-ts-status-chip" style="font-size:10px;">Checking…</span>
+                  </div>
+                  <div class="meta" style="font-size:11px;margin-top:2px;">Full syntax-tree parsing for Java &amp; C++
+                    (automatically falls back to Built-in for any language without an installed grammar).</div>
+                  <div class="meta mono" id="ai-cg-ts-hint" style="font-size:10.5px;margin-top:4px;opacity:0.85;"></div>
+                </div>
+              </label>
+            </div>
+            <div style="display:flex;align-items:center;gap:10px;flex-wrap:wrap;">
+              <button type="button" class="btn primary" id="btn-ai-cg-parser-save">💾 Save Parser</button>
+              <span id="ai-cg-parser-result" class="meta" style="font-size:11px;"></span>
             </div>
           </div>
         </div>
@@ -5533,35 +5674,44 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
   <!-- ============ Projects Manager Modal ============ -->
   <!-- Modal: Compare OK vs FAIL Logcat (In-Memory Diff -> Compact Evidence) -->
   <div class="modal hidden" id="modal-bugs-compare-logcat" style="z-index:1120;">
-    <div class="modal-box" style="width:94vw;max-width:1280px;height:88vh;max-height:92vh;padding:0;display:flex;flex-direction:column;overflow:hidden;">
-      <div class="modal-head" style="display:flex;align-items:center;justify-content:space-between;padding:12px 16px;border-bottom:1px solid var(--border);">
+    <div class="modal-box"
+      style="width:94vw;max-width:1280px;height:88vh;max-height:92vh;padding:0;display:flex;flex-direction:column;overflow:hidden;">
+      <div class="modal-head"
+        style="display:flex;align-items:center;justify-content:space-between;padding:12px 16px;border-bottom:1px solid var(--border);">
         <h3 style="margin:0;">📂 Import / Compare Logcat (1 File or OK vs FAIL)</h3>
         <button type="button" class="btn btn-xs ghost" id="btn-bugs-cmp-close">✕</button>
       </div>
-      <div class="modal-body" style="flex:1;min-height:0;overflow-y:auto;padding:14px 16px;display:flex;flex-direction:column;gap:10px;">
-        <div class="meta" style="font-size:11px;line-height:1.45;background:rgba(56,139,253,0.08);border:1px solid rgba(56,139,253,0.3);border-radius:6px;padding:7px 9px;">
-          🧹 <b>Zero disk bloat:</b> Select <b>FAIL logcat only</b> (filtered extract) OR <b>both OK &amp; FAIL</b> (differential diff). Raw files are processed in memory and discarded immediately — only the compact summary (~2–4 KB) is appended to <code>evidence.md</code>.
+      <div class="modal-body"
+        style="flex:1;min-height:0;overflow-y:auto;padding:14px 16px;display:flex;flex-direction:column;gap:10px;">
+        <div class="meta"
+          style="font-size:11px;line-height:1.45;background:rgba(56,139,253,0.08);border:1px solid rgba(56,139,253,0.3);border-radius:6px;padding:7px 9px;">
+          🧹 <b>Zero disk bloat:</b> Select <b>FAIL logcat only</b> (filtered extract) OR <b>both OK &amp; FAIL</b>
+          (differential diff). Raw files are processed in memory and discarded immediately — only the compact summary
+          (~2–4 KB) is appended to <code>evidence.md</code>.
         </div>
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;">
           <div style="padding:8px 10px;border:1px solid var(--border);border-radius:6px;background:var(--bg);">
-            <label class="meta" style="font-size:11px;font-weight:600;display:block;margin-bottom:4px;color:#f85149;">🔴 Buggy / FAIL Logcat *</label>
+            <label class="meta" style="font-size:11px;font-weight:600;display:block;margin-bottom:4px;color:#f85149;">🔴
+              Buggy / FAIL Logcat *</label>
             <input type="file" id="bugs-cmp-fail-file" style="width:100%;font-size:11.5px;">
           </div>
           <div style="padding:8px 10px;border:1px solid var(--border);border-radius:6px;background:var(--bg);">
-            <label class="meta" style="font-size:11px;font-weight:600;display:block;margin-bottom:4px;color:#3fb950;">✅ Working / OK Logcat (optional)</label>
+            <label class="meta" style="font-size:11px;font-weight:600;display:block;margin-bottom:4px;color:#3fb950;">✅
+              Working / OK Logcat (optional)</label>
             <input type="file" id="bugs-cmp-ok-file" style="width:100%;font-size:11.5px;">
           </div>
         </div>
         <div style="display:grid;grid-template-columns:1fr 1fr 150px;gap:10px;">
           <div>
             <label class="meta" style="font-size:11px;display:block;margin-bottom:3px;">Filter Tags (optional)</label>
-            <input type="text" id="bugs-cmp-tags" class="term-input mono" style="width:100%;box-sizing:border-box;font-size:11.5px;"
-              placeholder="e.g. CarService, VHAL, Binder">
+            <input type="text" id="bugs-cmp-tags" class="term-input mono"
+              style="width:100%;box-sizing:border-box;font-size:11.5px;" placeholder="e.g. CarService, VHAL, Binder">
           </div>
           <div>
-            <label class="meta" style="font-size:11px;display:block;margin-bottom:3px;">Filter Keywords (optional)</label>
-            <input type="text" id="bugs-cmp-keywords" class="term-input mono" style="width:100%;box-sizing:border-box;font-size:11.5px;"
-              placeholder="e.g. timeout, reqId, ACK">
+            <label class="meta" style="font-size:11px;display:block;margin-bottom:3px;">Filter Keywords
+              (optional)</label>
+            <input type="text" id="bugs-cmp-keywords" class="term-input mono"
+              style="width:100%;box-sizing:border-box;font-size:11.5px;" placeholder="e.g. timeout, reqId, ACK">
           </div>
           <div>
             <label class="meta" style="font-size:11px;display:block;margin-bottom:3px;">Min Level</label>
@@ -5575,12 +5725,14 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
           </div>
         </div>
         <div style="flex:1;min-height:220px;display:flex;flex-direction:column;">
-          <div class="meta" style="font-size:11px;font-weight:600;margin-bottom:4px;">📋 Diff / Filtered Preview (adjust filters &amp; click Preview before appending):</div>
+          <div class="meta" style="font-size:11px;font-weight:600;margin-bottom:4px;">📋 Diff / Filtered Preview (adjust
+            filters &amp; click Preview before appending):</div>
           <pre id="bugs-cmp-preview" class="mono"
             style="flex:1;min-height:200px;margin:0;padding:10px 12px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:var(--text);font-size:11.5px;line-height:1.5;overflow:auto;white-space:pre-wrap;">(Select logcat file(s) above, then click "🔍 Preview Diff" or "⚖️ Analyze &amp; Append to Evidence")</pre>
         </div>
       </div>
-      <div class="modal-foot" style="display:flex;justify-content:flex-end;gap:8px;padding:10px 16px;border-top:1px solid var(--border);">
+      <div class="modal-foot"
+        style="display:flex;justify-content:flex-end;gap:8px;padding:10px 16px;border-top:1px solid var(--border);">
         <button type="button" class="btn ghost" id="btn-bugs-cmp-cancel">Cancel</button>
         <button type="button" class="btn" id="btn-bugs-cmp-preview">🔍 Preview Diff</button>
         <button type="button" class="btn primary" id="btn-bugs-cmp-submit">⚖️ Analyze &amp; Append to Evidence</button>
@@ -5590,12 +5742,16 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
 
   <!-- Modal: Visual Code — Code Graph Tree Viewer -->
   <div class="modal hidden" id="modal-vscode-code-graph" style="z-index:1121;">
-    <div class="modal-box" style="width:98vw;max-width:none;height:95vh;max-height:96vh;padding:0;display:flex;flex-direction:column;overflow:hidden;">
-      <div class="modal-head" style="display:flex;align-items:center;justify-content:space-between;padding:10px 16px;border-bottom:1px solid var(--border);">
-        <h3 style="margin:0;">🕸️ Code Graph Tree <span id="vsc-cg-modal-badge" class="chip mono" style="font-size:10px;margin-left:6px;"></span></h3>
+    <div class="modal-box"
+      style="width:98vw;max-width:none;height:95vh;max-height:96vh;padding:0;display:flex;flex-direction:column;overflow:hidden;">
+      <div class="modal-head"
+        style="display:flex;align-items:center;justify-content:space-between;padding:10px 16px;border-bottom:1px solid var(--border);">
+        <h3 style="margin:0;">🕸️ Code Graph Tree <span id="vsc-cg-modal-badge" class="chip mono"
+            style="font-size:10px;margin-left:6px;"></span></h3>
         <button type="button" class="btn btn-xs ghost" id="btn-vsc-cg-close">✕</button>
       </div>
-      <div class="modal-body" style="flex:1;min-height:0;display:flex;flex-direction:column;gap:10px;padding:12px 16px;overflow:hidden;">
+      <div class="modal-body"
+        style="flex:1;min-height:0;display:flex;flex-direction:column;gap:10px;padding:12px 16px;overflow:hidden;">
         <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
           <button type="button" class="btn" id="btn-vsc-cg-back" disabled title="Quay lại symbol trước đó">⬅️</button>
           <input type="search" id="vsc-cg-modal-symbol" class="term-input mono"
@@ -5612,13 +5768,16 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
             <option value="3">Depth 3</option>
           </select>
           <button type="button" class="btn primary" id="btn-vsc-cg-query">🔍 Query</button>
-          <button type="button" class="btn" id="btn-vsc-cg-mermaid" title="Hiện sơ đồ Mermaid từ Code Graph">📊 Mermaid</button>
+          <button type="button" class="btn" id="btn-vsc-cg-mermaid" title="Hiện sơ đồ Mermaid từ Code Graph">📊
+            Mermaid</button>
           <select id="vsc-cg-mmd-kind" class="theme-select" style="font-size:11.5px;" title="Chế độ sơ đồ Mermaid">
             <option value="flowchart" selected>Flowchart (LR)</option>
             <option value="sequence">Sequence (autonumber)</option>
+            <option value="class">🏛️ Class Diagram</option>
           </select>
         </div>
-        <div id="vsc-cg-modal-body" style="flex:1;min-height:0;overflow:auto;border:1px solid var(--border);border-radius:8px;background:var(--bg);padding:12px 14px;">
+        <div id="vsc-cg-modal-body"
+          style="flex:1;min-height:0;overflow:auto;border:1px solid var(--border);border-radius:8px;background:var(--bg);padding:12px 14px;">
           <div class="meta">Nhập tên class hoặc method rồi bấm 🔍 Query để xem cây quan hệ.</div>
         </div>
       </div>
@@ -5627,16 +5786,20 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
 
   <!-- Modal: Dumpsys Compare (BEFORE vs AFTER + Collapsible Optional Step 2 Trigger) -->
   <div class="modal hidden" id="modal-bugs-compare-dumpsys" style="z-index:1122;">
-    <div class="modal-box" style="width:95vw;max-width:1320px;height:90vh;max-height:94vh;padding:0;display:flex;flex-direction:column;overflow:hidden;">
-      <div class="modal-head" style="display:flex;align-items:center;justify-content:space-between;padding:12px 16px;border-bottom:1px solid var(--border);">
+    <div class="modal-box"
+      style="width:95vw;max-width:1320px;height:90vh;max-height:94vh;padding:0;display:flex;flex-direction:column;overflow:hidden;">
+      <div class="modal-head"
+        style="display:flex;align-items:center;justify-content:space-between;padding:12px 16px;border-bottom:1px solid var(--border);">
         <h3 style="margin:0;">⚖️ Dumpsys Compare (BEFORE vs AFTER)</h3>
         <button type="button" class="btn btn-xs ghost" id="btn-bugs-ds-close">✕</button>
       </div>
-      <div class="modal-body" style="flex:1;min-height:0;overflow-y:auto;padding:12px 16px;display:flex;flex-direction:column;gap:10px;">
+      <div class="modal-body"
+        style="flex:1;min-height:0;overflow-y:auto;padding:12px 16px;display:flex;flex-direction:column;gap:10px;">
         <!-- Target & Filter bar -->
         <div style="display:grid;grid-template-columns:1.1fr 1.2fr 1.1fr 0.65fr auto;gap:8px;align-items:end;">
           <div>
-            <label class="meta" style="font-size:11px;display:block;margin-bottom:3px;" title="Loaded from config/cli/const_dumpsys.config">Preset (const_dumpsys)</label>
+            <label class="meta" style="font-size:11px;display:block;margin-bottom:3px;"
+              title="Loaded from config/cli/const_dumpsys.config">Preset (const_dumpsys)</label>
             <select id="bugs-ds-target-preset" class="theme-select" style="width:100%;font-size:11.5px;">
               <option value="">— Select preset —</option>
             </select>
@@ -5648,7 +5811,8 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
               placeholder="e.g. audio, power, car_service --services ..." value="power">
           </div>
           <div>
-            <label class="meta" style="font-size:11px;display:block;margin-bottom:3px;">Section Filter (optional)</label>
+            <label class="meta" style="font-size:11px;display:block;margin-bottom:3px;">Section Filter
+              (optional)</label>
             <input type="text" id="bugs-ds-section" class="term-input mono"
               style="width:100%;box-sizing:border-box;font-size:11.5px;"
               placeholder="e.g. Wake Locks, Audio Focus Stack">
@@ -5656,10 +5820,10 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
           <div>
             <label class="meta" style="font-size:11px;display:block;margin-bottom:3px;">ADB Serial</label>
             <input type="text" id="bugs-ds-serial" class="term-input mono"
-              style="width:100%;box-sizing:border-box;font-size:11.5px;"
-              placeholder="auto">
+              style="width:100%;box-sizing:border-box;font-size:11.5px;" placeholder="auto">
           </div>
-          <label class="meta" style="display:flex;align-items:center;gap:5px;font-size:11.5px;padding-bottom:6px;cursor:pointer;white-space:nowrap;"
+          <label class="meta"
+            style="display:flex;align-items:center;gap:5px;font-size:11.5px;padding-bottom:6px;cursor:pointer;white-space:nowrap;"
             title="Strip volatile timestamps, durations, hex addresses, and PIDs so diff highlights real state changes">
             <input type="checkbox" id="bugs-ds-normalize" checked>
             <span>Normalize</span>
@@ -5667,10 +5831,13 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
         </div>
 
         <!-- Collapsible Optional Step 2: Action / Trigger & Auto 3-Step -->
-        <details id="bugs-ds-step2-details" style="border:1px solid rgba(56,139,253,0.32);border-radius:6px;background:rgba(56,139,253,0.05);padding:6px 10px;">
-          <summary class="meta" style="font-size:11.5px;font-weight:600;color:#58a6ff;cursor:pointer;user-select:none;display:flex;align-items:center;justify-content:space-between;gap:8px;">
+        <details id="bugs-ds-step2-details"
+          style="border:1px solid rgba(56,139,253,0.32);border-radius:6px;background:rgba(56,139,253,0.05);padding:6px 10px;">
+          <summary class="meta"
+            style="font-size:11.5px;font-weight:600;color:#58a6ff;cursor:pointer;user-select:none;display:flex;align-items:center;justify-content:space-between;gap:8px;">
             <span>▶ Optional: Step 2 ADB Trigger &amp; Auto 3-Step (1→2→3)</span>
-            <span id="bugs-ds-step-status" class="mono" style="font-size:11px;font-weight:400;color:var(--muted);"></span>
+            <span id="bugs-ds-step-status" class="mono"
+              style="font-size:11px;font-weight:400;color:var(--muted);"></span>
           </summary>
           <div style="margin-top:8px;display:flex;flex-direction:column;gap:6px;">
             <div style="display:grid;grid-template-columns:230px 1fr 74px auto auto;gap:6px;align-items:center;">
@@ -5683,20 +5850,25 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
                 placeholder="e.g. cmd car_service emulate-driving-state drive">
               <input type="number" id="bugs-ds-wait" class="term-input mono" min="0" max="15" step="0.5" value="1.5"
                 style="width:100%;box-sizing:border-box;font-size:11.5px;" title="Wait seconds after Step 2">
-              <button type="button" class="btn btn-xs" id="btn-bugs-ds-run-step" style="white-space:nowrap;">▶ Run Step 2</button>
+              <button type="button" class="btn btn-xs" id="btn-bugs-ds-run-step" style="white-space:nowrap;">▶ Run Step
+                2</button>
               <button type="button" class="btn btn-xs primary" id="btn-bugs-ds-auto3" style="white-space:nowrap;"
-                title="Run Step 1 (Capture BEFORE) -> Step 2 (Trigger) -> Step 3 (Capture AFTER &amp; Compare)">⚡ Auto 1→2→3</button>
+                title="Run Step 1 (Capture BEFORE) -> Step 2 (Trigger) -> Step 3 (Capture AFTER &amp; Compare)">⚡ Auto
+                1→2→3</button>
             </div>
           </div>
         </details>
 
         <!-- BEFORE & AFTER side-by-side -->
         <div style="display:grid;grid-template-columns:1fr 1fr;gap:10px;min-height:175px;">
-          <div style="display:flex;flex-direction:column;gap:5px;padding:8px 10px;border:1px solid var(--border);border-radius:6px;background:var(--bg);">
+          <div
+            style="display:flex;flex-direction:column;gap:5px;padding:8px 10px;border:1px solid var(--border);border-radius:6px;background:var(--bg);">
             <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;">
-              <span class="meta" style="font-size:11.5px;font-weight:600;color:#3fb950;">📸 BEFORE <span id="bugs-ds-before-meta" class="mono" style="font-weight:400;opacity:0.8;"></span></span>
+              <span class="meta" style="font-size:11.5px;font-weight:600;color:#3fb950;">📸 BEFORE <span
+                  id="bugs-ds-before-meta" class="mono" style="font-weight:400;opacity:0.8;"></span></span>
               <div style="display:flex;gap:5px;align-items:center;">
-                <label class="btn btn-xs ghost" style="cursor:pointer;margin:0;">📂 File<input type="file" id="bugs-ds-before-file" style="display:none;"></label>
+                <label class="btn btn-xs ghost" style="cursor:pointer;margin:0;">📂 File<input type="file"
+                    id="bugs-ds-before-file" style="display:none;"></label>
                 <button type="button" class="btn btn-xs" id="btn-bugs-ds-cap-before">📸 Capture BEFORE</button>
               </div>
             </div>
@@ -5704,11 +5876,14 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
               style="flex:1;width:100%;box-sizing:border-box;font-size:11px;line-height:1.4;resize:vertical;"
               placeholder="Click '📸 Capture BEFORE' (ADB) or paste/load dumpsys BEFORE snapshot..."></textarea>
           </div>
-          <div style="display:flex;flex-direction:column;gap:5px;padding:8px 10px;border:1px solid var(--border);border-radius:6px;background:var(--bg);">
+          <div
+            style="display:flex;flex-direction:column;gap:5px;padding:8px 10px;border:1px solid var(--border);border-radius:6px;background:var(--bg);">
             <div style="display:flex;align-items:center;justify-content:space-between;gap:6px;flex-wrap:wrap;">
-              <span class="meta" style="font-size:11.5px;font-weight:600;color:#f85149;">📸 AFTER <span id="bugs-ds-after-meta" class="mono" style="font-weight:400;opacity:0.8;"></span></span>
+              <span class="meta" style="font-size:11.5px;font-weight:600;color:#f85149;">📸 AFTER <span
+                  id="bugs-ds-after-meta" class="mono" style="font-weight:400;opacity:0.8;"></span></span>
               <div style="display:flex;gap:5px;align-items:center;">
-                <label class="btn btn-xs ghost" style="cursor:pointer;margin:0;">📂 File<input type="file" id="bugs-ds-after-file" style="display:none;"></label>
+                <label class="btn btn-xs ghost" style="cursor:pointer;margin:0;">📂 File<input type="file"
+                    id="bugs-ds-after-file" style="display:none;"></label>
                 <button type="button" class="btn btn-xs" id="btn-bugs-ds-cap-after">📸 Capture AFTER</button>
               </div>
             </div>
@@ -5720,7 +5895,8 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
 
         <!-- Counter Delta / State Leak Banner -->
         <div id="bugs-ds-leak-banner" class="hidden"
-          style="padding:7px 10px;border-radius:6px;border:1px solid rgba(210,153,34,0.5);background:rgba(210,153,34,0.12);font-size:11.5px;line-height:1.45;"></div>
+          style="padding:7px 10px;border-radius:6px;border:1px solid rgba(210,153,34,0.5);background:rgba(210,153,34,0.12);font-size:11.5px;line-height:1.45;">
+        </div>
 
         <!-- Unified Diff Output -->
         <div style="flex:1;min-height:190px;display:flex;flex-direction:column;gap:4px;">
@@ -5729,14 +5905,18 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
             <span id="bugs-ds-diff-stats" class="meta mono" style="font-size:11px;"></span>
           </div>
           <div id="bugs-ds-diff-view" class="mono"
-            style="flex:1;min-height:175px;padding:8px 10px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:var(--text);font-size:11.5px;line-height:1.48;overflow:auto;white-space:pre;">(Capture BEFORE → perform action on DUT → Capture AFTER, or click "⚖️ Compare Diff")</div>
+            style="flex:1;min-height:175px;padding:8px 10px;border:1px solid var(--border);border-radius:6px;background:var(--bg);color:var(--text);font-size:11.5px;line-height:1.48;overflow:auto;white-space:pre;">
+            (Capture BEFORE → perform action on DUT → Capture AFTER, or click "⚖️ Compare Diff")</div>
         </div>
       </div>
-      <div class="modal-foot" style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:10px 16px;border-top:1px solid var(--border);flex-wrap:wrap;">
+      <div class="modal-foot"
+        style="display:flex;justify-content:space-between;align-items:center;gap:8px;padding:10px 16px;border-top:1px solid var(--border);flex-wrap:wrap;">
         <button type="button" class="btn primary" id="btn-bugs-ds-compare">⚖️ Compare Diff</button>
         <div style="display:flex;gap:6px;align-items:center;flex-wrap:wrap;">
-          <button type="button" class="btn" id="btn-bugs-ds-append-ev" title="Append compact diff summary to Stage 01 evidence.md">📎 Append to Evidence</button>
-          <button type="button" class="btn" id="btn-bugs-ds-append-ver" title="Append compact diff summary to Stage 05 verify.md">📎 Append to Verify</button>
+          <button type="button" class="btn" id="btn-bugs-ds-append-ev"
+            title="Append compact diff summary to Stage 01 evidence.md">📎 Append to Evidence</button>
+          <button type="button" class="btn" id="btn-bugs-ds-append-ver"
+            title="Append compact diff summary to Stage 05 verify.md">📎 Append to Verify</button>
           <button type="button" class="btn ghost" id="btn-bugs-ds-cancel">Close</button>
         </div>
       </div>
@@ -5745,8 +5925,10 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
 
   <!-- Modal: Create New Bug Workspace -->
   <div class="modal hidden" id="modal-bugs-new" style="z-index:1115;">
-    <div class="modal-box" style="width:min(680px, 94vw);max-width:680px;max-height:88vh;padding:0;display:flex;flex-direction:column;overflow:hidden;">
-      <div class="modal-head" style="display:flex;align-items:center;justify-content:space-between;padding:12px 16px;border-bottom:1px solid var(--border);">
+    <div class="modal-box"
+      style="width:min(680px, 94vw);max-width:680px;max-height:88vh;padding:0;display:flex;flex-direction:column;overflow:hidden;">
+      <div class="modal-head"
+        style="display:flex;align-items:center;justify-content:space-between;padding:12px 16px;border-bottom:1px solid var(--border);">
         <h3 style="margin:0;">🐛 New Bug-Fix Workspace</h3>
         <button type="button" class="btn btn-xs ghost" id="btn-bugs-new-close">✕</button>
       </div>
@@ -5759,7 +5941,8 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
         <div style="display:grid;grid-template-columns:1fr 110px 1fr;gap:8px;">
           <div>
             <label class="meta" style="font-size:11px;display:block;margin-bottom:3px;">Bug / RTC / Jira ID</label>
-            <input type="text" id="bugs-new-id" class="term-input mono" style="width:100%;box-sizing:border-box;" placeholder="e.g. BUG-1042">
+            <input type="text" id="bugs-new-id" class="term-input mono" style="width:100%;box-sizing:border-box;"
+              placeholder="e.g. BUG-1042">
           </div>
           <div>
             <label class="meta" style="font-size:11px;display:block;margin-bottom:3px;">Severity</label>
@@ -5781,23 +5964,29 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
             placeholder="e.g. CarService (Team A), VHAL (Team B)">
         </div>
         <div>
-          <label class="meta" style="font-size:11px;display:block;margin-bottom:3px;">Symptoms &amp; Repro Summary</label>
-          <textarea id="bugs-new-symptoms" class="term-input" rows="2" style="width:100%;box-sizing:border-box;resize:vertical;"
+          <label class="meta" style="font-size:11px;display:block;margin-bottom:3px;">Symptoms &amp; Repro
+            Summary</label>
+          <textarea id="bugs-new-symptoms" class="term-input" rows="2"
+            style="width:100%;box-sizing:border-box;resize:vertical;"
             placeholder="What fails, expected vs actual behavior, frequency…"></textarea>
         </div>
         <div>
           <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:3px;">
             <label class="meta" style="font-size:11px;">Initial Logcat / Stacktrace / Dumpsys (optional)</label>
-            <label class="btn btn-xs" style="font-size:10.5px;padding:2px 8px;cursor:pointer;border-color:rgba(88,166,255,0.5);color:var(--accent);" title="Load log lines from a local .log / .txt file">
+            <label class="btn btn-xs"
+              style="font-size:10.5px;padding:2px 8px;cursor:pointer;border-color:rgba(88,166,255,0.5);color:var(--accent);"
+              title="Load log lines from a local .log / .txt file">
               📂 Add .log File
               <input type="file" id="bugs-new-logcat-file" class="hidden">
             </label>
           </div>
-          <textarea id="bugs-new-logcat" class="term-input mono" rows="4" style="width:100%;box-sizing:border-box;resize:vertical;font-size:11px;"
+          <textarea id="bugs-new-logcat" class="term-input mono" rows="4"
+            style="width:100%;box-sizing:border-box;resize:vertical;font-size:11px;"
             placeholder="Paste relevant adb logcat / stacktrace / avc: denied lines here, or click '📂 Load .log file'…"></textarea>
         </div>
       </div>
-      <div class="modal-foot" style="display:flex;justify-content:flex-end;gap:8px;padding:10px 14px;border-top:1px solid var(--border);">
+      <div class="modal-foot"
+        style="display:flex;justify-content:flex-end;gap:8px;padding:10px 14px;border-top:1px solid var(--border);">
         <button type="button" class="btn ghost" id="btn-bugs-new-cancel">Cancel</button>
         <button type="button" class="btn primary" id="btn-bugs-new-submit">🐛 Create Bug Workspace</button>
       </div>
@@ -5806,8 +5995,10 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
 
   <!-- Modal: Split Large Android / AOSP Folder into Isolated Knowledge Sources -->
   <div class="modal hidden" id="modal-ai-split-aosp" style="z-index:1110;">
-    <div class="modal-box" style="width:min(700px, 94vw);max-width:700px;max-height:88vh;padding:0;display:flex;flex-direction:column;overflow:hidden;">
-      <div class="modal-head" style="display:flex;align-items:center;justify-content:space-between;padding:12px 16px;border-bottom:1px solid var(--border);">
+    <div class="modal-box"
+      style="width:min(700px, 94vw);max-width:700px;max-height:88vh;padding:0;display:flex;flex-direction:column;overflow:hidden;">
+      <div class="modal-head"
+        style="display:flex;align-items:center;justify-content:space-between;padding:12px 16px;border-bottom:1px solid var(--border);">
         <div>
           <h3 style="margin:0;">🌳 Split Large Folder (AOSP 100–200 GB)</h3>
           <div class="meta mono" id="ai-split-aosp-subtitle" style="font-size:10.5px;margin-top:2px;"></div>
@@ -5815,7 +6006,8 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
         <button type="button" class="btn btn-xs ghost" id="btn-ai-split-aosp-close">✕</button>
       </div>
       <div class="modal-body" style="overflow-y:auto;padding:14px 16px;display:flex;flex-direction:column;gap:10px;">
-        <div style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;background:rgba(255,255,255,0.03);padding:8px 10px;border-radius:6px;border:1px solid var(--border);">
+        <div
+          style="display:flex;justify-content:space-between;align-items:center;gap:8px;flex-wrap:wrap;background:rgba(255,255,255,0.03);padding:8px 10px;border-radius:6px;border:1px solid var(--border);">
           <label style="display:flex;align-items:center;gap:6px;font-size:11px;cursor:pointer;">
             <input type="checkbox" id="ai-split-aosp-isolate" checked>
             <span><b>Isolate each subfolder into its own VectorDB shard</b> (compact shards, fast recovery)</span>
@@ -5823,7 +6015,8 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
           <div style="display:flex;align-items:center;gap:6px;flex-wrap:wrap;">
             <label style="display:flex;align-items:center;gap:4px;font-size:10.5px;">
               <span class="meta">✂️ Auto-split &gt;</span>
-              <select id="ai-split-aosp-max-mb" class="term-input" style="font-size:10.5px;padding:2px 6px;height:auto;">
+              <select id="ai-split-aosp-max-mb" class="term-input"
+                style="font-size:10.5px;padding:2px 6px;height:auto;">
                 <option value="20">20 MB (~200 MB DB)</option>
                 <option value="30" selected>30 MB (~300 MB DB · Recommended)</option>
                 <option value="40">40 MB (~400 MB DB)</option>
@@ -5839,7 +6032,8 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
         </div>
         <div id="ai-split-aosp-list" style="display:flex;flex-direction:column;gap:5px;"></div>
       </div>
-      <div class="modal-foot" style="display:flex;justify-content:space-between;align-items:center;padding:10px 14px;border-top:1px solid var(--border);">
+      <div class="modal-foot"
+        style="display:flex;justify-content:space-between;align-items:center;padding:10px 14px;border-top:1px solid var(--border);">
         <span class="meta" id="ai-split-aosp-summary" style="font-size:11px;"></span>
         <div style="display:flex;gap:8px;">
           <button type="button" class="btn ghost" id="btn-ai-split-aosp-cancel">Cancel</button>

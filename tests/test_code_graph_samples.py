@@ -203,5 +203,64 @@ class TestCodeGraphSamples(unittest.TestCase):
             )
 
 
+class TestCodeGraphParserConfigAndTreeSitterFallback(unittest.TestCase):
+    """Tests for py-tree-sitter vs built-in AST config, fallback, route, and UI contracts."""
+
+    def test_save_and_read_code_graph_parser_config_and_route(self):
+        from unittest.mock import patch
+        from flask import Flask
+        from web.ai import db as vdb_mod
+        from web.ai.telua_web_ai import ai_bp
+        import web.ai.routes.mcp_sources  # noqa: F401
+
+        with tempfile.TemporaryDirectory() as td:
+            cfg_path = Path(td) / "ai_vectordb.json"
+            old_cache = vdb_mod._CG_PARSER_CACHE
+            vdb_mod._CG_PARSER_CACHE = None
+            try:
+                with patch.object(vdb_mod, "_vectordb_cfg_file", return_value=cfg_path):
+                    self.assertEqual(vdb_mod.get_code_graph_parser_mode(), "ast")
+
+                    ok, pub, msg = vdb_mod.save_code_graph_parser_config("tree_sitter")
+                    self.assertTrue(ok, msg)
+                    self.assertEqual(pub["code_graph"]["parser"], "tree_sitter")
+                    self.assertEqual(vdb_mod.get_code_graph_parser_mode(), "tree_sitter")
+                    self.assertIn("treesitter", pub["code_graph"])
+
+                    # Flask route works and rejects invalid parser with HTTP 400
+                    app = Flask(__name__)
+                    app.register_blueprint(ai_bp)
+                    client = app.test_client()
+                    r_ok = client.post("/api/ai/vectordb/code-graph-parser", json={"parser": "ast"})
+                    self.assertEqual(r_ok.status_code, 200)
+                    self.assertEqual(r_ok.get_json()["vectordb"]["code_graph"]["parser"], "ast")
+
+                    r_bad = client.post("/api/ai/vectordb/code-graph-parser", json={"parser": "invalid_engine"})
+                    self.assertEqual(r_bad.status_code, 400)
+            finally:
+                vdb_mod._CG_PARSER_CACHE = old_cache
+
+    def test_tree_sitter_mode_dispatches_and_falls_back_gracefully(self):
+        from unittest.mock import patch
+        from web.ai.db.code_graph_extract import extract_file_graph
+        from web.ai.db import code_graph_treesitter as cg_ts
+
+        java_path = SAMPLES_DIR / "java" / "CarVolumeService.java"
+        src = java_path.read_text(encoding="utf-8")
+
+        # 1. Fallback to built-in when tree-sitter returns None (e.g. not installed)
+        with patch.object(cg_ts, "extract_file_graph_treesitter", return_value=None):
+            nodes, edges = extract_file_graph("java/CarVolumeService.java", src, parser_mode="tree_sitter")
+            self.assertTrue(any(n[0] == "CarVolumeService" and n[2] == "class" for n in nodes))
+            self.assertTrue(any(e[2] == "AIDL_IMPL" for e in edges))
+
+        # 2. Uses tree-sitter output when available
+        fake_nodes = [("FakeTsClass", "java/CarVolumeService.java::FakeTsClass", "class", "java/CarVolumeService.java", 1, 10, "class FakeTsClass")]
+        with patch.object(cg_ts, "extract_file_graph_treesitter", return_value=(fake_nodes, [])):
+            nodes2, edges2 = extract_file_graph("java/CarVolumeService.java", src, parser_mode="tree_sitter")
+            self.assertEqual(nodes2, fake_nodes)
+            self.assertEqual(edges2, [])
+
+
 if __name__ == "__main__":
     unittest.main()

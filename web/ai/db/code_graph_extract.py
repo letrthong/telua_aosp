@@ -53,7 +53,12 @@ _JAVA_FIELD_RE = re.compile(
     r"^\s*(?:(?:public|private|protected|static|final|volatile|transient)\s+)*"
     r"([A-Za-z_][A-Za-z0-9_]*)(?:<[^>]*>)?(?:\[\])*\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:=[^;]*)?;\s*$"
 )
-_CALL_RE = re.compile(r"\b([A-Za-z_][A-Za-z0-9_]*(?:\s*\.\s*[A-Za-z_][A-Za-z0-9_]*)?)\s*\(")
+_CALL_RE = re.compile(r"\b([A-Za-z_][A-Za-z0-9_]*(?:\s*(?:\.|->)\s*[A-Za-z_][A-Za-z0-9_]*)?)\s*\(")
+_CPP_FIELD_RE = re.compile(
+    r"^\s*(?:(?:mutable|static|const|constexpr|extern|inline)\s+)*"
+    r"([A-Za-z_][A-Za-z0-9_:<>,\s*&]+?)\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:\[[^\]]*\])?\s*(?:=[^;]*)?;\s*$"
+)
+_CPP_WRAPPER_TYPE_RE = re.compile(r"<([^<>]+)>")
 _IMPORT_RE = re.compile(r"^\s*(?:import|from|#include)\s+[\"<]?([A-Za-z0-9_./\\-]+)")
 
 _STRING_LITERAL_RE = re.compile(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|`(?:\\.|[^`\\])*`')
@@ -340,6 +345,19 @@ def _extract_brace_lang_graph(
                     field_types[fname] = ftype
                     edges.append((f"{rel_path}::{class_stack[-1][0]}", ftype, "USES_TYPE", rel_path, idx))
 
+        if not decl.has_body and ext in (".cpp", ".cc", ".cxx", ".c", ".h", ".hpp") and class_stack and not method_stack:
+            m_cfld = _CPP_FIELD_RE.match(stmt)
+            if m_cfld and not ln_text.startswith(("return ", "using ", "typedef ", "friend ")):
+                raw_t, fname = m_cfld.group(1).strip(), m_cfld.group(2).strip()
+                # Unwrap smart pointers / containers like std::shared_ptr<vhal::VhalPropertyClient>
+                m_inner = _CPP_WRAPPER_TYPE_RE.search(raw_t)
+                core_t = m_inner.group(1).split(",")[0].strip() if m_inner else raw_t
+                core_t = re.sub(r"\b(?:const|volatile|struct|class)\b", "", core_t).strip().rstrip("*&").strip()
+                ftype = core_t.split("::")[-1].strip()
+                if ftype and ftype not in _PRIMITIVE_TYPES and ftype[0].isupper() and fname not in _CONTROL_KEYWORDS:
+                    field_types[fname] = ftype
+                    edges.append((f"{rel_path}::{class_stack[-1][0]}", ftype, "USES_TYPE", rel_path, idx))
+
         # Local variable type declarations inside a method
         local_types = method_stack[-1][3] if method_stack else {}
         if not decl.has_body and ext in (".java", ".kt", ".kts") and method_stack:
@@ -357,7 +375,7 @@ def _extract_brace_lang_graph(
         )
         raw_decl = masked[decl.start:decl.stop]
         for m_call in _CALL_RE.finditer(raw_decl):
-            callee = re.sub(r"\s*\.\s*", ".", m_call.group(1))
+            callee = re.sub(r"\s*(?:\.|->)\s*", ".", m_call.group(1))
             short = callee.split(".")[-1]
             if short not in _CONTROL_KEYWORDS:
                 if "." in callee:
@@ -372,9 +390,31 @@ def _extract_brace_lang_graph(
 
 
 def extract_file_graph(
-    rel_path: str, text: str
+    rel_path: str, text: str, parser_mode: str = ""
 ) -> Tuple[List[Tuple[str, str, str, str, int, int, str]], List[Tuple[str, str, str, str, int]]]:
-    """Extract (nodes, edges) from a single source file."""
+    """Extract (nodes, edges) from a single source file.
+
+    When configured parser mode is ``"tree_sitter"``, tries `code_graph_treesitter` first and
+    falls back cleanly to the built-in Python AST / brace-language scanner if `tree-sitter`
+    or that language's grammar is not installed.
+    """
+    mode = str(parser_mode or "").strip().lower()
+    if not mode:
+        try:
+            from . import get_code_graph_parser_mode
+            mode = get_code_graph_parser_mode()
+        except Exception:
+            mode = "ast"
+
+    if mode == "tree_sitter":
+        try:
+            from .code_graph_treesitter import extract_file_graph_treesitter
+            ts_res = extract_file_graph_treesitter(rel_path, text)
+            if ts_res is not None:
+                return ts_res
+        except Exception:
+            pass
+
     ext = Path(rel_path).suffix.lower()
     if ext == ".py":
         return _extract_python_graph(rel_path, text)

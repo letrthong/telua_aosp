@@ -65,6 +65,17 @@ DEFAULT_SOURCES = [
         "enabled": True,
         "visibility": "public",
     },
+    {
+        "id": "tests_code_samples",
+        "name": "Test Code Samples (Java & C++ Fixtures)",
+        "repo_url": "",
+        "local_path": "tests/code",
+        "project": "aosp_aaos",
+        "aosp_version": "samples",
+        "branch": "",
+        "enabled": False,
+        "visibility": "public",
+    },
 ]
 _DEFAULT_PROJECT_BY_SOURCE_ID = {s["id"]: s["project"] for s in DEFAULT_SOURCES if s.get("id") and s.get("project")}
 

@@ -370,6 +370,17 @@ def api_ai_vectordb_reranker_post():
     return jsonify({"ok": True, "message": msg, "vectordb": pub_cfg})
 
 
+@ai_bp.post("/api/ai/vectordb/code-graph-parser")
+def api_ai_vectordb_code_graph_parser_post():
+    """Save Code Graph parser engine ('ast' or 'tree_sitter') without wiping VectorDB."""
+    from ..db import save_code_graph_parser_config
+    data = request.get_json(silent=True) or {}
+    ok, pub_cfg, msg = save_code_graph_parser_config(str(data.get("parser") or "ast"))
+    if not ok:
+        return jsonify({"ok": False, "error": msg, "vectordb": pub_cfg}), 400
+    return jsonify({"ok": True, "message": msg, "vectordb": pub_cfg})
+
+
 @ai_bp.post("/api/ai/vectordb/reranker/test")
 def api_ai_vectordb_reranker_test():
     """Run an A/B comparison (Pure RRF vs RRF+Rerank) on the live VectorDB for a sample query."""

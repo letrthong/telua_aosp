@@ -122,7 +122,7 @@
   let _aiActiveGeminiDims = 1536;
 
   function switchAIVectorDbSubtab(sub = "backend") {
-    const target = (sub === "model" || sub === "reranker") ? sub : "backend";
+    const target = (sub === "model" || sub === "reranker" || sub === "code_graph") ? sub : "backend";
     document.querySelectorAll("#ai-cfg-pane-vectordb .ai-vdb-subtab").forEach(btn => {
       const active = btn.dataset.aiVdbSubtab === target;
       btn.classList.toggle("active", active);

@@ -95,6 +95,9 @@ _DEFAULT_VDB_CFG = {
         "model": "BAAI/bge-reranker-v2-m3",
         "pool_multiplier": 3,
     },
+    "code_graph": {
+        "parser": "ast",  # "ast" (built-in AST/scanner) | "tree_sitter" (optional py-tree-sitter)
+    },
 }
 
 
@@ -183,6 +186,7 @@ def _read_vector_db_config_unlocked() -> dict:
         "weaviate": dict(_DEFAULT_VDB_CFG["weaviate"]),
         "embedding": dict(_DEFAULT_VDB_CFG["embedding"]),
         "reranker": dict(_DEFAULT_VDB_CFG["reranker"]),
+        "code_graph": dict(_DEFAULT_VDB_CFG["code_graph"]),
     }
     if p.is_file():
         try:
@@ -199,6 +203,8 @@ def _read_vector_db_config_unlocked() -> dict:
                     cfg["embedding"].update(loaded["embedding"])
                 if isinstance(loaded.get("reranker"), dict):
                     cfg["reranker"].update(loaded["reranker"])
+                if isinstance(loaded.get("code_graph"), dict):
+                    cfg["code_graph"].update(loaded["code_graph"])
         except (OSError, ValueError) as _exc:
             _log.warning("Failed to parse %s (%s) — falling back to defaults.", p, _exc)
     if cfg["backend"] not in _BACKENDS:
@@ -219,6 +225,11 @@ def _read_vector_db_config_unlocked() -> dict:
         rr["pool_multiplier"] = max(1, min(int(rr.get("pool_multiplier", 3)), 10))
     except (TypeError, ValueError):
         rr["pool_multiplier"] = 3
+    cg_cfg = cfg["code_graph"]
+    if str(cg_cfg.get("parser") or "").strip().lower() not in ("ast", "tree_sitter"):
+        cg_cfg["parser"] = "ast"
+    else:
+        cg_cfg["parser"] = str(cg_cfg["parser"]).strip().lower()
     return cfg
 
 
@@ -299,6 +310,7 @@ def get_vector_db_public_config() -> dict:
             "supported_models": SUPPORTED_EMBEDDING_MODELS,
         },
         "reranker": _build_reranker_public(cfg.get("reranker") or {}),
+        "code_graph": _build_code_graph_public(cfg.get("code_graph") or {}),
     }
 
 
@@ -427,6 +439,7 @@ def save_vector_db_config(updates: dict, verify_weaviate: bool = True) -> Tuple[
             "weaviate": new_w,
             "embedding": latest["embedding"],
             "reranker": latest.get("reranker", dict(_DEFAULT_VDB_CFG["reranker"])),
+            "code_graph": latest.get("code_graph", dict(_DEFAULT_VDB_CFG["code_graph"])),
         }
         _write_vector_db_config_atomic_locked(new_cfg)
 
@@ -585,6 +598,7 @@ def save_embedding_model_config(
                 "gemini_dims": target_gemini_dims,
             },
             "reranker": latest.get("reranker", dict(_DEFAULT_VDB_CFG["reranker"])),
+            "code_graph": latest.get("code_graph", dict(_DEFAULT_VDB_CFG["code_graph"])),
         }
         _write_vector_db_config_atomic_locked(new_cfg)
 
@@ -634,6 +648,7 @@ def save_reranker_config(payload: dict) -> Tuple[bool, dict, str]:
                 "model": model,
                 "pool_multiplier": pool_mult,
             },
+            "code_graph": latest.get("code_graph", dict(_DEFAULT_VDB_CFG["code_graph"])),
         }
         _write_vector_db_config_atomic_locked(new_cfg)
 
@@ -645,6 +660,70 @@ def save_reranker_config(payload: dict) -> Tuple[bool, dict, str]:
 
     status_lbl = f"Enabled ({mode})" if enabled else "Disabled (pure RRF)"
     return True, get_vector_db_public_config(), f"Reranker saved: {status_lbl}."
+
+
+_CG_PARSER_CACHE: Optional[str] = None
+
+
+def _build_code_graph_public(cg_cfg: dict) -> dict:
+    from .code_graph_treesitter import get_treesitter_status
+    parser = str(cg_cfg.get("parser") or "ast").strip().lower()
+    if parser not in ("ast", "tree_sitter"):
+        parser = "ast"
+    return {
+        "parser": parser,
+        "supported_parsers": ["ast", "tree_sitter"],
+        "treesitter": get_treesitter_status(),
+    }
+
+
+def get_code_graph_parser_mode() -> str:
+    """Return active Code Graph parser mode ('ast' or 'tree_sitter') with fast in-memory cache."""
+    global _CG_PARSER_CACHE
+    env_mode = str(os.environ.get("TELUA_CODE_GRAPH_PARSER") or "").strip().lower()
+    if env_mode in ("ast", "tree_sitter"):
+        return env_mode
+    if _CG_PARSER_CACHE in ("ast", "tree_sitter"):
+        return _CG_PARSER_CACHE
+    cfg = get_vector_db_config()
+    mode = str((cfg.get("code_graph") or {}).get("parser") or "ast").strip().lower()
+    if mode not in ("ast", "tree_sitter"):
+        mode = "ast"
+    _CG_PARSER_CACHE = mode
+    return mode
+
+
+def save_code_graph_parser_config(parser: str) -> Tuple[bool, dict, str]:
+    """Save Code Graph parser engine ('ast' or 'tree_sitter') into ai_vectordb.json."""
+    global _CG_PARSER_CACHE
+    mode = str(parser or "ast").strip().lower()
+    if mode not in ("ast", "tree_sitter"):
+        return False, get_vector_db_public_config(), f"Unsupported Code Graph parser '{mode}'. Use 'ast' or 'tree_sitter'."
+
+    with _CFG_LOCK:
+        latest = _read_vector_db_config_unlocked()
+        new_cfg = {
+            "backend": latest["backend"],
+            "chroma": latest.get("chroma", {"storage_dir": ""}),
+            "weaviate": latest["weaviate"],
+            "embedding": latest["embedding"],
+            "reranker": latest.get("reranker", dict(_DEFAULT_VDB_CFG["reranker"])),
+            "code_graph": {"parser": mode},
+        }
+        _write_vector_db_config_atomic_locked(new_cfg)
+    _CG_PARSER_CACHE = mode
+
+    pub = get_vector_db_public_config()
+    ts_info = (pub.get("code_graph") or {}).get("treesitter") or {}
+    if mode == "tree_sitter" and not ts_info.get("installed"):
+        msg = (
+            "Saved parser = tree_sitter (note: tree-sitter grammar packages not installed yet — "
+            "will fall back to Built-in AST/Scanner until installed)."
+        )
+    else:
+        lbl = "py-tree-sitter (AST)" if mode == "tree_sitter" else "Built-in (AST / Scanner)"
+        msg = f"Code Graph parser saved: {lbl}."
+    return True, pub, msg
 
 
 def register_vector_db(name: str, cls: Type[VectorDB]) -> None:
