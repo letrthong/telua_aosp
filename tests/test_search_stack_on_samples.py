@@ -24,7 +24,7 @@ SOURCE_ID = "tests_code_samples"
 class _DeterministicTokenEF:
     """Fast offline deterministic 64-dim bag-of-tokens embedding function for ChromaDB tests."""
 
-    def __init__(self, dim: int = 64):
+    def __init__(self, dim: int = 256):
         self._dim = dim
 
     def name(self) -> str:
@@ -138,19 +138,30 @@ class TestSearchStackOnSamples(unittest.TestCase):
             n_results=3,
             project=PROJECT,
             aosp_version=VERSION,
-            search_mode="bm25",
+            search_mode="keyword",
         )
         self.assertIn(f"{PROJECT}__{VERSION}", shards_j)
         self.assertEqual(self.vdb.get_last_query_warnings(), [])
         self.assertTrue(hits_java, "BM25 returned no hits for setGroupVolume")
-        self.assertEqual(hits_java[0]["meta"]["file"], "java/CarVolumeService.java")
+        top2_java = {h["meta"]["file"] for h in hits_java[:2]}
+        self.assertEqual(top2_java, {"java/CarVolumeService.java", "java/CarAudioFocusController.java"})
+
+        hits_vol_only, _ = self.vdb.query(
+            "onZoneConfigUpdated mZoneGains",
+            n_results=3,
+            project=PROJECT,
+            aosp_version=VERSION,
+            search_mode="keyword",
+        )
+        self.assertTrue(hits_vol_only)
+        self.assertEqual(hits_vol_only[0]["meta"]["file"], "java/CarVolumeService.java")
 
         hits_focus, _ = self.vdb.query(
             "requestTransientDuck DUCK_GAIN_DB",
             n_results=3,
             project=PROJECT,
             aosp_version=VERSION,
-            search_mode="bm25",
+            search_mode="keyword",
         )
         self.assertTrue(hits_focus)
         self.assertEqual(hits_focus[0]["meta"]["file"], "java/CarAudioFocusController.java")
@@ -160,7 +171,7 @@ class TestSearchStackOnSamples(unittest.TestCase):
             n_results=3,
             project=PROJECT,
             aosp_version=VERSION,
-            search_mode="bm25",
+            search_mode="keyword",
         )
         self.assertTrue(hits_cpp)
         cpp_files = {h["meta"]["file"] for h in hits_cpp}
