@@ -662,14 +662,39 @@ class TestDocsHardeningAndFidelity(unittest.TestCase):
             self.assertIn("Forced edit.", doc.read_text(encoding="utf-8"))
             self.assertEqual(list(docs_dir.glob("*.tmp")), [])
 
-            # Non-UTF-8 file opens read-only
+            # Non-UTF-8 file opens read-only AND direct POST without force is rejected (409)
             bad = docs_dir / "latin1.rst"
-            bad.write_bytes(b"Caf\xe9\n====\n")
+            orig_bytes = b"Caf\xe9\n====\n"
+            bad.write_bytes(orig_bytes)
             r_bad = client.get("/api/docs/file?name=docs/latin1.rst")
             self.assertEqual(r_bad.status_code, 200)
             body = r_bad.get_json()
             self.assertTrue(body["non_utf8"])
             self.assertTrue(body["readonly"])
+
+            r_bad_post = client.post("/api/docs/file", json={
+                "name": "docs/latin1.rst",
+                "content": "Overwritten\n===========\n",
+                "format": "rst",
+            })
+            self.assertEqual(r_bad_post.status_code, 409)
+            self.assertTrue(r_bad_post.get_json().get("non_utf8"))
+            self.assertEqual(bad.read_bytes(), orig_bytes)
+
+            # Busy port returns 409 instead of ok: True
+            import socket
+            with socket.socket(socket.AF_INET, socket.SOCK_STREAM) as srv:
+                srv.bind(("127.0.0.1", 0))
+                srv.listen(1)
+                busy_port = srv.getsockname()[1]
+                stale_html = docs_dir / "_build" / "html"
+                stale_html.mkdir(parents=True, exist_ok=True)
+                (stale_html / "index.html").write_text("<h1>OK</h1>", encoding="utf-8")
+                from unittest.mock import patch
+                with patch.object(twd, "_build_sphinx_docs_py", return_value=(True, 0, "", "", docs_dir, stale_html)):
+                    r_busy = client.post("/api/docs/start", json={"dir": docs_dir.as_posix(), "port": busy_port})
+                self.assertEqual(r_busy.status_code, 409)
+                self.assertFalse(r_busy.get_json().get("ok"))
 
             # Bad port returns 400 instead of 500
             r_port = client.post("/api/docs/start", json={"port": "not-a-number"})
@@ -705,10 +730,23 @@ class TestDocsHardeningAndFidelity(unittest.TestCase):
             shutil.rmtree(td, ignore_errors=True)
 
     def test_raw_html_neutralized_and_fallback_escaped(self):
-        # #6: User-written `.. raw:: html` must not inject executable <script> tags
-        rst = "Title\n=====\n\n.. raw:: html\n\n   <script>alert(1)</script>\n"
+        # #6: User-written `.. raw:: html` (top-level, indented, or multi-format) must not inject XSS
+        rst = (
+            "Title\n=====\n\n"
+            ".. raw:: html\n\n"
+            "   <script>alert(1)</script>\n\n"
+            "* List item\n\n"
+            "  .. raw:: html\n\n"
+            "     <img src=x onerror=alert(2)>\n\n"
+            ".. raw:: latex html\n\n"
+            "   <svg onload=alert(3)>\n\n"
+            "`click <javascript:alert(4)>`_\n"
+        )
         out = twd.rst_to_html(rst)
         self.assertNotIn("<script>alert(1)</script>", out)
+        self.assertNotIn("<img src=x onerror=alert(2)>", out)
+        self.assertNotIn("<svg onload=alert(3)>", out)
+        self.assertNotIn("javascript:alert(4)", out)
 
         # Fallback when publish_parts is None must HTML-escape input
         from unittest.mock import patch
@@ -716,6 +754,23 @@ class TestDocsHardeningAndFidelity(unittest.TestCase):
             fb = twd.rst_to_html("<img src=x onerror=alert(1)>")
         self.assertNotIn("<img ", fb)
         self.assertIn("&lt;img ", fb)
+
+    def test_toctree_eof_no_trailing_newline_and_sphinx_role_spacing(self):
+        # Toctree at EOF with NO trailing newline must keep its last entry
+        rst = "Index\n=====\n\n.. toctree::\n   :maxdepth: 2\n\n   chap1\n   chap2"
+        html = twd.rst_to_html(rst)
+        back = twd.html_to_rst(html, file_name="index.rst")
+        self.assertIn("chap1", back)
+        self.assertIn("chap2", back)
+
+        # _clean_rst_spacing must preserve space before :ref: and :doc: roles
+        self.assertEqual(twd._clean_rst_spacing("See :ref:`my-label` and :doc:`guide`."), "See :ref:`my-label` and :doc:`guide`.")
+        self.assertEqual(twd._clean_rst_spacing("Note : something"), "Note: something")
+
+        # Quill registers ToctreeBlockBlot and .toctree-block matcher
+        js = (REPO_ROOT / "web" / "static" / "js" / "tab_docs.js").read_text(encoding="utf-8")
+        self.assertIn("class ToctreeBlockBlot", js)
+        self.assertIn('addMatcher(".toctree-block"', js)
 
 
 if __name__ == "__main__":

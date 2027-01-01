@@ -230,9 +230,38 @@ function registerQuillDiagramBlots() {
       }
     }
 
+    class ToctreeBlockBlot extends BlockEmbed {
+      static blotName = "toctreeBlock";
+      static tagName = "div";
+      static className = "toctree-block";
+
+      static create(value) {
+        const node = super.create();
+        node.setAttribute("contenteditable", "false");
+        const rawToc = typeof value === "string"
+          ? value
+          : (value?.getAttribute ? (value.getAttribute("data-toctree") || value.querySelector("pre")?.textContent || "") : (value?.raw || ""));
+        node.setAttribute("data-toctree", rawToc);
+        const safeToc = (rawToc || "")
+          .replace(/&/g, "&amp;")
+          .replace(/</g, "&lt;")
+          .replace(/>/g, "&gt;")
+          .replace(/"/g, "&quot;");
+        node.innerHTML =
+          `<div class="toctree-label" contenteditable="false">📑 Sphinx Table of Contents (.. toctree::)</div>` +
+          `<pre class="toctree-code" contenteditable="false">${safeToc}</pre>`;
+        return node;
+      }
+
+      static value(node) {
+        return node.getAttribute("data-toctree") || node.querySelector("pre")?.textContent || "";
+      }
+    }
+
     Quill.register(MermaidBlot);
     Quill.register(PlantumlBlot);
     Quill.register(TableBlockBlot);
+    Quill.register(ToctreeBlockBlot);
     window._quillDiagramBlotsRegistered = true;
   } catch (err) {
     console.warn("Custom Quill Blots registration skipped:", err);
@@ -938,6 +967,10 @@ function initQuill() {
     _quill.clipboard.addMatcher(".doc-table-block", function (node, delta) {
       const tbl = node.querySelector("table");
       return new Delta().insert({ tableBlock: tbl ? tbl.outerHTML : node.innerHTML });
+    });
+    _quill.clipboard.addMatcher(".toctree-block", function (node, delta) {
+      const rawToc = node.getAttribute("data-toctree") || node.querySelector("pre")?.textContent || "";
+      return new Delta().insert({ toctreeBlock: rawToc });
     });
     _quill.clipboard.addMatcher("table", function (node, delta) {
       if (node.closest(".doc-table-block")) return delta;
