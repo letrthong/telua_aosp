@@ -642,22 +642,38 @@ def _iter_ai_chat_stream_events(data: dict):
             t_llm.start()
             max_think_s = 360  # Hard cap: auto-stop if a single LLM thinking step exceeds 360s (6 min)
             timed_out = False
+            try:
+                _show_model_in_ui, _ = _web_ai_facade()._read_ai_header_display_flags()
+            except Exception:
+                _show_model_in_ui = True
             while not llm_done.wait(timeout=5.0):
                 elapsed_s = int(time.monotonic() - call_t0)
                 if elapsed_s >= max_think_s:
                     timed_out = True
                     break
                 if elapsed_s >= 60:
-                    hb_msg = (
-                        f"⏳ Still thinking (step {step_idx}/{max_iter} · {elapsed_s}s/{max_think_s}s) — "
-                        f"{display_model} ({display_provider}) processing {len(messages)} msgs (~{ctx_kb} KB{after_str}; "
-                        f"deep reasoning or slow API)…"
-                    )
+                    if _show_model_in_ui:
+                        hb_msg = (
+                            f"⏳ Still thinking (step {step_idx}/{max_iter} · {elapsed_s}s/{max_think_s}s) — "
+                            f"{display_model} ({display_provider}) processing {len(messages)} msgs (~{ctx_kb} KB{after_str}; "
+                            f"deep reasoning or slow API)…"
+                        )
+                    else:
+                        hb_msg = (
+                            f"⏳ Still thinking (step {step_idx}/{max_iter} · {elapsed_s}s/{max_think_s}s) — "
+                            f"processing {len(messages)} msgs (~{ctx_kb} KB{after_str}; deep reasoning or slow API)…"
+                        )
                 else:
-                    hb_msg = (
-                        f"Thinking (step {step_idx}/{max_iter} · {elapsed_s}s) — "
-                        f"waiting for {display_model} ({len(messages)} msgs, ~{ctx_kb} KB{after_str})…"
-                    )
+                    if _show_model_in_ui:
+                        hb_msg = (
+                            f"Thinking (step {step_idx}/{max_iter} · {elapsed_s}s) — "
+                            f"waiting for {display_model} ({len(messages)} msgs, ~{ctx_kb} KB{after_str})…"
+                        )
+                    else:
+                        hb_msg = (
+                            f"Thinking (step {step_idx}/{max_iter} · {elapsed_s}s) — "
+                            f"processing {len(messages)} msgs (~{ctx_kb} KB{after_str})…"
+                        )
                 yield {
                     "type": "status",
                     "step": step_idx,
@@ -666,9 +682,10 @@ def _iter_ai_chat_stream_events(data: dict):
                     "message": hb_msg,
                 }
             if timed_out:
+                _who = f"while waiting for {display_model} ({display_provider}) " if _show_model_in_ui else ""
                 stop_msg = (
                     f"⏱ Thinking stopped after {max_think_s}s (6 min limit) at step {step_idx}/{max_iter} "
-                    f"while waiting for {display_model} ({display_provider}) with {len(messages)} msgs (~{ctx_kb} KB{after_str}). "
+                    f"{_who}with {len(messages)} msgs (~{ctx_kb} KB{after_str}). "
                     "Please retry, narrow the task, or switch to a faster model."
                 )
                 yield {"type": "delta", "text": stop_msg}
