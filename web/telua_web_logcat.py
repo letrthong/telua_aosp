@@ -337,6 +337,8 @@ def control_logcat(
         }
 
     if act == "start":
+        adb = _resolve_adb_binary()
+        devs = adb_devices() if adb else []
         payload = {
             "device": str(device or "").strip(),
             "buffer": str(buffer or "").strip(),
@@ -345,7 +347,19 @@ def control_logcat(
             "text": str(text or "").strip(),
         }
         _broadcast_logcat_event("control_start", payload)
-        return {"ok": True, "action": "start", "message": "Sent start signal to Tab Logcat.", **payload}
+        msg = (
+            "Sent start signal to Tab Logcat."
+            if devs
+            else "Sent start signal to Tab Logcat (warning: no ADB device currently attached — plug in/connect device)."
+        )
+        return {
+            "ok": True,
+            "action": "start",
+            "adb_available": bool(adb),
+            "devices": devs,
+            "message": msg,
+            **payload,
+        }
 
     if act == "stop":
         stopped_procs = 0
