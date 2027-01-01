@@ -4441,7 +4441,17 @@ function vscodeTriggerAutocomplete(forceShow = false) {
         insertText: kw,
       })));
     }
-    pushAll(wsSyms);
+    // Scope member fields & methods from workspace symbols to the enclosing class (or superclass)
+    // so typing `m` inside VehicleAudioHal.cpp only suggests VehicleAudioHal's own fields, not VhalPropertyClient's.
+    const enc = vscodeFindEnclosingClass(val, pos, tab.lang);
+    const encClsLow = (enc.cls || "").toLowerCase();
+    const encSuperLow = (enc.superCls || "").toLowerCase();
+    const scopedWsSyms = wsSyms.filter((s) => {
+      if (!s.owner || s.kind === "class") return true;
+      const oLow = s.owner.toLowerCase();
+      return Boolean(encClsLow && (oLow === encClsLow || (encSuperLow && oLow === encSuperLow)));
+    });
+    pushAll(scopedWsSyms);
     pushAll(localSyms);
   }
 
@@ -6540,6 +6550,47 @@ function vscodeExtractClassStructure(text, lang) {
   return items;
 }
 
+const _vscodeHeaderFieldsCache = new Map(); // "${root}::${path}" -> { headerPath, headerName, fields } | null
+const _vscodeHeaderFieldsPending = new Set();
+
+function _vscodeIsCppSourcePath(path) {
+  return /\.(?:cpp|cc|cxx|c)$/i.test(String(path || ""));
+}
+
+async function _vscodeFetchPairedHeaderFields(tab) {
+  if (!tab || !_vscodeIsCppSourcePath(tab.path)) return;
+  const cacheKey = `${tab.root}::${tab.path}`;
+  if (_vscodeHeaderFieldsCache.has(cacheKey) || _vscodeHeaderFieldsPending.has(cacheKey)) return;
+  _vscodeHeaderFieldsPending.add(cacheKey);
+  try {
+    const qsHdr = new URLSearchParams({ root: tab.root, path: tab.path });
+    const hdrRes = await api(`/api/code/switch-header?${qsHdr.toString()}`);
+    const headerPath = hdrRes?.path;
+    if (!headerPath) {
+      _vscodeHeaderFieldsCache.set(cacheKey, null);
+      return;
+    }
+    const qsFile = new URLSearchParams({ root: tab.root, path: headerPath });
+    const fileRes = await api(`/api/code/file?${qsFile.toString()}`);
+    const content = fileRes?.content || "";
+    const parsed = vscodeExtractClassStructure(content, "cpp");
+    const fields = parsed.filter((x) => x.kind === "field");
+    _vscodeHeaderFieldsCache.set(cacheKey, {
+      headerPath,
+      headerName: headerPath.split("/").pop() || headerPath,
+      fields,
+    });
+    const cur = vscodeGetActiveTab();
+    if (cur && `${cur.root}::${cur.path}` === cacheKey && _vscodeStructState.open && _vscodeStructState.vis === "all") {
+      vscodeRenderStructurePanel();
+    }
+  } catch {
+    _vscodeHeaderFieldsCache.set(cacheKey, null);
+  } finally {
+    _vscodeHeaderFieldsPending.delete(cacheKey);
+  }
+}
+
 function vscodeRenderStructurePanel() {
   if (!_vscodeStructState.open) return;
   const listEl = $("#vscode-structure-list");
@@ -6598,6 +6649,54 @@ function vscodeRenderStructurePanel() {
         filtered.splice(i, j - i, ...slice);
       }
       i = j;
+    }
+  }
+
+  if (!filtered.length && !(_vscodeStructState.vis === "all" && _vscodeIsCppSourcePath(tab.path))) {
+    listEl.innerHTML = `<div class="meta" style="padding:10px;font-size:11.5px;">${_vscodeStructState.vis === "public"
+      ? "Không có method public nào khớp bộ lọc (thử chuyển sang 📋 All)."
+      : "Không tìm thấy class/hàm nào trong file."
+      }</div>`;
+    return;
+  }
+
+  // For C++ source files (.cpp/.cc/.cxx/.c) in "All" mode, also show member fields declared in the paired .h header
+  if (_vscodeStructState.vis === "all" && _vscodeIsCppSourcePath(tab.path)) {
+    const hKey = `${tab.root}::${tab.path}`;
+    if (!_vscodeHeaderFieldsCache.has(hKey)) {
+      _vscodeFetchPairedHeaderFields(tab);
+    } else {
+      const hInfo = _vscodeHeaderFieldsCache.get(hKey);
+      if (hInfo && Array.isArray(hInfo.fields) && hInfo.fields.length) {
+        const matchedFields = hInfo.fields.filter((f) => !q || f.label.toLowerCase().includes(q));
+        if (matchedFields.length) {
+          const hClsKey = `hdr::${hInfo.headerPath}`;
+          const hCollapsed = _vscodeStructState.collapsedClasses.has(hClsKey);
+          methodCountByClass.set(hClsKey, matchedFields.length);
+          filtered.push({
+            kind: "class",
+            isClass: true,
+            vis: "public",
+            label: `${hInfo.headerName} (fields)`,
+            line: 1,
+            col: 1,
+            depth: 0,
+            classKey: hClsKey,
+            ownerKey: "",
+            headerPath: hInfo.headerPath,
+          });
+          if (!hCollapsed || q) {
+            for (const f of matchedFields) {
+              filtered.push({
+                ...f,
+                depth: 1,
+                ownerKey: hClsKey,
+                headerPath: hInfo.headerPath,
+              });
+            }
+          }
+        }
+      }
     }
   }
 
@@ -6664,6 +6763,10 @@ function vscodeRenderStructurePanel() {
     el.addEventListener("click", async () => {
       const it = filtered[Number(el.dataset.idx)];
       if (!it) return;
+      if (it.headerPath) {
+        await vscodeJumpToLocation(tab.root, it.headerPath, it.line, it.col || 1, true);
+        return;
+      }
       if (vscodeState.docPreviewOpen) vscodeToggleDocPreview(false);
       await vscodeJumpToLocation(tab.root, tab.path, it.line, it.col || 1, true);
     });

@@ -138,6 +138,13 @@
       assert(!labels.some((l) => l.startsWith("applyGain(")), `Leaked return applyGain call: ${labels}`);
     });
 
+    // 3c. Enclosing class detection in C++ out-of-line methods (for scoping autocomplete fields)
+    test("vscodeFindEnclosingClass detects C++ out-of-line class name", () => {
+      const cppSrc = "bool VehicleAudioHal::initialize() {\n    m";
+      const enc = vscodeFindEnclosingClass(cppSrc, cppSrc.length, "cpp");
+      assertEq(enc.cls, "VehicleAudioHal");
+    });
+
     // 4. IntelliJ Generate: Getter/Setter, Constructor, toString, equals/hashCode (Java & C++)
     test("Generate Java Getter/Setter strips AOSP 'm' prefix & uses isXxx for boolean", () => {
       const fields = [
