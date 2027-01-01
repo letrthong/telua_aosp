@@ -6936,6 +6936,8 @@ function _setVscCgMmdBusy(busy, label = "Rendering Mermaid…") {
     "#btn-vsc-cg-kind-seq",
     "#btn-vsc-cg-kind-cls",
     "#btn-vsc-cg-kind-flow",
+    "#btn-vsc-cg-dl-svg",
+    "#btn-vsc-cg-dl-mmd",
     "#btn-vsc-cg-query",
     "#btn-vsc-cg-back",
   ];
@@ -7355,6 +7357,9 @@ function _renderVscodeCodeGraphTree(res) {
           <span id="vsc-cg-zoom-lbl" class="mono meta" style="min-width:44px;text-align:center;font-size:11px;">${Math.round(_vscCgMmdZoom * 100)}%</span>
           <button type="button" class="btn btn-xs" id="btn-vsc-cg-zoom-in" title="Zoom In">➕</button>
           <button type="button" class="btn btn-xs ghost" id="btn-vsc-cg-zoom-reset" title="Reset Zoom (100%)">100%</button>
+          <span style="width:1px;height:14px;background:var(--border);margin:0 2px;"></span>
+          <button type="button" class="btn btn-xs" id="btn-vsc-cg-dl-svg" title="Download diagram as SVG">⬇️ SVG</button>
+          <button type="button" class="btn btn-xs ghost" id="btn-vsc-cg-dl-mmd" title="Download Mermaid source (.mmd)">⬇️ .mmd</button>
         </div>
       </div>
       <div id="vsc-cg-mermaid-wrap" style="position:relative;overflow:auto;min-height:64vh;max-height:78vh;background:#ffffff;color:#111111;border:1px solid var(--border);border-radius:8px;padding:14px;">
@@ -7388,6 +7393,57 @@ function _renderVscodeCodeGraphTree(res) {
     $("#btn-vsc-cg-zoom-out")?.addEventListener("click", () => applyZoom(_vscCgMmdZoom - 0.2));
     $("#btn-vsc-cg-zoom-in")?.addEventListener("click", () => applyZoom(_vscCgMmdZoom + 0.2));
     $("#btn-vsc-cg-zoom-reset")?.addEventListener("click", () => applyZoom(1.0));
+    const _triggerDownload = (filename, content, mime) => {
+      const blob = new Blob([content], { type: mime });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement("a");
+      a.href = url;
+      a.download = filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      setTimeout(() => URL.revokeObjectURL(url), 1000);
+    };
+    const _safeFileStem = `${String(res.symbol || "code_graph").replace(/[^A-Za-z0-9_.-]+/g, "_")}_${_vscCgMmdKind}`;
+    $("#btn-vsc-cg-dl-mmd")?.addEventListener("click", () => {
+      if (_vscCgMmdRendering) return;
+      _triggerDownload(`${_safeFileStem}.mmd`, mmdCombinedText + "\n", "text/plain;charset=utf-8");
+    });
+    $("#btn-vsc-cg-dl-svg")?.addEventListener("click", () => {
+      if (_vscCgMmdRendering) return;
+      const svgs = Array.from($("#vsc-cg-mermaid-render")?.querySelectorAll("svg") || []);
+      if (!svgs.length) {
+        toast("Download SVG", "No rendered SVG diagram available yet.", "warn", 2200);
+        return;
+      }
+      const ser = new XMLSerializer();
+      if (svgs.length === 1) {
+        const clone = svgs[0].cloneNode(true);
+        if (!clone.getAttribute("xmlns")) clone.setAttribute("xmlns", "http://www.w3.org/2000/svg");
+        clone.style.background = "#ffffff";
+        _triggerDownload(`${_safeFileStem}.svg`, ser.serializeToString(clone), "image/svg+xml;charset=utf-8");
+        return;
+      }
+      // Stack multiple SVG blocks vertically into one self-contained SVG
+      let maxW = 600;
+      let totalH = 16;
+      const parts = [];
+      svgs.forEach((svg) => {
+        const vb = (svg.getAttribute("viewBox") || "").trim().split(/\s+/).map(Number);
+        const w = (vb.length === 4 && vb[2] > 0) ? vb[2] : (svg.getBoundingClientRect().width || 800);
+        const h = (vb.length === 4 && vb[3] > 0) ? vb[3] : (svg.getBoundingClientRect().height || 300);
+        maxW = Math.max(maxW, Math.ceil(w + 32));
+        const clone = svg.cloneNode(true);
+        clone.setAttribute("x", "16");
+        clone.setAttribute("y", String(totalH));
+        clone.setAttribute("width", String(Math.ceil(w)));
+        clone.setAttribute("height", String(Math.ceil(h)));
+        parts.push(ser.serializeToString(clone));
+        totalH += Math.ceil(h) + 28;
+      });
+      const combined = `<svg xmlns="http://www.w3.org/2000/svg" width="${maxW}" height="${totalH}" viewBox="0 0 ${maxW} ${totalH}" style="background:#ffffff;">\n<rect width="100%" height="100%" fill="#ffffff"/>\n${parts.join("\n")}\n</svg>`;
+      _triggerDownload(`${_safeFileStem}.svg`, combined, "image/svg+xml;charset=utf-8");
+    });
     $("#vsc-cg-mermaid-wrap")?.addEventListener("wheel", (ev) => {
       if (!ev.ctrlKey) return;
       ev.preventDefault();
