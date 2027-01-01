@@ -564,6 +564,21 @@ class TestCodeGraphScannerOverloads(unittest.TestCase):
             self.assertIn("helperB", [c["callee"] for c in qb["callees"]])
             self.assertNotIn("helperA", [c["callee"] for c in qb["callees"]])
 
+            # 3. Hop-2 callees from `M.go -> A.init` must include `helperA` and NEVER `B.init -> helperB`
+            (root / "M.java").write_text(
+                "public class M {\n"
+                "    void go(A a) {\n"
+                "        a.init();\n"
+                "    }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            cg.index_directory_to_code_graph(root, db_path)
+            qm = cg.query_code_graph("M.go", db_path=db_path, direction="callees", depth=2)
+            m_callees = [(c["caller"], c["callee"]) for c in qm["callees"]]
+            self.assertIn(("A.init", "helperA"), m_callees)
+            self.assertNotIn(("B.init", "helperB"), m_callees)
+
     def test_corrupt_shard_surfaces_warning_in_markdown_output(self):
         """A corrupt/locked shard must appear in `warnings` AND `markdown` (never look like empty results)."""
         with tempfile.TemporaryDirectory() as td:
@@ -681,6 +696,57 @@ class TestCodeGraphScannerOverloads(unittest.TestCase):
             py_lines = {c["callee"]: c["line"] for c in q_py["callees"]}
             self.assertEqual(py_lines.get("obj.pyFirst"), 3)
             self.assertEqual(py_lines.get("pySecond"), 4)
+
+    def test_subfolder_index_preserves_sibling_files_and_root_relative_paths(self):
+        """Indexing a subfolder of a configured source must NOT delete A.java/B.java and must keep sub/C.java path."""
+        from flask import Flask
+        from web.ai import telua_web_ai
+
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            src_root = base / "repo_src"
+            sub_dir = src_root / "sub"
+            sub_dir.mkdir(parents=True)
+            (src_root / "A.java").write_text("public class A { public void runA() {} }\n", encoding="utf-8")
+            (src_root / "B.java").write_text("public class B { public void runB() {} }\n", encoding="utf-8")
+            (sub_dir / "C.java").write_text("public class C { public void runC() {} }\n", encoding="utf-8")
+            (sub_dir / "D.java").write_text("public class D { public void runD() {} }\n", encoding="utf-8")
+
+            fake_sources = [{"id": "src_demo", "dir": str(src_root), "project": "aosp_aaos", "aosp_version": "shared"}]
+            fake_vdb = MagicMock()
+            fake_vdb.base_dir = base
+
+            app = Flask(__name__)
+            app.register_blueprint(telua_web_ai.ai_bp)
+            client = app.test_client()
+
+            with patch("web.ai.db.get_vector_db", return_value=fake_vdb), \
+                 patch("web.ai.telua_mcp_skill.get_all_configured_sources", return_value=fake_sources):
+                # 1. Index full source (4 files)
+                r1 = client.post("/api/ai/code-graph/sync", json={"root_dir": str(src_root)})
+                self.assertEqual(r1.status_code, 200)
+                self.assertEqual(r1.get_json()["files"], 4)
+
+                # 2. Delete sub/D.java and update sub/C.java, then index ONLY subfolder `sub`
+                (sub_dir / "D.java").unlink()
+                (sub_dir / "C.java").write_text("public class C { public void runC2() {} }\n", encoding="utf-8")
+
+                r2 = client.post("/api/ai/code-graph/sync", json={"root_dir": str(sub_dir)})
+                self.assertEqual(r2.status_code, 200)
+                b2 = r2.get_json()
+                self.assertTrue(b2["ok"])
+                self.assertEqual(b2["deleted"], 1)  # only sub/D.java deleted
+                self.assertEqual(b2["files"], 3)    # A.java, B.java, sub/C.java all remain
+
+                # 3. Verify A.java & B.java still exist, sub/C.java has root-relative path & new method, D.java gone
+                qa = cg.query_code_graph("runA", base_dir=base)
+                qb = cg.query_code_graph("runB", base_dir=base)
+                qc = cg.query_code_graph("runC2", base_dir=base)
+                qd = cg.query_code_graph("runD", base_dir=base)
+                self.assertTrue(any(d["file"] == "A.java" for d in qa["definitions"]))
+                self.assertTrue(any(d["file"] == "B.java" for d in qb["definitions"]))
+                self.assertTrue(any(d["file"] == "sub/C.java" for d in qc["definitions"]))
+                self.assertEqual(qd["definitions"], [])
 
 
 if __name__ == "__main__":

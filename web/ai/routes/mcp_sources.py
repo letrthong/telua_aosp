@@ -556,10 +556,12 @@ def api_ai_code_graph_sync():
         base_dir = Path(getattr(vdb, "base_dir", Path("ai_agent/vectordb")))
         from ..db import shard_key as _shard_key
 
-        # Map `p` to its configured MCP source shard if it matches one (avoids duplicate shards);
+        # Map `p` to its configured MCP source shard if it matches or is a subfolder of one;
         # otherwise index into a queryable workspace shard (NOT `ws__*`, which queries skip).
         shard_name = ""
         matched_sid = ""
+        index_root = p
+        scan_sub = None
         try:
             from ..telua_mcp_skill import get_all_configured_sources
             p_res = p.resolve()
@@ -571,6 +573,8 @@ def api_ai_code_graph_sync():
                 if p_res == sp or sp in p_res.parents:
                     shard_name = _shard_key(s.get("project"), s.get("aosp_version"))
                     matched_sid = str(s.get("id") or s.get("uuid") or "")
+                    index_root = sp
+                    scan_sub = p_res if p_res != sp else None
                     break
         except Exception:
             pass
@@ -580,7 +584,7 @@ def api_ai_code_graph_sync():
             shard_name = _shard_key(proj, ver)
 
         db_path = base_dir / "shards" / shard_name / "code_graph.db"
-        res = index_directory_to_code_graph(p, db_path, source_id=matched_sid)
+        res = index_directory_to_code_graph(index_root, db_path, source_id=matched_sid, scan_dir=scan_sub)
         res["shard"] = shard_name
         return jsonify(res), (200 if res.get("ok") else 400)
 

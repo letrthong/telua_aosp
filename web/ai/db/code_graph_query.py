@@ -291,11 +291,37 @@ def query_code_graph(
                                     "abs_path": abs_p,
                                     "line": int(er["line"]),
                                 })
-                                dst_short = er["dst_name"].split(".")[-1]
-                                if hop < max_depth:
-                                    d_nodes = conn.execute(
-                                        "SELECT id FROM nodes WHERE name = ? LIMIT 5", (dst_short,)
-                                    ).fetchall()
+                                dst_raw = str(er["dst_name"] or "")
+                                dst_short = dst_raw.split(".")[-1].split("::")[-1]
+                                if hop < max_depth and dst_short:
+                                    d_nodes = []
+                                    if "." in dst_raw or "::" in dst_raw:
+                                        dst_owner = dst_raw.split(".", 1)[0] if "." in dst_raw else dst_raw.split("::", 1)[0]
+                                        if dst_owner and dst_owner[0].isupper():
+                                            d_nodes = conn.execute(
+                                                "SELECT id FROM nodes WHERE qname = ? OR qname LIKE ? OR qname LIKE ? LIMIT 5",
+                                                (dst_raw, f"%.{dst_raw}", f"%::{dst_raw}"),
+                                            ).fetchall()
+                                        else:
+                                            # Unresolved instance receiver (e.g. `mHelper.foo`) — prefer same file first
+                                            d_nodes = conn.execute(
+                                                "SELECT id FROM nodes WHERE file = ? AND name = ? LIMIT 5",
+                                                (er["file"], dst_short),
+                                            ).fetchall()
+                                            if not d_nodes and dst_short.lower() not in _GENERIC_METHOD_NAMES:
+                                                d_nodes = conn.execute(
+                                                    "SELECT id FROM nodes WHERE name = ? LIMIT 5", (dst_short,)
+                                                ).fetchall()
+                                    else:
+                                        # Unqualified call: resolve in caller's file first; don't fan out generic names cross-file
+                                        d_nodes = conn.execute(
+                                            "SELECT id FROM nodes WHERE file = ? AND name = ? LIMIT 5",
+                                            (er["file"], dst_short),
+                                        ).fetchall()
+                                        if not d_nodes and dst_short.lower() not in _GENERIC_METHOD_NAMES:
+                                            d_nodes = conn.execute(
+                                                "SELECT id FROM nodes WHERE name = ? LIMIT 5", (dst_short,)
+                                            ).fetchall()
                                     next_ids.extend(int(dn["id"]) for dn in d_nodes)
                     if not next_ids or len(callees) >= cap:
                         break

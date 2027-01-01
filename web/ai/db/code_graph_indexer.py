@@ -7,7 +7,7 @@ import os
 import sqlite3
 import time
 from pathlib import Path
-from typing import Any, Dict, Iterable, List, Set, Tuple
+from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
 from .code_graph_common import CODE_GRAPH_EXTENSIONS, _SKIP_DIR_NAMES, _cg_logger
 from .code_graph_schema import _init_schema
@@ -52,24 +52,48 @@ def index_directory_to_code_graph(
     db_path: Path,
     *,
     source_id: str = "",
+    scan_dir: Optional[Path] = None,
     max_files: int = 15000,
     batch_size: int = 250,
 ) -> Dict[str, Any]:
-    """Incrementally scan `root_dir` and update SQLite `db_path` (scoped by `source_id`)."""
+    """Incrementally scan `root_dir` (or `scan_dir` inside `root_dir`) and update SQLite `db_path`.
+
+    When `scan_dir` is a subfolder of `root_dir`, all stored file paths remain relative to `root_dir`,
+    and stale-file deletion is scoped strictly to files under that subfolder so sibling files
+    elsewhere in the same `source_id` are never wiped.
+    """
     t0 = time.monotonic()
-    root = Path(root_dir)
+    root = Path(root_dir).resolve()
     sid = str(source_id or "").strip()
     if not root.is_dir():
         return {"ok": False, "error": f"Directory not found: {root}", "indexed": 0, "skipped": 0}
+
+    scan_root = Path(scan_dir).resolve() if scan_dir is not None else root
+    if not scan_root.is_dir():
+        return {"ok": False, "error": f"Directory not found: {scan_root}", "indexed": 0, "skipped": 0}
+    try:
+        rel_sub = scan_root.relative_to(root).as_posix()
+    except ValueError:
+        return {"ok": False, "error": f"scan_dir '{scan_root}' is not inside root_dir '{root}'", "indexed": 0, "skipped": 0}
+    sub_prefix = "" if rel_sub in ("", ".") else f"{rel_sub.rstrip('/')}/"
 
     db_path = Path(db_path)
     db_path.parent.mkdir(parents=True, exist_ok=True)
     conn = sqlite3.connect(str(db_path), timeout=30.0)
     try:
         _init_schema(conn)
+        if sub_prefix:
+            existing_rows = conn.execute(
+                "SELECT path, mtime, size, sha256 FROM files WHERE source_id=? AND path LIKE ?",
+                (sid, f"{sub_prefix}%"),
+            )
+        else:
+            existing_rows = conn.execute(
+                "SELECT path, mtime, size, sha256 FROM files WHERE source_id=?",
+                (sid,),
+            )
         existing_files: Dict[str, Tuple[float, int, str]] = {
-            row[0]: (row[1], row[2], row[3])
-            for row in conn.execute("SELECT path, mtime, size, sha256 FROM files WHERE source_id=?", (sid,))
+            row[0]: (row[1], row[2], row[3]) for row in existing_rows
         }
 
         seen_paths: Set[str] = set()
@@ -80,16 +104,17 @@ def index_directory_to_code_graph(
         scan_count = 0
         extract_fn = _resolve_extractor()
 
-        for rel, full_p, mtime, size in _iter_code_files(root, max_files=max_files + 1):
+        for _sub_rel, full_p, mtime, size in _iter_code_files(scan_root, max_files=max_files + 1):
             scan_count += 1
             if scan_count > max_files:
                 truncated = True
                 _cg_logger().warning(
                     "[Telua CodeGraph] File limit reached (%d files) in %s — remaining files were skipped.",
                     max_files,
-                    root,
+                    scan_root,
                 )
                 break
+            rel = f"{sub_prefix}{_sub_rel}" if sub_prefix else _sub_rel
             seen_paths.add(rel)
             prev = existing_files.get(rel)
             if prev and abs(prev[0] - mtime) < 1e-6 and prev[1] == size:
