@@ -158,7 +158,12 @@ def index_directory_to_code_graph(
                 conn.commit()
                 pending_ops = 0
 
-        removed = [p for p in existing_files.keys() if p not in seen_paths]
+        # When truncated by `max_files`, `seen_paths` is incomplete — only delete files
+        # that were genuinely removed from disk so existing graph data is never wiped.
+        removed = [
+            p for p in existing_files.keys()
+            if p not in seen_paths and (not truncated or not (root / p).is_file())
+        ]
         if removed:
             for rpath in removed:
                 conn.execute("DELETE FROM edges WHERE source_id=? AND file=?", (sid, rpath))

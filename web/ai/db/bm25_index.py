@@ -323,7 +323,7 @@ class ShardBM25Index:
             self._engine = engine
             return True
 
-    def ensure_synced_with_collection(self, collection: Any) -> None:
+    def ensure_synced_with_collection(self, collection: Any, *, allow_async_rebuild: bool = False) -> None:
         """Ensure this shard's BM25 index matches the ChromaDB collection without blocking queries."""
         try:
             cnt = int(collection.count())
@@ -344,18 +344,37 @@ class ShardBM25Index:
         acquired = self._build_lock.acquire(blocking=(not has_snapshot))
         if not acquired:
             return
+        bg_started = False
         try:
             with self._lock:
-                if not self._dirty and self._retriever is not None and self._doc_count == cnt:
+                has_snapshot = self._retriever is not None and self._doc_count > 0
+                if not self._dirty and has_snapshot and self._doc_count == cnt:
                     return
-            # Load snapshot JSON/BM25 from disk OUTSIDE self._lock so concurrent queries never block
+            # Load exact snapshot JSON/BM25 from disk OUTSIDE self._lock so concurrent queries never block
             if self._try_load_from_disk(cnt):
                 with self._lock:
                     self._dirty = False
                 return
+            # Query path: if we already have a live snapshot (or can load a stale one from disk),
+            # serve it immediately and run the expensive rebuild on a background thread.
+            if allow_async_rebuild and (has_snapshot or self._try_load_from_disk(None)):
+                def _bg_rebuild() -> None:
+                    try:
+                        self._rebuild_and_publish(collection)
+                    finally:
+                        self._build_lock.release()
+
+                threading.Thread(
+                    target=_bg_rebuild,
+                    name=f"telua-bm25-bg-{self.shard_name[:20]}",
+                    daemon=True,
+                ).start()
+                bg_started = True
+                return
             self._rebuild_and_publish(collection)
         finally:
-            self._build_lock.release()
+            if not bg_started:
+                self._build_lock.release()
 
     def _rebuild_and_publish(self, collection: Any) -> None:
         """Rebuild outside self._lock. The caller must hold self._build_lock."""

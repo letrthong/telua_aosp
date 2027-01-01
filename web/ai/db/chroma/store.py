@@ -952,9 +952,9 @@ class ChromaVectorDB(VectorDB):
                 if sync_active:
                     bm25_idx.load_stale_snapshot()
                 else:
-                    # ShardBM25Index builds snapshots off-lock; do NOT hold _get_shard_lock here
-                    # or it will serialize/block _run_vector_search() in the parallel thread.
-                    bm25_idx.ensure_synced_with_collection(col)
+                    # ShardBM25Index builds snapshots off-lock; allow async rebuild so live queries
+                    # serve the existing snapshot immediately instead of blocking on a rebuild.
+                    bm25_idx.ensure_synced_with_collection(col, allow_async_rebuild=True)
                 return list(
                     bm25_idx.query(
                         query_text=query_text,

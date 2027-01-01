@@ -75,6 +75,38 @@ class TestDBMediumFixes(unittest.TestCase):
             self.assertTrue(ok)
             self.assertEqual(lock_held_during_read, [False])
 
+    def test_bm25_query_does_not_block_on_background_rebuild(self):
+        import threading
+        import time
+
+        with tempfile.TemporaryDirectory() as tmp:
+            idx = bm25_index.ShardBM25Index(Path(tmp), "test_async")
+            # Seed a live snapshot in RAM, then mark dirty
+            idx._ids = ["d1"]
+            idx._docs = ["CarAudioService"]
+            idx._metas = [{}]
+            idx._doc_count = 1
+            idx._retriever = bm25_index._PurePythonBM25([bm25_index.tokenize_code("CarAudioService")])
+            idx._engine = "pure_bm25"
+            idx._dirty = True
+
+            rebuild_done = threading.Event()
+
+            def slow_rebuild(collection):
+                time.sleep(0.25)
+                rebuild_done.set()
+
+            fake_col = mock.MagicMock()
+            fake_col.count.return_value = 2
+
+            with mock.patch.object(idx, "_rebuild_and_publish", side_effect=slow_rebuild):
+                t0 = time.monotonic()
+                idx.ensure_synced_with_collection(fake_col, allow_async_rebuild=True)
+                elapsed = time.monotonic() - t0
+            # Query thread must return immediately (<0.15s) instead of waiting 0.25s for rebuild
+            self.assertLess(elapsed, 0.15)
+            self.assertTrue(rebuild_done.wait(timeout=2.0))
+
     def test_code_graph_max_files_limit_sets_truncated_and_warning(self):
         with tempfile.TemporaryDirectory() as tmp:
             src = Path(tmp) / "src"
@@ -82,9 +114,14 @@ class TestDBMediumFixes(unittest.TestCase):
             for i in range(4):
                 (src / f"Mod{i}.java").write_text(f"public class Mod{i} {{ void run{i}() {{}} }}\n", encoding="utf-8")
             dbp = Path(tmp) / "shards" / "aosp_aaos__a15" / "code_graph.db"
+            # Index all 4 files first, then re-index with max_files=2 -> must NOT delete the 2 unseen files!
+            r_all = cg.index_directory_to_code_graph(src, dbp, max_files=10)
+            self.assertEqual(r_all["files"], 4)
+
             res = cg.index_directory_to_code_graph(src, dbp, max_files=2)
             self.assertTrue(res["ok"])
-            self.assertEqual(res["indexed"], 2)
+            self.assertEqual(res["deleted"], 0)
+            self.assertEqual(res["files"], 4)
             self.assertTrue(res["truncated"])
             self.assertIn("max_files limit (2)", res.get("warning", ""))
 
