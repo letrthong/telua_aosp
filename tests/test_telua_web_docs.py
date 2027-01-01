@@ -568,5 +568,155 @@ class TestAgentDocsPathAndTemplates(unittest.TestCase):
         self.assertIn("plantuml_block", out)
 
 
+class TestDocsHardeningAndFidelity(unittest.TestCase):
+    """Tests for DOCS_TAB_DESIGN.md fixes: toctree, code lang, nested lists, blockquote, admonition, save 409/non-UTF-8/port."""
+
+    def test_toctree_survives_rst_html_rst_roundtrip(self):
+        rst = (
+            "Project Index\n"
+            "=============\n\n"
+            ".. toctree::\n"
+            "   :maxdepth: 2\n"
+            "   :caption: Contents:\n\n"
+            "   chapter1\n"
+            "   chapter2\n"
+        )
+        html = twd.rst_to_html(rst)
+        self.assertIn("toctree-block", html)
+        back = twd.html_to_rst(html, file_name="index.rst")
+        self.assertIn(".. toctree::", back)
+        self.assertIn(":maxdepth: 2", back)
+        self.assertIn("chapter1", back)
+        self.assertIn("chapter2", back)
+
+    def test_code_block_preserves_language(self):
+        html = '<pre class="code java literal-block"><code>int x = 1;</code></pre>'
+        rst = twd.html_to_rst(html)
+        self.assertIn(".. code-block:: java", rst)
+        self.assertIn("    int x = 1;", rst)
+
+        html2 = '<pre><code class="language-cpp">auto v = 42;</code></pre>'
+        rst2 = twd.html_to_rst(html2)
+        self.assertIn(".. code-block:: cpp", rst2)
+
+    def test_nested_lists_and_blockquote_inline_markup(self):
+        html = (
+            "<ul>"
+            "<li>Parent A<ul><li>Child 1</li><li>Child 2</li></ul></li>"
+            "<li>Parent B</li>"
+            "</ul>"
+            "<blockquote><p>Quoted <strong>bold</strong> and <code>code</code>.</p></blockquote>"
+        )
+        rst = twd.html_to_rst(html)
+        self.assertIn("* Parent A", rst)
+        self.assertIn("   - Child 1", rst)
+        self.assertIn("   - Child 2", rst)
+        self.assertIn("* Parent B", rst)
+        self.assertIn("   Quoted **bold** and ``code``.", rst)
+
+    def test_custom_admonition_title_uses_valid_directive(self):
+        html = '<div class="admonition note"><p class="admonition-title">Custom Heading</p><p>Body text.</p></div>'
+        rst = twd.html_to_rst(html)
+        self.assertIn(".. admonition:: Custom Heading", rst)
+        self.assertNotIn(":title:", rst)
+        self.assertIn("Body text.", rst)
+
+    def test_docs_save_conflict_409_and_non_utf8_readonly_and_bad_port(self):
+        tw.app.config["TESTING"] = True
+        client = tw.app.test_client()
+        orig_root = tw.ROOT
+        td = tempfile.mkdtemp(prefix="telua_docs_harden_")
+        try:
+            tw.ROOT = Path(td)
+            docs_dir = tw.ROOT / "docs"
+            docs_dir.mkdir(parents=True, exist_ok=True)
+            doc = docs_dir / "guide.rst"
+            doc.write_text("Guide\n=====\n\nOriginal.\n", encoding="utf-8")
+
+            r_get = client.get("/api/docs/file?name=docs/guide.rst")
+            self.assertEqual(r_get.status_code, 200)
+            orig_mtime = r_get.get_json()["mtime"]
+
+            # External modification bumps mtime
+            doc.write_text("Guide\n=====\n\nChanged externally.\n", encoding="utf-8")
+            os.utime(doc, (orig_mtime + 10.0, orig_mtime + 10.0))
+
+            r_conflict = client.post("/api/docs/file", json={
+                "name": "docs/guide.rst",
+                "content": "Guide\n=====\n\nMy edit.\n",
+                "format": "rst",
+                "expected_mtime": orig_mtime,
+            })
+            self.assertEqual(r_conflict.status_code, 409)
+            self.assertTrue(r_conflict.get_json().get("conflict"))
+            self.assertIn("Changed externally.", doc.read_text(encoding="utf-8"))
+
+            r_force = client.post("/api/docs/file", json={
+                "name": "docs/guide.rst",
+                "content": "Guide\n=====\n\nForced edit.\n",
+                "format": "rst",
+                "expected_mtime": orig_mtime,
+                "force": True,
+            })
+            self.assertEqual(r_force.status_code, 200)
+            self.assertIn("Forced edit.", doc.read_text(encoding="utf-8"))
+            self.assertEqual(list(docs_dir.glob("*.tmp")), [])
+
+            # Non-UTF-8 file opens read-only
+            bad = docs_dir / "latin1.rst"
+            bad.write_bytes(b"Caf\xe9\n====\n")
+            r_bad = client.get("/api/docs/file?name=docs/latin1.rst")
+            self.assertEqual(r_bad.status_code, 200)
+            body = r_bad.get_json()
+            self.assertTrue(body["non_utf8"])
+            self.assertTrue(body["readonly"])
+
+            # Bad port returns 400 instead of 500
+            r_port = client.post("/api/docs/start", json={"port": "not-a-number"})
+            self.assertEqual(r_port.status_code, 400)
+
+            # #3: Absolute path outside root/custom_dir is rejected on both GET and POST
+            with tempfile.TemporaryDirectory(prefix="telua_outside_") as out_td:
+                outside_existing = Path(out_td) / "secret.rst"
+                outside_existing.write_text("Secret\n======\n", encoding="utf-8")
+                r_out_get = client.get(f"/api/docs/file?name={outside_existing.as_posix()}")
+                self.assertEqual(r_out_get.status_code, 400)
+
+                outside_new = Path(out_td) / "nested_new" / "pwn.rst"
+                r_out_post = client.post("/api/docs/file", json={
+                    "name": outside_new.as_posix(),
+                    "content": "Nope\n====\n",
+                    "format": "rst",
+                })
+                self.assertEqual(r_out_post.status_code, 400)
+                self.assertFalse(outside_new.parent.exists())
+
+            # #5: Failed Sphinx build returns HTTP 400 even when stale _build/html/index.html exists
+            stale_html = docs_dir / "_build" / "html"
+            stale_html.mkdir(parents=True, exist_ok=True)
+            (stale_html / "index.html").write_text("<h1>Stale</h1>", encoding="utf-8")
+            from unittest.mock import patch
+            with patch.object(twd, "_build_sphinx_docs_py", return_value=(False, 2, "", "Sphinx syntax error", docs_dir, stale_html)):
+                r_fail = client.post("/api/docs/start", json={"dir": docs_dir.as_posix(), "port": 8898})
+            self.assertEqual(r_fail.status_code, 400)
+            self.assertFalse(r_fail.get_json().get("ok"))
+        finally:
+            tw.ROOT = orig_root
+            shutil.rmtree(td, ignore_errors=True)
+
+    def test_raw_html_neutralized_and_fallback_escaped(self):
+        # #6: User-written `.. raw:: html` must not inject executable <script> tags
+        rst = "Title\n=====\n\n.. raw:: html\n\n   <script>alert(1)</script>\n"
+        out = twd.rst_to_html(rst)
+        self.assertNotIn("<script>alert(1)</script>", out)
+
+        # Fallback when publish_parts is None must HTML-escape input
+        from unittest.mock import patch
+        with patch.object(twd, "publish_parts", None):
+            fb = twd.rst_to_html("<img src=x onerror=alert(1)>")
+        self.assertNotIn("<img ", fb)
+        self.assertIn("&lt;img ", fb)
+
+
 if __name__ == "__main__":
     unittest.main()

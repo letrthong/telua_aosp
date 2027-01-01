@@ -1466,8 +1466,6 @@ async function loadDocsFiles(customDir = _docsCustomDir) {
         dirLabel.textContent = "docs";
         dirLabel.parentElement.title = "Default docs root (Click to change)";
       }
-      dirLabel.textContent = "docs";
-      dirLabel.parentElement.title = data.dir ? `Docs Root: ${data.dir} (Click to change)` : "Default docs root (Click to change)";
     }
     const dirBadge = $("#docs-active-dir-badge");
     if (dirBadge) {
@@ -1591,7 +1589,10 @@ async function loadDocFile(name) {
       meta.textContent = `📄 ${fullPath} · ${data.rst.length} chars · format: RST`;
       meta.title = `Full path: ${fullPath}`;
     }
-    if (badge) badge.textContent = data.readonly ? "Read-only" : "Ready";
+    if (badge) badge.textContent = data.readonly ? (data.non_utf8 ? "Read-only (Non-UTF-8)" : "Read-only") : "Ready";
+    if (data.non_utf8) {
+      toast("File không phải UTF-8", `'${data.name}' được mở ở chế độ chỉ đọc để tránh hỏng encoding.`, "warn", 4500);
+    }
     renderDocsFileSelect();
     try {
       localStorage.setItem("telua_web_docs_last_file", name);
@@ -1822,6 +1823,7 @@ async function setDocsMode(mode) {
 }
 
 let _previewDebounceTimer = null;
+let _docsPreviewReqSeq = 0;
 async function updateDocsPreview() {
   const preview = $("#docs-preview-content");
   if (!preview) return;
@@ -1839,6 +1841,7 @@ async function updateDocsPreview() {
     const rawTa = $("#docs-raw-rst");
     if (!rawTa) return;
     clearTimeout(_previewDebounceTimer);
+    const reqSeq = ++_docsPreviewReqSeq;
     _previewDebounceTimer = setTimeout(async () => {
       try {
         const res = await fetch("/api/docs/convert", {
@@ -1847,6 +1850,7 @@ async function updateDocsPreview() {
           body: JSON.stringify({ content: rawTa.value, direction: "rst2html" }),
         });
         const data = await res.json();
+        if (reqSeq !== _docsPreviewReqSeq || _docsEditorType !== "raw") return;
         if (data.ok && data.html) {
           preview.innerHTML = data.html;
           await renderAllMermaidBlocks(preview);
@@ -1882,9 +1886,20 @@ async function updateDocsPreview() {
   }
 }
 
-async function saveCurrentDoc() {
+async function saveCurrentDoc(force = false) {
   if (!_currentDoc || !_currentDoc.name) {
     toast("No file open", "Please select a documentation file first.", "warn");
+    return;
+  }
+  if (_currentDoc.readonly) {
+    toast(
+      "Chỉ đọc",
+      _currentDoc.non_utf8
+        ? `'${_currentDoc.name}' không phải UTF-8 nên không thể ghi đè từ trình duyệt.`
+        : `'${_currentDoc.name}' đang ở chế độ chỉ đọc.`,
+      "warn",
+      3500
+    );
     return;
   }
   const badge = $("#docs-status-badge");
@@ -1909,12 +1924,27 @@ async function saveCurrentDoc() {
         dir: _docsCustomDir || _docsActiveDir || "",
         content: content,
         format: format,
+        expected_mtime: _currentDoc.mtime ?? null,
+        force: Boolean(force),
       }),
     });
-    const data = await res.json();
-    if (!data.ok) throw new Error(data.error || "Save failed");
+    const data = await res.json().catch(() => ({}));
+    if (res.status === 409 && data.conflict) {
+      const overwrite = window.confirm(
+        `File '${_currentDoc.name}' đã thay đổi trên đĩa sau khi bạn mở (có thể do git / AI Agent / Visual Code).\n\n` +
+        `• Bấm OK để GHI ĐÈ (Force Save).\n• Bấm Cancel để hủy lưu.`
+      );
+      if (overwrite) {
+        return saveCurrentDoc(true);
+      }
+      if (badge) badge.textContent = "Conflict";
+      toast("Đã hủy lưu", `'${_currentDoc.name}' giữ nguyên chỉnh sửa chưa lưu.`, "warn", 3200);
+      return;
+    }
+    if (!res.ok || !data.ok) throw new Error(data.error || `HTTP ${res.status}`);
     _currentDoc.rst = data.rst;
     _currentDoc.html = data.html;
+    if (data.mtime != null) _currentDoc.mtime = data.mtime;
     if ($("#docs-raw-rst")) $("#docs-raw-rst").value = data.rst;
     setDocsDirty(false);
     if (badge) badge.textContent = "Saved ✔";

@@ -22,10 +22,12 @@
 #   - Sphinx build & live preview helpers
 
 import base64
+import html as _html
 import os
 import re
 import shutil
 import subprocess
+import tempfile
 import textwrap
 import urllib.parse
 import zlib
@@ -291,10 +293,34 @@ def get_plantuml_url(text: str) -> str:
     return f"https://www.plantuml.com/plantuml/svg/{encoded}"
 
 
+def _is_within_allowed_docs_roots(target: Path, root: Path, custom_dir: Optional[str] = None) -> bool:
+    """Return True iff `target` resolves inside `root` or the explicitly selected `custom_dir`."""
+    try:
+        t_res = target.resolve()
+    except OSError:
+        return False
+    allowed = [root.resolve()]
+    if custom_dir and str(custom_dir).strip():
+        raw_base = Path(str(custom_dir).strip())
+        base = (raw_base if raw_base.is_absolute() else (root / raw_base)).resolve()
+        if base.is_dir():
+            allowed.append(base)
+    for base in allowed:
+        try:
+            t_res.relative_to(base)
+            return True
+        except ValueError:
+            continue
+    return False
+
+
 def _protect_rst_directives(rst_text: str) -> str:
-    """Transform Sphinx-specific directives (like .. mermaid::, .. uml::, .. plantuml::)
+    """Transform Sphinx-specific directives (like .. mermaid::, .. uml::, .. plantuml::, .. toctree::)
     into raw HTML blocks so docutils preserves them without throwing parse errors.
+    Also neutralizes user-authored `.. raw:: html` blocks into `.. code-block:: html` to prevent XSS.
     """
+    # Neutralize user-authored `.. raw:: html` BEFORE inserting our own trusted widget blocks
+    rst_text = re.sub(r'^(\.\.\s+)raw::\s*html\b', r'\1code-block:: html', rst_text, flags=re.MULTILINE | re.IGNORECASE)
     mermaid_pattern = re.compile(r'^\.\.\s+mermaid::\s*\n((?:[ \t]+.*\n|\n)*)', re.MULTILINE)
     def repl_mermaid(match):
         code = textwrap.dedent(match.group(1)).strip()
@@ -346,6 +372,22 @@ def _protect_rst_directives(rst_text: str) -> str:
         ]
         return "\n".join(raw_block) + "\n"
     rst_text = plantuml_pattern.sub(repl_plantuml, rst_text)
+
+    # Protect Sphinx .. toctree:: directives so plain docutils does not silently drop them
+    toctree_pattern = re.compile(r'^\.\.\s+toctree::(.*?)\n((?:[ \t]+.*\n|\n)*)', re.MULTILINE)
+    def repl_toctree(match):
+        raw_toc = match.group(0).rstrip()
+        escaped_toc = raw_toc.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace('"', "&quot;")
+        html_block = (
+            f'<div class="toctree-block" contenteditable="false" data-toctree="{escaped_toc}">'
+            f'<div class="toctree-label">📑 Sphinx Table of Contents (.. toctree::)</div>'
+            f'<pre class="toctree-code">{escaped_toc}</pre>'
+            f'</div>'
+        )
+        indented = "\n".join("   " + line for line in html_block.splitlines())
+        return "\n" + "\n".join(["", ".. raw:: html", "", indented, ""]) + "\n"
+    rst_text = toctree_pattern.sub(repl_toctree, rst_text)
+
     return rst_text
 
 
@@ -354,7 +396,7 @@ def rst_to_html(rst_text: str) -> str:
     if not rst_text or not rst_text.strip():
         return "<p></p>"
     if publish_parts is None:
-        return f"<pre>{rst_text}</pre>"
+        return f"<pre>{_html.escape(rst_text)}</pre>"
 
     try:
         protected_text = _protect_rst_directives(rst_text)
@@ -371,7 +413,10 @@ def rst_to_html(rst_text: str) -> str:
         body = re.sub(r"\s*</main>$", "", body, flags=re.IGNORECASE)
         return body or "<p></p>"
     except Exception as exc:
-        return f'<div class="admonition warning"><p class="admonition-title">RST Parse Warning</p><p>{exc}</p></div><pre>{rst_text}</pre>'
+        return (
+            f'<div class="admonition warning"><p class="admonition-title">RST Parse Warning</p>'
+            f'<p>{_html.escape(str(exc))}</p></div><pre>{_html.escape(rst_text)}</pre>'
+        )
 
 
 def _inline_to_rst(node) -> str:
@@ -527,10 +572,12 @@ def html_to_rst(html_text: str, file_name: Optional[str] = None) -> str:
         rst_lines.append("")
 
     def add_admonition(kind: str, title: str, content: str):
-        rst_lines.append(f".. {kind}::")
         indent = "   " if is_section else "    "
         if title and title.lower() != kind.lower():
-            rst_lines.append(f"{indent}:title: {title}")
+            rst_lines.append(f".. admonition:: {title}")
+        else:
+            rst_lines.append(f".. {kind}::")
+        rst_lines.append("")
         for line in content.splitlines():
             line_str = _clean_rst_spacing(line)
             if line_str:
@@ -538,6 +585,58 @@ def html_to_rst(html_text: str, file_name: Optional[str] = None) -> str:
             else:
                 rst_lines.append("")
         rst_lines.append("")
+
+    def _detect_code_lang(pre_elem) -> str:
+        """Extract code language from docutils/Sphinx/Quill <pre>/<code> classes."""
+        candidates = []
+        raw_cls = pre_elem.get("class") or []
+        if isinstance(raw_cls, str):
+            raw_cls = raw_cls.split()
+        candidates.extend(raw_cls)
+        if pre_elem.get("data-lang"):
+            candidates.insert(0, str(pre_elem.get("data-lang")))
+        code_child = pre_elem.find("code")
+        if code_child:
+            c_cls = code_child.get("class") or []
+            if isinstance(c_cls, str):
+                c_cls = c_cls.split()
+            candidates.extend(c_cls)
+            if code_child.get("data-lang"):
+                candidates.insert(0, str(code_child.get("data-lang")))
+        skip = {"code", "literal-block", "ql-syntax", "highlight", "docutils", "literal", "notranslate"}
+        for tok in candidates:
+            t = str(tok).strip()
+            if not t:
+                continue
+            if t.startswith("language-"):
+                return t[len("language-"):] or "text"
+            if t.startswith("lang-"):
+                return t[len("lang-"):] or "text"
+            if t not in skip and re.match(r"^[A-Za-z0-9_+#.-]+$", t):
+                return t
+        return "text"
+
+    def _convert_list_to_rst(list_elem, ordered: bool, depth: int = 0):
+        """Recursively convert <ul>/<ol> including nested sub-lists with proper RST indentation."""
+        indent = "   " * depth
+        bullet = "- " if (is_section or depth > 0) else "* "
+        for idx, li in enumerate(list_elem.find_all("li", recursive=False)):
+            nested_lists = []
+            inline_parts = []
+            for child in li.children:
+                if isinstance(child, Tag) and child.name and child.name.lower() in ("ul", "ol"):
+                    nested_lists.append(child)
+                else:
+                    inline_parts.append(_inline_to_rst(child))
+            item_txt = _clean_rst_spacing("".join(inline_parts))
+            prefix = (f"{idx + 1}. " if is_section else "#. ") if ordered else bullet
+            if item_txt:
+                rst_lines.append(f"{indent}{prefix}{item_txt}")
+            for sub in nested_lists:
+                rst_lines.append("")
+                _convert_list_to_rst(sub, ordered=(sub.name.lower() == "ol"), depth=depth + 1)
+        if depth == 0:
+            rst_lines.append("")
 
     def process_element(element):
         if isinstance(element, NavigableString):
@@ -554,7 +653,7 @@ def html_to_rst(html_text: str, file_name: Optional[str] = None) -> str:
         classes = element.get("class", [])
 
         # Unpack nested section or container div unless it's a special block
-        if tag == "section" or (tag == "div" and "admonition" not in classes and "mermaid-block" not in classes and "plantuml-block" not in classes and "doc-table-block" not in classes):
+        if tag == "section" or (tag == "div" and "admonition" not in classes and "mermaid-block" not in classes and "plantuml-block" not in classes and "doc-table-block" not in classes and "toctree-block" not in classes):
             for child in element.children:
                 process_element(child)
             return
@@ -594,7 +693,15 @@ def html_to_rst(html_text: str, file_name: Optional[str] = None) -> str:
                 rst_lines.append("")
             else:
                 code = element.get_text()
-                add_code_block(code)
+                add_code_block(code, lang=_detect_code_lang(element))
+        elif "toctree-block" in classes:
+            raw_toc = element.get("data-toctree", "").strip()
+            if not raw_toc:
+                pre_el = element.find("pre")
+                raw_toc = pre_el.get_text().strip() if pre_el else ""
+            if raw_toc:
+                rst_lines.append(raw_toc)
+                rst_lines.append("")
         elif "mermaid-block" in classes:
             code = element.get("data-mermaid", "").strip()
             if not code:
@@ -660,25 +767,20 @@ def html_to_rst(html_text: str, file_name: Optional[str] = None) -> str:
             ) or element.get_text().strip()
             add_admonition(kind, title, body_text)
         elif tag == "blockquote":
-            text = "\n".join("   " + line for line in element.get_text().splitlines())
-            rst_lines.append(text)
-            rst_lines.append("")
+            inner_blocks = [
+                _clean_rst_spacing("".join(_inline_to_rst(c) for c in p.children))
+                for p in element.find_all(["p", "div"], recursive=False)
+            ]
+            bq_text = "\n\n".join(b for b in inner_blocks if b)
+            if not bq_text:
+                bq_text = _clean_rst_spacing("".join(_inline_to_rst(c) for c in element.children))
+            if bq_text:
+                rst_lines.append("\n".join(("   " + line) if line else "" for line in bq_text.splitlines()))
+                rst_lines.append("")
         elif tag == "ul":
-            bullet_prefix = "- " if is_section else "* "
-            for li in element.find_all("li", recursive=False):
-                item_txt = "".join(_inline_to_rst(c) for c in li.children)
-                item_txt = _clean_rst_spacing(item_txt)
-                if item_txt:
-                    rst_lines.append(f"{bullet_prefix}{item_txt}")
-            rst_lines.append("")
+            _convert_list_to_rst(element, ordered=False, depth=0)
         elif tag == "ol":
-            for idx, li in enumerate(element.find_all("li", recursive=False)):
-                item_txt = "".join(_inline_to_rst(c) for c in li.children)
-                item_txt = _clean_rst_spacing(item_txt)
-                if item_txt:
-                    num_prefix = f"{idx + 1}. " if is_section else "#. "
-                    rst_lines.append(f"{num_prefix}{item_txt}")
-            rst_lines.append("")
+            _convert_list_to_rst(element, ordered=True, depth=0)
         elif tag == "p":
             text = "".join(_inline_to_rst(c) for c in element.children)
             text = _clean_rst_spacing(text)
@@ -1327,12 +1429,20 @@ def api_docs_file_read():
     if not name or ".." in name or not name.endswith(".rst"):
         abort(400, description="Invalid .rst file name.")
     target, full_name = resolve_rst_target(name, root, custom_dir=custom_dir or None)
+    if not _is_within_allowed_docs_roots(target, root, custom_dir=custom_dir or None):
+        abort(400, description="File path escapes allowed Docs directory.")
     if not target.is_file():
         abort(404, description=f"File '{name}' not found.")
     try:
-        content = target.read_text(encoding="utf-8", errors="replace")
+        raw_bytes = target.read_bytes()
+        non_utf8 = False
+        try:
+            content = raw_bytes.decode("utf-8")
+        except UnicodeDecodeError:
+            content = raw_bytes.decode("utf-8", errors="replace")
+            non_utf8 = True
         stat = target.stat()
-        mtime = int(stat.st_mtime)
+        mtime = float(stat.st_mtime)
     except OSError as exc:
         abort(500, description=f"Failed to read file: {exc}")
 
@@ -1343,7 +1453,8 @@ def api_docs_file_read():
         "rst": content,
         "html": rst_to_html(content),
         "mtime": mtime,
-        "readonly": not os.access(str(target), os.W_OK),
+        "non_utf8": non_utf8,
+        "readonly": non_utf8 or (not os.access(str(target), os.W_OK)),
     })
 
 
@@ -1356,10 +1467,28 @@ def api_docs_file_write():
     custom_dir = payload.get("dir", "").strip()
     content = payload.get("content", "")
     fmt = payload.get("format", "rst").lower()
+    force = bool(payload.get("force", False))
+    expected_mtime = payload.get("expected_mtime")
 
     if not name or ".." in name or not name.endswith(".rst"):
         abort(400, description="Invalid .rst file name.")
     target, full_name = resolve_rst_target(name, root, custom_dir=custom_dir or None)
+    if not _is_within_allowed_docs_roots(target, root, custom_dir=custom_dir or None):
+        abort(400, description="File path escapes allowed Docs directory.")
+
+    if target.is_file() and expected_mtime is not None and not force:
+        try:
+            exp_val = float(expected_mtime)
+            disk_mtime = float(target.stat().st_mtime)
+            if abs(disk_mtime - exp_val) > 0.01:
+                return jsonify({
+                    "ok": False,
+                    "conflict": True,
+                    "disk_mtime": disk_mtime,
+                    "error": "Document changed on disk since it was opened. Reload or force overwrite.",
+                }), 409
+        except (TypeError, ValueError, OSError):
+            pass
 
     try:
         target.parent.mkdir(parents=True, exist_ok=True)
@@ -1381,7 +1510,36 @@ def api_docs_file_write():
             pass
 
     try:
-        target.write_text(rst_content, encoding="utf-8")
+        raw = str(rst_content).encode("utf-8")
+        tmp_path = None
+        try:
+            with tempfile.NamedTemporaryFile(
+                mode="wb", dir=str(target.parent), prefix=f".{target.name}.", suffix=".tmp", delete=False
+            ) as tf:
+                tmp_path = tf.name
+                tf.write(raw)
+                tf.flush()
+                os.fsync(tf.fileno())
+            if target.exists():
+                try:
+                    shutil.copymode(str(target), tmp_path)
+                except OSError:
+                    pass
+            elif os.name != "nt":
+                try:
+                    umask = os.umask(0)
+                    os.umask(umask)
+                    os.chmod(tmp_path, 0o666 & ~umask)
+                except OSError:
+                    pass
+            os.replace(tmp_path, str(target))
+            tmp_path = None
+        finally:
+            if tmp_path:
+                try:
+                    os.unlink(tmp_path)
+                except OSError:
+                    pass
         stat = target.stat()
     except OSError as exc:
         abort(500, description=f"Failed to write file: {exc}")
@@ -1392,7 +1550,7 @@ def api_docs_file_write():
         "full_path": full_name,
         "rst": rst_content,
         "html": rst_to_html(rst_content),
-        "mtime": int(stat.st_mtime),
+        "mtime": float(stat.st_mtime),
     })
 
 
@@ -1411,7 +1569,17 @@ def api_docs_convert():
     abort(400, description="Unknown conversion direction. Use 'rst2html' or 'html2rst'.")
 
 
-_PLANTUML_CACHE = {}
+_PLANTUML_CACHE: Dict[str, str] = {}
+_PLANTUML_CACHE_MAX = 128
+
+
+def _plantuml_cache_set(key: str, svg: str) -> None:
+    if len(_PLANTUML_CACHE) >= _PLANTUML_CACHE_MAX and key not in _PLANTUML_CACHE:
+        try:
+            _PLANTUML_CACHE.pop(next(iter(_PLANTUML_CACHE)))
+        except StopIteration:
+            pass
+    _PLANTUML_CACHE[key] = svg
 
 
 @docs_bp.route("/api/docs/plantuml/svg", methods=["GET", "POST"])
@@ -1439,7 +1607,7 @@ def api_docs_plantuml_svg():
             p = subprocess.run([plantuml_bin, "-tsvg", "-pipe"], input=code.encode("utf-8"), capture_output=True, timeout=10)
             if p.returncode == 0 and p.stdout and b"<svg" in p.stdout:
                 svg_text = p.stdout.decode("utf-8", errors="replace")
-                _PLANTUML_CACHE[code] = svg_text
+                _plantuml_cache_set(code, svg_text)
                 return Response(svg_text, mimetype="image/svg+xml")
         except Exception:
             pass
@@ -1458,7 +1626,7 @@ def api_docs_plantuml_svg():
             with urllib.request.urlopen(req, timeout=10) as resp:
                 svg_data = resp.read().decode("utf-8", errors="replace")
                 if "<svg" in svg_data and "HUFFMAN" not in svg_data and "bad URL" not in svg_data:
-                    _PLANTUML_CACHE[code] = svg_data
+                    _plantuml_cache_set(code, svg_data)
                     return Response(svg_data, mimetype="image/svg+xml")
     except Exception:
         pass
@@ -1639,8 +1807,11 @@ def api_docs_clean():
 
 
 def _kill_docs_server(target_dir: Optional[Path] = None, port: int = 8789):
-    """Ensure any running docs preview server is terminated before restart."""
-    import sys
+    """Terminate only the tracked docs preview server subprocess started by Telua.
+
+    Avoids running `fuser -k` / `taskkill` by port or `kill -9` on unverified PID files
+    so unrelated user processes or Telua itself can never be killed.
+    """
     global _DOCS_SERVER_PROC
     import telua_web
     proc = _DOCS_SERVER_PROC or getattr(telua_web, "_DOCS_SERVER_PROC", None)
@@ -1648,7 +1819,11 @@ def _kill_docs_server(target_dir: Optional[Path] = None, port: int = 8789):
         try:
             if proc.poll() is None:
                 proc.terminate()
-                proc.wait(timeout=2)
+                try:
+                    proc.wait(timeout=2)
+                except subprocess.TimeoutExpired:
+                    proc.kill()
+                    proc.wait(timeout=2)
         except Exception:
             pass
         _DOCS_SERVER_PROC = None
@@ -1658,36 +1833,9 @@ def _kill_docs_server(target_dir: Optional[Path] = None, port: int = 8789):
         pid_file = target_dir / ".telua_docs.pid"
         if pid_file.is_file():
             try:
-                raw_pid = pid_file.read_text(encoding="utf-8").strip()
-                pid = int(raw_pid)
-                if pid > 0 and pid != os.getpid():
-                    if sys.platform.startswith("win"):
-                        subprocess.run(["taskkill", "/F", "/PID", str(pid)], capture_output=True)
-                    else:
-                        os.kill(pid, 9)
-            except Exception:
-                pass
-            try:
                 pid_file.unlink(missing_ok=True)
-            except Exception:
+            except OSError:
                 pass
-
-    if sys.platform.startswith("win"):
-        try:
-            out = subprocess.check_output(f"netstat -ano | findstr :{port}", shell=True, text=True, errors="ignore")
-            for line in out.splitlines():
-                parts = line.strip().split()
-                if len(parts) >= 5 and "LISTENING" in parts:
-                    pid = int(parts[-1])
-                    if pid > 0 and pid != os.getpid():
-                        subprocess.run(["taskkill", "/F", "/PID", str(pid)], capture_output=True)
-        except Exception:
-            pass
-    else:
-        try:
-            subprocess.run(["fuser", "-k", f"{port}/tcp"], capture_output=True)
-        except Exception:
-            pass
 
 
 @docs_bp.post("/api/docs/start")
@@ -1701,7 +1849,12 @@ def api_docs_start():
     payload = request.get_json(silent=True) or {}
     custom_dir = payload.get("dir", "").strip()
     current_file = payload.get("current_file", "").strip()
-    port = int(payload.get("port", 8789))
+    try:
+        port = int(payload.get("port", 8789))
+    except (TypeError, ValueError):
+        return jsonify({"ok": False, "error": "Invalid port number."}), 400
+    if not (1024 <= port <= 65535):
+        return jsonify({"ok": False, "error": "Port must be between 1024 and 65535."}), 400
     clean_requested = bool(payload.get("clean", False))
 
     target_dir = detect_docs_project_dir(current_file=current_file, custom_dir=custom_dir, root=root)
@@ -1744,7 +1897,7 @@ def api_docs_start():
             build_ok = False
             build_err_msg = str(exc)
 
-    if not build_ok and not (html_dir / "index.html").is_file():
+    if not build_ok:
         return jsonify({
             "ok": False,
             "error": build_err_msg or f"Sphinx build failed for '{target_dir}'",
