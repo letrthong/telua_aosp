@@ -80,8 +80,8 @@ def _tool_trigger_aosp_job(args: dict) -> str:
         f"🚀 Triggered AOSP job `{jid}` (`{job['command']}`) in background.\n"
         f"- Live log is now streaming in the **AOSP tab** (cwd: `{job['cwd']}`).\n"
         f"- Log file: `{job.get('log_file')}`\n"
-        "- Callback: ENABLED — when the build/test finishes, you will automatically receive a callback with `exit_code`, error lines, and tail output. "
-        "You can continue doing other work now."
+        "- Callback: ENABLED — STOP calling extra tools now (do NOT poll `read_aosp_job_log`). "
+        "Reply briefly in 1–2 sentences and wait for the automatic completion callback."
     )
 
 

@@ -658,51 +658,52 @@ const _aiPendingAospCallbacks = [];
 
 function _aiFormatAospCallbackPrompt(job) {
   const ok = job.exit_code === 0 && job.status === "done";
+  const display = ok
+    ? `✅ [AOSP Callback] \`${job.command}\` xong (exit 0 · ${job.elapsed_s || 0}s)`
+    : `❌ [AOSP Callback] \`${job.command}\` lỗi (exit ${job.exit_code} · ${job.elapsed_s || 0}s) — xem full log ở Tab AOSP`;
   const parts = [
     `[AOSP Job Callback] job_id=${job.job_id} | command="${job.command}" | status=${job.status} | exit_code=${job.exit_code} | elapsed=${job.elapsed_s || 0}s`,
   ];
   if (job.callback_note) {
     parts.push(`Callback note: ${job.callback_note}`);
   }
-  const errs = Array.isArray(job.error_lines) ? job.error_lines.slice(-25) : [];
-  if (errs.length > 0) {
-    parts.push(`\n--- Error Lines (${errs.length}) ---\n${errs.join("\n")}`);
+  if (!ok) {
+    const errs = Array.isArray(job.error_lines) ? job.error_lines.slice(-15) : [];
+    if (errs.length > 0) {
+      parts.push(`\n--- Error Lines (${errs.length}) ---\n${errs.join("\n")}`);
+    } else {
+      const tail = Array.isArray(job.tail_lines) ? job.tail_lines.slice(-20) : [];
+      if (tail.length > 0) parts.push(`\n--- Tail Log (${tail.length} lines) ---\n${tail.join("\n")}`);
+    }
+    parts.push("\nJob bị lỗi. Hãy tóm tắt ngắn gọn nguyên nhân và đề xuất hướng sửa (gọi read_aosp_job_log nếu cần thêm chi tiết).");
+  } else {
+    parts.push("\nJob thành công (exit 0). Hãy báo kết quả ngắn gọn 1–2 câu.");
   }
-  const tail = Array.isArray(job.tail_lines) ? job.tail_lines.slice(-40) : [];
-  if (tail.length > 0) {
-    parts.push(`\n--- Tail Log (${tail.length} lines) ---\n${tail.join("\n")}`);
-  }
-  parts.push(
-    ok
-      ? "\nJob thành công. Hãy tóm tắt ngắn gọn kết quả hoặc thực hiện bước tiếp theo nếu cần."
-      : "\nJob bị lỗi. Hãy phân tích nguyên nhân từ log trên (có thể dùng read_aosp_job_log hoặc Code Graph nếu cần) và đề xuất hướng sửa."
-  );
-  return parts.join("\n");
+  return { display, prompt: parts.join("\n") };
 }
 
 function _aiFormatLogcatCallbackPrompt(w) {
+  const display = `🎯 [Logcat Callback] khớp \`${w.pattern}\` — đang phân tích…`;
   const parts = [
     `[Logcat Watch Callback] watch_id=${w.watch_id} | pattern="${w.pattern}" | device=${w.device || "(default)"}`,
   ];
   if (w.note) parts.push(`Watch note: ${w.note}`);
   if (w.matched_line) parts.push(`\n--- Matched Line ---\n${w.matched_line}`);
-  const ctx = Array.isArray(w.context_lines) ? w.context_lines.slice(-40) : [];
+  const ctx = Array.isArray(w.context_lines) ? w.context_lines.slice(-25) : [];
   if (ctx.length > 0) {
     parts.push(`\n--- Surrounding Logcat Context (${ctx.length} lines) ---\n${ctx.join("\n")}`);
   }
-  parts.push("\nHãy phân tích sự kiện Logcat vừa bắt được ở trên (có thể dùng read_logcat hoặc Code Graph để truy ngược code nếu cần).");
-  return parts.join("\n");
+  parts.push("\nHãy phân tích ngắn gọn sự kiện Logcat vừa bắt được.");
+  return { display, prompt: parts.join("\n") };
 }
 
 function _aiDispatchNextAospCallback() {
   if (_aiBusy || _aiPendingAospCallbacks.length === 0) return;
   const item = _aiPendingAospCallbacks.shift();
-  const input = $("#ai-input");
-  if (!input) return;
-  input.value = item._kind === "logcat"
+  const formatted = item._kind === "logcat"
     ? _aiFormatLogcatCallbackPrompt(item)
     : _aiFormatAospCallbackPrompt(item);
-  aiSend();
+  aiSend({ displayText: formatted.display, promptText: formatted.prompt });
 }
 
 window.aiHandleAospJobCallback = function (job) {
@@ -1110,19 +1111,23 @@ function aiAttachChoiceButtons(bubble, rawText) {
   bubble.appendChild(bar);
 }
 
-async function aiSend() {
+async function aiSend(override = null) {
   if (_aiBusy) return;
   const input = $("#ai-input");
-  const msg = (input?.value || "").trim();
+  const hasOverride = Boolean(override && typeof override === "object" && override.promptText);
+  const msg = hasOverride ? String(override.displayText || override.promptText).trim() : (input?.value || "").trim();
+  const promptBody = hasOverride ? String(override.promptText).trim() : msg;
   if (!msg) return;
-  input.value = "";
-  try { localStorage.removeItem(AI_INPUT_DRAFT_KEY); } catch { /* ignore */ }
+  if (!hasOverride && input) {
+    input.value = "";
+    try { localStorage.removeItem(AI_INPUT_DRAFT_KEY); } catch { /* ignore */ }
+  }
   aiDisablePreviousChoiceBars();
 
   const targetInput = $("#ai-target-file");
   const targetFile = (targetInput?.value || "").trim();
-  let fullMsg = msg;
-  if (targetFile && !msg.includes(targetFile)) {
+  let fullMsg = promptBody;
+  if (!hasOverride && targetFile && !msg.includes(targetFile)) {
     fullMsg = `[Target File: ${targetFile}]\n${msg}`;
   }
 
