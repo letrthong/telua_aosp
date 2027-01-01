@@ -83,9 +83,10 @@ def index_directory_to_code_graph(
     try:
         _init_schema(conn)
         if sub_prefix:
+            # Exact binary prefix match (avoid SQL LIKE where `_`/`%` are wildcards and ASCII case is ignored)
             existing_rows = conn.execute(
-                "SELECT path, mtime, size, sha256 FROM files WHERE source_id=? AND path LIKE ?",
-                (sid, f"{sub_prefix}%"),
+                "SELECT path, mtime, size, sha256 FROM files WHERE source_id=? AND substr(path, 1, length(?)) = ?",
+                (sid, sub_prefix, sub_prefix),
             )
         else:
             existing_rows = conn.execute(

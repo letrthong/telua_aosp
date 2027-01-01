@@ -18,11 +18,14 @@
 # telua_web_logcat.py — Android ADB Logcat live streaming, circular buffer & filter rules
 # ==============================================================================
 
+from collections import deque
 import json
+import logging
 import os
 import shutil
 import subprocess
 import threading
+import time
 from pathlib import Path
 from typing import Optional
 
@@ -34,6 +37,18 @@ logcat_bp = Blueprint("logcat", __name__)
 
 _ACTIVE_LOGCAT_PROCS = set()
 _ACTIVE_LOGCAT_LOCK = threading.Lock()
+
+
+def _logcat_logger() -> logging.Logger:
+    """Return central rotating debug logger (`logs/telua_ai_debug.log`) for Logcat diagnostics."""
+    try:
+        try:
+            from ai.ai_log import get_logger as _get_ai_logger
+        except ImportError:
+            from web.ai.ai_log import get_logger as _get_ai_logger
+        return _get_ai_logger("logcat")
+    except Exception:
+        return logging.getLogger("telua.logcat")
 
 DEFAULT_LOGCAT_FILTERS = [
     {
@@ -232,6 +247,18 @@ def api_logcat_stream():
         env = dict(os.environ)
         env["PYTHONUNBUFFERED"] = "1"
         proc = None
+        log = _logcat_logger()
+        t0 = time.monotonic()
+        line_count = 0
+        tail_lines: deque = deque(maxlen=5)
+        stopped_by_client = False
+        code = 0
+        log.info(
+            "[Logcat] START device=%s buffer=%s cmd=%s",
+            device or "(default)",
+            buffer or "default",
+            " ".join(exec_args),
+        )
         try:
             proc = subprocess.Popen(
                 exec_args,
@@ -250,10 +277,54 @@ def api_logcat_stream():
                 _ACTIVE_LOGCAT_PROCS.add(proc)
             if proc.stdout is not None:
                 for line in iter(proc.stdout.readline, ""):
+                    line_count += 1
+                    stripped = line.strip()
+                    if stripped:
+                        tail_lines.append(stripped[:200])
                     yield line
                 proc.stdout.close()
             code = proc.wait()
+            elapsed = time.monotonic() - t0
+            if code != 0:
+                log.error(
+                    "[Logcat] EXITED_ABNORMAL pid=%s exit_code=%s elapsed=%.1fs lines=%d device=%s tail=%s",
+                    proc.pid,
+                    code,
+                    elapsed,
+                    line_count,
+                    device or "(default)",
+                    " | ".join(tail_lines) if tail_lines else "(empty)",
+                )
+            else:
+                log.info(
+                    "[Logcat] EXITED_OK pid=%s exit_code=0 elapsed=%.1fs lines=%d device=%s",
+                    proc.pid,
+                    elapsed,
+                    line_count,
+                    device or "(default)",
+                )
+        except GeneratorExit:
+            stopped_by_client = True
+            elapsed = time.monotonic() - t0
+            log.info(
+                "[Logcat] CLIENT_DISCONNECTED pid=%s elapsed=%.1fs lines=%d device=%s",
+                proc.pid if proc is not None else "-",
+                elapsed,
+                line_count,
+                device or "(default)",
+            )
+            raise
         except Exception as exc:
+            elapsed = time.monotonic() - t0
+            log.error(
+                "[Logcat] CRASH elapsed=%.1fs lines=%d device=%s err=%s tail=%s",
+                elapsed,
+                line_count,
+                device or "(default)",
+                exc,
+                " | ".join(tail_lines) if tail_lines else "(empty)",
+                exc_info=True,
+            )
             yield "\n[ERROR] Logcat streaming failed: %s\n" % exc
             code = 1
         finally:
@@ -261,6 +332,7 @@ def api_logcat_stream():
                 with _ACTIVE_LOGCAT_LOCK:
                     _ACTIVE_LOGCAT_PROCS.discard(proc)
                 if proc.poll() is None:
+                    log.info("[Logcat] KILL_CLEANUP pid=%s client_closed=%s", proc.pid, stopped_by_client)
                     _kill_term_proc(proc)
         yield "\n__TELUA_LOGCAT_DONE__:%d\n" % (code or 0)
 
@@ -273,12 +345,21 @@ def api_logcat_stream():
 
 @logcat_bp.post("/api/logcat/stop")
 def api_logcat_stop():
-    """Stop active logcat streaming process."""
+    """Stop active logcat streaming process and record stop/crash reason to debug log."""
+    data = request.get_json(silent=True) or {}
+    reason = str(data.get("reason") or "user_stop").strip()[:80]
+    err_msg = str(data.get("error") or "").strip()[:300]
     with _ACTIVE_LOGCAT_LOCK:
         procs = list(_ACTIVE_LOGCAT_PROCS)
         _ACTIVE_LOGCAT_PROCS.clear()
+    pids = [getattr(p, "pid", None) for p in procs]
     for p in procs:
         _kill_term_proc(p)
+    log = _logcat_logger()
+    if err_msg:
+        log.error("[Logcat] STOP_ON_ERROR reason=%s stopped=%d pids=%s error=%s", reason, len(procs), pids, err_msg)
+    else:
+        log.info("[Logcat] STOP reason=%s stopped=%d pids=%s", reason, len(procs), pids)
     return jsonify({"ok": True, "stopped": len(procs)})
 
 

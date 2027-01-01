@@ -748,6 +748,21 @@ class TestCodeGraphScannerOverloads(unittest.TestCase):
                 self.assertTrue(any(d["file"] == "sub/C.java" for d in qc["definitions"]))
                 self.assertEqual(qd["definitions"], [])
 
+                # 4. Folder name with `_` (`my_app`) must NOT delete sibling `my-app/Dash.java` (SQL LIKE `_` wildcard bug)
+                my_dash = src_root / "my-app"
+                my_under = src_root / "my_app"
+                my_dash.mkdir()
+                my_under.mkdir()
+                (my_dash / "Dash.java").write_text("public class Dash { void runDash() {} }\n", encoding="utf-8")
+                (my_under / "Under.java").write_text("public class Under { void runUnder() {} }\n", encoding="utf-8")
+
+                client.post("/api/ai/code-graph/sync", json={"root_dir": str(src_root)})
+                r_under = client.post("/api/ai/code-graph/sync", json={"root_dir": str(my_under)})
+                self.assertEqual(r_under.status_code, 200)
+                self.assertEqual(r_under.get_json()["deleted"], 0)
+                q_dash = cg.query_code_graph("runDash", base_dir=base)
+                self.assertTrue(any(d["file"] == "my-app/Dash.java" for d in q_dash["definitions"]))
+
     def test_callers_query_uses_sqlite_index_no_full_scan(self):
         """Callers SQL must use idx_edges_dst_short / idx_edges_dst instead of scanning edges."""
         import sqlite3

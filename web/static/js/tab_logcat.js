@@ -390,7 +390,15 @@ async function startLogcatStream() {
       let added = false;
       for (const line of lines) {
         if (!line.trim()) continue;
-        if (line.includes("__TELUA_LOGCAT_DONE__")) break;
+        if (line.includes("__TELUA_LOGCAT_DONE__")) {
+          const codeMatch = line.match(/__TELUA_LOGCAT_DONE__:(-?\d+)/);
+          const exitCode = codeMatch ? parseInt(codeMatch[1], 10) : 0;
+          if (exitCode !== 0) {
+            console.error(`[Telua Logcat] Stream exited abnormally with code ${exitCode}`);
+            toast("Logcat Stopped", `adb logcat thoát với mã lỗi ${exitCode} (xem logs/telua_ai_debug.log).`, "err", 4500);
+          }
+          break;
+        }
         const entry = parseLogcatLine(line);
         if (entry) {
           _logcatEntries.push(entry);
@@ -415,6 +423,7 @@ async function startLogcatStream() {
     }
   } catch (err) {
     if (err.name !== "AbortError") {
+      console.error("[Telua Logcat] Stream crash:", err);
       toast("Logcat Stream Error", err.message, "err");
       if (screen) {
         const errRow = document.createElement("div");
@@ -422,6 +431,12 @@ async function startLogcatStream() {
         errRow.textContent = `[ERROR] ${err.message}`;
         screen.appendChild(errRow);
       }
+      // Report client-side stream crash to backend rotating debug log
+      fetch("/api/logcat/stop", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ reason: "client_stream_error", error: String(err?.message || err) }),
+      }).catch(() => {});
       const adb = state.status?.adb_devices || [];
       if (adb.length === 0 || adb.some(d => d.state === "offline")) {
         $("#logcat-adb-offline-banner")?.classList.remove("hidden");
@@ -452,7 +467,11 @@ async function stopLogcatStream() {
   // Explicit user stop: clear the resume marker so a refresh stays idle.
   try { sessionStorage.removeItem(LOGCAT_AUTOSTART_KEY); } catch { /* ignore */ }
   try {
-    await fetch("/api/logcat/stop", { method: "POST" });
+    await fetch("/api/logcat/stop", {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ reason: "user_stop" }),
+    });
   } catch { /* ignore */ }
   updateLogcatControls();
   syncTopTabs();
