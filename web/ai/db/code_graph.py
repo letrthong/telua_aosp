@@ -126,7 +126,7 @@ def _strip_strings_and_comments(line: str) -> str:
     return _INLINE_COMMENT_RE.sub("", s)
 
 
-_SCHEMA_VERSION = 5
+_SCHEMA_VERSION = 6
 
 
 def _init_schema(conn: sqlite3.Connection) -> None:
@@ -253,159 +253,180 @@ def _extract_python_graph(
 def _extract_brace_lang_graph(
     rel_path: str, text: str, ext: str
 ) -> Tuple[List[Tuple[str, str, str, str, int, int, str]], List[Tuple[str, str, str, str, int]]]:
-    """Lightweight structural extractor for Java, Kotlin, AIDL, C/C++, and JS/TS."""
-    nodes: List[Tuple[str, str, str, str, int, int, str]] = []
-    edges: List[Tuple[str, str, str, str, int]] = []
+    """Scanner-backed structural extractor for Java, Kotlin, AIDL, C/C++, and JS/TS.
+
+    Uses `code_graph_scanner.mask_source` + `scan_declarations` so strings/comments
+    are masked without shifting line numbers, multi-line declarations are joined,
+    and every class/method/overload node gets its real closing `end_line`.
+    """
+    from .code_graph_scanner import mask_source, scan_declarations
+
     lines = text.splitlines()
     file_qname = rel_path
-    nodes.append((Path(rel_path).stem, file_qname, "file", rel_path, 1, max(1, len(lines)), ""))
+    nodes: List[Tuple[str, str, str, str, int, int, str]] = [
+        (Path(rel_path).stem, file_qname, "file", rel_path, 1, max(1, len(lines)), "")
+    ]
+    edges: List[Tuple[str, str, str, str, int]] = []
 
-    brace_depth = 0
-    class_stack: List[Tuple[str, int]] = []  # stack of (class_name, open_depth) for nested classes
-    cur_method: Optional[Tuple[str, int]] = None  # (method_qname, open_depth)
-    field_types: Dict[str, str] = {}  # var_name -> TypeName within current file/class
-    local_types: Dict[str, str] = {}  # param/local var_name -> TypeName within current method
+    # Read imports / C++ #include from the original source (mask_source blanks #directives).
+    for idx, raw_ln in enumerate(lines, start=1):
+        m_imp = _IMPORT_RE.match(raw_ln.strip())
+        if m_imp:
+            edges.append((file_qname, m_imp.group(1), "IMPORTS", rel_path, idx))
 
-    def _pop_scopes() -> None:
-        nonlocal cur_method
-        while cur_method and brace_depth < cur_method[1]:
-            cur_method = None
-            local_types.clear()
-        while class_stack and brace_depth < class_stack[-1][1]:
-            class_stack.pop()
+    # Scopes tracked by scanner block depth:
+    # class_stack: [(class_name, decl_depth, end_line)]
+    # method_stack: [(method_qname, decl_depth, end_line, local_types_dict)]
+    class_stack: List[Tuple[str, int, int]] = []
+    method_stack: List[Tuple[str, int, int, Dict[str, str]]] = []
+    field_types: Dict[str, str] = {}
 
-    def _parse_param_types(param_str: str) -> Dict[str, str]:
+    def _parse_param_types(params_str: str) -> Dict[str, str]:
+        """Extract parameter receiver types: e.g. `TrackInfo newTrack` or `val track: TrackInfo` -> {'newTrack': 'TrackInfo'}."""
         out: Dict[str, str] = {}
-        for part in str(param_str or "").split(","):
-            # Strip annotations like @NonNull, @Nullable, final, etc.
-            cleaned = re.sub(r"@\w+(?:\([^)]*\))?\s*", "", part).strip()
-            toks = [t for t in cleaned.split() if t not in ("final", "in", "out")]
+        for part in str(params_str or "").split(","):
+            seg = part.strip()
+            if not seg:
+                continue
+            seg = re.sub(r"@\w+(?:\([^)]*\))?\s*", "", seg)
+            seg = re.sub(r"\b(?:final|val|var|const|override|in|out)\b\s*", "", seg).strip()
+            if ":" in seg:
+                pname, _, ptype_raw = seg.partition(":")
+                pname = pname.strip().split()[-1] if pname.strip() else ""
+                ptype = ptype_raw.strip().split("<")[0].split("?")[0].split("=")[0].strip().split(".")[-1]
+                if pname and ptype and ptype not in _PRIMITIVE_TYPES and ptype[0].isupper():
+                    out[pname] = ptype
+                continue
+            toks = seg.split()
             if len(toks) >= 2:
-                ptype = toks[-2].split("<")[0].split(".")[-1]
-                pname = toks[-1].strip()
+                ptype = toks[-2].split("<")[0].rstrip("[]*&").split(".")[-1]
+                pname = toks[-1].strip().lstrip("*&")
                 if ptype and ptype not in _PRIMITIVE_TYPES and ptype[0].isupper():
                     out[pname] = ptype
         return out
 
-    for idx, raw_ln in enumerate(lines, start=1):
-        ln = raw_ln.strip()
-        if not ln or ln.startswith(("//", "/*", "*")):
-            brace_depth += raw_ln.count("{") - raw_ln.count("}")
-            _pop_scopes()
-            continue
+    masked = mask_source(text, ext)
+    decls = scan_declarations(masked, ext)
 
-        m_imp = _IMPORT_RE.match(ln)
-        if m_imp:
-            edges.append((file_qname, m_imp.group(1), "IMPORTS", rel_path, idx))
+    for decl in decls:
+        while class_stack and decl.depth <= class_stack[-1][1]:
+            class_stack.pop()
+        while method_stack and decl.depth <= method_stack[-1][1]:
+            method_stack.pop()
+
+        ln_text = decl.text.strip()
+        if not ln_text:
+            continue
+        stmt = f"{ln_text} {{" if decl.has_body else (f"{ln_text};" if decl.terminator == ";" else ln_text)
+        idx = decl.line
+        end_idx = max(decl.line, decl.end_line)
+
+        if _IMPORT_RE.match(ln_text):
+            continue
 
         # Class / interface / AIDL detection
-        m_cls = _JAVA_CLASS_RE.match(raw_ln)
-        if m_cls and ext in (".java", ".kt", ".kts", ".aidl", ".ts", ".js", ".mjs"):
-            kind_kw, cname, ext_cls, impl_cls = m_cls.groups()
-            kind = "interface" if "interface" in kind_kw else ("aidl" if ext == ".aidl" else "class")
-            cq = f"{rel_path}::{cname}"
-            nodes.append((cname, cq, kind, rel_path, idx, idx, f"{kind_kw} {cname}"))
-            if ext_cls:
-                for p in ext_cls.split(","):
-                    raw_p = p.strip().split("<")[0].strip()
-                    if not raw_p:
-                        continue
-                    is_stub = raw_p.endswith(".Stub")
-                    if is_stub:
-                        parts_p = [x for x in raw_p.split(".") if x]
-                        pn = ".".join(parts_p[-2:]) if len(parts_p) >= 2 else raw_p
-                    else:
-                        pn = raw_p.split(".")[-1]
-                    if pn:
-                        ekind = "AIDL_IMPL" if is_stub else "EXTENDS"
-                        edges.append((cq, pn, ekind, rel_path, idx))
-            if impl_cls:
-                for p in impl_cls.split(","):
-                    raw_p = p.strip().split("<")[0].strip()
-                    if not raw_p:
-                        continue
-                    is_stub = raw_p.endswith(".Stub")
-                    if is_stub:
-                        parts_p = [x for x in raw_p.split(".") if x]
-                        pn = ".".join(parts_p[-2:]) if len(parts_p) >= 2 else raw_p
-                    else:
-                        pn = raw_p.split(".")[-1]
-                    if pn:
-                        ekind = "AIDL_IMPL" if is_stub else "IMPLEMENTS"
-                        edges.append((cq, pn, ekind, rel_path, idx))
-            brace_depth += raw_ln.count("{") - raw_ln.count("}")
-            if "{" in raw_ln:
-                open_d = max(1, brace_depth + (1 if "}" in raw_ln.split("{", 1)[1] else 0))
-                class_stack.append((cname, open_d))
-            _pop_scopes()
-            continue
+        if decl.has_body and ext in (".java", ".kt", ".kts", ".aidl", ".ts", ".js", ".mjs"):
+            m_cls = _JAVA_CLASS_RE.match(stmt)
+            if m_cls:
+                kind_kw, cname, ext_cls, impl_cls = m_cls.groups()
+                kind = "interface" if "interface" in kind_kw else ("aidl" if ext == ".aidl" else "class")
+                cq = f"{rel_path}::{cname}"
+                nodes.append((cname, cq, kind, rel_path, idx, end_idx, f"{kind_kw} {cname}"))
+                if ext_cls:
+                    for p in ext_cls.split(","):
+                        raw_p = p.strip().split("<")[0].strip()
+                        if not raw_p:
+                            continue
+                        is_stub = raw_p.endswith(".Stub")
+                        if is_stub:
+                            parts_p = [x for x in raw_p.split(".") if x]
+                            pn = ".".join(parts_p[-2:]) if len(parts_p) >= 2 else raw_p
+                        else:
+                            pn = raw_p.split(".")[-1]
+                        if pn:
+                            ekind = "AIDL_IMPL" if is_stub else "EXTENDS"
+                            edges.append((cq, pn, ekind, rel_path, idx))
+                if impl_cls:
+                    for p in impl_cls.split(","):
+                        raw_p = p.strip().split("<")[0].strip()
+                        if not raw_p:
+                            continue
+                        is_stub = raw_p.endswith(".Stub")
+                        if is_stub:
+                            parts_p = [x for x in raw_p.split(".") if x]
+                            pn = ".".join(parts_p[-2:]) if len(parts_p) >= 2 else raw_p
+                        else:
+                            pn = raw_p.split(".")[-1]
+                        if pn:
+                            ekind = "AIDL_IMPL" if is_stub else "IMPLEMENTS"
+                            edges.append((cq, pn, ekind, rel_path, idx))
+                class_stack.append((cname, decl.depth, end_idx))
+                continue
 
-        # Method / function detection
+        # Method / function detection (block declarations, or Kotlin expression-body `fun foo() = ...`)
         matched_fn = None
-        if ext in (".java", ".aidl"):
-            m_m = _JAVA_METHOD_RE.match(raw_ln)
-            if m_m and m_m.group(1) not in _CONTROL_KEYWORDS:
-                matched_fn = (m_m.group(1), m_m.group(2).strip())
+        cls_override = ""
+        if decl.has_body:
+            if ext in (".java", ".aidl"):
+                m_m = _JAVA_METHOD_RE.match(stmt)
+                if m_m and m_m.group(1) not in _CONTROL_KEYWORDS:
+                    matched_fn = (m_m.group(1), m_m.group(2).strip())
+            elif ext in (".kt", ".kts"):
+                m_k = _KT_FUN_RE.match(stmt)
+                if m_k and m_k.group(1) not in _CONTROL_KEYWORDS:
+                    matched_fn = (m_k.group(1), m_k.group(2).strip())
+            elif ext in (".cpp", ".cc", ".cxx", ".c", ".h", ".hpp"):
+                m_c = _CPP_FUNC_RE.match(stmt)
+                if m_c and m_c.group(2) not in _CONTROL_KEYWORDS:
+                    cls_override = m_c.group(1) or ""
+                    matched_fn = (m_c.group(2), m_c.group(3).strip())
+            elif ext in (".js", ".ts", ".mjs"):
+                m_j = _JS_FUNC_RE.match(stmt)
+                if m_j and m_j.group(1) not in _CONTROL_KEYWORDS:
+                    matched_fn = (m_j.group(1), m_j.group(2).strip())
         elif ext in (".kt", ".kts"):
-            m_k = _KT_FUN_RE.match(raw_ln)
+            m_k = _KT_FUN_RE.match(stmt)
             if m_k and m_k.group(1) not in _CONTROL_KEYWORDS:
                 matched_fn = (m_k.group(1), m_k.group(2).strip())
-        elif ext in (".cpp", ".cc", ".cxx", ".c", ".h", ".hpp"):
-            m_c = _CPP_FUNC_RE.match(raw_ln)
-            if m_c and m_c.group(2) not in _CONTROL_KEYWORDS:
-                cls_prefix = m_c.group(1)
-                fn_name = m_c.group(2)
-                if cls_prefix and not class_stack:
-                    class_stack.append((cls_prefix, brace_depth + 1))
-                matched_fn = (fn_name, m_c.group(3).strip())
-        elif ext in (".js", ".ts", ".mjs"):
-            m_j = _JS_FUNC_RE.match(raw_ln)
-            if m_j and m_j.group(1) not in _CONTROL_KEYWORDS:
-                matched_fn = (m_j.group(1), m_j.group(2).strip())
 
         if matched_fn:
             fn_name, params = matched_fn
-            owner = class_stack[-1][0] if class_stack else Path(rel_path).stem
+            owner = cls_override or (class_stack[-1][0] if class_stack else Path(rel_path).stem)
             mq = f"{owner}.{fn_name}"
-            nodes.append((fn_name, mq, "method", rel_path, idx, idx, f"{fn_name}({params[:80]})"))
-            brace_depth += raw_ln.count("{") - raw_ln.count("}")
-            if "{" in raw_ln:
-                open_depth = max(1, brace_depth + (1 if "}" in raw_ln.split("{", 1)[1] else 0))
-                cur_method = (mq, open_depth)
-                local_types = _parse_param_types(params)
-                inline_body = _strip_strings_and_comments(raw_ln.split("{", 1)[1])
-                if inline_body.strip():
-                    for m_call in _CALL_RE.finditer(inline_body):
-                        callee = m_call.group(1)
-                        if callee.split(".")[-1] not in _CONTROL_KEYWORDS:
-                            if "." in callee:
-                                recv, meth = callee.split(".", 1)
-                                rtype = local_types.get(recv) or field_types.get(recv)
-                                if rtype:
-                                    callee = f"{rtype}.{meth}"
-                            edges.append((mq, callee, "CALLS", rel_path, idx))
-                if brace_depth < cur_method[1]:
-                    cur_method = None
-                    local_types.clear()
+            nodes.append((fn_name, mq, "method", rel_path, idx, end_idx, f"{fn_name}({params[:80]})"))
+            ptypes = _parse_param_types(params)
+            if decl.has_body:
+                method_stack.append((mq, decl.depth, end_idx, ptypes))
+            elif "=" in ln_text:
+                rhs = ln_text.split("=", 1)[1]
+                for m_call in _CALL_RE.finditer(rhs):
+                    callee = m_call.group(1)
+                    if callee.split(".")[-1] not in _CONTROL_KEYWORDS:
+                        if "." in callee:
+                            recv, meth = callee.split(".", 1)
+                            rtype = ptypes.get(recv) or field_types.get(recv)
+                            if rtype:
+                                callee = f"{rtype}.{meth}"
+                        edges.append((mq, callee, "CALLS", rel_path, idx))
             continue
 
         # Interface / abstract method declarations ending with ';' (e.g. `boolean isVhalConnected();`)
         # are method definition nodes, NOT runtime CALLS edges.
-        if ext in (".java", ".aidl", ".cpp", ".cc", ".cxx", ".c", ".h", ".hpp"):
-            m_decl = _JAVA_DECL_RE.match(ln)
-            if m_decl and not ln.startswith(("return ", "throw ", "new ")):
-                m_sig = re.search(r"([A-Za-z_][A-Za-z0-9_]*)\s*\(([^;{}]*)\)", ln)
+        if not decl.has_body and ext in (".java", ".aidl", ".cpp", ".cc", ".cxx", ".c", ".h", ".hpp"):
+            m_decl = _JAVA_DECL_RE.match(stmt)
+            if m_decl and not ln_text.startswith(("return ", "throw ", "new ")):
+                m_sig = re.search(r"([A-Za-z_][A-Za-z0-9_]*)\s*\(([^;{}]*)\)", stmt)
                 if m_sig and m_sig.group(1) not in _CONTROL_KEYWORDS:
                     fn_name = m_sig.group(1)
                     owner = class_stack[-1][0] if class_stack else Path(rel_path).stem
                     mq = f"{owner}.{fn_name}"
-                    nodes.append((fn_name, mq, "method", rel_path, idx, idx, f"{fn_name}({m_sig.group(2).strip()[:80]})"))
+                    nodes.append((fn_name, mq, "method", rel_path, idx, end_idx, f"{fn_name}({m_sig.group(2).strip()[:80]})"))
                 continue
 
         # Field type declarations inside a class (not inside a method):
         # e.g. `private final VehicleServiceLocator mServiceLocator;` -> USES_TYPE edge + receiver type map
-        if ext in (".java", ".kt", ".kts") and class_stack and not cur_method:
-            m_fld = _JAVA_FIELD_RE.match(raw_ln)
+        if not decl.has_body and ext in (".java", ".kt", ".kts") and class_stack and not method_stack:
+            m_fld = _JAVA_FIELD_RE.match(stmt)
             if m_fld:
                 ftype, fname = m_fld.group(1), m_fld.group(2)
                 if ftype not in _PRIMITIVE_TYPES and ftype[0].isupper():
@@ -413,17 +434,21 @@ def _extract_brace_lang_graph(
                     edges.append((f"{rel_path}::{class_stack[-1][0]}", ftype, "USES_TYPE", rel_path, idx))
 
         # Local variable type declarations inside a method (e.g. `TrackInfo snapshot = mCurrentTrack;`)
-        if ext in (".java", ".kt", ".kts") and cur_method:
-            m_loc = _JAVA_FIELD_RE.match(raw_ln)
+        local_types = method_stack[-1][3] if method_stack else {}
+        if not decl.has_body and ext in (".java", ".kt", ".kts") and method_stack:
+            m_loc = _JAVA_FIELD_RE.match(stmt)
             if m_loc:
                 ltype, lname = m_loc.group(1), m_loc.group(2)
                 if ltype not in _PRIMITIVE_TYPES and ltype[0].isupper():
                     local_types[lname] = ltype
 
-        # Call edges inside current method (or file) — strip strings & inline comments first
-        caller_q = cur_method[0] if cur_method else (f"{rel_path}::{class_stack[-1][0]}" if class_stack else file_qname)
-        clean_call_ln = _strip_strings_and_comments(raw_ln)
-        for m_call in _CALL_RE.finditer(clean_call_ln):
+        # Call edges inside current method (or class/file) — text is already string/comment-masked
+        caller_q = (
+            method_stack[-1][0]
+            if method_stack
+            else (f"{rel_path}::{class_stack[-1][0]}" if class_stack else file_qname)
+        )
+        for m_call in _CALL_RE.finditer(ln_text):
             callee = m_call.group(1)
             short = callee.split(".")[-1]
             if short not in _CONTROL_KEYWORDS:
@@ -433,9 +458,6 @@ def _extract_brace_lang_graph(
                     if rtype:
                         callee = f"{rtype}.{meth}"
                 edges.append((caller_q, callee, "CALLS", rel_path, idx))
-
-        brace_depth += raw_ln.count("{") - raw_ln.count("}")
-        _pop_scopes()
 
     return nodes, edges
 
@@ -499,8 +521,19 @@ def index_directory_to_code_graph(
         indexed = 0
         skipped = 0
         pending_ops = 0
+        truncated = False
+        scan_count = 0
 
-        for rel, full_p, mtime, size in _iter_code_files(root, max_files=max_files):
+        for rel, full_p, mtime, size in _iter_code_files(root, max_files=max_files + 1):
+            scan_count += 1
+            if scan_count > max_files:
+                truncated = True
+                _cg_logger().warning(
+                    "[Telua CodeGraph] File limit reached (%d files) in %s — remaining files were skipped.",
+                    max_files,
+                    root,
+                )
+                break
             seen_paths.add(rel)
             prev = existing_files.get(rel)
             if prev and abs(prev[0] - mtime) < 1e-6 and prev[1] == size:
@@ -584,7 +617,7 @@ def index_directory_to_code_graph(
         tot_nodes = conn.execute("SELECT COUNT(*) FROM nodes").fetchone()[0]
         tot_edges = conn.execute("SELECT COUNT(*) FROM edges").fetchone()[0]
         tot_files = conn.execute("SELECT COUNT(*) FROM files").fetchone()[0]
-        return {
+        res_out: Dict[str, Any] = {
             "ok": True,
             "db_path": str(db_path),
             "indexed": indexed,
@@ -593,8 +626,14 @@ def index_directory_to_code_graph(
             "files": tot_files,
             "nodes": tot_nodes,
             "edges": tot_edges,
+            "truncated": truncated,
             "elapsed_ms": int((time.monotonic() - t0) * 1000),
         }
+        if truncated:
+            res_out["warning"] = (
+                f"Code Graph hit max_files limit ({max_files}) in '{root}'; remaining files were skipped."
+            )
+        return res_out
     except Exception as exc:
         _cg_logger().error("[Telua CodeGraph] INDEX_ERROR db=%s err=%s", db_path, exc, exc_info=True)
         return {
@@ -668,14 +707,21 @@ def query_code_graph(
     max_depth = max(1, min(3, int(depth or 2)))
     cap = max(5, min(100, int(limit or 35)))
     short_sym = sym.split(".")[-1].split("::")[-1]
+    is_qualified = ("." in sym) or ("::" in sym)
+    fhint = str(file_hint or "").strip().replace("\\", "/")
 
     dbs: List[Tuple[str, Path]]
     if db_path is not None:
         dbs = [("custom", Path(db_path))] if Path(db_path).is_file() else []
     else:
         dbs = _resolve_shard_dbs(base_dir=base_dir, project=project, aosp_version=aosp_version)
-        if not dbs and (project or aosp_version):
-            dbs = _resolve_shard_dbs(base_dir=base_dir)
+        # If an explicit aosp_version was requested and no exact shard matched, check the
+        # project's `__shared` shard (cross-version docs/skills), but NEVER silently search
+        # unrelated AOSP versions!
+        if not dbs and aosp_version and project:
+            dbs = _resolve_shard_dbs(base_dir=base_dir, project=project, aosp_version="shared")
+        elif not dbs and not aosp_version and project:
+            dbs = _resolve_shard_dbs(base_dir=base_dir, project=project)
 
     if not dbs:
         return {
@@ -736,15 +782,27 @@ def query_code_graph(
             conn = sqlite3.connect(str(dbp), timeout=10.0)
             conn.row_factory = sqlite3.Row
             # 1. Definitions
-            rows = conn.execute(
-                "SELECT id, source_id, name, qname, kind, file, line, end_line, sig FROM nodes "
-                "WHERE name = ? OR qname = ? OR qname LIKE ? LIMIT ?",
-                (short_sym, sym, f"%.{short_sym}", cap),
-            ).fetchall()
+            file_clause = " AND file LIKE ?" if fhint else ""
+            file_params: Tuple[Any, ...] = (f"%{fhint}%",) if fhint else ()
+            if is_qualified:
+                rows = conn.execute(
+                    "SELECT id, source_id, name, qname, kind, file, line, end_line, sig FROM nodes "
+                    f"WHERE (qname = ? OR qname LIKE ? OR qname LIKE ?){file_clause} LIMIT ?",
+                    (sym, f"%.{sym}", f"%::{sym}", *file_params, cap),
+                ).fetchall()
+            else:
+                rows = conn.execute(
+                    "SELECT id, source_id, name, qname, kind, file, line, end_line, sig FROM nodes "
+                    f"WHERE (name = ? OR qname = ? OR qname LIKE ?){file_clause} LIMIT ?",
+                    (short_sym, sym, f"%.{short_sym}", *file_params, cap),
+                ).fetchall()
             matched_ids: List[int] = []
+            matched_files: List[str] = []
             class_names: List[str] = []
             for r in rows:
                 matched_ids.append(int(r["id"]))
+                if r["file"] and str(r["file"]) not in matched_files:
+                    matched_files.append(str(r["file"]))
                 if r["kind"] in ("class", "interface", "aidl") and r["name"]:
                     class_names.append(str(r["name"]))
                 abs_p = _abs_for(r["source_id"], r["file"])
@@ -766,8 +824,8 @@ def query_code_graph(
             member_targets: List[Tuple[str, str]] = []
             for cname in list(dict.fromkeys(class_names))[:5]:
                 m_rows = conn.execute(
-                    "SELECT id, qname, file FROM nodes WHERE kind IN ('method', 'function') AND qname LIKE ? LIMIT 30",
-                    (f"{cname}.%",),
+                    f"SELECT id, qname, file FROM nodes WHERE kind IN ('method', 'function') AND qname LIKE ?{file_clause} LIMIT 30",
+                    (f"{cname}.%", *file_params),
                 ).fetchall()
                 for mr in m_rows:
                     mid = int(mr["id"])
@@ -781,9 +839,19 @@ def query_code_graph(
             # into unrelated templates.
             if dir_mode in ("callers", "both"):
                 # Each frontier item: (target_qname_or_sym, target_file_or_empty)
-                frontier: List[Tuple[str, str]] = [(sym, "")]
-                if short_sym != sym:
-                    frontier.append((short_sym, ""))
+                frontier: List[Tuple[str, str]] = []
+                if is_qualified:
+                    if matched_files:
+                        for mf in matched_files[:5]:
+                            frontier.append((sym, mf))
+                    else:
+                        frontier.append((sym, fhint))
+                else:
+                    if matched_files:
+                        for mf in matched_files[:5]:
+                            frontier.append((sym, mf))
+                    else:
+                        frontier.append((sym, fhint))
                 for mq, mfile in member_targets[:15]:
                     if not any(f[0] == mq and f[1] == mfile for f in frontier):
                         frontier.append((mq, mfile))
@@ -804,14 +872,15 @@ def query_code_graph(
                             (tgt, tgt_short, f"%.{tgt_short}", f"{tgt}.%", cap),
                         ).fetchall()
                         for cr in c_rows:
-                            # If target is from a known file (`tgt_file`), avoid false cross-file links when
-                            # (a) it's a generic name (`init`, `start`, ...) in another file without qualification, OR
-                            # (b) the other file defines its OWN method/interface with the same `tgt_short` name
-                            #     and doesn't qualify the owner class (e.g. VhalGateway.isVhalConnected vs VehicleServiceLocator.isVhalConnected).
-                            if tgt_file and "." in tgt:
+                            dst_val = str(cr["dst_name"] or "")
+                            if "." in tgt:
                                 owner_cls = tgt.split(".", 1)[0]
-                                dst_val = str(cr["dst_name"] or "")
-                                same_file = (cr["file"] == tgt_file)
+                                # Reject calls explicitly qualified on a DIFFERENT class (e.g. `B.init` when querying `A.init`)
+                                if "." in dst_val:
+                                    dst_owner = dst_val.split(".", 1)[0]
+                                    if dst_owner and dst_owner[0].isupper() and dst_owner != owner_cls and not dst_val.endswith(f".{tgt}"):
+                                        continue
+                                same_file = bool(tgt_file) and (cr["file"] == tgt_file or (fhint and fhint in str(cr["file"] or "")))
                                 qual_match = dst_val.startswith(f"{owner_cls}.") or dst_val.endswith(f".{tgt}")
                                 if not (same_file or qual_match):
                                     if tgt_short.lower() in _GENERIC_METHOD_NAMES:
@@ -822,6 +891,11 @@ def query_code_graph(
                                     ).fetchone()
                                     if own_def:
                                         continue
+                            elif fhint and fhint not in str(cr["file"] or "") and dst_val == tgt_short:
+                                # When caller explicitly passed file_hint for an unqualified generic name,
+                                # skip unrelated files defining their own method with the same name.
+                                if tgt_short.lower() in _GENERIC_METHOD_NAMES:
+                                    continue
 
                             cname = cr["caller_name"] or cr["file"]
                             cq = cr["caller_qname"] or cr["file"]

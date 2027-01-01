@@ -183,8 +183,9 @@ class ShardBM25Index:
     def load_stale_snapshot(self) -> None:
         """Load the last saved snapshot, even if outdated, when nothing is in memory."""
         with self._lock:
-            if self._retriever is None:
-                self._try_load_from_disk(None)
+            need_load = self._retriever is None
+        if need_load:
+            self._try_load_from_disk(None)
 
     def _build_snapshot_off_lock(
         self,
@@ -273,46 +274,54 @@ class ShardBM25Index:
         except Exception as _exc:
             _log.debug("_save_to_disk ignored error: %s", _exc, exc_info=True)
 
-    def _try_load_from_disk(self, expected_count: Optional[int]) -> bool:
-        """Load the saved snapshot. `expected_count=None` also accepts an outdated one."""
+    def _read_snapshot_from_disk_off_lock(
+        self, expected_count: Optional[int]
+    ) -> Optional[Tuple[List[str], List[str], List[Dict[str, Any]], int, Any, str]]:
+        """Read and deserialize the saved snapshot WITHOUT holding self._lock."""
         if not self.meta_file.is_file():
-            return False
+            return None
         if expected_count is not None and self.stale_file.exists():
-            return False
+            return None
         try:
             payload = json.loads(self.meta_file.read_text(encoding="utf-8"))
             if expected_count is None:
                 expected_count = int(payload.get("count", -1))
             if int(payload.get("count", -1)) != expected_count:
-                return False
+                return None
             ids = payload.get("ids") or []
             docs = payload.get("docs") or []
             metas = payload.get("metas") or []
             if len(ids) != expected_count or len(docs) != expected_count:
-                return False
+                return None
             if HAS_BM25S and _bm25s is not None and self.index_dir.is_dir():
                 try:
                     retriever = _bm25s.BM25.load(str(self.index_dir), load_corpus=False)
-                    self._ids = ids
-                    self._docs = docs
-                    self._metas = metas
-                    self._doc_count = expected_count
-                    self._retriever = retriever
-                    self._engine = "bm25s"
-                    return True
+                    return (ids, docs, metas, expected_count, retriever, "bm25s")
                 except Exception as _exc:
-                    _log.debug("_try_load_from_disk ignored error: %s", _exc, exc_info=True)
-            # Fallback: rebuild pure-Python BM25 in memory from saved docs
+                    _log.debug("_read_snapshot_from_disk_off_lock ignored error: %s", _exc, exc_info=True)
             tokenized = [tokenize_code(d) for d in docs]
+            return (ids, docs, metas, expected_count, _PurePythonBM25(tokenized), "pure_bm25")
+        except Exception:
+            return None
+
+    def _try_load_from_disk(self, expected_count: Optional[int]) -> bool:
+        """Load the saved snapshot off-lock, then publish under self._lock."""
+        with self._lock:
+            start_drop_gen = self._drop_generation
+        loaded = self._read_snapshot_from_disk_off_lock(expected_count)
+        if loaded is None:
+            return False
+        ids, docs, metas, count, retriever, engine = loaded
+        with self._lock:
+            if self._drop_generation != start_drop_gen:
+                return False
             self._ids = ids
             self._docs = docs
             self._metas = metas
-            self._doc_count = expected_count
-            self._retriever = _PurePythonBM25(tokenized)
-            self._engine = "pure_bm25"
+            self._doc_count = count
+            self._retriever = retriever
+            self._engine = engine
             return True
-        except Exception:
-            return False
 
     def ensure_synced_with_collection(self, collection: Any) -> None:
         """Ensure this shard's BM25 index matches the ChromaDB collection without blocking queries."""
@@ -339,9 +348,11 @@ class ShardBM25Index:
             with self._lock:
                 if not self._dirty and self._retriever is not None and self._doc_count == cnt:
                     return
-                if self._try_load_from_disk(cnt):
+            # Load snapshot JSON/BM25 from disk OUTSIDE self._lock so concurrent queries never block
+            if self._try_load_from_disk(cnt):
+                with self._lock:
                     self._dirty = False
-                    return
+                return
             self._rebuild_and_publish(collection)
         finally:
             self._build_lock.release()

@@ -172,55 +172,83 @@ def get_chroma_storage_dir(cfg: Optional[dict] = None) -> Path:
     return DEFAULT_DATA_DIR.resolve()
 
 
+def _read_vector_db_config_unlocked() -> dict:
+    """Internal helper: read VectorDB config from disk. Caller must hold _CFG_LOCK."""
+    p = _vectordb_cfg_file()
+    cfg = {
+        "backend": str(os.environ.get("TELUA_VECTOR_DB") or "chroma").strip().lower(),
+        "chroma": {
+            "storage_dir": str(os.environ.get("TELUA_CHROMA_DIR") or "").strip(),
+        },
+        "weaviate": dict(_DEFAULT_VDB_CFG["weaviate"]),
+        "embedding": dict(_DEFAULT_VDB_CFG["embedding"]),
+        "reranker": dict(_DEFAULT_VDB_CFG["reranker"]),
+    }
+    if p.is_file():
+        try:
+            loaded = json.loads(p.read_text(encoding="utf-8", errors="ignore"))
+            if isinstance(loaded, dict):
+                b = str(loaded.get("backend") or "").strip().lower()
+                if b in _BACKENDS:
+                    cfg["backend"] = b
+                if isinstance(loaded.get("chroma"), dict):
+                    cfg["chroma"].update(loaded["chroma"])
+                if isinstance(loaded.get("weaviate"), dict):
+                    cfg["weaviate"].update(loaded["weaviate"])
+                if isinstance(loaded.get("embedding"), dict):
+                    cfg["embedding"].update(loaded["embedding"])
+                if isinstance(loaded.get("reranker"), dict):
+                    cfg["reranker"].update(loaded["reranker"])
+        except (OSError, ValueError) as _exc:
+            _log.warning("Failed to parse %s (%s) — falling back to defaults.", p, _exc)
+    if cfg["backend"] not in _BACKENDS:
+        cfg["backend"] = "chroma"
+    cfg["chroma"]["storage_dir"] = str(cfg["chroma"].get("storage_dir") or "").strip()
+    if cfg["embedding"].get("model") not in SUPPORTED_EMBEDDING_MODELS:
+        cfg["embedding"]["model"] = DEFAULT_EMBEDDING_MODEL
+    if cfg["embedding"].get("bge_runtime") not in ("local_onnx", "ollama_docker"):
+        cfg["embedding"]["bge_runtime"] = "local_onnx"
+    rr = cfg["reranker"]
+    rr["enabled"] = bool(rr.get("enabled", False))
+    if str(rr.get("mode") or "").strip().lower() not in ("heuristic", "cross_encoder"):
+        rr["mode"] = "heuristic"
+    else:
+        rr["mode"] = str(rr["mode"]).strip().lower()
+    rr["model"] = str(rr.get("model") or "BAAI/bge-reranker-v2-m3").strip() or "BAAI/bge-reranker-v2-m3"
+    try:
+        rr["pool_multiplier"] = max(1, min(int(rr.get("pool_multiplier", 3)), 10))
+    except (TypeError, ValueError):
+        rr["pool_multiplier"] = 3
+    return cfg
+
+
+def _write_vector_db_config_atomic_locked(new_cfg: dict) -> None:
+    """Atomically write ai_vectordb.json via temp file + os.replace. Caller must hold _CFG_LOCK."""
+    p = _vectordb_cfg_file()
+    p.parent.mkdir(parents=True, exist_ok=True)
+    tmp = p.with_name(f"{p.name}.tmp.{os.getpid()}.{threading.get_ident()}")
+    payload = json.dumps(new_cfg, indent=2, ensure_ascii=False) + "\n"
+    try:
+        with open(tmp, "w", encoding="utf-8") as fh:
+            fh.write(payload)
+            fh.flush()
+            try:
+                os.fsync(fh.fileno())
+            except OSError:
+                pass
+        os.replace(tmp, p)
+    except Exception:
+        try:
+            tmp.unlink(missing_ok=True)
+        except OSError:
+            pass
+        raise
+
+
 def get_vector_db_config() -> dict:
     """Load private VectorDB selection & connection config from config/overlay/ai_agent/ai_vectordb.json."""
     with _CFG_LOCK:
-        p = _vectordb_cfg_file()
-        cfg = {
-            "backend": str(os.environ.get("TELUA_VECTOR_DB") or "chroma").strip().lower(),
-            "chroma": {
-                "storage_dir": str(os.environ.get("TELUA_CHROMA_DIR") or "").strip(),
-            },
-            "weaviate": dict(_DEFAULT_VDB_CFG["weaviate"]),
-            "embedding": dict(_DEFAULT_VDB_CFG["embedding"]),
-            "reranker": dict(_DEFAULT_VDB_CFG["reranker"]),
-        }
-        if p.is_file():
-            try:
-                loaded = json.loads(p.read_text(encoding="utf-8", errors="ignore"))
-                if isinstance(loaded, dict):
-                    b = str(loaded.get("backend") or "").strip().lower()
-                    if b in _BACKENDS:
-                        cfg["backend"] = b
-                    if isinstance(loaded.get("chroma"), dict):
-                        cfg["chroma"].update(loaded["chroma"])
-                    if isinstance(loaded.get("weaviate"), dict):
-                        cfg["weaviate"].update(loaded["weaviate"])
-                    if isinstance(loaded.get("embedding"), dict):
-                        cfg["embedding"].update(loaded["embedding"])
-                    if isinstance(loaded.get("reranker"), dict):
-                        cfg["reranker"].update(loaded["reranker"])
-            except (OSError, ValueError) as _exc:
-                _log.debug("get_vector_db_config ignored error: %s", _exc, exc_info=True)
-        if cfg["backend"] not in _BACKENDS:
-            cfg["backend"] = "chroma"
-        cfg["chroma"]["storage_dir"] = str(cfg["chroma"].get("storage_dir") or "").strip()
-        if cfg["embedding"].get("model") not in SUPPORTED_EMBEDDING_MODELS:
-            cfg["embedding"]["model"] = DEFAULT_EMBEDDING_MODEL
-        if cfg["embedding"].get("bge_runtime") not in ("local_onnx", "ollama_docker"):
-            cfg["embedding"]["bge_runtime"] = "local_onnx"
-        rr = cfg["reranker"]
-        rr["enabled"] = bool(rr.get("enabled", False))
-        if str(rr.get("mode") or "").strip().lower() not in ("heuristic", "cross_encoder"):
-            rr["mode"] = "heuristic"
-        else:
-            rr["mode"] = str(rr["mode"]).strip().lower()
-        rr["model"] = str(rr.get("model") or "BAAI/bge-reranker-v2-m3").strip() or "BAAI/bge-reranker-v2-m3"
-        try:
-            rr["pool_multiplier"] = max(1, min(int(rr.get("pool_multiplier", 3)), 10))
-        except (TypeError, ValueError):
-            rr["pool_multiplier"] = 3
-        return cfg
+        return _read_vector_db_config_unlocked()
 
 
 def get_vector_db_public_config() -> dict:
@@ -391,17 +419,16 @@ def save_vector_db_config(updates: dict, verify_weaviate: bool = True) -> Tuple[
         verify_msg = msg
 
     old_storage_dir = str((cur.get("chroma") or {}).get("storage_dir") or "")
-    new_cfg = {
-        "backend": target_backend,
-        "chroma": new_c,
-        "weaviate": new_w,
-        "embedding": cur["embedding"],
-        "reranker": cur.get("reranker", dict(_DEFAULT_VDB_CFG["reranker"])),
-    }
     with _CFG_LOCK:
-        p = _vectordb_cfg_file()
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(json.dumps(new_cfg, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        latest = _read_vector_db_config_unlocked()
+        new_cfg = {
+            "backend": target_backend,
+            "chroma": new_c,
+            "weaviate": new_w,
+            "embedding": latest["embedding"],
+            "reranker": latest.get("reranker", dict(_DEFAULT_VDB_CFG["reranker"])),
+        }
+        _write_vector_db_config_atomic_locked(new_cfg)
 
     # Reset cached instances so active backend / storage_dir switches immediately
     _clear_cached_instances()
@@ -543,24 +570,23 @@ def save_embedding_model_config(
         wres = wipe_vector_db_data()
         wipe_info = f" Wiped {wres['deleted_shards']} shard(s) & {wres['deleted_hashes']} hash cache(s) — please run '🔄 Sync to ChromaDB'."
 
-    new_cfg = {
-        "backend": cur["backend"],
-        "chroma": cur.get("chroma", {"storage_dir": ""}),
-        "weaviate": cur["weaviate"],
-        "embedding": {
-            "model": target_model,
-            "bge_runtime": target_rt,
-            "ollama_url": target_ollama,
-            "gemini_api_key": new_gemini_key,
-            "gemini_model_id": target_gemini_mid,
-            "gemini_dims": target_gemini_dims,
-        },
-        "reranker": cur.get("reranker", dict(_DEFAULT_VDB_CFG["reranker"])),
-    }
     with _CFG_LOCK:
-        p = _vectordb_cfg_file()
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(json.dumps(new_cfg, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        latest = _read_vector_db_config_unlocked()
+        new_cfg = {
+            "backend": latest["backend"],
+            "chroma": latest.get("chroma", {"storage_dir": ""}),
+            "weaviate": latest["weaviate"],
+            "embedding": {
+                "model": target_model,
+                "bge_runtime": target_rt,
+                "ollama_url": target_ollama,
+                "gemini_api_key": new_gemini_key,
+                "gemini_model_id": target_gemini_mid,
+                "gemini_dims": target_gemini_dims,
+            },
+            "reranker": latest.get("reranker", dict(_DEFAULT_VDB_CFG["reranker"])),
+        }
+        _write_vector_db_config_atomic_locked(new_cfg)
 
     _clear_cached_instances()
     clear_embedding_cache()
@@ -595,22 +621,21 @@ def save_reranker_config(payload: dict) -> Tuple[bool, dict, str]:
     except (TypeError, ValueError):
         pool_mult = 3
 
-    new_cfg = {
-        "backend": cur["backend"],
-        "chroma": cur.get("chroma", {"storage_dir": ""}),
-        "weaviate": cur["weaviate"],
-        "embedding": cur["embedding"],
-        "reranker": {
-            "enabled": enabled,
-            "mode": mode,
-            "model": model,
-            "pool_multiplier": pool_mult,
-        },
-    }
     with _CFG_LOCK:
-        p = _vectordb_cfg_file()
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(json.dumps(new_cfg, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        latest = _read_vector_db_config_unlocked()
+        new_cfg = {
+            "backend": latest["backend"],
+            "chroma": latest.get("chroma", {"storage_dir": ""}),
+            "weaviate": latest["weaviate"],
+            "embedding": latest["embedding"],
+            "reranker": {
+                "enabled": enabled,
+                "mode": mode,
+                "model": model,
+                "pool_multiplier": pool_mult,
+            },
+        }
+        _write_vector_db_config_atomic_locked(new_cfg)
 
     try:
         from ..agent_tools import invalidate_search_knowledge_cache

@@ -405,5 +405,165 @@ class TestCodeGraphToolAndRoutes(unittest.TestCase):
                 self.assertIn("setFocus", txt)
 
 
+class TestCodeGraphScannerOverloads(unittest.TestCase):
+    def test_java_kotlin_cpp_overloads_and_multiline_signatures(self):
+        """Overloaded methods in Java/Kotlin/C++ get real end_line spans so calls attach to the exact overload."""
+        import sqlite3
+
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "src"
+            root.mkdir()
+            db_path = Path(td) / "shards" / "aosp_aaos__v1" / "code_graph.db"
+
+            # Java: 2 overloads of setVolume + multi-line signature + multi-line block comment
+            (root / "AudioCtrl.java").write_text(
+                "public class AudioCtrl {\n"
+                "    /* fakeCallInsideComment(); */\n"
+                "    public void setVolume(\n"
+                "            int groupId,\n"
+                "            int level) {\n"
+                "        applyGroupVolume(groupId, level);\n"
+                "    }\n"
+                "    public void setVolume(int level) {\n"
+                "        applyMasterVolume(level);\n"
+                "    }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            # Kotlin: 2 overloads of publish
+            (root / "MediaBus.kt").write_text(
+                "class MediaBus {\n"
+                "    fun publish(title: String) {\n"
+                "        emitTitleOnly(title)\n"
+                "    }\n"
+                "    fun publish(title: String, artist: String) {\n"
+                "        emitFullTrack(title, artist)\n"
+                "    }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            # C++: 2 overloads of AudioHal::write
+            (root / "AudioHal.cpp").write_text(
+                "#include <audio.h>\n"
+                "void AudioHal::write(int ch) {\n"
+                "    writeSingle(ch);\n"
+                "}\n"
+                "void AudioHal::write(int ch, int gain) {\n"
+                "    writeWithGain(ch, gain);\n"
+                "}\n",
+                encoding="utf-8",
+            )
+
+            res = cg.index_directory_to_code_graph(root, db_path)
+            self.assertTrue(res["ok"])
+            self.assertEqual(res["indexed"], 3)
+
+            conn = sqlite3.connect(str(db_path))
+            try:
+                # 1. Java: applyGroupVolume must belong to the 2-arg overload (line 3..7), NOT the 1-arg overload
+                row_g = conn.execute(
+                    "SELECT n.sig, n.line, n.end_line FROM edges e JOIN nodes n ON e.src_id = n.id "
+                    "WHERE e.dst_name = 'applyGroupVolume'"
+                ).fetchone()
+                self.assertIsNotNone(row_g)
+                self.assertIn("groupId", row_g[0])
+                self.assertGreater(row_g[2], row_g[1])
+
+                row_m = conn.execute(
+                    "SELECT n.sig, n.line, n.end_line FROM edges e JOIN nodes n ON e.src_id = n.id "
+                    "WHERE e.dst_name = 'applyMasterVolume'"
+                ).fetchone()
+                self.assertIsNotNone(row_m)
+                self.assertNotIn("groupId", row_m[0])
+                self.assertGreater(row_m[2], row_m[1])
+
+                # Commented call must NOT exist
+                fake = conn.execute(
+                    "SELECT COUNT(*) FROM edges WHERE dst_name = 'fakeCallInsideComment'"
+                ).fetchone()[0]
+                self.assertEqual(fake, 0)
+
+                # 2. Kotlin: emitTitleOnly belongs to 1-arg publish, emitFullTrack to 2-arg publish
+                kt1 = conn.execute(
+                    "SELECT n.sig FROM edges e JOIN nodes n ON e.src_id = n.id WHERE e.dst_name = 'emitTitleOnly'"
+                ).fetchone()
+                kt2 = conn.execute(
+                    "SELECT n.sig FROM edges e JOIN nodes n ON e.src_id = n.id WHERE e.dst_name = 'emitFullTrack'"
+                ).fetchone()
+                self.assertIsNotNone(kt1)
+                self.assertIsNotNone(kt2)
+                self.assertNotIn("artist", kt1[0])
+                self.assertIn("artist", kt2[0])
+
+                # 3. C++: writeSingle belongs to 1-arg AudioHal::write, writeWithGain to 2-arg AudioHal::write
+                cpp1 = conn.execute(
+                    "SELECT n.sig FROM edges e JOIN nodes n ON e.src_id = n.id WHERE e.dst_name = 'writeSingle'"
+                ).fetchone()
+                cpp2 = conn.execute(
+                    "SELECT n.sig FROM edges e JOIN nodes n ON e.src_id = n.id WHERE e.dst_name = 'writeWithGain'"
+                ).fetchone()
+                self.assertIsNotNone(cpp1)
+                self.assertIsNotNone(cpp2)
+                self.assertNotIn("gain", cpp1[0])
+                self.assertIn("gain", cpp2[0])
+            finally:
+                conn.close()
+
+    def test_qualified_lookup_isolates_class_and_file_hint_filters(self):
+        """Querying `A.init` must NOT return `B.init` (definitions, callers, or callees), and `file_hint` must filter."""
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td) / "src"
+            root.mkdir()
+            db_path = Path(td) / "shards" / "aosp_aaos__v1" / "code_graph.db"
+
+            (root / "A.java").write_text(
+                "public class A {\n"
+                "    public void bootA() { init(); }\n"
+                "    public void init() { helperA(); }\n"
+                "    private void helperA() {}\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            (root / "B.java").write_text(
+                "public class B {\n"
+                "    public void bootB() { init(); }\n"
+                "    public void init() { helperB(); }\n"
+                "    private void helperB() {}\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            (root / "Main.java").write_text(
+                "public class Main {\n"
+                "    void startAll(A a, B b) {\n"
+                "        a.init();\n"
+                "        b.init();\n"
+                "    }\n"
+                "}\n",
+                encoding="utf-8",
+            )
+
+            cg.index_directory_to_code_graph(root, db_path)
+
+            # 1. Qualified lookup `A.init`: only A.init definition, only A.bootA & Main.startAll (via A.init), only helperA
+            qa = cg.query_code_graph("A.init", db_path=db_path, direction="both", depth=1)
+            def_qnames = [d["qname"] for d in qa["definitions"]]
+            self.assertEqual(def_qnames, ["A.init"])
+
+            caller_qnames = [c["caller"] for c in qa["callers"]]
+            self.assertIn("A.bootA", caller_qnames)
+            self.assertIn("Main.startAll", caller_qnames)
+            self.assertNotIn("B.bootB", caller_qnames)
+
+            callee_names = [c["callee"] for c in qa["callees"]]
+            self.assertIn("helperA", callee_names)
+            self.assertNotIn("helperB", callee_names)
+
+            # 2. Unqualified `init` with `file_hint="B.java"` returns only B.init
+            qb = cg.query_code_graph("init", db_path=db_path, file_hint="B.java", direction="both", depth=1)
+            self.assertEqual([d["qname"] for d in qb["definitions"]], ["B.init"])
+            self.assertIn("helperB", [c["callee"] for c in qb["callees"]])
+            self.assertNotIn("helperA", [c["callee"] for c in qb["callees"]])
+
+
 if __name__ == "__main__":
     unittest.main()

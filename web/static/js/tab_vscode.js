@@ -6303,7 +6303,8 @@ function vscodeExtractClassStructure(text, lang) {
   const fnKtRe = /^\s*(public|private|protected|internal)?\s*(?:override\s+|suspend\s+|inline\s+|open\s+|final\s+)*fun\s+([A-Za-z_]\w*\s*\([^)]*\))/;
   const fnJsRe = /^\s*(?:export\s+)?(public|private|protected)?\s*(?:static\s+)?(?:async\s+)?(?:function\s+)?([#A-Za-z_$]\w*\s*\([^)]*\))\s*\{/;
   const fnJavaCppRe = /^\s*((?:public|private|protected)\s+)?(?:(?:static|final|synchronized|abstract|native|virtual|inline|override|const|constexpr|explicit|friend|extern)\s+)*([\w:<>,\[\]\*&?]+\s+)?([A-Za-z_~]\w*(?:::[A-Za-z_~]\w*)?)\s*(\([^;]*\))/;
-  const skipKw = new Set(["if", "for", "while", "switch", "catch", "return", "new", "throw", "else", "sizeof", "synchronized"]);
+  const fieldJavaCppRe = /^\s*(?:(public|private|protected)\s+)?(?:(?:static|final|volatile|transient|mutable|const|constexpr|inline|extern|unsigned|signed|long|short)\s+)*([A-Za-z_][\w:<>.,\[\]\*&?]*)\s+([A-Za-z_]\w*)\s*(?:\[[^\]]*\])?\s*(?:=[^;]*)?;\s*$/;
+  const skipKw = new Set(["if", "for", "while", "switch", "catch", "return", "new", "throw", "else", "sizeof", "synchronized", "package", "import", "using", "typedef", "friend", "namespace", "break", "continue", "case", "default", "delete", "goto"]);
 
   const classStack = []; // [{ key, braceDepth, inInterface, cppAccess }]
   let braceDepth = 0;
@@ -6395,6 +6396,33 @@ function vscodeExtractClassStructure(text, lang) {
               depth: memberDepth,
               ownerKey,
             });
+          }
+        } else if (topCls && braceDepth === topCls.braceDepth && stripped.endsWith(";") && !stripped.startsWith("#")) {
+          // Class member field / variable (Java & C++): e.g. `private final int mNumber = 0;` or `std::mutex mLock;`
+          const beforeEq = stripped.split("=")[0];
+          if (!beforeEq.includes("(") && !beforeEq.includes("{")) {
+            const fm = stripped.match(fieldJavaCppRe);
+            if (fm && !skipKw.has(fm[2]) && !skipKw.has(fm[3])) {
+              let vis = (fm[1] || "").trim();
+              if (!vis) {
+                if (l === "cpp" || l === "c") vis = topCls.cppAccess || "private";
+                else if (topCls.inInterface) vis = "public";
+                else vis = "package";
+              }
+              const fType = fm[2].trim();
+              const fName = fm[3].trim();
+              const shortType = fType.length > 22 ? `${fType.slice(0, 20)}…` : fType;
+              items.push({
+                kind: "field",
+                isClass: false,
+                vis,
+                label: `${fName}: ${shortType}`,
+                line: i + 1,
+                col: ln.indexOf(fName) + 1,
+                depth: memberDepth,
+                ownerKey,
+              });
+            }
           }
         }
       }
@@ -6492,10 +6520,14 @@ function vscodeRenderStructurePanel() {
           <span class="vscode-struct-ln mono">:${it.line}</span>
         </div>`;
     }
-    const icon = it.vis === "public" ? "🟢" : (it.vis === "protected" ? "🟡" : "🔒");
-    const shortName = String(it.label || "").split("(")[0].trim();
+    const isField = it.kind === "field";
+    const icon = isField
+      ? (it.vis === "public" ? "🔹" : (it.vis === "protected" ? "🔸" : "▫️"))
+      : (it.vis === "public" ? "🟢" : (it.vis === "protected" ? "🟡" : "🔒"));
+    const shortName = String(it.label || "").split(/[(:]/)[0].trim();
+    const kindLbl = isField ? `Field (${it.vis})` : it.vis;
     return `
-      <div class="vscode-struct-item is-member" data-idx="${idx}" style="padding-left:${padLeft + 10}px;" title="${vscodeEscapeHtml(it.vis)} · Line ${it.line}: ${vscodeEscapeHtml(it.label)}">
+      <div class="vscode-struct-item is-member${isField ? " is-field" : ""}" data-idx="${idx}" style="padding-left:${padLeft + 10}px;" title="${vscodeEscapeHtml(kindLbl)} · Line ${it.line}: ${vscodeEscapeHtml(it.label)}">
         <span class="vscode-struct-name mono">${icon} ${vscodeEscapeHtml(it.label)}</span>
         <button type="button" class="btn btn-xs ghost vscode-struct-graph-btn" data-sym="${vscodeEscapeHtml(shortName)}" style="padding:0 4px;font-size:10px;" title="Tra Code Graph (Callers / Callees)">🕸️</button>
         <span class="vscode-struct-ln mono">:${it.line}</span>

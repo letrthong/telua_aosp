@@ -91,6 +91,7 @@ _BGE_POOL_LOCK = threading.Lock()
 _BGE_POOL_KEY: str = ""
 _BGE_POOL_MAX: int = 1
 _BGE_POOL_CREATED: int = 0
+_BGE_POOL_GEN: int = 0
 _BGE_POOL_Q: "queue.LifoQueue" = queue.LifoQueue()
 _SYNC_RAM_BUDGET_GB: Optional[float] = None
 _ACTIVE_SYNC_PROFILE: Optional[dict] = None
@@ -272,9 +273,10 @@ def _linux_malloc_trim() -> None:
 
 def release_sync_bge_sessions() -> int:
     """Destroy all pooled sync bge-m3 ONNX sessions after sync completes and trim OS heap."""
-    global _BGE_POOL_CREATED, _BGE_POOL_KEY, _ACTIVE_SYNC_PROFILE
+    global _BGE_POOL_CREATED, _BGE_POOL_KEY, _BGE_POOL_GEN, _ACTIVE_SYNC_PROFILE
     freed = 0
     with _BGE_POOL_LOCK:
+        _BGE_POOL_GEN += 1
         while True:
             try:
                 _BGE_POOL_Q.get_nowait()
@@ -371,14 +373,17 @@ def _acquire_bge_m3_session():
 
     if is_sync_worker and max_sess > 1:
         # Try borrowing an idle pooled session first (non-blocking)
+        with _BGE_POOL_LOCK:
+            gen_now = _BGE_POOL_GEN
         try:
             pair = _BGE_POOL_Q.get_nowait()
-            return pair, True
+            return pair, True, gen_now
         except queue.Empty:
             pass
         # Create a new pooled session only if under the strict RAM cap
         create_new = False
         with _BGE_POOL_LOCK:
+            gen_now = _BGE_POOL_GEN
             if _BGE_POOL_KEY != cache_key:
                 _BGE_POOL_KEY = cache_key
                 _BGE_POOL_CREATED = 0
@@ -389,10 +394,11 @@ def _acquire_bge_m3_session():
         if create_new:
             try:
                 pair = _create_bge_m3_session(model_p, tok_p, dedicated_worker=True)
-                return pair, True
+                return pair, True, gen_now
             except Exception:
                 with _BGE_POOL_LOCK:
-                    _BGE_POOL_CREATED = max(0, _BGE_POOL_CREATED - 1)
+                    if _BGE_POOL_GEN == gen_now:
+                        _BGE_POOL_CREATED = max(0, _BGE_POOL_CREATED - 1)
                 raise
         # Pool at cap: wait cleanly for the next free session (poll briefly so Cancel unblocks immediately)
         while True:
@@ -400,22 +406,34 @@ def _acquire_bge_m3_session():
                 raise RuntimeError("Sync embedding cancelled")
             try:
                 pair = _BGE_POOL_Q.get(timeout=0.4)
-                return pair, True
+                with _BGE_POOL_LOCK:
+                    gen_now = _BGE_POOL_GEN
+                return pair, True, gen_now
             except queue.Empty:
                 continue
 
     with _EMBED_LOCK:
         cached = _ONNX_BGE_CACHE.get(cache_key)
         if cached is not None:
-            return cached, False
+            return cached, False, 0
         pair = _create_bge_m3_session(model_p, tok_p, dedicated_worker=False)
         _ONNX_BGE_CACHE[cache_key] = pair
-        return pair, False
+        return pair, False, 0
+
+
+def _release_bge_m3_session(pair, pool_gen: int) -> None:
+    """Return a pooled session ONLY if the pool generation has not been cleared (e.g. by cancel)."""
+    with _BGE_POOL_LOCK:
+        if pool_gen == _BGE_POOL_GEN and _BGE_POOL_KEY:
+            _BGE_POOL_Q.put(pair)
+            return
+    # Stale session from a cancelled/reset pool — drop reference so GC frees its RAM.
+    del pair
 
 
 def _load_local_bge_m3():
     """Backward-compatible helper returning a shared bge-m3 ONNX session."""
-    pair, _pooled = _acquire_bge_m3_session()
+    pair, _pooled, _gen = _acquire_bge_m3_session()
     return pair
 
 
@@ -429,7 +447,7 @@ def embed_texts_local_bge_m3(texts: List[str]) -> List[List[float]]:
 
     if not texts:
         return []
-    pair, is_pooled = _acquire_bge_m3_session()
+    pair, is_pooled, pool_gen = _acquire_bge_m3_session()
     sess, tok, input_names = pair
     try:
         n = len(texts)
@@ -501,7 +519,7 @@ def embed_texts_local_bge_m3(texts: List[str]) -> List[List[float]]:
         return [v if v is not None else [] for v in out_vecs]
     finally:
         if is_pooled:
-            _BGE_POOL_Q.put(pair)
+            _release_bge_m3_session(pair, pool_gen)
 
 
 def embed_texts_ollama(

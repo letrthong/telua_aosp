@@ -136,6 +136,125 @@ class TestChromaAutoRecover(unittest.TestCase):
             self.assertTrue((shard_dir / "chroma.sqlite3").is_file())
             self.assertEqual(store.consume_recovered_shards(), set())
 
+    def test_chroma_delete_by_source_propagates_shard_errors(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = ChromaVectorDB(base_dir=Path(tmp))
+            shard_dir = store.shards_dir / "aosp_aaos__shared"
+            shard_dir.mkdir(parents=True, exist_ok=True)
+            (shard_dir / "chroma.sqlite3").write_bytes(b"db")
+
+            with mock.patch.object(store, "_open_collection", side_effect=RuntimeError("locked")):
+                with self.assertRaises(RuntimeError) as ctx:
+                    store.delete_by_source("src1", project="aosp_aaos", aosp_version="")
+            self.assertIn("aosp_aaos__shared", str(ctx.exception))
+
+    def test_weaviate_batch_upsert_detects_per_object_errors_on_http_200(self):
+        from web.ai.db.weaviate.store import WeaviateVectorDB
+
+        wdb = WeaviateVectorDB(config={"url": "http://localhost:8080"})
+        with mock.patch.object(wdb, "_ensure_tenant"), \
+             mock.patch.object(
+                 wdb,
+                 "_request",
+                 return_value=(
+                     200,
+                     [
+                         {
+                             "id": "u1",
+                             "result": {
+                                 "status": "FAILED",
+                                 "errors": {"error": [{"message": "vector dimension mismatch"}]},
+                             },
+                         }
+                     ],
+                 ),
+             ):
+            with self.assertRaises(RuntimeError) as ctx:
+                wdb.upsert(
+                    ids=["d1"],
+                    documents=["hello"],
+                    metadatas=[{"source_id": "s1"}],
+                    project="aosp_aaos",
+                    aosp_version="shared",
+                    embeddings=[[0.1, 0.2]],
+                )
+            self.assertIn("vector dimension mismatch", str(ctx.exception))
+
+    def test_weaviate_query_records_graphql_errors_as_warnings(self):
+        from web.ai.db.weaviate.store import WeaviateVectorDB
+
+        wdb = WeaviateVectorDB(config={"url": "http://localhost:8080"})
+        with mock.patch.object(wdb, "_matching_tenants", return_value=["aosp_aaos__shared"]), \
+             mock.patch.object(
+                 wdb,
+                 "_request",
+                 return_value=(200, {"data": {"Get": {}}, "errors": [{"message": "tenant inactive"}]}),
+             ):
+            hits, queried = wdb.query("audio", project="aosp_aaos", aosp_version="shared")
+        self.assertEqual(hits, [])
+        self.assertEqual(queried, [])
+        warnings = wdb.get_last_query_warnings()
+        self.assertTrue(any("tenant inactive" in w for w in warnings))
+
+    def test_weaviate_delete_by_source_raises_on_failed_objects(self):
+        from web.ai.db.weaviate.store import WeaviateVectorDB
+
+        wdb = WeaviateVectorDB(config={"url": "http://localhost:8080"})
+        with mock.patch.object(wdb, "_matching_tenants", return_value=["aosp_aaos__shared"]), \
+             mock.patch.object(
+                 wdb,
+                 "_request",
+                 return_value=(200, {"results": {"successful": 2, "failed": 1}}),
+             ):
+            with self.assertRaises(RuntimeError) as ctx:
+                wdb.delete_by_source("src1", project="aosp_aaos", aosp_version="shared")
+        self.assertIn("1 object(s) failed", str(ctx.exception))
+
+    def test_purge_removed_sources_keeps_hashes_when_delete_fails(self):
+        from web.ai.mcp import disk_and_purge
+
+        saved_hashes = {"skill_bad_src_1": {"hash": "aaa"}, "skill_ok_src_1": {"hash": "bbb"}}
+        written = {}
+
+        class _FakeVDB:
+            backend_name = "chroma"
+
+            def is_available(self):
+                return True, ""
+
+            def delete_by_source(self, source_id, **kwargs):
+                if source_id == "bad_src":
+                    raise RuntimeError("shard corrupted")
+                return 3
+
+            def status(self, **kwargs):
+                return {"shards": []}
+
+        def _fake_save(h, backend=None):
+            written.clear()
+            written.update(h)
+
+        fake_ms = mock.MagicMock()
+        fake_ms._load_skill_hashes.return_value = dict(saved_hashes)
+        fake_ms._save_skill_hashes.side_effect = _fake_save
+        fake_ms._log = mock.MagicMock()
+
+        with mock.patch.object(disk_and_purge, "_mcp_facade", return_value=fake_ms), \
+             mock.patch("web.ai.db.get_vector_db", return_value=_FakeVDB()):
+            res = disk_and_purge.purge_removed_sources(
+                [
+                    {"id": "bad_src", "project": "aosp_aaos", "aosp_version": "shared"},
+                    {"id": "ok_src", "project": "aosp_aaos", "aosp_version": "shared"},
+                ]
+            )
+        self.assertEqual(res["deleted_docs"], 3)
+        self.assertEqual(res["purged_hashes"], 1)
+        self.assertEqual(len(res["failed_sources"]), 1)
+        self.assertEqual(res["failed_sources"][0]["source_id"], "bad_src")
+        # bad_src hash was preserved (not orphaned); ok_src hash was purged
+        self.assertIn("skill_bad_src_1", written)
+        self.assertNotIn("skill_ok_src_1", written)
+
 
 if __name__ == "__main__":
     unittest.main()

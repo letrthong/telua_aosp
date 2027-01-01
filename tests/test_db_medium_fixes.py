@@ -1,0 +1,112 @@
+#!/usr/bin/env python3
+"""Unit tests for medium-priority DB stability fixes:
+1. Atomic config read-merge-write in web/ai/db/__init__.py
+2. ONNX session pool generation guard after cancel in web/ai/db/embeddings.py
+3. BM25 snapshot loading outside query lock in web/ai/db/bm25_index.py
+4. Code Graph strict version filtering (no silent cross-version fallback) & max_files truncation warning
+"""
+
+import json
+import tempfile
+import unittest
+from pathlib import Path
+from unittest import mock
+
+from web.ai import db as vdb_pkg
+from web.ai.db import bm25_index, code_graph as cg, embeddings
+
+
+class TestDBMediumFixes(unittest.TestCase):
+    def test_atomic_config_save_preserves_other_sections_and_leaves_no_tmp(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            cfg_file = Path(tmp) / "ai_vectordb.json"
+            with mock.patch.object(vdb_pkg, "_vectordb_cfg_file", return_value=cfg_file):
+                ok, _, _ = vdb_pkg.save_reranker_config({"enabled": True, "mode": "heuristic", "pool_multiplier": 4})
+                self.assertTrue(ok)
+                self.assertTrue(cfg_file.is_file())
+                # No leftover temp files
+                leftovers = [p for p in Path(tmp).iterdir() if ".tmp." in p.name]
+                self.assertEqual(leftovers, [])
+
+                loaded = json.loads(cfg_file.read_text(encoding="utf-8"))
+                self.assertTrue(loaded["reranker"]["enabled"])
+                self.assertEqual(loaded["reranker"]["pool_multiplier"], 4)
+
+    def test_onnx_pool_drops_stale_session_after_release(self):
+        with embeddings._BGE_POOL_LOCK:
+            embeddings._BGE_POOL_KEY = "fake-model"
+            embeddings._BGE_POOL_CREATED = 1
+            gen_before = embeddings._BGE_POOL_GEN
+
+        # Simulate cancel/release clearing the pool while a worker was mid-batch
+        embeddings.release_sync_bge_sessions()
+
+        # Worker tries to return its stale session from gen_before -> must be dropped, NOT re-queued
+        stale_pair = ("stale-sess", "stale-tok", ["input_ids"])
+        embeddings._release_bge_m3_session(stale_pair, gen_before)
+        self.assertTrue(embeddings._BGE_POOL_Q.empty())
+
+    def test_bm25_load_from_disk_does_not_hold_query_lock(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            idx = bm25_index.ShardBM25Index(Path(tmp), "test_shard")
+            idx.bm25_dir.mkdir(parents=True, exist_ok=True)
+            payload = {
+                "count": 1,
+                "engine": "pure_bm25",
+                "ids": ["d1"],
+                "docs": ["CarAudioService setGroupVolume"],
+                "metas": [{"source_id": "s1"}],
+            }
+            idx.meta_file.write_text(json.dumps(payload), encoding="utf-8")
+
+            lock_held_during_read = []
+            orig_read = idx._read_snapshot_from_disk_off_lock
+
+            def spy_read(expected_count):
+                # If self._lock were held, acquiring it non-blocking would fail (False)
+                acquired = idx._lock.acquire(blocking=False)
+                lock_held_during_read.append(not acquired)
+                if acquired:
+                    idx._lock.release()
+                return orig_read(expected_count)
+
+            with mock.patch.object(idx, "_read_snapshot_from_disk_off_lock", side_effect=spy_read):
+                ok = idx._try_load_from_disk(1)
+            self.assertTrue(ok)
+            self.assertEqual(lock_held_during_read, [False])
+
+    def test_code_graph_max_files_limit_sets_truncated_and_warning(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            src = Path(tmp) / "src"
+            src.mkdir()
+            for i in range(4):
+                (src / f"Mod{i}.java").write_text(f"public class Mod{i} {{ void run{i}() {{}} }}\n", encoding="utf-8")
+            dbp = Path(tmp) / "shards" / "aosp_aaos__a15" / "code_graph.db"
+            res = cg.index_directory_to_code_graph(src, dbp, max_files=2)
+            self.assertTrue(res["ok"])
+            self.assertEqual(res["indexed"], 2)
+            self.assertTrue(res["truncated"])
+            self.assertIn("max_files limit (2)", res.get("warning", ""))
+
+    def test_code_graph_does_not_silently_fallback_to_wrong_aosp_version(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            base = Path(tmp)
+            src = base / "src"
+            src.mkdir()
+            (src / "AudioV14.java").write_text("public class AudioV14 { void boot14() {} }\n", encoding="utf-8")
+            db14 = base / "shards" / "aosp_aaos__a14" / "code_graph.db"
+            cg.index_directory_to_code_graph(src, db14)
+
+            # Requesting a15 must NOT silently return a14 symbols!
+            q15 = cg.query_code_graph("AudioV14", project="aosp_aaos", aosp_version="a15", base_dir=base)
+            self.assertTrue(q15["ok"])
+            self.assertEqual(q15["definitions"], [])
+            self.assertEqual(q15["shards_searched"], [])
+
+            # Requesting a14 finds it cleanly
+            q14 = cg.query_code_graph("AudioV14", project="aosp_aaos", aosp_version="a14", base_dir=base)
+            self.assertTrue(any(d["kind"] == "class" and d["name"] == "AudioV14" for d in q14["definitions"]))
+
+
+if __name__ == "__main__":
+    unittest.main()
