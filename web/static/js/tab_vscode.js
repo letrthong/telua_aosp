@@ -7255,25 +7255,53 @@ function _renderVscodeCodeGraphTree(res) {
       const lines = ["flowchart LR"];
       const seenEdge = new Set();
       const definedNodes = new Set();
+      const connectedNodes = new Set();
       const nodeDecl = (id, label) => {
         if (definedNodes.has(id)) return id;
         definedNodes.add(id);
         return `${id}["${escLbl(label)}"]`;
       };
+      // Resolve unqualified local calls (e.g. clampGain -> VehicleAudioHal.clampGain) so hop-1 connects to hop-2
+      const qualifyLocal = (srcLabel, dstLabel) => {
+        const dst = String(dstLabel || "").trim();
+        if (!dst || dst.includes(".") || dst.includes("::") || !/^[a-z_]/.test(dst)) return dst;
+        const src = String(srcLabel || "").trim();
+        const srcClean = src.includes("::") ? src.split("::").pop() : src;
+        const owner = srcClean.includes(".") ? srcClean.split(".")[0] : "";
+        return (owner && /^[A-Z]/.test(owner)) ? `${owner}.${dst}` : dst;
+      };
       const addEdge = (srcLabel, arrow, dstLabel) => {
+        const dstResolved = qualifyLocal(srcLabel, dstLabel);
         const sId = cleanId(srcLabel);
-        const dId = cleanId(dstLabel);
+        const dId = cleanId(dstResolved);
         if (sId === dId) return;
         const eKey = `${sId}|${arrow}|${dId}`;
         if (seenEdge.has(eKey)) return;
         seenEdge.add(eKey);
-        lines.push(`    ${nodeDecl(sId, srcLabel)} ${arrow} ${nodeDecl(dId, dstLabel)}`);
+        connectedNodes.add(sId);
+        connectedNodes.add(dId);
+        lines.push(`    ${nodeDecl(sId, srcLabel)} ${arrow} ${nodeDecl(dId, dstResolved)}`);
       };
       const rootId = cleanId(res.symbol);
       lines.push(`    ${nodeDecl(rootId, `🔷 ${res.symbol}`)}`);
       callers.slice(0, 15).forEach((c) => addEdge(c.caller, "-->|CALLS|", c.callee));
       callees.slice(0, 15).forEach((c) => addEdge(c.caller, "-->|CALLS|", c.callee));
       impls.slice(0, 10).forEach((m) => addEdge(m.sub, `-.->|${m.kind}|`, m.base));
+      typeUsages.slice(0, 10).forEach((t) => addEdge(t.sub || t.owner || res.symbol, "-.->|USES_TYPE|", t.base || t.type || t.dst));
+      // Link root class box to its member methods in the graph so it doesn't float disconnected
+      if (!connectedNodes.has(rootId)) {
+        const rootPrefix = `${res.symbol}.`;
+        const seenEntry = new Set();
+        [...callers.slice(0, 15), ...callees.slice(0, 15)].forEach((c) => {
+          [c.caller, c.callee].forEach((sym) => {
+            const s = String(sym || "");
+            if (s.startsWith(rootPrefix) && !seenEntry.has(s)) {
+              seenEntry.add(s);
+              addEdge(res.symbol, "-.->|member|", s);
+            }
+          });
+        });
+      }
       mmdSrc = [{ title: "", src: lines.join("\n") }];
     }
 
