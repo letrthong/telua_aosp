@@ -306,5 +306,98 @@ class TestDocsBackendAPIs(unittest.TestCase):
             self.assertFalse((docs_dir / "review").exists())
 
 
+class TestVisualCodeOnFixtures(unittest.TestCase):
+    """Section 4 tests from tests/code/VISUAL_CODE_DESIGN.md run against tests/code Java & C++ fixtures."""
+
+    def setUp(self):
+        self.samples_root = REPO_ROOT / "tests" / "code"
+        self.app = Flask(__name__)
+        self.app.register_blueprint(telua_web_code.code_bp)
+        self.client = self.app.test_client()
+
+    def _mock_resolve(self, root_id, rel):
+        return self.samples_root, (self.samples_root / rel) if rel else self.samples_root, ""
+
+    def test_definition_of_setGroupVolume_excludes_call_sites(self):
+        with patch.object(telua_web_code, "_resolve_safe_path", side_effect=self._mock_resolve), \
+             patch.object(telua_web_code, "_bm25_search_for_vscode", return_value=[]):
+            r = self.client.get(
+                "/api/code/definition?root=samples&symbol=setGroupVolume&current_path=java/CarVolumeService.java&lang=java"
+            )
+            self.assertEqual(r.status_code, 200)
+            matches = [m for m in r.get_json()["matches"] if m["path"] == "java/CarVolumeService.java"]
+            self.assertEqual([m["line"] for m in matches], [26, 30])
+            self.assertTrue(all(m["kind"] == "method" for m in matches))
+
+    def test_definition_finds_fields_and_constants(self):
+        with patch.object(telua_web_code, "_resolve_safe_path", side_effect=self._mock_resolve), \
+             patch.object(telua_web_code, "_bm25_search_for_vscode", return_value=[]):
+            cases = [
+                ("DEFAULT_ZONE_ID", "java/CarVolumeService.java", "java"),
+                ("mNumber", "java/CarVolumeService.java", "java"),
+                ("kMaxGainDb", "cpp/VehicleAudioHal.cpp", "cpp"),
+            ]
+            for sym, expected_path, lang in cases:
+                r = self.client.get(
+                    f"/api/code/definition?root=samples&symbol={sym}&current_path={expected_path}&lang={lang}"
+                )
+                self.assertEqual(r.status_code, 200)
+                matches = [m for m in r.get_json()["matches"] if m["path"] == expected_path]
+                self.assertEqual(len(matches), 1, f"Expected 1 definition for {sym}, got {matches}")
+                self.assertEqual(matches[0]["kind"], "field")
+
+    def test_symbols_skip_comments_and_cpp_local_vars_and_keep_overloads(self):
+        java_src = (self.samples_root / "java" / "ICarVolumeCallback.java").read_text(encoding="utf-8")
+        java_syms = telua_web_code._extract_symbols_from_text(java_src, "java", "ICarVolumeCallback.java")
+        self.assertFalse(
+            any(s["label"] == "for" for s in java_syms),
+            f"Comment text 'interface for testing' leaked fake class 'for': {java_syms}",
+        )
+
+        cpp_src = (self.samples_root / "cpp" / "VehicleAudioHal.cpp").read_text(encoding="utf-8")
+        cpp_syms = telua_web_code._extract_symbols_from_text(cpp_src, "cpp", "VehicleAudioHal.cpp")
+        self.assertFalse(
+            any(s["label"] == "guard" for s in cpp_syms),
+            f"Local std::lock_guard leaked fake function 'guard': {cpp_syms}",
+        )
+        apply_entries = [s for s in cpp_syms if s["label"] == "applyGain"]
+        self.assertEqual(len(apply_entries), 2, f"Expected 2 applyGain overloads, got {apply_entries}")
+
+    def test_definition_no_bm25_flag_skips_bm25_fallback(self):
+        with patch.object(telua_web_code, "_resolve_safe_path", side_effect=self._mock_resolve), \
+             patch.object(telua_web_code, "_bm25_search_for_vscode", return_value=[]) as m_bm25:
+            r = self.client.get(
+                "/api/code/definition?root=samples&symbol=NonExistentSymbolXYZ&lang=java&no_bm25=1"
+            )
+            self.assertEqual(r.status_code, 200)
+            self.assertEqual(r.get_json()["matches"], [])
+            m_bm25.assert_not_called()
+
+    def test_save_preserves_file_mode(self):
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            script = root / "run.sh"
+            script.write_text("#!/bin/sh\necho hi\n", encoding="utf-8")
+            os.chmod(script, 0o755)
+            before_mode = script.stat().st_mode
+
+            with patch.object(
+                telua_web_code,
+                "_resolve_safe_path",
+                side_effect=lambda r, rel: (root, root / rel, ""),
+            ), patch.object(telua_web_code.shutil, "copymode", wraps=telua_web_code.shutil.copymode) as m_copy:
+                r = self.client.post("/api/code/file", json={
+                    "root": "test",
+                    "path": "run.sh",
+                    "content": "#!/bin/sh\necho updated\n",
+                })
+                self.assertEqual(r.status_code, 200)
+                m_copy.assert_called_once()
+                if os.name != "nt":
+                    self.assertEqual(script.stat().st_mode & 0o777, 0o755)
+                else:
+                    self.assertEqual(script.stat().st_mode, before_mode)
+
+
 if __name__ == "__main__":
     unittest.main()

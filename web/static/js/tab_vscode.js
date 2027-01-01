@@ -2444,6 +2444,10 @@ function vscodeSaveSession() {
     const payload = {
       activeRoot: vscodeState.activeRoot || "",
       activeFile: activeTab ? { root: activeTab.root, path: activeTab.path } : null,
+      openFiles: (vscodeState.openTabs || [])
+        .filter((t) => t.root && t.path)
+        .map((t) => ({ root: t.root, path: t.path }))
+        .slice(0, 20),
       expandedDirs: Array.from(vscodeState.expandedDirs).slice(0, 20),
     };
     localStorage.setItem(VSCODE_SESSION_KEY, JSON.stringify(payload));
@@ -2499,6 +2503,12 @@ async function vscodeLoadInfo(keepRoot = "") {
       for (const d of sortedDirs) {
         vscodeState.expandedDirs.add(d);
         await vscodeLoadDir(d);
+      }
+      const openList = Array.isArray(saved.openFiles) ? saved.openFiles : [];
+      for (const f of openList) {
+        if (f && f.root === targetRoot && f.path) {
+          await vscodeOpenFile(targetRoot, f.path);
+        }
       }
       if (saved.activeFile && saved.activeFile.root === targetRoot && saved.activeFile.path) {
         await vscodeOpenFile(targetRoot, saved.activeFile.path);
@@ -4771,12 +4781,13 @@ function vscodeHandleEditorHoverMove(ta, e) {
         _vscodeRenderHoverCard(ta, evSnap, localInfo);
       }
 
-      // 2. Backend exact definition + cross-module BM25s (dedicated vscode thread pool)
+      // 2. Backend exact definition (skip BM25 on hover to keep hover lightweight)
       const qs = new URLSearchParams({
         root: tab.root,
         symbol: word,
         current_path: tab.path,
         lang: tab.lang || "",
+        no_bm25: "1",
       });
       const data = await api(`/api/code/definition?${qs.toString()}`);
       if (_vscodeHoverState.lastKey !== cacheKey) return;
@@ -4805,6 +4816,13 @@ function vscodeHandleEditorHoverMove(ta, e) {
           signature: foundLocal.detail,
           source: foundLocal.source || "local",
         });
+      } else {
+        // Cache negative result so hovering the same unknown identifier doesn't rescan
+        _vscodeHoverState.cache.set(cacheKey, null);
+        if (_vscodeHoverState.cache.size > 120) {
+          const fk = _vscodeHoverState.cache.keys().next().value;
+          if (fk) _vscodeHoverState.cache.delete(fk);
+        }
       }
     } catch { /* silent hover */ }
   }, 130);
@@ -5270,10 +5288,15 @@ async function vscodeFindAllReferences(explicitSymbol = "") {
     const titleEl = $("#vscode-def-picker-title");
     const listEl = $("#vscode-def-picker-list");
     if (!picker || !listEl) return;
-    if (titleEl) titleEl.textContent = `🔎 References of '${symbol}' (${matches.length})`;
-    listEl.innerHTML = matches.map((m, idx) => `
+    if (titleEl) {
+      titleEl.textContent = `🔎 References of '${symbol}' (${matches.length}${data.truncated ? "+" : ""})`;
+    }
+    const truncBanner = data.truncated
+      ? `<div class="meta" style="padding:6px 12px;color:#d29922;border-bottom:1px solid var(--border);font-size:11px;">⚠️ Kết quả bị giới hạn (đã quét ${data.scanned_files || 0} file) — có thể còn tham chiếu khác.</div>`
+      : "";
+    listEl.innerHTML = truncBanner + matches.map((m, idx) => `
       <div class="vscode-def-item" data-idx="${idx}">
-        <div class="vscode-def-item-loc">${vscodeEscapeHtml(m.path)}:${m.line}</div>
+        <div class="vscode-def-item-loc">${vscodeEscapeHtml(m.path)}:${m.line}${m.cross_module ? ' <span class="badge">cross-module</span>' : ""}</div>
         <div class="vscode-def-item-sig mono">${vscodeEscapeHtml(m.preview || "")}</div>
       </div>
     `).join("");
@@ -5281,7 +5304,7 @@ async function vscodeFindAllReferences(explicitSymbol = "") {
       el.addEventListener("click", async () => {
         const m = matches[Number(el.dataset.idx)];
         picker.classList.add("hidden");
-        if (m) await vscodeJumpToLocation(tab.root, m.path, m.line, m.col || 1, true);
+        if (m) await vscodeJumpToLocation(m.root || tab.root, m.path, m.line, m.col || 1, true);
       });
     });
     picker.classList.remove("hidden");

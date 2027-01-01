@@ -564,6 +564,18 @@ def api_code_file():
                 tf.write(raw)
                 tf.flush()
                 os.fsync(tf.fileno())
+            if target.exists():
+                try:
+                    shutil.copymode(str(target), tmp_path)
+                except OSError:
+                    pass
+            elif os.name != "nt":
+                try:
+                    umask = os.umask(0)
+                    os.umask(umask)
+                    os.chmod(tmp_path, 0o666 & ~umask)
+                except OSError:
+                    pass
             os.replace(tmp_path, str(target))
             tmp_path = None
         finally:
@@ -923,13 +935,31 @@ _SOURCE_EXTS_BY_LANG = {
 _ALL_CODE_EXTS = {".java", ".kt", ".h", ".hpp", ".c", ".cc", ".cpp", ".py", ".js", ".ts", ".aidl", ".hal", ".sh"}
 
 
+def _mask_comments_and_strings(text: str, lang: str) -> str:
+    """Replace comment and string bodies with spaces while keeping newlines & offsets intact."""
+    def _blank(m: re.Match) -> str:
+        return "".join("\n" if ch == "\n" else " " for ch in m.group(0))
+
+    if lang in ("python", "bash"):
+        pat = re.compile(r'"""[\s\S]*?"""|\'\'\'[\s\S]*?\'\'\'|"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\'|#[^\n]*')
+    else:
+        pat = re.compile(r'/\*[\s\S]*?\*/|//[^\n]*|"(?:\\.|[^"\\\n])*"|\'(?:\\.|[^\'\\\n])*\'')
+    return pat.sub(_blank, text)
+
+
 def _build_def_patterns(symbol: str, lang: str) -> List[Tuple[str, re.Pattern]]:
     esc = re.escape(symbol)
     pats: List[Tuple[str, re.Pattern]] = []
     if lang in ("java", "kotlin", ""):
         pats.extend([
             ("class", re.compile(rf"\b(?:class|interface|enum|record|object)\s+{esc}\b")),
-            ("method", re.compile(rf"^\s*(?:(?:public|private|protected|static|final|synchronized|abstract|native|default|override|suspend|open|inline|internal)\s+)*(?:[\w<>\[\],.?]+\s+)?(?:fun\s+)?{esc}\s*\(")),
+            ("method", re.compile(
+                rf"^\s*(?:(?:public|private|protected|static|final|synchronized|abstract|native|default|override|suspend|open|inline|internal)\s+)+(?:fun\s+|[\w<>\[\],.?]+\s+)?{esc}\s*\("
+                rf"|^\s*(?:fun\s+|(?!return\b|new\b|throw\b|else\b|case\b|if\b|for\b|while\b|switch\b|catch\b)[A-Za-z_][\w<>\[\],.?]*\s+){esc}\s*\("
+            )),
+            ("field", re.compile(
+                rf"^\s*(?:(?:public|private|protected|static|final|volatile|transient|val|var|const)\s+)+(?:[A-Za-z_][\w<>\[\],.?]*\s+)?{esc}\s*(?:=|;)"
+            )),
         ])
     if lang in ("cpp", ""):
         pats.extend([
@@ -937,16 +967,21 @@ def _build_def_patterns(symbol: str, lang: str) -> List[Tuple[str, re.Pattern]]:
             ("macro", re.compile(rf"^\s*#\s*define\s+{esc}\b")),
             ("type", re.compile(rf"\b(?:typedef\b[^;]*\b{esc}\s*;|using\s+{esc}\s*=)")),
             ("function", re.compile(rf"^\s*(?:template\s*<[^>]*>\s*)?(?:(?:virtual|static|inline|explicit|constexpr|extern|friend|const)\s+)*(?:[\w:*&<>]+\s+)+(?:[\w:]+::)?{esc}\s*\(")),
+            ("field", re.compile(
+                rf"^\s*(?:(?:static|const|constexpr|mutable|extern|inline)\s+)*(?!return\b|new\b|delete\b|throw\b|case\b|typedef\b|using\b)[A-Za-z_][\w:*&<>]*\s+{esc}\s*(?:=|;|\[)"
+            )),
         ])
     if lang in ("python", ""):
         pats.extend([
             ("class", re.compile(rf"^\s*class\s+{esc}\b")),
             ("function", re.compile(rf"^\s*(?:async\s+)?def\s+{esc}\s*\(")),
+            ("field", re.compile(rf"^\s*{esc}\s*(?::[^=]+)?=")),
         ])
     if lang in ("javascript", ""):
         pats.extend([
             ("class", re.compile(rf"\bclass\s+{esc}\b")),
             ("function", re.compile(rf"\b(?:async\s+)?function\s+{esc}\s*\(|\b(?:const|let|var)\s+{esc}\s*=\s*(?:async\s*)?(?:\([^)]*\)|[A-Za-z_]\w*)\s*=>")),
+            ("field", re.compile(rf"^\s*(?:export\s+)?(?:const|let|var)\s+{esc}\s*=")),
         ])
     if lang in ("bash", ""):
         pats.append(("function", re.compile(rf"^\s*(?:function\s+{esc}\b|{esc}\s*\(\s*\))")))
@@ -1050,9 +1085,10 @@ def _extract_symbols_from_text(text: str, lang: str, source_name: str) -> List[d
     """Extract classes, methods (with params & owner), fields, functions, and macros for autocomplete."""
     out: List[dict] = []
     seen = set()
+    text = _mask_comments_and_strings(text, lang)
 
     def _add(label: str, kind: str, detail: str, insert_text: str, owner: str = "", sym_type: str = ""):
-        key = (owner, label, kind)
+        key = (owner, label, kind, detail[:110])
         if not label or len(label) < 2 or key in seen:
             return
         seen.add(key)
@@ -1151,6 +1187,11 @@ def _extract_symbols_from_text(text: str, lang: str, source_name: str) -> List[d
             name, params = m.group(3), m.group(4)
             if name in _cpp_skip or ret_type in _cpp_skip:
                 continue
+            # Skip indented local variable constructor-like statements inside function bodies
+            # (e.g. `    std::lock_guard<std::mutex> guard(mLock);`)
+            full_match = m.group(0)
+            if full_match.rstrip().endswith(";") and not class_spans and (full_match.startswith(" ") or full_match.startswith("\t")):
+                continue
             owner = qual_cls or _cpp_owner_at(m.start())
             clean_params = re.sub(r"\s+", " ", params).strip()
             kind = "method" if owner else "function"
@@ -1199,6 +1240,7 @@ def api_code_definition():
     symbol = (request.args.get("symbol") or "").strip()
     current_path = (request.args.get("current_path") or "").strip()
     lang = (request.args.get("lang") or "").strip().lower()
+    no_bm25 = request.args.get("no_bm25", "0") in ("1", "true", "True")
 
     if not symbol or not re.match(r"^[A-Za-z_]\w*$", symbol):
         return jsonify({"ok": False, "error": "Invalid or empty symbol.", "matches": []}), 400
@@ -1229,7 +1271,7 @@ def api_code_definition():
         if len(matches) >= 20:
             break
 
-    if len(matches) < 5:
+    if not no_bm25 and len(matches) < 5:
         seen_keys = {(m["path"], m["line"]) for m in matches}
         for bh in _bm25_search_for_vscode(symbol, limit=10, root_id=root_id, symbol_only=True):
             bkey = (bh["path"], bh["line"])
@@ -1293,7 +1335,7 @@ def api_code_symbols():
             text = raw.decode("utf-8", errors="replace")
             file_lang = detect_language(fp.name)
             for sym in _extract_symbols_from_text(text, file_lang, fp.name):
-                k = (sym.get("owner", ""), sym["label"], sym["kind"])
+                k = (sym.get("owner", ""), sym["label"], sym["kind"], sym.get("detail", ""))
                 if k not in seen:
                     seen.add(k)
                     symbols.append(sym)
@@ -1314,6 +1356,7 @@ def api_code_references():
     symbol = (request.args.get("symbol") or "").strip()
     current_path = (request.args.get("current_path") or "").strip()
     lang = (request.args.get("lang") or "").strip().lower()
+    no_bm25 = request.args.get("no_bm25", "0") in ("1", "true", "True")
     limit = _safe_int(request.args.get("limit"), 80, lo=1, hi=200)
 
     if not symbol or not re.match(r"^[A-Za-z_]\w*$", symbol):
