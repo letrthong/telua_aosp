@@ -29,13 +29,13 @@ class TestCodeGraphSamples(unittest.TestCase):
 
     def test_index_all_sample_files_cleanly(self):
         self.assertTrue(self.index_res["ok"])
-        self.assertEqual(self.index_res["indexed"], 8)
+        self.assertEqual(self.index_res["indexed"], 14)
         self.assertEqual(self.index_res["skipped"], 0)
         self.assertEqual(self.index_res.get("scan_errors", []), [])
-        self.assertGreater(self.index_res["nodes"], 50)
-        self.assertGreater(self.index_res["edges"], 50)
+        self.assertGreater(self.index_res["nodes"], 70)
+        self.assertGreater(self.index_res["edges"], 70)
 
-        # Incremental re-index must skip all 8 unchanged files
+        # Incremental re-index must skip all 14 unchanged files
         res2 = cg.index_directory_to_code_graph(
             SAMPLES_DIR,
             self.db_path,
@@ -43,7 +43,7 @@ class TestCodeGraphSamples(unittest.TestCase):
         )
         self.assertTrue(res2["ok"])
         self.assertEqual(res2["indexed"], 0)
-        self.assertEqual(res2["skipped"], 8)
+        self.assertEqual(res2["skipped"], 14)
 
     def test_java_aidl_stub_and_interface_inheritance(self):
         q_aidl = cg.query_code_graph("ICarVolumeCallback", db_path=self.db_path)
@@ -203,7 +203,7 @@ class TestCodeGraphSamples(unittest.TestCase):
                 SAMPLES_DIR, db_path, source_id="samples_sub"
             )
             self.assertTrue(r_all["ok"])
-            self.assertEqual(r_all["indexed"], 8)
+            self.assertEqual(r_all["indexed"], 14)
 
             # Re-index only cpp/ subfolder -> java/ definitions must stay intact
             r_cpp = cg.index_directory_to_code_graph(
@@ -221,6 +221,46 @@ class TestCodeGraphSamples(unittest.TestCase):
                 any(d["name"] == "CarVolumeService" for d in q_java["definitions"]),
                 "Java CarVolumeService should still exist after re-indexing cpp/ subfolder",
             )
+
+    def test_weborder_6class_inheritance_and_multihop_flow(self):
+        # 1. Inheritance: OrderApiController extends BaseController
+        q_ctrl = cg.query_code_graph("OrderApiController", db_path=self.db_path, depth=3)
+        self.assertTrue(q_ctrl["ok"])
+        self.assertTrue(
+            any(i["kind"] == "EXTENDS" and i["sub"] == "OrderApiController" and i["base"] == "BaseController"
+                for i in q_ctrl["impls"]),
+            f"Expected EXTENDS BaseController in {q_ctrl['impls']}",
+        )
+        self.assertTrue(
+            any(t["sub"] == "OrderApiController" and t["base"] == "OrderService"
+                for t in q_ctrl["type_usages"]),
+            f"Expected USES_TYPE OrderService in {q_ctrl['type_usages']}",
+        )
+        # Multi-hop callees from OrderApiController -> OrderService -> OrderValidator & OrderRepository
+        callee_targets = {c["callee"] for c in q_ctrl["callees"]}
+        for expected in ("OrderService.createOrder", "OrderValidator.validateInput",
+                         "OrderValidator.checkInventoryLimit", "OrderRepository.saveOrder"):
+            self.assertIn(expected, callee_targets, f"Expected '{expected}' in {callee_targets}")
+
+        # 2. Interface implementation: SqlOrderRepository implements OrderRepository
+        q_repo = cg.query_code_graph("OrderRepository", db_path=self.db_path, depth=2)
+        self.assertTrue(q_repo["ok"])
+        self.assertTrue(
+            any(i["kind"] == "IMPLEMENTS" and i["sub"] == "SqlOrderRepository" and i["base"] == "OrderRepository"
+                for i in q_repo["impls"]),
+            f"Expected IMPLEMENTS SqlOrderRepository in {q_repo['impls']}",
+        )
+        self.assertTrue(
+            any(t["sub"] == "OrderService" and t["base"] == "OrderRepository"
+                for t in q_repo["type_usages"]),
+            f"Expected OrderService uses OrderRepository in {q_repo['type_usages']}",
+        )
+
+        # 3. OrderService uses both OrderValidator and OrderRepository
+        q_svc = cg.query_code_graph("OrderService", db_path=self.db_path, depth=2)
+        svc_uses = {(t["sub"], t["base"]) for t in q_svc["type_usages"]}
+        self.assertIn(("OrderService", "OrderValidator"), svc_uses)
+        self.assertIn(("OrderService", "OrderRepository"), svc_uses)
 
 
 class TestCodeGraphParserConfigAndTreeSitterFallback(unittest.TestCase):

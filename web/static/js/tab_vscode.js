@@ -6019,6 +6019,7 @@ function vscodeWireFindAndPaletteEvents() {
   $("#btn-vsc-cg-query")?.addEventListener("click", () => queryVscodeCodeGraphModal(true));
   $("#btn-vsc-cg-mermaid")?.addEventListener("click", () => toggleVscodeCodeGraphMermaid());
   $("#vsc-cg-mmd-kind")?.addEventListener("change", (e) => {
+    if (_vscCgMmdRendering) return;
     const v = e.target.value;
     _vscCgMmdKind = (v === "sequence" || v === "class") ? v : "flowchart";
     _vscCgShowMermaid = true;
@@ -6924,10 +6925,42 @@ let _vscCgMmdKind = "flowchart";
 let _vscCgMmdZoom = 1.0;
 let _vscCgHistory = [];
 let _vscCgCurrentSym = "";
+let _vscCgMmdRendering = false;
+let _vscCgMmdRenderSeq = 0;
+
+function _setVscCgMmdBusy(busy, label = "Rendering Mermaid…") {
+  _vscCgMmdRendering = Boolean(busy);
+  const ctrlIds = [
+    "#btn-vsc-cg-mermaid",
+    "#vsc-cg-mmd-kind",
+    "#btn-vsc-cg-kind-seq",
+    "#btn-vsc-cg-kind-cls",
+    "#btn-vsc-cg-kind-flow",
+    "#btn-vsc-cg-query",
+    "#btn-vsc-cg-back",
+  ];
+  ctrlIds.forEach((sel) => {
+    const el = $(sel);
+    if (!el) return;
+    if (sel === "#btn-vsc-cg-back") {
+      el.disabled = busy || _vscCgHistory.length === 0;
+    } else {
+      el.disabled = Boolean(busy);
+    }
+  });
+  const mBtn = $("#btn-vsc-cg-mermaid");
+  if (mBtn) mBtn.textContent = busy ? "⏳ Rendering…" : "📊 Mermaid";
+  const ov = $("#vsc-cg-mermaid-loading");
+  if (ov) {
+    ov.style.display = busy ? "flex" : "none";
+    const txt = ov.querySelector(".vsc-cg-mmd-load-txt");
+    if (txt && label) txt.textContent = label;
+  }
+}
 
 function _updateVscCgBackBtn() {
   const b = $("#btn-vsc-cg-back");
-  if (b) b.disabled = _vscCgHistory.length === 0;
+  if (b) b.disabled = _vscCgMmdRendering || _vscCgHistory.length === 0;
 }
 
 function openVscodeCodeGraphModal(symbol = "") {
@@ -6957,6 +6990,7 @@ function backVscodeCodeGraphModal() {
 }
 
 function toggleVscodeCodeGraphMermaid() {
+  if (_vscCgMmdRendering) return;
   _vscCgShowMermaid = !_vscCgShowMermaid;
   if (_vscCgShowMermaid) {
     const v = $("#vsc-cg-mmd-kind")?.value;
@@ -6966,12 +7000,13 @@ function toggleVscodeCodeGraphMermaid() {
 }
 
 async function queryVscodeCodeGraphModal(pushHistory = true) {
+  if (_vscCgMmdRendering) return;
   const sym = ($("#vsc-cg-modal-symbol")?.value || "").trim();
   const dir = $("#vsc-cg-modal-dir")?.value || "both";
   const depth = $("#vsc-cg-modal-depth")?.value || "2";
   const body = $("#vsc-cg-modal-body");
   if (!sym) {
-    toast("Symbol Required", "Nhập tên class hoặc method để tra Code Graph.", "warn", 2500);
+    toast("Symbol Required", "Enter a class or method name to query Code Graph.", "warn", 2500);
     return;
   }
   if (pushHistory && _vscCgCurrentSym && _vscCgCurrentSym !== sym) {
@@ -6979,7 +7014,7 @@ async function queryVscodeCodeGraphModal(pushHistory = true) {
   }
   _vscCgCurrentSym = sym;
   _updateVscCgBackBtn();
-  if (body) body.innerHTML = `<div class="meta">⏳ Đang dựng cây Code Graph cho <code>${vscodeEscapeHtml(sym)}</code>…</div>`;
+  if (body) body.innerHTML = `<div class="meta">⏳ Building Code Graph for <code>${vscodeEscapeHtml(sym)}</code>…</div>`;
   try {
     const tab = vscodeGetActiveTab();
     const qs = new URLSearchParams({ symbol: sym, direction: dir, depth, file_hint: tab?.path || "" });
@@ -7310,23 +7345,26 @@ function _renderVscodeCodeGraphTree(res) {
     const initHeader = `%%{init: {'theme': 'default', 'securityLevel': 'loose', 'sequence': {'wrap': false, 'actorMargin': 32, 'useMaxWidth': false}, 'themeVariables': {'primaryTextColor': '#111111', 'lineColor': '#222222', 'textColor': '#111111'}}}%%\n`;
     const kindTitle = _vscCgMmdKind === "sequence" ? "Sequence" : (_vscCgMmdKind === "class" ? "Class Diagram" : "Flowchart");
     body.innerHTML = `<div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-bottom:8px;">
-        <span class="meta">📊 Mermaid (${kindTitle}) · <b>Chuột phải vào node</b> để <i>Go to source</i> (Ctrl+Scroll để zoom):</span>
+        <span class="meta">📊 Mermaid (${kindTitle}) · <b>Right-click a node</b> to <i>Go to source</i> (Ctrl+Scroll to zoom):</span>
         <div style="display:flex;align-items:center;gap:4px;flex-wrap:wrap;">
           <button type="button" class="btn btn-xs${_vscCgMmdKind === "sequence" ? " primary" : ""}" id="btn-vsc-cg-kind-seq" title="Sequence Diagram">🔀 Sequence</button>
           <button type="button" class="btn btn-xs${_vscCgMmdKind === "class" ? " primary" : ""}" id="btn-vsc-cg-kind-cls" title="Class Diagram">🏛️ Class</button>
           <button type="button" class="btn btn-xs${_vscCgMmdKind === "flowchart" ? " primary" : ""}" id="btn-vsc-cg-kind-flow" title="Flowchart">📊 Flow</button>
           <span style="width:1px;height:14px;background:var(--border);margin:0 2px;"></span>
-          <button type="button" class="btn btn-xs" id="btn-vsc-cg-zoom-out" title="Thu nhỏ (Zoom Out)">➖</button>
+          <button type="button" class="btn btn-xs" id="btn-vsc-cg-zoom-out" title="Zoom Out">➖</button>
           <span id="vsc-cg-zoom-lbl" class="mono meta" style="min-width:44px;text-align:center;font-size:11px;">${Math.round(_vscCgMmdZoom * 100)}%</span>
-          <button type="button" class="btn btn-xs" id="btn-vsc-cg-zoom-in" title="Phóng to (Zoom In)">➕</button>
-          <button type="button" class="btn btn-xs ghost" id="btn-vsc-cg-zoom-reset" title="Đặt lại 100%">100%</button>
+          <button type="button" class="btn btn-xs" id="btn-vsc-cg-zoom-in" title="Zoom In">➕</button>
+          <button type="button" class="btn btn-xs ghost" id="btn-vsc-cg-zoom-reset" title="Reset Zoom (100%)">100%</button>
         </div>
       </div>
-      <div id="vsc-cg-mermaid-wrap" style="overflow:auto;min-height:64vh;max-height:78vh;background:#ffffff;color:#111111;border:1px solid var(--border);border-radius:8px;padding:14px;">
+      <div id="vsc-cg-mermaid-wrap" style="position:relative;overflow:auto;min-height:64vh;max-height:78vh;background:#ffffff;color:#111111;border:1px solid var(--border);border-radius:8px;padding:14px;">
+        <div id="vsc-cg-mermaid-loading" style="position:absolute;inset:0;z-index:5;display:none;align-items:center;justify-content:center;background:rgba(255,255,255,0.88);color:#111111;font-size:13px;font-weight:600;gap:8px;backdrop-filter:blur(1px);">
+          <span class="vsc-cg-mmd-load-txt">⏳ Rendering Mermaid (${kindTitle})…</span>
+        </div>
         <div id="vsc-cg-mermaid-render" style="transform-origin:top left;display:inline-block;min-width:100%;"></div>
       </div>
       <details style="margin-top:8px;">
-        <summary class="meta" style="cursor:pointer;font-size:11px;">📝 Mermaid Source (click để xem/copy)</summary>
+        <summary class="meta" style="cursor:pointer;font-size:11px;">📝 Mermaid Source (click to view/copy)</summary>
         <pre class="mono" style="margin-top:6px;padding:10px 12px;background:#ffffff;color:#111111;border:1px solid var(--border);border-radius:6px;font-size:11px;white-space:pre-wrap;">${vscodeEscapeHtml(mmdCombinedText)}</pre>
       </details>`;
 
@@ -7338,6 +7376,7 @@ function _renderVscodeCodeGraphTree(res) {
       if (lbl) lbl.textContent = `${Math.round(_vscCgMmdZoom * 100)}%`;
     };
     const _setKind = (k) => {
+      if (_vscCgMmdRendering) return;
       _vscCgMmdKind = k;
       const sel = $("#vsc-cg-mmd-kind");
       if (sel) sel.value = k;
@@ -7356,51 +7395,64 @@ function _renderVscodeCodeGraphTree(res) {
     }, { passive: false });
 
     if (window.mermaid?.render) {
+      const mySeq = ++_vscCgMmdRenderSeq;
+      _setVscCgMmdBusy(true, `⏳ Rendering Mermaid (${kindTitle})…`);
       (async () => {
-        const el = $("#vsc-cg-mermaid-render");
-        if (!el) return;
-        el.innerHTML = "";
-        const baseTs = Date.now();
-        for (let bi = 0; bi < mmdBlocks.length; bi++) {
-          const blk = mmdBlocks[bi];
-          const secDiv = document.createElement("div");
-          secDiv.style.cssText = bi > 0 ? "margin-top:16px;padding-top:14px;border-top:1px dashed #d0d7de;" : "";
-          if (blk.title) {
-            const h = document.createElement("div");
-            h.style.cssText = "font-weight:700;font-size:12.5px;color:#111111;margin-bottom:6px;";
-            h.textContent = blk.title;
-            secDiv.appendChild(h);
+        try {
+          // Yield 1 frame so the browser paints the loading overlay & disabled buttons before heavy SVG layout
+          await new Promise((r) => requestAnimationFrame(r));
+          const el = $("#vsc-cg-mermaid-render");
+          if (!el || mySeq !== _vscCgMmdRenderSeq) return;
+          el.innerHTML = "";
+          const baseTs = Date.now();
+          for (let bi = 0; bi < mmdBlocks.length; bi++) {
+            if (mySeq !== _vscCgMmdRenderSeq) return;
+            const blk = mmdBlocks[bi];
+            const secDiv = document.createElement("div");
+            secDiv.style.cssText = bi > 0 ? "margin-top:16px;padding-top:14px;border-top:1px dashed #d0d7de;" : "";
+            if (blk.title) {
+              const h = document.createElement("div");
+              h.style.cssText = "font-weight:700;font-size:12.5px;color:#111111;margin-bottom:6px;";
+              h.textContent = blk.title;
+              secDiv.appendChild(h);
+            }
+            const svgWrap = document.createElement("div");
+            secDiv.appendChild(svgWrap);
+            el.appendChild(secDiv);
+            try {
+              const { svg } = await window.mermaid.render(`cg_mmd_${baseTs}_${bi}`, initHeader + blk.src);
+              if (mySeq !== _vscCgMmdRenderSeq) return;
+              svgWrap.innerHTML = svg;
+            } catch (err) {
+              svgWrap.innerHTML = `<div style="color:#b42318;font-size:12px;">⚠️ Mermaid render error: ${vscodeEscapeHtml(err?.message || String(err))}</div>`;
+            }
           }
-          const svgWrap = document.createElement("div");
-          secDiv.appendChild(svgWrap);
-          el.appendChild(secDiv);
-          try {
-            const { svg } = await window.mermaid.render(`cg_mmd_${baseTs}_${bi}`, initHeader + blk.src);
-            svgWrap.innerHTML = svg;
-          } catch (err) {
-            svgWrap.innerHTML = `<div style="color:#b42318;font-size:12px;">⚠️ Mermaid render error: ${vscodeEscapeHtml(err?.message || String(err))}</div>`;
+          if (mySeq !== _vscCgMmdRenderSeq) return;
+          applyZoom(_vscCgMmdZoom);
+          el.querySelectorAll(".node, .actor, g[id^='flowchart-']").forEach((nd) => {
+            nd.style.cursor = "context-menu";
+            nd.addEventListener("contextmenu", (ev) => {
+              ev.preventDefault();
+              ev.stopPropagation();
+              const rawTxt = (nd.textContent || "").replace(/^🔷\s*/, "").trim();
+              const k = cleanId(rawTxt).toLowerCase();
+              const shortK = cleanId(rawTxt.split(".").pop()).toLowerCase();
+              const matches = locsByKey.get(k) || locsByKey.get(shortK) || [];
+              _showMermaidNodeCtxMenu(ev.clientX, ev.clientY, rawTxt, matches);
+            });
+          });
+        } finally {
+          if (mySeq === _vscCgMmdRenderSeq) {
+            _setVscCgMmdBusy(false);
           }
         }
-        applyZoom(_vscCgMmdZoom);
-        el.querySelectorAll(".node, .actor, g[id^='flowchart-']").forEach((nd) => {
-          nd.style.cursor = "context-menu";
-          nd.addEventListener("contextmenu", (ev) => {
-            ev.preventDefault();
-            ev.stopPropagation();
-            const rawTxt = (nd.textContent || "").replace(/^🔷\s*/, "").trim();
-            const k = cleanId(rawTxt).toLowerCase();
-            const shortK = cleanId(rawTxt.split(".").pop()).toLowerCase();
-            const matches = locsByKey.get(k) || locsByKey.get(shortK) || [];
-            _showMermaidNodeCtxMenu(ev.clientX, ev.clientY, rawTxt, matches);
-          });
-        });
       })();
     }
     return;
   }
 
   if (!defs.length && !callers.length && !callees.length && !impls.length && !typeUsages.length) {
-    body.innerHTML = `<div class="meta">Không tìm thấy symbol <code>${vscodeEscapeHtml(res.symbol)}</code> trong <code>code_graph.db</code>.</div>`;
+    body.innerHTML = `<div class="meta">Symbol <code>${vscodeEscapeHtml(res.symbol)}</code> not found in <code>code_graph.db</code>.</div>`;
     return;
   }
 
@@ -7412,8 +7464,8 @@ function _renderVscodeCodeGraphTree(res) {
         ${subTxt ? `<span class="meta mono" style="font-size:11px;">${vscodeEscapeHtml(subTxt)}</span>` : ""}
       </div>
       <div style="display:flex;align-items:center;gap:5px;flex-shrink:0;">
-        ${focusSym ? `<button type="button" class="btn btn-xs ghost vsc-cg-focus" data-sym="${vscodeEscapeHtml(focusSym)}" title="Mở rộng cây theo symbol này">🔍</button>` : ""}
-        <button type="button" class="btn btn-xs ghost vsc-cg-jump mono" data-file="${vscodeEscapeHtml(file)}" data-abs="${vscodeEscapeHtml(absPath || "")}" data-line="${line}" style="color:#79c0ff;" title="Mở file và nhảy tới dòng ${line}">${vscodeEscapeHtml(file.split("/").pop())}:${line}</button>
+        ${focusSym ? `<button type="button" class="btn btn-xs ghost vsc-cg-focus" data-sym="${vscodeEscapeHtml(focusSym)}" title="Focus tree on this symbol">🔍</button>` : ""}
+        <button type="button" class="btn btn-xs ghost vsc-cg-jump mono" data-file="${vscodeEscapeHtml(file)}" data-abs="${vscodeEscapeHtml(absPath || "")}" data-line="${line}" style="color:#79c0ff;" title="Open file and jump to line ${line}">${vscodeEscapeHtml(file.split("/").pop())}:${line}</button>
       </div>
     </div>`;
 
@@ -7443,10 +7495,10 @@ function _renderVscodeCodeGraphTree(res) {
     ${defs.map(d => _nodeRow("📍", `${d.kind} ${d.qname}`, d.sig || "", d.file, d.line, d.name, d.abs_path)).join("")}
   </div>`;
 
-  html += _branchByHop("⬅️ Callers (Ai gọi)", "#3fb950", callers, "↳", (c, ic) =>
+  html += _branchByHop("⬅️ Callers", "#3fb950", callers, "↳", (c, ic) =>
     _nodeRow(ic, c.caller, `calls ${c.callee}`, c.file, c.line, String(c.caller || "").split(".").pop(), c.abs_path)
   );
-  html += _branchByHop("➡️ Callees (Gọi tới)", "#d29922", callees, "→", (c, ic) =>
+  html += _branchByHop("➡️ Callees", "#d29922", callees, "→", (c, ic) =>
     _nodeRow(ic, c.callee, `from ${c.caller}`, c.file, c.line, String(c.callee || "").split(".").pop(), c.abs_path)
   );
   if (impls.length) {
