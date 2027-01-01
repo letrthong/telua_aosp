@@ -1210,3 +1210,193 @@ def suggest_symbol_renames(path: str, lang: str, symbol: str, snippet: str, time
             pass
 
     return True, {"suggestions": suggestions, "model": model_id}, ""
+
+
+def test_provider_connection(
+    provider_name: str,
+    model_id: str = "",
+    api_key_override: str = "",
+    timeout: int = 15,
+) -> dict:
+    """Send a minimal 1-turn ping to verify connectivity & auth for a provider + model.
+
+    Never writes to disk: if `api_key_override` is supplied (and not a masked placeholder),
+    it is used in-memory for this test call only.
+    """
+    import time
+    import urllib.error
+    import urllib.request
+
+    t0 = time.monotonic()
+    prov_name = str(provider_name or "").strip()
+    req_model = str(model_id or "").strip()
+    if not prov_name:
+        return {"ok": False, "error": "Missing 'provider'.", "elapsed_ms": 0}
+
+    providers = _read_providers_json()
+    entry = next(
+        (p for p in providers if isinstance(p, dict) and str(p.get("name") or "").strip() == prov_name),
+        None,
+    )
+    if not entry:
+        return {
+            "ok": False,
+            "provider": prov_name,
+            "model": req_model,
+            "error": f"Provider '{prov_name}' not found.",
+            "elapsed_ms": int((time.monotonic() - t0) * 1000),
+        }
+
+    models = entry.get("models") or []
+    model_entry = None
+    if req_model:
+        model_entry = next(
+            (m for m in models if isinstance(m, dict) and (m.get("id") == req_model or m.get("name") == req_model)),
+            None,
+        )
+        if not model_entry:
+            return {
+                "ok": False,
+                "provider": prov_name,
+                "model": req_model,
+                "error": f"Model '{req_model}' not found in provider '{prov_name}'.",
+                "elapsed_ms": int((time.monotonic() - t0) * 1000),
+            }
+    elif models and isinstance(models[0], dict):
+        model_entry = models[0]
+
+    if not model_entry:
+        return {
+            "ok": False,
+            "provider": prov_name,
+            "model": req_model,
+            "error": f"Provider '{prov_name}' has no models configured.",
+            "elapsed_ms": int((time.monotonic() - t0) * 1000),
+        }
+
+    resolved_model = str(model_entry.get("id") or model_entry.get("name") or req_model).strip()
+    api_type = str(entry.get("apiType") or "").strip().lower()
+    urls = [str(model_entry.get(k)).strip() for k in ("url", "url1", "url2") if model_entry.get(k)]
+    if not urls and api_type == "anthropic":
+        urls = ["https://api.anthropic.com/v1/messages"]
+    if not urls:
+        return {
+            "ok": False,
+            "provider": prov_name,
+            "model": resolved_model,
+            "error": f"Model '{resolved_model}' has no endpoint URL configured.",
+            "elapsed_ms": int((time.monotonic() - t0) * 1000),
+        }
+
+    # Resolve API key: prefer unsaved non-masked override, else stored key
+    stored_key = str(entry.get("apiKey") or "").strip()
+    override = str(api_key_override or "").strip()
+    if override and not override.startswith("****"):
+        api_key = override
+    else:
+        api_key = stored_key
+
+    m_in = re.fullmatch(r"\$\{input:([^}]+)\}", api_key)
+    if m_in:
+        api_key = os.environ.get(m_in.group(1), "").strip()
+    else:
+        m_env = re.fullmatch(r"\$\{(\w+)\}", api_key)
+        if m_env:
+            api_key = os.environ.get(m_env.group(1), "").strip()
+
+    is_anthropic = (api_type == "anthropic" or urls[0].lower().endswith("/v1/messages"))
+    if not api_key and is_anthropic:
+        api_key = _resolve_api_key("anthropic")
+    elif not api_key and any("integrate.api.nvidia.com" in u for u in urls):
+        api_key = os.environ.get("NVIDIA_API_KEY", "").strip()
+
+    if is_anthropic:
+        payload = {
+            "model": resolved_model,
+            "max_tokens": 16,
+            "messages": [{"role": "user", "content": "Reply with OK."}],
+        }
+        headers = {
+            "Content-Type": "application/json",
+            "anthropic-version": "2023-06-01",
+        }
+        if api_key:
+            headers["x-api-key"] = api_key
+    else:
+        payload = {
+            "model": resolved_model,
+            "max_tokens": 16,
+            "messages": [{"role": "user", "content": "Reply with OK."}],
+        }
+        headers = {"Content-Type": "application/json"}
+        if api_key:
+            headers["Authorization"] = f"Bearer {api_key}"
+
+    last_err = ""
+    data = None
+    used_url = ""
+    body_bytes = json.dumps(payload).encode("utf-8")
+    for url in urls:
+        req = urllib.request.Request(url, data=body_bytes, headers=headers)
+        try:
+            with urllib.request.urlopen(req, timeout=timeout) as resp:
+                data = json.loads(resp.read().decode("utf-8", errors="replace"))
+            used_url = url
+            break
+        except urllib.error.HTTPError as exc:
+            detail = ""
+            try:
+                raw_err = exc.read().decode("utf-8", errors="replace").strip()
+                if raw_err:
+                    try:
+                        j = json.loads(raw_err)
+                        err_obj = j.get("error")
+                        if isinstance(err_obj, dict):
+                            detail = str(err_obj.get("message") or err_obj.get("type") or raw_err)
+                        elif err_obj:
+                            detail = str(err_obj)
+                        else:
+                            detail = str(j.get("message") or j.get("detail") or raw_err)
+                    except Exception:
+                        detail = raw_err
+            except Exception:
+                pass
+            detail = detail[:240].strip()
+            last_err = f"HTTP {exc.code}: {detail}" if detail else f"HTTP {exc.code}: {exc.reason}"
+            continue
+        except Exception as exc:
+            last_err = str(exc)
+            continue
+
+    elapsed_ms = int((time.monotonic() - t0) * 1000)
+    if not isinstance(data, dict):
+        return {
+            "ok": False,
+            "provider": prov_name,
+            "model": resolved_model,
+            "elapsed_ms": elapsed_ms,
+            "error": last_err or "No response from endpoint.",
+        }
+
+    reply = ""
+    if is_anthropic:
+        blocks = data.get("content") or []
+        reply = " ".join(
+            str(b.get("text") or "").strip()
+            for b in blocks
+            if isinstance(b, dict) and b.get("type") == "text"
+        ).strip()
+    else:
+        choices = data.get("choices") or []
+        if choices and isinstance(choices[0], dict):
+            msg = choices[0].get("message") or {}
+            reply = str(msg.get("content") or msg.get("reasoning_content") or "").strip()
+
+    return {
+        "ok": True,
+        "provider": prov_name,
+        "model": resolved_model,
+        "url": used_url,
+        "elapsed_ms": elapsed_ms,
+        "reply": (reply or "OK")[:120],
+    }

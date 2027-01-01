@@ -16,6 +16,12 @@
         "url": "https://api.anthropic.com/v1/messages"
       },
       {
+        "id": "claude-fable-5-2",
+        "name": "Claude Fable 5.2 (Elite Long-Horizon 🧠)",
+        "toolCalling": true,
+        "url": "https://api.anthropic.com/v1/messages"
+      },
+      {
         "id": "claude-sonnet-5-5",
         "name": "Claude Sonnet 5.5",
         "toolCalling": true,

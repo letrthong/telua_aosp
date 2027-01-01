@@ -30,11 +30,6 @@
     document.querySelectorAll("#modal-ai-config .ai-cfg-pane").forEach(pane => {
       pane.classList.toggle("hidden", pane.dataset.aiCfgPane !== target);
     });
-    // Show "Save JSON" (and bottom footer bar) only on the API Key & Provider tab;
-    // other tabs have their own save buttons and Close is now in the modal header.
-    const hideFooter = target !== "provider";
-    $("#btn-ai-cfg-save")?.classList.toggle("hidden", hideFooter);
-    $("#ai-cfg-footer-actions")?.classList.toggle("hidden", hideFooter);
   }
 
   async function openAIConfigModal(initialTab = "provider") {
@@ -797,6 +792,8 @@
     const minfo = $("#ai-cfg-model-info");
     const m = models.find(x => x.id === modelSel.value);
     if (minfo) minfo.textContent = m ? `url: ${m.url || "—"}${m.url1 ? "  |  fallback: " + m.url1 : ""} · toolCalling: ${m.toolCalling ? "✓" : "✗"}` : "";
+    const testSt = $("#ai-cfg-test-status");
+    if (testSt) { testSt.textContent = ""; testSt.style.color = ""; }
     updateAIKeyStatus(entry);
   }
 
@@ -820,6 +817,152 @@
       keyInput.placeholder = hasKey
         ? `✓ Đã lưu key${hint} — để trống để giữ nguyên, hoặc dán key mới để đổi`
         : `Paste API key for ${entry.name}…`;
+    }
+  }
+
+  const _AI_LS_SHOW_MODEL_KEY = "telua_ai_show_model_badge";
+  const _AI_LS_SHOW_TOKEN_KEY = "telua_ai_show_token_badge";
+
+  function applyAIHeaderDisplayPrefs(opts = null) {
+    let showModel;
+    let showToken;
+    if (opts && typeof opts === "object") {
+      showModel = opts.showModelBadge !== undefined ? Boolean(opts.showModelBadge) : true;
+      showToken = opts.showTokenBadge !== undefined ? Boolean(opts.showTokenBadge) : true;
+      try {
+        localStorage.setItem(_AI_LS_SHOW_MODEL_KEY, showModel ? "1" : "0");
+        localStorage.setItem(_AI_LS_SHOW_TOKEN_KEY, showToken ? "1" : "0");
+      } catch { /* ignore storage errors */ }
+    } else {
+      try {
+        const lm = localStorage.getItem(_AI_LS_SHOW_MODEL_KEY);
+        const lt = localStorage.getItem(_AI_LS_SHOW_TOKEN_KEY);
+        showModel = lm === null ? true : lm !== "0";
+        showToken = lt === null ? true : lt !== "0";
+      } catch {
+        showModel = true;
+        showToken = true;
+      }
+    }
+
+    const modelBadge = $("#ai-model-badge");
+    if (modelBadge) modelBadge.classList.toggle("hidden", !showModel);
+    const tokenBadge = $("#ai-header-token-badge");
+    if (tokenBadge) tokenBadge.classList.toggle("hidden", !showToken);
+
+    const chkModel = $("#ai-cfg-show-model-badge");
+    if (chkModel) chkModel.checked = showModel;
+    const chkToken = $("#ai-cfg-show-token-badge");
+    if (chkToken) chkToken.checked = showToken;
+  }
+
+  async function saveAIHeaderDisplayPrefs() {
+    const chkModel = $("#ai-cfg-show-model-badge");
+    const chkToken = $("#ai-cfg-show-token-badge");
+    const showModelBadge = chkModel ? Boolean(chkModel.checked) : true;
+    const showTokenBadge = chkToken ? Boolean(chkToken.checked) : true;
+    applyAIHeaderDisplayPrefs({ showModelBadge, showTokenBadge });
+    try {
+      await api("/api/ai/config", {
+        method: "POST",
+        body: JSON.stringify({ showModelBadge, showTokenBadge }),
+      });
+    } catch (err) {
+      toast("Save display option failed", err.message, "err");
+    }
+  }
+
+  async function saveAIModel() {
+    const provSel = $("#ai-cfg-provider-select");
+    const modelSel = $("#ai-cfg-model-select");
+    const providerName = (provSel?.value || "").trim();
+    const modelId = (modelSel?.value || "").trim();
+    if (!providerName || !modelId) {
+      toast("Missing selection", "Hãy chọn cả Provider và Model trước khi lưu.", "err");
+      return;
+    }
+    const btn = $("#btn-ai-model-save");
+    const origText = btn ? btn.textContent : "";
+    if (btn) { btn.disabled = true; btn.textContent = "⏳ Saving…"; }
+    try {
+      await api("/api/ai/config", {
+        method: "POST",
+        body: JSON.stringify({
+          activeProvider: providerName,
+          activeModel: modelId,
+        }),
+      });
+      _aiActiveProvider = providerName;
+      _aiActiveModel = modelId;
+      initAI._statusLoaded = false;
+      try {
+        const st = await api("/api/ai/status");
+        const badge = $("#ai-model-badge");
+        if (badge) badge.textContent = `model: ${st.model}`;
+        if (typeof updateAIContextMeter === "function") {
+          updateAIContextMeter(null, st.context_window || null);
+        }
+      } catch { /* ignore */ }
+      toast("Model saved 💾", `Đã chuyển sang ${providerName} / ${modelId} (giữ nguyên API key).`, "ok", 3500);
+    } catch (err) {
+      toast("Save model failed", err.message, "err");
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = origText || "💾 Save model"; }
+    }
+  }
+
+  async function testAIConnection() {
+    const provSel = $("#ai-cfg-provider-select");
+    const modelSel = $("#ai-cfg-model-select");
+    const keyInput = $("#ai-cfg-key-input");
+    const statusEl = $("#ai-cfg-test-status");
+    const btn = $("#btn-ai-model-test");
+    const providerName = (provSel?.value || "").trim();
+    const modelId = (modelSel?.value || "").trim();
+    if (!providerName) {
+      toast("Missing provider", "Hãy chọn Provider trước khi test kết nối.", "err");
+      return;
+    }
+    const origText = btn ? btn.textContent : "";
+    if (btn) { btn.disabled = true; btn.textContent = "⏳ Testing…"; }
+    if (statusEl) {
+      statusEl.textContent = `⏳ Đang test kết nối tới ${providerName}${modelId ? " / " + modelId : ""}…`;
+      statusEl.style.color = "#58a6ff";
+    }
+    try {
+      const res = await api("/api/ai/config/test", {
+        method: "POST",
+        body: JSON.stringify({
+          provider: providerName,
+          model: modelId,
+          apiKey: (keyInput?.value || "").trim(),
+        }),
+      });
+      if (res && res.ok) {
+        const ms = res.elapsed_ms != null ? `${res.elapsed_ms} ms` : "ok";
+        const reply = res.reply ? ` — "${res.reply}"` : "";
+        if (statusEl) {
+          statusEl.textContent = `✅ Connected (${ms}) · ${res.model || modelId}${reply}`;
+          statusEl.style.color = "#3fb950";
+        }
+        toast("Connection OK ✅", `${providerName} / ${res.model || modelId} (${ms})`, "ok", 3500);
+      } else {
+        const ms = res?.elapsed_ms != null ? ` (${res.elapsed_ms} ms)` : "";
+        const errMsg = res?.error || "Unknown error";
+        if (statusEl) {
+          statusEl.textContent = `❌ Connection failed${ms}: ${errMsg}`;
+          statusEl.style.color = "#f85149";
+        }
+        toast("Connection failed ❌", errMsg, "err", 5000);
+      }
+    } catch (err) {
+      if (statusEl) {
+        statusEl.textContent = `❌ Connection failed: ${err.message}`;
+        statusEl.style.color = "#f85149";
+      }
+      toast("Connection failed ❌", err.message, "err", 5000);
+    } finally {
+      if (btn) { btn.disabled = false; btn.textContent = origText || "🔌 Test connect"; }
     }
   }
 

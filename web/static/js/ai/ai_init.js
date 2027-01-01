@@ -185,6 +185,17 @@ async function initAI() {
     $("#ai-cfg-provider-select")?.addEventListener("change", () => {
       renderAIConfigModels();
     });
+    $("#ai-cfg-model-select")?.addEventListener("change", () => {
+      const provSel = $("#ai-cfg-provider-select");
+      const modelSel = $("#ai-cfg-model-select");
+      const entry = _aiProviders.find(p => p.name === provSel?.value);
+      const models = (entry && entry.models) || [];
+      const m = models.find(x => x.id === modelSel?.value);
+      const minfo = $("#ai-cfg-model-info");
+      if (minfo) minfo.textContent = m ? `url: ${m.url || "—"}${m.url1 ? "  |  fallback: " + m.url1 : ""} · toolCalling: ${m.toolCalling ? "✓" : "✗"}` : "";
+      const testSt = $("#ai-cfg-test-status");
+      if (testSt) { testSt.textContent = ""; testSt.style.color = ""; }
+    });
     $("#btn-ai-save-guardrails")?.addEventListener("click", saveAIGuardrails);
     document.querySelectorAll("#ai-cfg-pane-vectordb .ai-vdb-subtab").forEach(btn => {
       btn.addEventListener("click", () => switchAIVectorDbSubtab(btn.dataset.aiVdbSubtab || "backend"));
@@ -302,6 +313,19 @@ async function initAI() {
       const st = $("#ai-sched-form-status");
       if (st) { st.textContent = "✓ Đã điền mẫu — bấm '➕ Add Schedule' để lưu"; st.style.color = "#58a6ff"; }
       $("#btn-ai-sched-add")?.focus();
+    });
+    $("#btn-ai-model-save")?.addEventListener("click", saveAIModel);
+    $("#btn-ai-model-test")?.addEventListener("click", testAIConnection);
+    $("#ai-cfg-show-model-badge")?.addEventListener("change", saveAIHeaderDisplayPrefs);
+    $("#ai-cfg-show-token-badge")?.addEventListener("change", saveAIHeaderDisplayPrefs);
+    $("#btn-ai-json-toggle")?.addEventListener("click", () => {
+      const wrap = $("#ai-cfg-json-wrap");
+      const icon = $("#ai-cfg-json-toggle-icon");
+      const btn = $("#btn-ai-json-toggle");
+      if (!wrap) return;
+      const isHidden = wrap.classList.toggle("hidden");
+      if (icon) icon.textContent = isHidden ? "▶" : "▼";
+      if (btn) btn.setAttribute("aria-expanded", String(!isHidden));
     });
     $("#btn-ai-key-save")?.addEventListener("click", saveAIKey);
     $("#btn-ai-cfg-save")?.addEventListener("click", saveAIConfigJson);
@@ -796,6 +820,15 @@ async function initAI() {
             ).join("");
             renderAIConfigModels();
           }
+          // Auto-expand Raw JSON so the loaded template is immediately visible
+          const wrap = $("#ai-cfg-json-wrap");
+          const icon = $("#ai-cfg-json-toggle-icon");
+          const tbtn = $("#btn-ai-json-toggle");
+          if (wrap && wrap.classList.contains("hidden")) {
+            wrap.classList.remove("hidden");
+            if (icon) icon.textContent = "▼";
+            if (tbtn) tbtn.setAttribute("aria-expanded", "true");
+          }
           toast("Template Loaded 📋", "Configuration template loaded from server. Click '💾 Save JSON' to apply.", "ok", 4000);
         } else {
           toast("Load Template", "No configuration template found on server.", "err");
@@ -805,9 +838,20 @@ async function initAI() {
       }
     });
 
+    // Apply cached header display privacy prefs immediately (zero flicker)
+    if (typeof applyAIHeaderDisplayPrefs === "function") {
+      applyAIHeaderDisplayPrefs();
+    }
+
     // Load provider/model status
     try {
       const st = await api("/api/ai/status");
+      if (typeof applyAIHeaderDisplayPrefs === "function" && (st.show_model_badge !== undefined || st.show_token_badge !== undefined)) {
+        applyAIHeaderDisplayPrefs({
+          showModelBadge: st.show_model_badge !== false,
+          showTokenBadge: st.show_token_badge !== false,
+        });
+      }
       const badge = $("#ai-model-badge");
       if (badge) {
         badge.textContent = `model: ${st.model}`;

@@ -88,6 +88,7 @@ from .ai_teams import (  # noqa: F401
 )
 from .llm_providers import (  # noqa: F401
     AI_CONFIG_FILE_CANDIDATES,
+    test_provider_connection,
     AI_GUARDRAILS_CANDIDATES,
     AI_PROVIDERS_JSON_CANDIDATES,
     AI_PROVIDERS_TEMPLATE_CANDIDATES,
@@ -311,6 +312,7 @@ _MODEL_PRICING_PER_1M = (
     # (substring_match, input_usd_per_1m, output_usd_per_1m)
     ("claude-opus-5", 15.0, 75.0),
     ("claude-sonnet-5", 3.0, 15.0),
+    ("claude-fable-5", 8.0, 40.0),
     ("claude-3", 3.0, 15.0),
     ("claude-haiku", 0.80, 4.0),
     ("flash-lite", 0.10, 0.40),
@@ -417,7 +419,7 @@ def _get_model_context_window(model_id: str, model_entry=None) -> int:
             except (TypeError, ValueError):
                 pass
     mid = str(model_id or "").strip().lower()
-    if any(k in mid for k in ("claude-sonnet-5", "claude-opus-5", "gemini-", "gpt-4.1", "gpt-5")):
+    if any(k in mid for k in ("claude-sonnet-5", "claude-opus-5", "claude-fable-5", "gemini-", "gpt-4.1", "gpt-5")):
         return 1_000_000
     if "claude-" in mid:
         return 200_000
@@ -446,6 +448,7 @@ def api_ai_status():
         except ImportError:
             sdk = "missing"
     ctx_window = _get_model_context_window(model, model_entry)
+    show_model_badge, show_token_badge = _read_ai_header_display_flags()
     return jsonify({
         "ok": True,
         "provider": provider,
@@ -455,6 +458,8 @@ def api_ai_status():
         "max_iterations": max_iter,
         "has_api_key": has_key,
         "sdk_installed": sdk,
+        "show_model_badge": show_model_badge,
+        "show_token_badge": show_token_badge,
         "tools": [t["function"]["name"] for t in TOOL_SCHEMAS],
         "providers": [{
             "name": p.get("name", ""),
@@ -511,16 +516,104 @@ def api_ai_template():
     return jsonify({"ok": True, "template": tpl, "count": len(tpl)})
 
 
+def _parse_bool_flag(raw: Any, default: bool = True) -> bool:
+    if raw is None or raw == "":
+        return default
+    if isinstance(raw, bool):
+        return raw
+    s = str(raw).strip().lower()
+    if s in ("0", "false", "no", "off"):
+        return False
+    if s in ("1", "true", "yes", "on"):
+        return True
+    return default
+
+
+def _read_ai_header_display_flags() -> tuple:
+    """Return (show_model_badge, show_token_badge) from const_ai.config (default True, True)."""
+    cfg = _read_ai_config()
+    return (
+        _parse_bool_flag(cfg.get("show_model_badge"), True),
+        _parse_bool_flag(cfg.get("show_token_badge"), True),
+    )
+
+
+def _persist_active_model(
+    active_provider: str,
+    active_model: str,
+    show_model_badge: Any = None,
+    show_token_badge: Any = None,
+) -> None:
+    """Persist active_provider, active_model, and/or header display flags into const_ai.config."""
+    has_display = show_model_badge is not None or show_token_badge is not None
+    if not (active_provider or active_model or has_display):
+        return
+    cfg_path = _ai_overlay_file("const_ai.config")
+    cfg_path.parent.mkdir(parents=True, exist_ok=True)
+    drop_prefixes = []
+    if active_provider:
+        drop_prefixes.append("active_provider=")
+    if active_model:
+        drop_prefixes.append("active_model=")
+    if show_model_badge is not None:
+        drop_prefixes.append("show_model_badge=")
+    if show_token_badge is not None:
+        drop_prefixes.append("show_token_badge=")
+    lines = []
+    if cfg_path.is_file():
+        lines = [
+            l for l in cfg_path.read_text(encoding="utf-8", errors="replace").splitlines()
+            if not any(l.strip().startswith(pref) for pref in drop_prefixes)
+        ]
+    if active_provider:
+        lines.append(f"active_provider={active_provider}")
+    if active_model:
+        lines.append(f"active_model={active_model}")
+    if show_model_badge is not None:
+        lines.append(f"show_model_badge={'1' if _parse_bool_flag(show_model_badge, True) else '0'}")
+    if show_token_badge is not None:
+        lines.append(f"show_token_badge={'1' if _parse_bool_flag(show_token_badge, True) else '0'}")
+    cfg_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+
+
 @ai_bp.post("/api/ai/config")
 def api_ai_config():
     """Save the AI provider config from the Web UI settings dialog.
 
-    Accepts the full provider registry JSON (same shape as VS Code Copilot
-    custom endpoints) plus optional activeProvider/activeModel selection.
-    The file is stored at config/ai_agent/ai_providers.json, or in the git-ignored
-    config/overlay/ai_agent/ai_providers.json when it contains API keys.
+    Accepts either:
+    - Full provider registry JSON (`providers` list) plus optional activeProvider/activeModel/display flags, OR
+    - Lightweight selection/display update (`activeProvider`, `activeModel`, `showModelBadge`, `showTokenBadge`
+      without `providers`) without touching `ai_providers.json` or stored API keys.
     """
     data = request.get_json(silent=True) or {}
+    active_provider = str(data.get("activeProvider", "")).strip()
+    active_model = str(data.get("activeModel", "")).strip()
+    show_model_badge = data.get("showModelBadge") if "showModelBadge" in data else None
+    show_token_badge = data.get("showTokenBadge") if "showTokenBadge" in data else None
+
+    # Lightweight model / header-display save: persist const_ai.config without touching ai_providers.json
+    if "providers" not in data or data.get("providers") is None:
+        if not (active_provider or active_model or show_model_badge is not None or show_token_badge is not None):
+            return jsonify({"ok": False, "error": "Missing 'providers' list or settings to update."}), 400
+        try:
+            _persist_active_model(
+                active_provider,
+                active_model,
+                show_model_badge=show_model_badge,
+                show_token_badge=show_token_badge,
+            )
+        except Exception as exc:
+            return jsonify({"ok": False, "error": f"Failed to save AI settings: {exc}"}), 500
+        cur_show_model, cur_show_token = _read_ai_header_display_flags()
+        return jsonify({
+            "ok": True,
+            "model_only": True,
+            "activeProvider": active_provider,
+            "activeModel": active_model,
+            "show_model_badge": cur_show_model,
+            "show_token_badge": cur_show_token,
+        })
+
     providers = data.get("providers")
     if not isinstance(providers, list):
         return jsonify({"ok": False, "error": "Missing 'providers' list."}), 400
@@ -557,24 +650,32 @@ def api_ai_config():
     except Exception as exc:
         return jsonify({"ok": False, "error": f"Failed to save config: {exc}"}), 500
 
-    # Optionally persist active selection into const_ai.config overlay
-    active_provider = str(data.get("activeProvider", "")).strip()
-    active_model = str(data.get("activeModel", "")).strip()
-    if active_provider or active_model:
-        cfg_path = _ai_overlay_file("const_ai.config")
-        cfg_path.parent.mkdir(parents=True, exist_ok=True)
-        lines = []
-        if cfg_path.is_file():
-            lines = [l for l in cfg_path.read_text(encoding="utf-8", errors="replace").splitlines()
-                     if not l.strip().startswith(("active_provider=", "active_model="))]
-        if active_provider:
-            lines.append(f"active_provider={active_provider}")
-        if active_model:
-            lines.append(f"active_model={active_model}")
-        cfg_path.write_text("\n".join(lines) + "\n", encoding="utf-8")
+    _persist_active_model(
+        active_provider,
+        active_model,
+        show_model_badge=show_model_badge,
+        show_token_badge=show_token_badge,
+    )
 
     return jsonify({"ok": True, "saved": len(providers),
                     "path": str(_ai_providers_json_path() or "config/ai_agent/ai_providers.json")})
+
+
+@ai_bp.post("/api/ai/config/test")
+def api_ai_config_test():
+    """Test connectivity & authentication for a selected provider + model.
+
+    Accepts `{provider, model, apiKey?}`. If `apiKey` is provided (unsaved key in the
+    input box), it is tested in memory without modifying `ai_providers.json`.
+    """
+    data = request.get_json(silent=True) or {}
+    provider = str(data.get("provider") or "").strip()
+    model = str(data.get("model") or "").strip()
+    api_key = str(data.get("apiKey") or data.get("api_key") or "").strip()
+    if not provider:
+        return jsonify({"ok": False, "error": "Missing 'provider'."}), 400
+    res = test_provider_connection(provider, model, api_key_override=api_key)
+    return jsonify(res)
 
 
 @ai_bp.post("/api/ai/key")

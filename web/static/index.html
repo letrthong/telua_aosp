@@ -3396,36 +3396,76 @@
       <!-- Tab 1: API Key & Provider -->
       <div class="ai-cfg-pane" id="ai-cfg-pane-provider" data-ai-cfg-pane="provider">
         <div class="settings-section">
-          <h4>Provider (endpoint)</h4>
-          <select id="ai-cfg-provider-select" class="theme-select" style="width:100%;"></select>
-          <div class="meta" style="margin-top:6px;" id="ai-cfg-provider-info"></div>
-        </div>
+          <h4>🔑 Provider, Model &amp; API Key</h4>
 
-        <div class="settings-section">
-          <h4>Model</h4>
-          <select id="ai-cfg-model-select" class="theme-select" style="width:100%;"></select>
-          <div class="meta" style="margin-top:6px;" id="ai-cfg-model-info"></div>
-        </div>
+          <div style="display:flex;flex-direction:column;gap:12px;">
+            <div>
+              <label for="ai-cfg-provider-select" class="meta" style="display:block;margin-bottom:4px;font-weight:600;">Provider (endpoint)</label>
+              <select id="ai-cfg-provider-select" class="theme-select" style="width:100%;"></select>
+              <div class="meta" style="margin-top:4px;" id="ai-cfg-provider-info"></div>
+            </div>
 
-        <div class="settings-section">
-          <h4>API Key</h4>
-          <div style="display:flex;gap:8px;align-items:center;">
-            <input type="password" id="ai-cfg-key-input" class="term-input mono" style="flex:1;"
-              placeholder="Paste API key… (leave empty for local endpoints)" autocomplete="off">
-            <button class="btn" id="btn-ai-key-save" title="Save API key for selected provider">💾 Save key</button>
+            <div>
+              <label for="ai-cfg-model-select" class="meta" style="display:block;margin-bottom:4px;font-weight:600;">Model</label>
+              <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;">
+                <select id="ai-cfg-model-select" class="theme-select" style="flex:1;min-width:200px;"></select>
+                <button type="button" class="btn" id="btn-ai-model-save"
+                  title="Lưu Provider & Model đang chọn (giữ nguyên API key đã lưu)">💾 Save model</button>
+              </div>
+              <div class="meta" style="margin-top:4px;" id="ai-cfg-model-info"></div>
+            </div>
+
+            <div>
+              <label for="ai-cfg-key-input" class="meta" style="display:block;margin-bottom:4px;font-weight:600;">API Key</label>
+              <input type="password" id="ai-cfg-key-input" class="term-input mono" style="width:100%;box-sizing:border-box;"
+                placeholder="Paste API key… (leave empty for local endpoints)" autocomplete="off">
+              <div class="meta" style="margin-top:4px;" id="ai-cfg-key-status"></div>
+            </div>
           </div>
-          <div class="meta" style="margin-top:6px;" id="ai-cfg-key-status"></div>
+
+          <div style="display:flex;gap:8px;align-items:center;flex-wrap:wrap;margin-top:12px;padding-top:10px;border-top:1px solid var(--border, rgba(255,255,255,0.1));">
+            <button type="button" class="btn" id="btn-ai-key-save" title="Save API key for selected provider">💾 Save key</button>
+            <button type="button" class="btn" id="btn-ai-model-test"
+              title="Kiểm tra kết nối với Provider / Model và API key đang nhập (hoặc key đã lưu)">🔌 Test connect</button>
+            <span class="meta" id="ai-cfg-test-status" style="margin-left:4px;"></span>
+          </div>
         </div>
 
         <div class="settings-section">
-          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;">
-            <h4 style="margin:0;">Raw JSON (advanced)</h4>
-            <button class="btn btn-xs ghost" id="btn-ai-load-template"
+          <h4>👁️ Header Display (Privacy)</h4>
+          <div style="display:flex;flex-direction:column;gap:8px;font-size:12px;">
+            <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+              <input type="checkbox" id="ai-cfg-show-model-badge" checked>
+              <span>Hiện model trên thanh AI Agent (<code>model: …</code>)</span>
+            </label>
+            <label style="display:flex;align-items:center;gap:8px;cursor:pointer;">
+              <input type="checkbox" id="ai-cfg-show-token-badge" checked>
+              <span>Hiện thống kê token &amp; chi phí tháng (<code>📊 This month: …</code>)</span>
+            </label>
+          </div>
+          <div class="meta" style="margin-top:6px;">Bỏ tick để ẩn thông tin nhạy cảm khi chia sẻ màn hình hoặc demo (lưu tự động).</div>
+        </div>
+
+        <div class="settings-section">
+          <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:6px;gap:8px;">
+            <button type="button" class="btn btn-xs ghost" id="btn-ai-json-toggle"
+              aria-expanded="false" title="Ẩn / hiện Raw JSON (advanced)"
+              style="padding:2px 6px;font-weight:600;display:inline-flex;align-items:center;gap:6px;">
+              <span id="ai-cfg-json-toggle-icon">▶</span>
+              <span>Raw JSON (advanced)</span>
+            </button>
+            <button type="button" class="btn btn-xs ghost" id="btn-ai-load-template"
               title="Load preconfigured templates (DeepSeek, OpenAI, Ollama, LiteLLM)">📋 Load Template</button>
           </div>
-          <textarea id="ai-cfg-json" class="term-input mono"
-            style="width:100%;min-height:220px;box-sizing:border-box;font-size:11px;" spellcheck="false"
-            placeholder='[{ "name": "DeepSeek (litellm)", "apiType": "chat-completions", "apiKey": "", "models": [ … ] }]'></textarea>
+          <div id="ai-cfg-json-wrap" class="hidden">
+            <textarea id="ai-cfg-json" class="term-input mono"
+              style="width:100%;min-height:220px;box-sizing:border-box;font-size:11px;" spellcheck="false"
+              placeholder='[{ "name": "DeepSeek (litellm)", "apiType": "chat-completions", "apiKey": "", "models": [ … ] }]'></textarea>
+            <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:8px;padding-top:8px;border-top:1px solid var(--border, rgba(255,255,255,0.1));">
+              <button type="button" class="btn primary" id="btn-ai-cfg-save"
+                title="Save entire provider JSON registry">💾 Save JSON</button>
+            </div>
+          </div>
         </div>
       </div>
 
@@ -5446,11 +5486,6 @@ Fix: Uncheck Verify SSL → 🔌 Test Login → 💾 Save Gerrit.
             </div>
           </div>
         </div>
-      </div>
-
-      <div class="modal-actions" id="ai-cfg-footer-actions">
-        <button class="btn primary" id="btn-ai-cfg-save" title="Save entire provider JSON registry">💾 Save
-          JSON</button>
       </div>
     </div>
   </div>
