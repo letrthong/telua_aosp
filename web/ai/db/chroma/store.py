@@ -571,10 +571,10 @@ class ChromaVectorDB(VectorDB):
             cg_lock = _get_db_lock(target / "code_graph.db")
         except Exception:
             cg_lock = None
-        with self._get_shard_lock(sk):
-            if cg_lock is not None:
-                cg_lock.acquire()
-            try:
+        if cg_lock is not None:
+            cg_lock.acquire()
+        try:
+            with self._get_shard_lock(sk):
                 with self._lock:
                     client = self._clients.pop(str(target), None)
                     self._bm25_indices.pop(str(target), None)
@@ -590,9 +590,9 @@ class ChromaVectorDB(VectorDB):
                         return False
                     return not target.exists()
                 return False
-            finally:
-                if cg_lock is not None:
-                    cg_lock.release()
+        finally:
+            if cg_lock is not None:
+                cg_lock.release()
 
     def status(self, collection_name: str = DEFAULT_COLLECTION_NAME) -> dict:
         ok, err = self.is_available()

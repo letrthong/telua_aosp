@@ -125,7 +125,12 @@ def sync_code_graph_after_bm25(
                     continue
                 db_path = base_dir / "shards" / sk / "code_graph.db"
                 sid = str(s.get("id") or s.get("uuid") or "")
-                res = index_directory_to_code_graph(sdir, db_path, source_id=sid)
+                try:
+                    res = index_directory_to_code_graph(sdir, db_path, source_id=sid)
+                except Exception as exc:
+                    if _cg_log is not None:
+                        _cg_log.error("[Telua CodeGraph] SOURCE_ERROR shard=%s src=%s err=%s", sk, sid, exc, exc_info=True)
+                    res = {"ok": False, "error": str(exc), "indexed": 0, "skipped": 0, "nodes": 0, "edges": 0}
                 res["shard"] = sk
                 res["source_id"] = sid
                 pass_results.append(res)

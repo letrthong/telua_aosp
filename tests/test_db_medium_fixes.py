@@ -221,6 +221,182 @@ class TestDBMediumFixes(unittest.TestCase):
             self.assertEqual(entered, ["enter", "exit"])
             self.assertFalse(shard_dir.exists())
 
+    def test_chroma_drop_shard_acquires_cg_lock_before_shard_lock(self):
+        """drop_shard() must acquire code_graph DB lock BEFORE shard lock so sync doesn't stall Chroma."""
+        from web.ai.db.chroma.store import ChromaVectorDB
+
+        with tempfile.TemporaryDirectory() as tmp:
+            store = ChromaVectorDB(base_dir=Path(tmp))
+            shard_dir = store.shards_dir / "aosp_aaos__a16"
+            shard_dir.mkdir(parents=True, exist_ok=True)
+            (shard_dir / "chroma.sqlite3").write_bytes(b"db")
+
+            order = []
+
+            class _SpyCgLock:
+                def acquire(self, *a, **kw):
+                    order.append("cg_acquire")
+                    return True
+
+                def release(self):
+                    order.append("cg_release")
+
+            class _SpyShardLock:
+                def __enter__(self):
+                    order.append("shard_enter")
+                    return self
+
+                def __exit__(self, *a):
+                    order.append("shard_exit")
+
+            with mock.patch("web.ai.db.code_graph_indexer._get_db_lock", return_value=_SpyCgLock()), \
+                 mock.patch.object(store, "_get_shard_lock", return_value=_SpyShardLock()):
+                ok = store.drop_shard("aosp_aaos", "a16")
+
+            self.assertTrue(ok)
+            self.assertEqual(order, ["cg_acquire", "shard_enter", "shard_exit", "cg_release"])
+
+    def test_code_graph_lock_timeout_and_http_409_busy(self):
+        """lock_timeout_s returns ok=False/busy=True, and root_dir route maps busy to HTTP 409."""
+        import threading
+        from flask import Flask
+        from web.ai.db import code_graph as cg
+        from web.ai.db.code_graph_indexer import _get_db_lock
+        from web.ai.telua_web_ai import ai_bp
+        import web.ai.routes.mcp_sources  # noqa: F401 (ensures routes are registered on ai_bp)
+
+        with tempfile.TemporaryDirectory() as tmp:
+            root = Path(tmp) / "src"
+            root.mkdir()
+            (root / "A.java").write_text("class A { void run() {} }\n", encoding="utf-8")
+            base_dir = Path(tmp) / "vdb"
+            db_path = base_dir / "shards" / "workspace__src" / "code_graph.db"
+            db_path.parent.mkdir(parents=True, exist_ok=True)
+
+            held = threading.Event()
+            release = threading.Event()
+
+            def _hold():
+                lk = _get_db_lock(db_path)
+                lk.acquire()
+                held.set()
+                release.wait(timeout=5.0)
+                lk.release()
+
+            t = threading.Thread(target=_hold, daemon=True)
+            t.start()
+            self.assertTrue(held.wait(timeout=2.0))
+            try:
+                res = cg.index_directory_to_code_graph(root, db_path, lock_timeout_s=0.05)
+                self.assertFalse(res["ok"])
+                self.assertTrue(res.get("busy"))
+
+                app = Flask(__name__)
+                app.register_blueprint(ai_bp)
+                vdb = mock.MagicMock()
+                vdb.base_dir = base_dir
+                client = app.test_client()
+                with mock.patch("web.ai.db.get_vector_db", return_value=vdb), \
+                     mock.patch("web.ai.telua_mcp_skill.get_all_configured_sources", return_value=[]), \
+                     mock.patch("web.ai.db.code_graph.index_directory_to_code_graph", return_value=res):
+                    resp = client.post("/api/ai/code-graph/sync", json={"root_dir": str(root)})
+                self.assertEqual(resp.status_code, 409)
+                self.assertTrue(resp.get_json().get("busy"))
+            finally:
+                release.set()
+                t.join(timeout=2.0)
+
+    def test_code_graph_unopenable_db_does_not_abort_sync_and_status_exposes_summary(self):
+        """An unopenable DB returns ok=False without raising; sync continues and status exposes last_summary & error."""
+        from web.ai.db import code_graph as cg
+        from web.ai.db import code_graph_sync as cgs
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base_dir = Path(tmp) / "vdb"
+            src_bad = Path(tmp) / "bad_src"
+            src_good = Path(tmp) / "good_src"
+            src_bad.mkdir()
+            src_good.mkdir()
+            (src_bad / "Bad.java").write_text("class Bad { void x() {} }\n", encoding="utf-8")
+            (src_good / "Good.java").write_text("class Good { void y() {} }\n", encoding="utf-8")
+
+            # Make code_graph.db a directory so sqlite3.connect fails
+            bad_db_dir = base_dir / "shards" / "aosp_aaos__bad" / "code_graph.db"
+            bad_db_dir.mkdir(parents=True, exist_ok=True)
+
+            direct = cg.index_directory_to_code_graph(src_bad, bad_db_dir, source_id="s_bad")
+            self.assertFalse(direct["ok"])
+            self.assertIn("error", direct)
+
+            sources = [
+                {"id": "s_bad", "enabled": True, "dir": str(src_bad), "project": "aosp_aaos", "aosp_version": "bad"},
+                {"id": "s_good", "enabled": True, "dir": str(src_good), "project": "aosp_aaos", "aosp_version": "good"},
+            ]
+            vdb = mock.MagicMock()
+            vdb.base_dir = base_dir
+            with mock.patch("web.ai.telua_mcp_skill.get_all_configured_sources", return_value=sources):
+                sync_res = cgs.sync_code_graph_after_bm25(vdb=vdb)
+
+            self.assertFalse(sync_res["ok"])
+            self.assertEqual(sync_res["failed"], 1)
+            self.assertEqual(len(sync_res["shards"]), 2)
+            by_src = {r["source_id"]: r for r in sync_res["shards"]}
+            self.assertFalse(by_src["s_bad"]["ok"])
+            self.assertTrue(by_src["s_good"]["ok"])
+
+            # Corrupt a real file shard too to verify get_code_graph_status() exposes per-shard error & last_summary
+            corrupt_db = base_dir / "shards" / "aosp_aaos__corrupt" / "code_graph.db"
+            corrupt_db.parent.mkdir(parents=True, exist_ok=True)
+            corrupt_db.write_bytes(b"not-a-sqlite-file")
+
+            st = cgs.get_code_graph_status(base_dir=base_dir)
+            self.assertIn("last_summary", st)
+            self.assertEqual(st["last_summary"]["failed"], 1)
+            corrupt_entry = next((s for s in st["shards"] if s["shard"] == "aosp_aaos__corrupt"), None)
+            self.assertIsNotNone(corrupt_entry)
+            self.assertIn("error", corrupt_entry)
+
+    def test_code_graph_root_dir_sibling_backfill_surfaces_errors(self):
+        """When schema_migrated=True on root_dir sync, sibling backfill failures are returned in backfill_errors."""
+        from flask import Flask
+        from web.ai.telua_web_ai import ai_bp
+        import web.ai.routes.mcp_sources  # noqa: F401
+
+        with tempfile.TemporaryDirectory() as tmp:
+            base_dir = Path(tmp) / "vdb"
+            src1 = Path(tmp) / "src1"
+            src2 = Path(tmp) / "src2"
+            src1.mkdir()
+            src2.mkdir()
+            (src1 / "A.java").write_text("class A {}\n", encoding="utf-8")
+            (src2 / "B.java").write_text("class B {}\n", encoding="utf-8")
+
+            sources = [
+                {"id": "s1", "enabled": True, "dir": str(src1), "project": "aosp_aaos", "aosp_version": "a15"},
+                {"id": "s2", "enabled": True, "dir": str(src2), "project": "aosp_aaos", "aosp_version": "a15"},
+            ]
+
+            def _fake_index(root, db_path, source_id="", **kw):
+                if source_id == "s1":
+                    return {"ok": True, "schema_migrated": True, "indexed": 1, "skipped": 0, "nodes": 2, "edges": 0}
+                return {"ok": False, "error": "disk full"}
+
+            app = Flask(__name__)
+            app.register_blueprint(ai_bp)
+            vdb = mock.MagicMock()
+            vdb.base_dir = base_dir
+            client = app.test_client()
+            with mock.patch("web.ai.db.get_vector_db", return_value=vdb), \
+                 mock.patch("web.ai.telua_mcp_skill.get_all_configured_sources", return_value=sources), \
+                 mock.patch("web.ai.db.code_graph.index_directory_to_code_graph", side_effect=_fake_index):
+                resp = client.post("/api/ai/code-graph/sync", json={"root_dir": str(src1)})
+
+            self.assertEqual(resp.status_code, 200)
+            body = resp.get_json()
+            self.assertTrue(body["ok"])
+            self.assertIn("backfill_errors", body)
+            self.assertTrue(any("s2: disk full" in e for e in body["backfill_errors"]))
+
 
 if __name__ == "__main__":
     unittest.main()

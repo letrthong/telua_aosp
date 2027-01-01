@@ -110,7 +110,16 @@ def index_directory_to_code_graph(
     sub_prefix = "" if rel_sub in ("", ".") else f"{rel_sub.rstrip('/')}/"
 
     db_path = Path(db_path)
-    db_path.parent.mkdir(parents=True, exist_ok=True)
+    try:
+        db_path.parent.mkdir(parents=True, exist_ok=True)
+    except OSError as exc:
+        return {
+            "ok": False,
+            "error": f"Cannot create Code Graph directory '{db_path.parent}': {exc}",
+            "db_path": str(db_path),
+            "indexed": 0,
+            "skipped": 0,
+        }
     db_lock = _get_db_lock(db_path)
     acquired = db_lock.acquire(timeout=lock_timeout_s) if lock_timeout_s is not None else db_lock.acquire()
     if not acquired:
@@ -148,7 +157,7 @@ def _index_directory_locked(
     batch_size: int,
     t0: float,
 ) -> Dict[str, Any]:
-    conn = sqlite3.connect(str(db_path), timeout=30.0)
+    conn = None
     last_commit_t = time.monotonic()
 
     def _maybe_commit(pending_ops: int) -> int:
@@ -160,6 +169,7 @@ def _index_directory_locked(
         return pending_ops
 
     try:
+        conn = sqlite3.connect(str(db_path), timeout=30.0)
         schema_migrated = bool(_init_schema(conn))
         if sub_prefix:
             # Exact binary prefix match (avoid SQL LIKE where `_`/`%` are wildcards and ASCII case is ignored)
@@ -342,4 +352,5 @@ def _index_directory_locked(
             "elapsed_ms": int((time.monotonic() - t0) * 1000),
         }
     finally:
-        conn.close()
+        if conn is not None:
+            conn.close()
