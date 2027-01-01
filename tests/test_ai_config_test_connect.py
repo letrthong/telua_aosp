@@ -229,6 +229,15 @@ class TestAIConfigModelSaveAndTestConnect(unittest.TestCase):
         self.assertFalse(body["ok"])
         self.assertIn("not found", body["error"])
 
+    def test_chat_display_model_uses_active_model_not_default_sonnet(self):
+        from web.ai.routes import chat as chat_routes
+        with mock.patch.object(telua_web_ai, "_read_providers_json", return_value=self.sample_providers):
+            prov, mod = chat_routes._resolve_active_display_model(
+                "anthropic", "claude-sonnet-5-6", "DeepSeek", "deepseek-reasoner"
+            )
+        self.assertEqual(prov, "DeepSeek")
+        self.assertEqual(mod, "deepseek-reasoner")
+
 
 if __name__ == "__main__":
     unittest.main()

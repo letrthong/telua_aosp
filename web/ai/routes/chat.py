@@ -24,6 +24,23 @@ def _web_ai_facade():
     return tw
 
 
+def _resolve_active_display_model(provider: str, model: str, active_name: str, active_model: str):
+    """Resolve the effective (provider_label, model_id) matching _call_llm / api_ai_status."""
+    try:
+        _tw = _web_ai_facade()
+        providers = _tw._read_providers_json()
+        entry = _tw._active_provider_entry(providers, active_name) if providers else None
+        model_entry = _tw._active_model_entry(entry or {}, active_model) if entry else None
+        if entry and model_entry:
+            return (
+                str(entry.get("name") or active_name or provider),
+                str(model_entry.get("id") or model_entry.get("name") or active_model or model),
+            )
+    except Exception:
+        pass
+    return (active_name or provider), (active_model or model)
+
+
 def run_ai_agent_headless(
     user_msg: str,
     project: str = "",
@@ -577,6 +594,7 @@ def _iter_ai_chat_stream_events(data: dict):
     record_ai_token_usage = _tw.record_ai_token_usage
     user_msg, messages = _build_ai_chat_messages(data)
     provider, model, base_url, max_iter, _active_name, _active_model = _ai_settings()
+    display_provider, display_model = _resolve_active_display_model(provider, model, _active_name, _active_model)
     guardrails = get_ai_guardrails()
     loop_breaker = bool(guardrails.get("loop_breaker_enabled", True))
     max_output = max(1000, min(int(guardrails.get("max_tool_output_chars", 6000)), 20000))
@@ -632,13 +650,13 @@ def _iter_ai_chat_stream_events(data: dict):
                 if elapsed_s >= 60:
                     hb_msg = (
                         f"⏳ Still thinking (step {step_idx}/{max_iter} · {elapsed_s}s/{max_think_s}s) — "
-                        f"{model} ({provider}) processing {len(messages)} msgs (~{ctx_kb} KB{after_str}; "
+                        f"{display_model} ({display_provider}) processing {len(messages)} msgs (~{ctx_kb} KB{after_str}; "
                         f"deep reasoning or slow API)…"
                     )
                 else:
                     hb_msg = (
                         f"Thinking (step {step_idx}/{max_iter} · {elapsed_s}s) — "
-                        f"waiting for {model} ({len(messages)} msgs, ~{ctx_kb} KB{after_str})…"
+                        f"waiting for {display_model} ({len(messages)} msgs, ~{ctx_kb} KB{after_str})…"
                     )
                 yield {
                     "type": "status",
@@ -650,7 +668,7 @@ def _iter_ai_chat_stream_events(data: dict):
             if timed_out:
                 stop_msg = (
                     f"⏱ Thinking stopped after {max_think_s}s (6 min limit) at step {step_idx}/{max_iter} "
-                    f"while waiting for {model} ({provider}) with {len(messages)} msgs (~{ctx_kb} KB{after_str}). "
+                    f"while waiting for {display_model} ({display_provider}) with {len(messages)} msgs (~{ctx_kb} KB{after_str}). "
                     "Please retry, narrow the task, or switch to a faster model."
                 )
                 yield {"type": "delta", "text": stop_msg}
@@ -661,8 +679,8 @@ def _iter_ai_chat_stream_events(data: dict):
                     "answer": stop_msg,
                     "trace": trace,
                     "pending_approvals": pending_approvals,
-                    "model": model,
-                    "provider": provider,
+                    "model": display_model,
+                    "provider": display_provider,
                 }
                 return
             if "exc" in llm_box:
