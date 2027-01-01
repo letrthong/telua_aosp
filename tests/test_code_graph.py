@@ -564,6 +564,20 @@ class TestCodeGraphScannerOverloads(unittest.TestCase):
             self.assertIn("helperB", [c["callee"] for c in qb["callees"]])
             self.assertNotIn("helperA", [c["callee"] for c in qb["callees"]])
 
+    def test_corrupt_shard_surfaces_warning_in_markdown_output(self):
+        """A corrupt/locked shard must appear in `warnings` AND `markdown` (never look like empty results)."""
+        with tempfile.TemporaryDirectory() as td:
+            bad_db = Path(td) / "shards" / "aosp_aaos__broken" / "code_graph.db"
+            bad_db.parent.mkdir(parents=True, exist_ok=True)
+            bad_db.write_bytes(b"not a valid sqlite database")
+
+            res = cg.query_code_graph("CarAudioService", base_dir=Path(td))
+            self.assertTrue(res["ok"])
+            self.assertTrue(res["warnings"])
+            self.assertIn("Warnings", res["markdown"])
+            self.assertIn("aosp_aaos__broken", res["markdown"])
+            self.assertNotIn("No matching symbols or edges found", res["markdown"])
+
 
 if __name__ == "__main__":
     unittest.main()

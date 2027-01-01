@@ -1,0 +1,201 @@
+"""Directory scanner and incremental SQLite indexer for Telua Code Graph."""
+
+from __future__ import annotations
+
+import hashlib
+import os
+import sqlite3
+import time
+from pathlib import Path
+from typing import Any, Dict, Iterable, List, Set, Tuple
+
+from .code_graph_common import CODE_GRAPH_EXTENSIONS, _SKIP_DIR_NAMES, _cg_logger
+from .code_graph_schema import _init_schema
+
+
+def _iter_code_files(root_dir: Path, max_files: int = 15000) -> Iterable[Tuple[str, Path, float, int]]:
+    count = 0
+    for dirpath, dirnames, filenames in os.walk(root_dir):
+        dirnames[:] = sorted(d for d in dirnames if d not in _SKIP_DIR_NAMES and not d.startswith("."))
+        for fn in sorted(filenames):
+            p = Path(dirpath) / fn
+            if p.suffix.lower() not in CODE_GRAPH_EXTENSIONS:
+                continue
+            try:
+                st = p.stat()
+            except OSError:
+                continue
+            if st.st_size > 1_500_000:
+                continue
+            rel = p.relative_to(root_dir).as_posix()
+            yield rel, p, float(st.st_mtime), int(st.st_size)
+            count += 1
+            if count >= max_files:
+                return
+
+
+def _resolve_extractor():
+    """Late lookup via code_graph facade so unittest patches on code_graph.extract_file_graph apply."""
+    try:
+        from . import code_graph as _cg
+        fn = getattr(_cg, "extract_file_graph", None)
+        if callable(fn):
+            return fn
+    except Exception:
+        pass
+    from .code_graph_extract import extract_file_graph
+    return extract_file_graph
+
+
+def index_directory_to_code_graph(
+    root_dir: Path,
+    db_path: Path,
+    *,
+    source_id: str = "",
+    max_files: int = 15000,
+    batch_size: int = 250,
+) -> Dict[str, Any]:
+    """Incrementally scan `root_dir` and update SQLite `db_path` (scoped by `source_id`)."""
+    t0 = time.monotonic()
+    root = Path(root_dir)
+    sid = str(source_id or "").strip()
+    if not root.is_dir():
+        return {"ok": False, "error": f"Directory not found: {root}", "indexed": 0, "skipped": 0}
+
+    db_path = Path(db_path)
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(db_path), timeout=30.0)
+    try:
+        _init_schema(conn)
+        existing_files: Dict[str, Tuple[float, int, str]] = {
+            row[0]: (row[1], row[2], row[3])
+            for row in conn.execute("SELECT path, mtime, size, sha256 FROM files WHERE source_id=?", (sid,))
+        }
+
+        seen_paths: Set[str] = set()
+        indexed = 0
+        skipped = 0
+        pending_ops = 0
+        truncated = False
+        scan_count = 0
+        extract_fn = _resolve_extractor()
+
+        for rel, full_p, mtime, size in _iter_code_files(root, max_files=max_files + 1):
+            scan_count += 1
+            if scan_count > max_files:
+                truncated = True
+                _cg_logger().warning(
+                    "[Telua CodeGraph] File limit reached (%d files) in %s — remaining files were skipped.",
+                    max_files,
+                    root,
+                )
+                break
+            seen_paths.add(rel)
+            prev = existing_files.get(rel)
+            if prev and abs(prev[0] - mtime) < 1e-6 and prev[1] == size:
+                skipped += 1
+                continue
+
+            try:
+                raw_bytes = full_p.read_bytes()
+            except OSError:
+                continue
+            sha = hashlib.sha256(raw_bytes).hexdigest()
+            if prev and prev[2] == sha:
+                conn.execute("UPDATE files SET mtime=?, size=? WHERE source_id=? AND path=?", (mtime, size, sid, rel))
+                skipped += 1
+                pending_ops += 1
+                if pending_ops >= batch_size:
+                    conn.commit()
+                    pending_ops = 0
+                continue
+
+            text = raw_bytes.decode("utf-8", errors="replace")
+            try:
+                nodes, edges = extract_fn(rel, text)
+            except Exception as parse_exc:
+                _cg_logger().error("[Telua CodeGraph] PARSE_ERROR file=%s err=%s", rel, parse_exc, exc_info=True)
+                continue
+
+            conn.execute("DELETE FROM edges WHERE source_id=? AND file=?", (sid, rel))
+            conn.execute("DELETE FROM nodes WHERE source_id=? AND file=?", (sid, rel))
+
+            qname_to_spans: Dict[str, List[Tuple[int, int, int]]] = {}
+            fallback_id = 0
+            cur = conn.cursor()
+            for name, qname, kind, fpath, ln, end_ln, sig in nodes:
+                cur.execute(
+                    "INSERT INTO nodes (source_id, name, qname, kind, file, line, end_line, sig) VALUES (?, ?, ?, ?, ?, ?, ?, ?)",
+                    (sid, name, qname, kind, fpath, ln, end_ln, sig),
+                )
+                node_id = int(cur.lastrowid)
+                fallback_id = fallback_id or node_id
+                qname_to_spans.setdefault(qname, []).append((ln, end_ln, node_id))
+
+            edge_rows: List[Tuple[str, int, str, str, str, int]] = []
+            for src_qname, dst_name, ekind, fpath, ln in edges:
+                spans = qname_to_spans.get(src_qname, [])
+                containing = [s for s in spans if s[0] <= ln <= s[1]]
+                if containing:
+                    src_id = max(containing)[2]
+                else:
+                    src_id = spans[-1][2] if spans else fallback_id
+                if src_id:
+                    edge_rows.append((sid, src_id, dst_name, ekind, fpath, ln))
+            if edge_rows:
+                conn.executemany(
+                    "INSERT INTO edges (source_id, src_id, dst_name, kind, file, line) VALUES (?, ?, ?, ?, ?, ?)",
+                    edge_rows,
+                )
+
+            conn.execute(
+                "INSERT OR REPLACE INTO files (source_id, path, mtime, size, sha256) VALUES (?, ?, ?, ?, ?)",
+                (sid, rel, mtime, size, sha),
+            )
+            indexed += 1
+            pending_ops += 1
+            if pending_ops >= batch_size:
+                conn.commit()
+                pending_ops = 0
+
+        removed = [p for p in existing_files.keys() if p not in seen_paths]
+        if removed:
+            for rpath in removed:
+                conn.execute("DELETE FROM edges WHERE source_id=? AND file=?", (sid, rpath))
+                conn.execute("DELETE FROM nodes WHERE source_id=? AND file=?", (sid, rpath))
+                conn.execute("DELETE FROM files WHERE source_id=? AND path=?", (sid, rpath))
+
+        conn.commit()
+        tot_nodes = conn.execute("SELECT COUNT(*) FROM nodes").fetchone()[0]
+        tot_edges = conn.execute("SELECT COUNT(*) FROM edges").fetchone()[0]
+        tot_files = conn.execute("SELECT COUNT(*) FROM files").fetchone()[0]
+        res_out: Dict[str, Any] = {
+            "ok": True,
+            "db_path": str(db_path),
+            "indexed": indexed,
+            "skipped": skipped,
+            "deleted": len(removed),
+            "files": tot_files,
+            "nodes": tot_nodes,
+            "edges": tot_edges,
+            "truncated": truncated,
+            "elapsed_ms": int((time.monotonic() - t0) * 1000),
+        }
+        if truncated:
+            res_out["warning"] = (
+                f"Code Graph hit max_files limit ({max_files}) in '{root}'; remaining files were skipped."
+            )
+        return res_out
+    except Exception as exc:
+        _cg_logger().error("[Telua CodeGraph] INDEX_ERROR db=%s err=%s", db_path, exc, exc_info=True)
+        return {
+            "ok": False,
+            "db_path": str(db_path),
+            "error": f"{type(exc).__name__}: {exc}",
+            "indexed": 0,
+            "skipped": 0,
+            "deleted": 0,
+            "elapsed_ms": int((time.monotonic() - t0) * 1000),
+        }
+    finally:
+        conn.close()

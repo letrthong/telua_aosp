@@ -1,0 +1,338 @@
+"""Python AST and scanner-backed brace-language extractors for Telua Code Graph."""
+
+from __future__ import annotations
+
+import ast
+import re
+from pathlib import Path
+from typing import Dict, List, Tuple
+
+from .code_graph_common import _CONTROL_KEYWORDS, _PRIMITIVE_TYPES
+from .code_graph_scanner import mask_source, scan_declarations
+
+_JAVA_CLASS_RE = re.compile(
+    r"^\s*(?:public|private|protected|abstract|final|static|sealed|open|data|internal|\s)*"
+    r"(class|interface|enum|@interface)\s+([A-Za-z_][A-Za-z0-9_]*)"
+    r"(?:\s*<[^>]*>)?(?:\s+extends\s+([A-Za-z0-9_.,\s<>]+?))?"
+    r"(?:\s+implements\s+([A-Za-z0-9_.,\s<>]+?))?\s*\{"
+)
+_JAVA_METHOD_RE = re.compile(
+    r"^\s*(?:public|private|protected|static|final|synchronized|abstract|native|override|suspend|inline|@Override\s+)*"
+    r"(?:<[^>]+>\s+)?(?:[A-Za-z_][A-Za-z0-9_.<>\[\],\s?]*\s+)?"
+    r"([A-Za-z_][A-Za-z0-9_]*)\s*\(([^;{}]*)\)\s*(?:throws\s+[A-Za-z0-9_.,\s]+)?\{"
+)
+_KT_FUN_RE = re.compile(
+    r"^\s*(?:public|private|protected|internal|override|suspend|inline|open|final|\s)*"
+    r"fun\s+(?:<[^>]+>\s+)?(?:[A-Za-z_][A-Za-z0-9_.]*\.)?([A-Za-z_][A-Za-z0-9_]*)\s*\(([^)]*)\)"
+)
+_CPP_FUNC_RE = re.compile(
+    r"^\s*(?:virtual|static|inline|explicit|constexpr|\s)*"
+    r"(?:[A-Za-z_][A-Za-z0-9_:*&<>\s]+\s+)?"
+    r"(?:([A-Za-z_][A-Za-z0-9_]*)::)?([A-Za-z_~][A-Za-z0-9_]*)\s*\(([^;{}]*)\)\s*(?:const|override|noexcept|\s)*\{"
+)
+_JS_FUNC_RE = re.compile(
+    r"^\s*(?:export\s+)?(?:async\s+)?function\s+([A-Za-z_$][A-Za-z0-9_$]*)\s*\(([^)]*)\)\s*\{"
+)
+_JAVA_DECL_RE = re.compile(
+    r"^\s*(?:(?:public|private|protected|abstract|static|default|final|native|synchronized)\s+)*"
+    r"[A-Za-z_][A-Za-z0-9_.<>\[\],\s?]*\s+[A-Za-z_][A-Za-z0-9_]*\s*\([^;{}]*\)\s*"
+    r"(?:throws\s+[A-Za-z0-9_.,\s]+)?;\s*$"
+)
+_JAVA_FIELD_RE = re.compile(
+    r"^\s*(?:(?:public|private|protected|static|final|volatile|transient)\s+)*"
+    r"([A-Za-z_][A-Za-z0-9_]*)(?:<[^>]*>)?(?:\[\])*\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:=[^;]*)?;\s*$"
+)
+_CALL_RE = re.compile(r"\b([A-Za-z_][A-Za-z0-9_]*(?:\.[A-Za-z_][A-Za-z0-9_]*)?)\s*\(")
+_IMPORT_RE = re.compile(r"^\s*(?:import|from|#include)\s+[\"<]?([A-Za-z0-9_./\\-]+)")
+
+_STRING_LITERAL_RE = re.compile(r'"(?:\\.|[^"\\])*"|\'(?:\\.|[^\'\\])*\'|`(?:\\.|[^`\\])*`')
+_INLINE_COMMENT_RE = re.compile(r"//.*$|/\*.*?\*/")
+
+
+def _strip_strings_and_comments(line: str) -> str:
+    """Remove string literals and inline comments so text like `"skip init()"` never creates fake CALLS edges."""
+    s = _STRING_LITERAL_RE.sub('""', str(line or ""))
+    return _INLINE_COMMENT_RE.sub("", s)
+
+
+def _extract_python_graph(
+    rel_path: str, text: str
+) -> Tuple[List[Tuple[str, str, str, str, int, int, str]], List[Tuple[str, str, str, str, int]]]:
+    """Extract Python classes, functions/methods, imports, inheritance, and call edges via `ast`."""
+    nodes: List[Tuple[str, str, str, str, int, int, str]] = []
+    edges: List[Tuple[str, str, str, str, int]] = []
+    try:
+        tree = ast.parse(text)
+    except SyntaxError:
+        return nodes, edges
+
+    file_qname = rel_path
+    nodes.append((Path(rel_path).stem, file_qname, "file", rel_path, 1, max(1, len(text.splitlines())), ""))
+
+    for node in tree.body:
+        if isinstance(node, ast.Import):
+            for alias in node.names:
+                edges.append((file_qname, alias.name, "IMPORTS", rel_path, getattr(node, "lineno", 1)))
+        elif isinstance(node, ast.ImportFrom) and node.module:
+            edges.append((file_qname, node.module, "IMPORTS", rel_path, getattr(node, "lineno", 1)))
+
+    def _visit_calls(fn_node: ast.AST, owner_qname: str) -> None:
+        for sub in ast.walk(fn_node):
+            if isinstance(sub, ast.Call):
+                callee = ""
+                if isinstance(sub.func, ast.Name):
+                    callee = sub.func.id
+                elif isinstance(sub.func, ast.Attribute):
+                    if isinstance(sub.func.value, ast.Name) and sub.func.value.id not in ("self", "cls"):
+                        callee = f"{sub.func.value.id}.{sub.func.attr}"
+                    else:
+                        callee = sub.func.attr
+                if callee and callee.split(".")[-1] not in _CONTROL_KEYWORDS:
+                    edges.append((owner_qname, callee, "CALLS", rel_path, getattr(sub, "lineno", 1)))
+
+    for node in tree.body:
+        if isinstance(node, ast.ClassDef):
+            cq = f"{rel_path}::{node.name}"
+            nodes.append((
+                node.name, cq, "class", rel_path, node.lineno,
+                getattr(node, "end_lineno", node.lineno) or node.lineno,
+                f"class {node.name}",
+            ))
+            for base in node.bases:
+                bname = getattr(base, "id", None) or getattr(base, "attr", None)
+                if bname:
+                    edges.append((cq, bname, "EXTENDS", rel_path, node.lineno))
+            for item in node.body:
+                if isinstance(item, (ast.FunctionDef, ast.AsyncFunctionDef)):
+                    mq = f"{node.name}.{item.name}"
+                    args = [a.arg for a in item.args.args if a.arg != "self"][:6]
+                    nodes.append((
+                        item.name, mq, "method", rel_path, item.lineno,
+                        getattr(item, "end_lineno", item.lineno) or item.lineno,
+                        f"{item.name}({', '.join(args)})",
+                    ))
+                    _visit_calls(item, mq)
+        elif isinstance(node, (ast.FunctionDef, ast.AsyncFunctionDef)):
+            fq = f"{Path(rel_path).stem}.{node.name}"
+            args = [a.arg for a in node.args.args][:6]
+            nodes.append((
+                node.name, fq, "function", rel_path, node.lineno,
+                getattr(node, "end_lineno", node.lineno) or node.lineno,
+                f"{node.name}({', '.join(args)})",
+            ))
+            _visit_calls(node, fq)
+
+    return nodes, edges
+
+
+def _extract_brace_lang_graph(
+    rel_path: str, text: str, ext: str
+) -> Tuple[List[Tuple[str, str, str, str, int, int, str]], List[Tuple[str, str, str, str, int]]]:
+    """Scanner-backed structural extractor for Java, Kotlin, AIDL, C/C++, and JS/TS.
+
+    Uses `code_graph_scanner.mask_source` + `scan_declarations` so strings/comments
+    are masked without shifting line numbers, multi-line declarations are joined,
+    and every class/method/overload node gets its real closing `end_line`.
+    """
+    lines = text.splitlines()
+    file_qname = rel_path
+    nodes: List[Tuple[str, str, str, str, int, int, str]] = [
+        (Path(rel_path).stem, file_qname, "file", rel_path, 1, max(1, len(lines)), "")
+    ]
+    edges: List[Tuple[str, str, str, str, int]] = []
+
+    for idx, raw_ln in enumerate(lines, start=1):
+        m_imp = _IMPORT_RE.match(raw_ln.strip())
+        if m_imp:
+            edges.append((file_qname, m_imp.group(1), "IMPORTS", rel_path, idx))
+
+    class_stack: List[Tuple[str, int, int]] = []
+    method_stack: List[Tuple[str, int, int, Dict[str, str]]] = []
+    field_types: Dict[str, str] = {}
+
+    def _parse_param_types(params_str: str) -> Dict[str, str]:
+        out: Dict[str, str] = {}
+        for part in str(params_str or "").split(","):
+            seg = part.strip()
+            if not seg:
+                continue
+            seg = re.sub(r"@\w+(?:\([^)]*\))?\s*", "", seg)
+            seg = re.sub(r"\b(?:final|val|var|const|override|in|out)\b\s*", "", seg).strip()
+            if ":" in seg:
+                pname, _, ptype_raw = seg.partition(":")
+                pname = pname.strip().split()[-1] if pname.strip() else ""
+                ptype = ptype_raw.strip().split("<")[0].split("?")[0].split("=")[0].strip().split(".")[-1]
+                if pname and ptype and ptype not in _PRIMITIVE_TYPES and ptype[0].isupper():
+                    out[pname] = ptype
+                continue
+            toks = seg.split()
+            if len(toks) >= 2:
+                ptype = toks[-2].split("<")[0].rstrip("[]*&").split(".")[-1]
+                pname = toks[-1].strip().lstrip("*&")
+                if ptype and ptype not in _PRIMITIVE_TYPES and ptype[0].isupper():
+                    out[pname] = ptype
+        return out
+
+    masked = mask_source(text, ext)
+    decls = scan_declarations(masked, ext)
+
+    for decl in decls:
+        while class_stack and decl.depth <= class_stack[-1][1]:
+            class_stack.pop()
+        while method_stack and decl.depth <= method_stack[-1][1]:
+            method_stack.pop()
+
+        ln_text = decl.text.strip()
+        if not ln_text:
+            continue
+        stmt = f"{ln_text} {{" if decl.has_body else (f"{ln_text};" if decl.terminator == ";" else ln_text)
+        idx = decl.line
+        end_idx = max(decl.line, decl.end_line)
+
+        if _IMPORT_RE.match(ln_text):
+            continue
+
+        # Class / interface / AIDL detection
+        if decl.has_body and ext in (".java", ".kt", ".kts", ".aidl", ".ts", ".js", ".mjs"):
+            m_cls = _JAVA_CLASS_RE.match(stmt)
+            if m_cls:
+                kind_kw, cname, ext_cls, impl_cls = m_cls.groups()
+                kind = "interface" if "interface" in kind_kw else ("aidl" if ext == ".aidl" else "class")
+                cq = f"{rel_path}::{cname}"
+                nodes.append((cname, cq, kind, rel_path, idx, end_idx, f"{kind_kw} {cname}"))
+                if ext_cls:
+                    for p in ext_cls.split(","):
+                        raw_p = p.strip().split("<")[0].strip()
+                        if not raw_p:
+                            continue
+                        is_stub = raw_p.endswith(".Stub")
+                        if is_stub:
+                            parts_p = [x for x in raw_p.split(".") if x]
+                            pn = ".".join(parts_p[-2:]) if len(parts_p) >= 2 else raw_p
+                        else:
+                            pn = raw_p.split(".")[-1]
+                        if pn:
+                            ekind = "AIDL_IMPL" if is_stub else "EXTENDS"
+                            edges.append((cq, pn, ekind, rel_path, idx))
+                if impl_cls:
+                    for p in impl_cls.split(","):
+                        raw_p = p.strip().split("<")[0].strip()
+                        if not raw_p:
+                            continue
+                        is_stub = raw_p.endswith(".Stub")
+                        if is_stub:
+                            parts_p = [x for x in raw_p.split(".") if x]
+                            pn = ".".join(parts_p[-2:]) if len(parts_p) >= 2 else raw_p
+                        else:
+                            pn = raw_p.split(".")[-1]
+                        if pn:
+                            ekind = "AIDL_IMPL" if is_stub else "IMPLEMENTS"
+                            edges.append((cq, pn, ekind, rel_path, idx))
+                class_stack.append((cname, decl.depth, end_idx))
+                continue
+
+        # Method / function detection
+        matched_fn = None
+        cls_override = ""
+        if decl.has_body:
+            if ext in (".java", ".aidl"):
+                m_m = _JAVA_METHOD_RE.match(stmt)
+                if m_m and m_m.group(1) not in _CONTROL_KEYWORDS:
+                    matched_fn = (m_m.group(1), m_m.group(2).strip())
+            elif ext in (".kt", ".kts"):
+                m_k = _KT_FUN_RE.match(stmt)
+                if m_k and m_k.group(1) not in _CONTROL_KEYWORDS:
+                    matched_fn = (m_k.group(1), m_k.group(2).strip())
+            elif ext in (".cpp", ".cc", ".cxx", ".c", ".h", ".hpp"):
+                m_c = _CPP_FUNC_RE.match(stmt)
+                if m_c and m_c.group(2) not in _CONTROL_KEYWORDS:
+                    cls_override = m_c.group(1) or ""
+                    matched_fn = (m_c.group(2), m_c.group(3).strip())
+            elif ext in (".js", ".ts", ".mjs"):
+                m_j = _JS_FUNC_RE.match(stmt)
+                if m_j and m_j.group(1) not in _CONTROL_KEYWORDS:
+                    matched_fn = (m_j.group(1), m_j.group(2).strip())
+        elif ext in (".kt", ".kts"):
+            m_k = _KT_FUN_RE.match(stmt)
+            if m_k and m_k.group(1) not in _CONTROL_KEYWORDS:
+                matched_fn = (m_k.group(1), m_k.group(2).strip())
+
+        if matched_fn:
+            fn_name, params = matched_fn
+            owner = cls_override or (class_stack[-1][0] if class_stack else Path(rel_path).stem)
+            mq = f"{owner}.{fn_name}"
+            nodes.append((fn_name, mq, "method", rel_path, idx, end_idx, f"{fn_name}({params[:80]})"))
+            ptypes = _parse_param_types(params)
+            if decl.has_body:
+                method_stack.append((mq, decl.depth, end_idx, ptypes))
+            elif "=" in ln_text:
+                rhs = ln_text.split("=", 1)[1]
+                for m_call in _CALL_RE.finditer(rhs):
+                    callee = m_call.group(1)
+                    if callee.split(".")[-1] not in _CONTROL_KEYWORDS:
+                        if "." in callee:
+                            recv, meth = callee.split(".", 1)
+                            rtype = ptypes.get(recv) or field_types.get(recv)
+                            if rtype:
+                                callee = f"{rtype}.{meth}"
+                        edges.append((mq, callee, "CALLS", rel_path, idx))
+            continue
+
+        # Interface / abstract method declarations ending with ';'
+        if not decl.has_body and ext in (".java", ".aidl", ".cpp", ".cc", ".cxx", ".c", ".h", ".hpp"):
+            m_decl = _JAVA_DECL_RE.match(stmt)
+            if m_decl and not ln_text.startswith(("return ", "throw ", "new ")):
+                m_sig = re.search(r"([A-Za-z_][A-Za-z0-9_]*)\s*\(([^;{}]*)\)", stmt)
+                if m_sig and m_sig.group(1) not in _CONTROL_KEYWORDS:
+                    fn_name = m_sig.group(1)
+                    owner = class_stack[-1][0] if class_stack else Path(rel_path).stem
+                    mq = f"{owner}.{fn_name}"
+                    nodes.append((fn_name, mq, "method", rel_path, idx, end_idx, f"{fn_name}({m_sig.group(2).strip()[:80]})"))
+                continue
+
+        # Field type declarations inside a class (not inside a method)
+        if not decl.has_body and ext in (".java", ".kt", ".kts") and class_stack and not method_stack:
+            m_fld = _JAVA_FIELD_RE.match(stmt)
+            if m_fld:
+                ftype, fname = m_fld.group(1), m_fld.group(2)
+                if ftype not in _PRIMITIVE_TYPES and ftype[0].isupper():
+                    field_types[fname] = ftype
+                    edges.append((f"{rel_path}::{class_stack[-1][0]}", ftype, "USES_TYPE", rel_path, idx))
+
+        # Local variable type declarations inside a method
+        local_types = method_stack[-1][3] if method_stack else {}
+        if not decl.has_body and ext in (".java", ".kt", ".kts") and method_stack:
+            m_loc = _JAVA_FIELD_RE.match(stmt)
+            if m_loc:
+                ltype, lname = m_loc.group(1), m_loc.group(2)
+                if ltype not in _PRIMITIVE_TYPES and ltype[0].isupper():
+                    local_types[lname] = ltype
+
+        # Call edges inside current method (or class/file)
+        caller_q = (
+            method_stack[-1][0]
+            if method_stack
+            else (f"{rel_path}::{class_stack[-1][0]}" if class_stack else file_qname)
+        )
+        for m_call in _CALL_RE.finditer(ln_text):
+            callee = m_call.group(1)
+            short = callee.split(".")[-1]
+            if short not in _CONTROL_KEYWORDS:
+                if "." in callee:
+                    recv, meth = callee.split(".", 1)
+                    rtype = local_types.get(recv) or field_types.get(recv)
+                    if rtype:
+                        callee = f"{rtype}.{meth}"
+                edges.append((caller_q, callee, "CALLS", rel_path, idx))
+
+    return nodes, edges
+
+
+def extract_file_graph(
+    rel_path: str, text: str
+) -> Tuple[List[Tuple[str, str, str, str, int, int, str]], List[Tuple[str, str, str, str, int]]]:
+    """Extract (nodes, edges) from a single source file."""
+    ext = Path(rel_path).suffix.lower()
+    if ext == ".py":
+        return _extract_python_graph(rel_path, text)
+    return _extract_brace_lang_graph(rel_path, text, ext)
