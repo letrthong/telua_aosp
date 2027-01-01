@@ -56,7 +56,7 @@ def execute_chroma_query(
     except Exception:
         sync_fn = _is_vectordb_sync_running
     sync_active = bool(sync_fn())
-    _sync_lock_timeout_s = 0.25
+    lock_timeout_s = 0.25 if sync_active else 5.0
 
     queried: List[str] = []
     shard_cols: List[Tuple[str, Path, bool, Any, int]] = []
@@ -66,9 +66,9 @@ def execute_chroma_query(
             if fast_cnt == 0:
                 continue
             slock = store._get_shard_lock(key)
-            acquired = slock.acquire(timeout=_sync_lock_timeout_s) if sync_active else slock.acquire()
+            acquired = slock.acquire(timeout=lock_timeout_s)
             if not acquired:
-                _record_warning(f"shard '{key}' busy (sync writing) — skipped; other parts queried")
+                _record_warning(f"shard '{key}' busy (lock timeout {lock_timeout_s:.2f}s) — skipped; other parts queried")
                 continue
             try:
                 col = store._open_collection(path, collection_name)
@@ -110,9 +110,9 @@ def execute_chroma_query(
             if where:
                 q_kwargs["where"] = where
             slock = store._get_shard_lock(key)
-            acquired = slock.acquire(timeout=_sync_lock_timeout_s) if sync_active else slock.acquire()
+            acquired = slock.acquire(timeout=lock_timeout_s)
             if not acquired:
-                _record_warning(f"shard '{key}' busy (sync writing) — skipped; other parts queried")
+                _record_warning(f"shard '{key}' busy (lock timeout {lock_timeout_s:.2f}s) — skipped; other parts queried")
                 return []
             try:
                 res = _with_sqlite_retry(lambda: col.query(**q_kwargs))

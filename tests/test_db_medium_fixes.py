@@ -192,6 +192,35 @@ class TestDBMediumFixes(unittest.TestCase):
             qs = cg.query_code_graph("secretFn", db_path=dbp)
             self.assertTrue(any(d["name"] == "secretFn" for d in qs["definitions"]))
 
+    def test_chroma_drop_shard_acquires_shard_lock(self):
+        """H2: drop_shard() must acquire the per-shard lock before stopping/deleting."""
+        from web.ai.db.chroma.store import ChromaVectorDB
+
+        with tempfile.TemporaryDirectory() as tmp:
+            store = ChromaVectorDB(base_dir=Path(tmp))
+            shard_dir = store.shards_dir / "aosp_aaos__a15"
+            shard_dir.mkdir(parents=True, exist_ok=True)
+            (shard_dir / "chroma.sqlite3").write_bytes(b"db")
+
+            real_lock = store._get_shard_lock("aosp_aaos__a15")
+            entered = []
+
+            class _SpyLock:
+                def __enter__(self):
+                    entered.append("enter")
+                    real_lock.acquire()
+                    return self
+
+                def __exit__(self, *a):
+                    real_lock.release()
+                    entered.append("exit")
+
+            with mock.patch.object(store, "_get_shard_lock", return_value=_SpyLock()):
+                ok = store.drop_shard("aosp_aaos", "a15")
+            self.assertTrue(ok)
+            self.assertEqual(entered, ["enter", "exit"])
+            self.assertFalse(shard_dir.exists())
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -242,13 +242,22 @@ class ChromaVectorDB(VectorDB):
             client = self._clients.get(key)
             if client is not None:
                 return client
+        # Serialize open per-shard (not under global self._lock) so slow HNSW/SQLite init
+        # on one shard never blocks concurrent operations on other shards.
+        shard_lbl = "legacy" if db_path.resolve() == self.base_dir.resolve() else db_path.name
+        with self._get_shard_lock(shard_lbl):
+            with self._lock:
+                client = self._clients.get(key)
+                if client is not None:
+                    return client
             healthy, warn = _inspect_shard_health(db_path)
             if not healthy:
                 raise RuntimeError(f"Refusing to open corrupted ChromaDB shard '{db_path.name}': {warn}")
             import chromadb
             db_path.mkdir(parents=True, exist_ok=True)
             client = chromadb.PersistentClient(path=str(db_path))
-            self._clients[key] = client
+            with self._lock:
+                self._clients[key] = client
             return client
 
     def _get_embedding_fn(self):
@@ -556,17 +565,22 @@ class ChromaVectorDB(VectorDB):
     ) -> bool:
         sk = shard_key(project, aosp_version, part=shard_part)
         target = (self.shards_dir / sk).resolve()
-        with self._lock:
-            client = self._clients.pop(str(target), None)
-            self._bm25_indices.pop(str(target), None)
-        if client is not None:
-            _stop_chroma_client(client)
-            del client
-            gc.collect()
-        if target.is_dir():
-            shutil.rmtree(target, ignore_errors=True)
-            return not target.exists()
-        return False
+        with self._get_shard_lock(sk):
+            with self._lock:
+                client = self._clients.pop(str(target), None)
+                self._bm25_indices.pop(str(target), None)
+            if client is not None:
+                _stop_chroma_client(client)
+                del client
+                gc.collect()
+            if target.is_dir():
+                try:
+                    shutil.rmtree(target)
+                except OSError as exc:
+                    _log.warning("drop_shard('%s') failed to delete '%s': %s", sk, target, exc)
+                    return False
+                return not target.exists()
+            return False
 
     def status(self, collection_name: str = DEFAULT_COLLECTION_NAME) -> dict:
         ok, err = self.is_available()
@@ -629,8 +643,15 @@ class ChromaVectorDB(VectorDB):
 
     def close(self) -> None:
         with self._lock:
-            clients = list(self._clients.values())
+            items = list(self._clients.items())
             self._clients.clear()
-        for client in clients:
-            _stop_chroma_client(client)
+        for path_str, client in items:
+            shard_lbl = Path(path_str).name
+            slock = self._get_shard_lock(shard_lbl)
+            acquired = slock.acquire(timeout=2.0)
+            try:
+                _stop_chroma_client(client)
+            finally:
+                if acquired:
+                    slock.release()
         gc.collect()

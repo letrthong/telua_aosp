@@ -7,11 +7,15 @@ import sqlite3
 _SCHEMA_VERSION = 8
 
 
-def _init_schema(conn: sqlite3.Connection) -> None:
-    """Create or migrate the per-shard `code_graph.db` schema."""
+def _init_schema(conn: sqlite3.Connection) -> bool:
+    """Create or migrate the per-shard `code_graph.db` schema.
+
+    Returns True if an existing schema was dropped and recreated due to a version bump.
+    """
     cols = {row[1] for row in conn.execute("PRAGMA table_info(files)")}
     ver = conn.execute("PRAGMA user_version").fetchone()[0]
-    if (cols and "source_id" not in cols) or (cols and ver < _SCHEMA_VERSION):
+    migrated = bool((cols and "source_id" not in cols) or (cols and ver < _SCHEMA_VERSION))
+    if migrated:
         conn.executescript(
             "DROP TABLE IF EXISTS edges; DROP TABLE IF EXISTS nodes; DROP TABLE IF EXISTS files;"
         )
@@ -57,3 +61,4 @@ def _init_schema(conn: sqlite3.Connection) -> None:
         CREATE INDEX IF NOT EXISTS idx_edges_file      ON edges(source_id, file);
         """
     )
+    return migrated

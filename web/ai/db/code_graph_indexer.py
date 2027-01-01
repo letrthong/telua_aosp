@@ -5,12 +5,28 @@ from __future__ import annotations
 import hashlib
 import os
 import sqlite3
+import threading
 import time
 from pathlib import Path
 from typing import Any, Dict, Iterable, List, Optional, Set, Tuple
 
 from .code_graph_common import CODE_GRAPH_EXTENSIONS, _SKIP_DIR_NAMES, _cg_logger
 from .code_graph_schema import _init_schema
+
+_DB_LOCKS_GUARD = threading.Lock()
+_DB_LOCKS: Dict[str, threading.RLock] = {}
+_COMMIT_INTERVAL_S = 2.0
+
+
+def _get_db_lock(db_path: Path) -> threading.RLock:
+    """Return a per-DB-path RLock so concurrent syncs/root_dir calls serialize cleanly."""
+    key = str(Path(db_path).resolve())
+    with _DB_LOCKS_GUARD:
+        lk = _DB_LOCKS.get(key)
+        if lk is None:
+            lk = threading.RLock()
+            _DB_LOCKS[key] = lk
+        return lk
 
 
 def _iter_code_files(
@@ -94,9 +110,43 @@ def index_directory_to_code_graph(
 
     db_path = Path(db_path)
     db_path.parent.mkdir(parents=True, exist_ok=True)
+    with _get_db_lock(db_path):
+        return _index_directory_locked(
+            root=root,
+            scan_root=scan_root,
+            sub_prefix=sub_prefix,
+            db_path=db_path,
+            sid=sid,
+            max_files=max_files,
+            batch_size=batch_size,
+            t0=t0,
+        )
+
+
+def _index_directory_locked(
+    *,
+    root: Path,
+    scan_root: Path,
+    sub_prefix: str,
+    db_path: Path,
+    sid: str,
+    max_files: int,
+    batch_size: int,
+    t0: float,
+) -> Dict[str, Any]:
     conn = sqlite3.connect(str(db_path), timeout=30.0)
+    last_commit_t = time.monotonic()
+
+    def _maybe_commit(pending_ops: int) -> int:
+        nonlocal last_commit_t
+        if pending_ops >= batch_size or (pending_ops > 0 and (time.monotonic() - last_commit_t) >= _COMMIT_INTERVAL_S):
+            conn.commit()
+            last_commit_t = time.monotonic()
+            return 0
+        return pending_ops
+
     try:
-        _init_schema(conn)
+        schema_migrated = bool(_init_schema(conn))
         if sub_prefix:
             # Exact binary prefix match (avoid SQL LIKE where `_`/`%` are wildcards and ASCII case is ignored)
             existing_rows = conn.execute(
@@ -151,10 +201,7 @@ def index_directory_to_code_graph(
             if prev and prev[2] == sha:
                 conn.execute("UPDATE files SET mtime=?, size=? WHERE source_id=? AND path=?", (mtime, size, sid, rel))
                 skipped += 1
-                pending_ops += 1
-                if pending_ops >= batch_size:
-                    conn.commit()
-                    pending_ops = 0
+                pending_ops = _maybe_commit(pending_ops + 1)
                 continue
 
             text = raw_bytes.decode("utf-8", errors="replace")
@@ -162,6 +209,14 @@ def index_directory_to_code_graph(
                 nodes, edges = extract_fn(rel, text)
             except Exception as parse_exc:
                 _cg_logger().error("[Telua CodeGraph] PARSE_ERROR file=%s err=%s", rel, parse_exc, exc_info=True)
+                # Record file metadata so an unchanged unparseable file is not re-parsed on every sync
+                conn.execute("DELETE FROM edges WHERE source_id=? AND file=?", (sid, rel))
+                conn.execute("DELETE FROM nodes WHERE source_id=? AND file=?", (sid, rel))
+                conn.execute(
+                    "INSERT OR REPLACE INTO files (source_id, path, mtime, size, sha256) VALUES (?, ?, ?, ?, ?)",
+                    (sid, rel, mtime, size, sha),
+                )
+                pending_ops = _maybe_commit(pending_ops + 1)
                 continue
 
             conn.execute("DELETE FROM edges WHERE source_id=? AND file=?", (sid, rel))
@@ -201,10 +256,7 @@ def index_directory_to_code_graph(
                 (sid, rel, mtime, size, sha),
             )
             indexed += 1
-            pending_ops += 1
-            if pending_ops >= batch_size:
-                conn.commit()
-                pending_ops = 0
+            pending_ops = _maybe_commit(pending_ops + 1)
 
         # When truncated by `max_files` OR when any walk/stat/read error occurred,
         # `seen_paths` is incomplete — only delete files we can positively confirm
@@ -247,6 +299,7 @@ def index_directory_to_code_graph(
             "nodes": tot_nodes,
             "edges": tot_edges,
             "truncated": truncated,
+            "schema_migrated": schema_migrated,
             "scan_errors": scan_errors[:10],
             "elapsed_ms": int((time.monotonic() - t0) * 1000),
         }

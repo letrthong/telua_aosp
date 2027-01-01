@@ -867,11 +867,18 @@ def _tool_search_knowledge(args: dict) -> str:
     if now_t < _SEARCH_DEGRADED_UNTIL:
         return _run_bm25_fallback(timeout_s, via_cooldown=True)
 
+    cancelled = threading.Event()
+    # Pass an immutable snapshot of seen chunk keys to the worker so an abandoned
+    # timed-out worker can never mutate live session state.
+    worker_sess_snapshot = {"chunks": set(sess_state.get("chunks") or ())}
+
     def _worker() -> Tuple[str, List[str], List[Tuple[str, str, str]]]:
+        if cancelled.is_set():
+            return "", [], []
         try:
             for k, v in ctx_snapshot.items():
                 setattr(_CHAT_CTX, k, v)
-            return _tool_search_knowledge_impl_with_refs(args, sess_state)
+            return _tool_search_knowledge_impl_with_refs(args, worker_sess_snapshot)
         except Exception as exc:
             return f"[ERROR searching knowledge] {exc}", [], []
 
@@ -892,6 +899,8 @@ def _tool_search_knowledge(args: dict) -> str:
                     _VDB_QUERY_CACHE.pop(next(iter(_VDB_QUERY_CACHE)), None)
         return out
     except FuturesTimeoutError:
+        cancelled.set()
+        fut.cancel()
         _SEARCH_DEGRADED_UNTIL = time.monotonic() + _SEARCH_DEGRADED_COOLDOWN_S
         return _run_bm25_fallback(timeout_s, via_cooldown=False)
 

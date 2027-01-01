@@ -585,6 +585,22 @@ def api_ai_code_graph_sync():
 
         db_path = base_dir / "shards" / shard_name / "code_graph.db"
         res = index_directory_to_code_graph(index_root, db_path, source_id=matched_sid, scan_dir=scan_sub)
+        # If a schema version bump recreated the shard DB, backfill any sibling configured
+        # sources in the same shard so they are not left empty until the next full sync.
+        if res.get("ok") and res.get("schema_migrated"):
+            try:
+                from ..telua_mcp_skill import get_all_configured_sources
+                for s in get_all_configured_sources():
+                    if not s.get("enabled", True):
+                        continue
+                    sdir = str(s.get("dir") or "").strip()
+                    sid_other = str(s.get("id") or s.get("uuid") or "")
+                    if not sdir or sid_other == matched_sid:
+                        continue
+                    if _shard_key(s.get("project"), s.get("aosp_version")) == shard_name and Path(sdir).is_dir():
+                        index_directory_to_code_graph(Path(sdir), db_path, source_id=sid_other)
+            except Exception:
+                pass
         res["shard"] = shard_name
         return jsonify(res), (200 if res.get("ok") else 400)
 

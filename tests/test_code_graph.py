@@ -884,6 +884,87 @@ class TestCodeGraphScannerOverloads(unittest.TestCase):
                 cg.index_directory_to_code_graph(src, dbp, source_id="s1")
                 mock_inv.assert_called_once()
 
+            # 6. Read-only connect helper must NEVER create an empty DB file if missing
+            from web.ai.db.code_graph_query import _connect_ro
+            missing_db = base / "shards" / "vanished__a15" / "code_graph.db"
+            missing_db.parent.mkdir(parents=True, exist_ok=True)
+            with self.assertRaises(Exception):
+                _connect_ro(missing_db, timeout=1.0)
+            self.assertFalse(missing_db.exists())
+
+            # 7. Parse-error file gets a `files` row so unchanged broken file is skipped on next sync
+            bad_src = base / "bad_parse"
+            bad_src.mkdir()
+            (bad_src / "Broken.java").write_text("class Broken {}\n", encoding="utf-8")
+            bad_parse_db = base / "shards" / "aosp_aaos__bp" / "code_graph.db"
+            calls = []
+
+            def _always_boom(rel, txt):
+                calls.append(rel)
+                raise ValueError("boom")
+
+            with patch.object(cg, "extract_file_graph", side_effect=_always_boom):
+                cg.index_directory_to_code_graph(bad_src, bad_parse_db, source_id="bp1")
+                cg.index_directory_to_code_graph(bad_src, bad_parse_db, source_id="bp1")
+            # Parsed only ONCE; second sync skipped it because mtime/size matched the recorded row
+            self.assertEqual(len(calls), 1)
+
+    def test_sync_reports_failures_and_queues_concurrent_shard_request(self):
+        """sync_code_graph_after_bm25 must report failed/truncated counts and run queued shards before clearing running."""
+        import threading
+        from web.ai.db import code_graph_sync as cgs
+
+        with tempfile.TemporaryDirectory() as td:
+            base = Path(td)
+            s1 = base / "s1"
+            s2 = base / "s2"
+            s1.mkdir()
+            s2.mkdir()
+            (s1 / "A.java").write_text("class A {}\n", encoding="utf-8")
+            (s2 / "B.java").write_text("class B {}\n", encoding="utf-8")
+
+            sources = [
+                {"id": "src1", "dir": str(s1), "project": "aosp_aaos", "aosp_version": "a14", "enabled": True},
+                {"id": "src2", "dir": str(s2), "project": "aosp_aaos", "aosp_version": "a15", "enabled": True},
+            ]
+            fake_vdb = MagicMock()
+            fake_vdb.base_dir = base
+
+            in_first = threading.Event()
+            allow_first_done = threading.Event()
+            indexed_sids = []
+
+            def fake_index(root_dir, db_path, source_id="", **kw):
+                indexed_sids.append(source_id)
+                if source_id == "src1":
+                    in_first.set()
+                    allow_first_done.wait(timeout=3.0)
+                    return {"ok": False, "error": "disk err", "indexed": 0, "skipped": 0, "deleted": 0, "truncated": True, "nodes": 0, "edges": 0, "elapsed_ms": 1}
+                return {"ok": True, "indexed": 1, "skipped": 0, "deleted": 0, "truncated": False, "nodes": 2, "edges": 1, "elapsed_ms": 1}
+
+            res_holder = {}
+            with patch("web.ai.telua_mcp_skill.get_all_configured_sources", return_value=sources), \
+                 patch.object(cgs, "index_directory_to_code_graph", side_effect=fake_index):
+                t = threading.Thread(
+                    target=lambda: res_holder.setdefault(
+                        "r1", cgs.sync_code_graph_after_bm25(vdb=fake_vdb, shard_keys=["aosp_aaos__a14"])
+                    )
+                )
+                t.start()
+                self.assertTrue(in_first.wait(timeout=3.0))
+                # Second sync arrives while first is running -> must be queued, not dropped!
+                r2 = cgs.sync_code_graph_after_bm25(vdb=fake_vdb, shard_keys=["aosp_aaos__a15"])
+                self.assertTrue(r2.get("queued"))
+                allow_first_done.set()
+                t.join(timeout=5.0)
+
+            r1 = res_holder["r1"]
+            self.assertFalse(r1["ok"])
+            self.assertEqual(r1["failed"], 1)
+            self.assertEqual(r1["truncated"], 1)
+            # Both src1 (initial pass) and src2 (queued follow-up pass) ran!
+            self.assertEqual(indexed_sids, ["src1", "src2"])
+
 
 if __name__ == "__main__":
     unittest.main()

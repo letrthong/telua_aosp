@@ -12,6 +12,12 @@ from .code_graph_common import CODE_GRAPH_EXTENSIONS, _GENERIC_METHOD_NAMES, _cg
 from .code_graph_render import format_code_graph_markdown
 
 
+def _connect_ro(dbp: Path, timeout: float = 10.0) -> sqlite3.Connection:
+    """Open `code_graph.db` strictly read-only so queries/status never create an empty DB file."""
+    uri = f"file:{_url_quote(str(Path(dbp).resolve()))}?mode=ro"
+    return sqlite3.connect(uri, uri=True, timeout=timeout)
+
+
 def _resolve_shard_dbs(
     base_dir: Optional[Path] = None,
     project: str = "",
@@ -137,7 +143,7 @@ def query_code_graph(
     for shard_key, dbp in dbs:
         conn = None
         try:
-            conn = sqlite3.connect(str(dbp), timeout=10.0)
+            conn = _connect_ro(dbp, timeout=10.0)
             conn.row_factory = sqlite3.Row
             # 1. Definitions
             file_clause = " AND file LIKE ?" if fhint else ""
@@ -373,7 +379,7 @@ def query_code_graph(
         for shard_key, dbp in dbs:
             conn = None
             try:
-                conn = sqlite3.connect(str(dbp), timeout=10.0)
+                conn = _connect_ro(dbp, timeout=10.0)
                 conn.row_factory = sqlite3.Row
                 f_rows = conn.execute(
                     "SELECT source_id, name, qname, kind, file, line, sig FROM nodes "
@@ -487,8 +493,7 @@ def lookup_code_graph_for_location(
     sid = str(source_id or "").strip()
     conn = None
     try:
-        uri = f"file:{_url_quote(str(target_db.resolve()))}?mode=ro"
-        conn = sqlite3.connect(uri, uri=True, timeout=1.5)
+        conn = _connect_ro(target_db, timeout=1.5)
         conn.row_factory = sqlite3.Row
 
         m_rows = []
