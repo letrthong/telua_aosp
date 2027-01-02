@@ -197,6 +197,34 @@ Suggested fix:
   - Validate that every `.rst` file starts with a proper Sphinx heading
     (`Title\n=====` or `=====` overline/underline) BEFORE running Sphinx check,
     and return an actionable hint to the AI Agent.
+----------------------------------------------------------------------------------
+ntrol_logcat action=start
+{
+  "ok": true,
+  "action": "start",
+  "adb_available": true,
+  "devices": [
+    {
+      "serial": "1ddd3922",
+      "state": "device"
+    }
+  ],
+  "message": "Sent start signal to Tab Logcat.",
+  "device": "",
+  "buffer": "",
+  "tags": "",
+  "level": "",
+  "text": ""
+}
+🔧 watch_logcat patternCarAudio.*(Exception|Error|fail)|AudioFlinger.*(error|underrun)|FATAL EXCEPTION|ANR in timeout_s=60 context_lines=60 note=User asked for a 1-minute logcat capture and audio log analysis. Read the full audio log with read_logcat before concluding.
+👁️ Registered Logcat watch `lcw_95e0a711` on Tab Logcat.
+- Pattern:  CarVolume|CarAudio.*(Exception|Error|fail)|AudioFlinger.*(error|underrun)|FATAL EXCEPTION|ANR in` (timeout: 60s, context: 60 lines)
+- Tab Logcat streaming: False (will auto-start if device is connected).
+- Callback: ENABLED — you can continue other work; when a matching line appears, you will automatically receive a callback with the matched line and surrounding context.
+Logcat is now streaming from device 1ddd3922, with a 60-second watch for volume and audio errors, crashes and ANRs.
+Please adjust the volume on the device during this minute (steering wheel keys, knob or screen), so the log captures the   flow.
+If the watch matches a line, I'll get a callback and analyze the audio log. If nothing matches, you may not get a notification, so send me "phan tich" after a minute and I'll read the buffered log. No match alone wouldn't prove that the audio path is working correctly.
+
 
 --------------------------------------------------------------------------------
 AI-004 [P3][Workflow / Performance] [NOTE]
