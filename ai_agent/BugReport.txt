@@ -228,6 +228,15 @@ The unrelated caller is gone.
 Real callers are still listed.
 A regression test covers an annotated field declared after its use.
 If it still happens: check that the data was actually re-indexed, that the parser you changed is the one in use, and what receiver type was stored for that call.
+--------------------------------------------------------------------------------
+Yes, it does. I read the built-in extractor and part of the query filter, and these are the main weak points. I haven't run tests for them or reviewed the tree_sitter extractor.
+Priority	Weak point	Effect	Improvement
+1	When the receiver type is unknown, the query can still count the call as a caller	False callers	Label results confirmed or possible
+2	In getFoo().bar(), only bar is kept	False callers with common method names	Record method return types, and mark these "possible" until resolved
+3	The field pattern misses Outer.Inner mX; and nested generics such as Map<K, List<V>>	Receiver type is lost	Parse types properly
+4	Fields inherited from a parent class in another file aren't resolved	Receiver type is lost	Resolve types through EXTENDS after indexing
+5	Kotlin val x: Foo fields don't match the Java field pattern	Weak accuracy for Kotlin	Add a Kotlin pattern
+6	Classes are identified by short name, without the package	Same-named classes get mixed	Store package and imports
 -------------------------------------------------------------------------------------
 AI-004 [P3][Workflow / Performance] [NOTE]
 2-Phase Budgeted Code Review + Fast File Snapshot (`mtime + size`)
