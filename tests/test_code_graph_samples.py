@@ -303,6 +303,26 @@ class TestCodeGraphSamples(unittest.TestCase):
         sink_callers = {c["caller"] for c in q_sink["callers"]}
         self.assertIn("TelemetryCollector.collectAndPublish", sink_callers)
 
+    def test_code_graph_mermaid_generator_for_ai_agent_and_flow(self):
+        from web.ai.db.code_graph_mermaid import render_code_graph_mermaid
+
+        q_svc = cg.query_code_graph("OrderService", db_path=self.db_path, depth=2)
+        mmd = render_code_graph_mermaid(q_svc, kind="all")
+        self.assertIn("```mermaid", mmd)
+        self.assertIn("classDiagram", mmd)
+        self.assertIn("BaseController <|-- OrderApiController", mmd)
+        self.assertIn("OrderRepository <|.. SqlOrderRepository : implements", mmd)
+        self.assertIn("sequenceDiagram", mmd)
+        self.assertIn("flowchart LR", mmd)
+        # Noise must be filtered out
+        self.assertNotIn("IllegalArgumentException", mmd)
+        self.assertNotIn("participant P5 as userId", mmd)
+
+        q_sink = cg.query_code_graph("CanBusTelemetrySink", db_path=self.db_path, depth=2)
+        mmd_cpp = render_code_graph_mermaid(q_sink, kind="class")
+        self.assertIn("ITelemetrySink <|-- CanBusTelemetrySink", mmd_cpp)
+        self.assertIn("TelemetryCollector --> ITelemetrySink : uses", mmd_cpp)
+
 
 class TestCodeGraphParserConfigAndTreeSitterFallback(unittest.TestCase):
     """Tests for py-tree-sitter vs built-in AST config, fallback, route, and UI contracts."""

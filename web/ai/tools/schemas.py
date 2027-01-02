@@ -66,7 +66,12 @@ TOOL_SCHEMAS = [
                     "depth": {"type": "integer", "description": "Multi-hop depth 1..3 (default 2)"},
                     "project": {"type": "string", "description": "Optional project shard filter"},
                     "aosp_version": {"type": "string", "description": "Optional AOSP version filter"},
-                    "file_hint": {"type": "string", "description": "Optional filename/path substring to prioritize"}
+                    "file_hint": {"type": "string", "description": "Optional filename/path substring to prioritize"},
+                    "mermaid_kind": {
+                        "type": "string",
+                        "enum": ["", "class", "sequence", "flowchart", "all"],
+                        "description": "Optional: append ready-to-use ground-truth Mermaid diagram(s) ('class', 'sequence', 'flowchart', or 'all') derived directly from the Code Graph — ideal for Spec-Kit plan.md and architecture docs."
+                    }
                 },
                 "required": ["symbol"],
             },

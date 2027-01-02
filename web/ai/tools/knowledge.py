@@ -521,6 +521,7 @@ def _tool_query_code_graph(args: dict) -> str:
     project = _clean_filter_val(args.get("project")) or _clean_filter_val(getattr(_CHAT_CTX, "project", ""))
     aosp_version = _clean_filter_val(args.get("aosp_version")) or _clean_filter_val(getattr(_CHAT_CTX, "aosp_version", ""))
     file_hint = str(args.get("file_hint") or "").strip()
+    mermaid_kind = str(args.get("mermaid_kind") or "").strip().lower()
     try:
         from ..db.code_graph import query_code_graph
     except ImportError:
@@ -535,6 +536,15 @@ def _tool_query_code_graph(args: dict) -> str:
     )
     if not res.get("ok"):
         return f"[ERROR] {res.get('error') or 'code graph query failed'}"
-    return str(res.get("markdown") or "")
+    md = str(res.get("markdown") or "")
+    if mermaid_kind in ("class", "sequence", "flowchart", "all"):
+        try:
+            from ..db.code_graph_mermaid import render_code_graph_mermaid
+        except ImportError:
+            from db.code_graph_mermaid import render_code_graph_mermaid
+        mmd_sec = render_code_graph_mermaid(res, kind=mermaid_kind)
+        if mmd_sec:
+            md = f"{md.rstrip()}\n{mmd_sec}\n"
+    return md
 
 
