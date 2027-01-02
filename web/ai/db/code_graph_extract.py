@@ -175,6 +175,49 @@ def extract_cpp_header_field_types(text: str) -> Dict[str, str]:
     return out
 
 
+_INLINE_ANNOTATION_RE = re.compile(r"@(?!interface\b)[\w.]+(?:\s*\([^()]*\))?\s*")
+
+
+def _strip_annotations(stmt: str) -> str:
+    """Drop annotations such as `private @Nullable Foo mFoo;` so field regexes match."""
+    return _INLINE_ANNOTATION_RE.sub("", stmt)
+
+
+def _collect_java_field_types(decls: list) -> Dict[Tuple[str, ...], Dict[str, str]]:
+    """Map each class scope (outer-to-inner names) to its field types, before calls are resolved."""
+    scopes: Dict[Tuple[str, ...], Dict[str, str]] = {}
+    stack: List[Tuple[str, int]] = []
+    for decl in decls:
+        while stack and decl.depth <= stack[-1][1]:
+            stack.pop()
+        text = decl.text.strip()
+        if decl.has_body:
+            m_cls = _JAVA_CLASS_RE.match(f"{text} {{")
+            if m_cls:
+                stack.append((m_cls.group(2), decl.depth))
+            continue
+        # Only direct class members: deeper declarations are method or block locals.
+        if not stack or decl.depth != stack[-1][1] + 1 or decl.terminator != ";":
+            continue
+        m_fld = _JAVA_FIELD_RE.match(_strip_annotations(f"{text};"))
+        if m_fld:
+            ftype, fname = m_fld.group(1), m_fld.group(2)
+            if ftype not in _PRIMITIVE_TYPES and ftype[0].isupper():
+                scopes.setdefault(tuple(name for name, _ in stack), {})[fname] = ftype
+    return scopes
+
+
+def _visible_field_types(
+    scopes: Dict[Tuple[str, ...], Dict[str, str]], class_stack: List[Tuple[str, int, int]]
+) -> Dict[str, str]:
+    """Merge field types visible from the current class; inner classes shadow outer ones."""
+    names = tuple(entry[0] for entry in class_stack)
+    visible: Dict[str, str] = {}
+    for size in range(1, len(names) + 1):
+        visible.update(scopes.get(names[:size], {}))
+    return visible
+
+
 def _extract_brace_lang_graph(
     rel_path: str,
     text: str,
@@ -228,6 +271,7 @@ def _extract_brace_lang_graph(
 
     masked = mask_source(text, ext)
     decls = scan_declarations(masked, ext)
+    scoped_fields = _collect_java_field_types(decls) if ext in (".java", ".kt", ".kts") else {}
 
     for decl in decls:
         while class_stack and decl.depth <= class_stack[-1][1]:
@@ -374,11 +418,10 @@ def _extract_brace_lang_graph(
 
         # Field type declarations inside a class (not inside a method)
         if not decl.has_body and ext in (".java", ".kt", ".kts") and class_stack and not method_stack:
-            m_fld = _JAVA_FIELD_RE.match(stmt)
+            m_fld = _JAVA_FIELD_RE.match(_strip_annotations(stmt))
             if m_fld:
-                ftype, fname = m_fld.group(1), m_fld.group(2)
+                ftype = m_fld.group(1)
                 if ftype not in _PRIMITIVE_TYPES and ftype[0].isupper():
-                    field_types[fname] = ftype
                     edges.append((f"{rel_path}::{class_stack[-1][0]}", ftype, "USES_TYPE", rel_path, idx))
 
         if not decl.has_body and ext in (".cpp", ".cc", ".cxx", ".c", ".h", ".hpp") and class_stack and not method_stack:
@@ -397,7 +440,7 @@ def _extract_brace_lang_graph(
         # Local variable type declarations inside a method
         local_types = method_stack[-1][3] if method_stack else {}
         if not decl.has_body and ext in (".java", ".kt", ".kts") and method_stack:
-            m_loc = _JAVA_FIELD_RE.match(stmt)
+            m_loc = _JAVA_FIELD_RE.match(_strip_annotations(stmt))
             if m_loc:
                 ltype, lname = m_loc.group(1), m_loc.group(2)
                 if ltype not in _PRIMITIVE_TYPES and ltype[0].isupper():
@@ -410,13 +453,14 @@ def _extract_brace_lang_graph(
             else (f"{rel_path}::{class_stack[-1][0]}" if class_stack else file_qname)
         )
         raw_decl = masked[decl.start:decl.stop]
+        visible_fields = {**field_types, **_visible_field_types(scoped_fields, class_stack)}
         for m_call in _CALL_RE.finditer(raw_decl):
             callee = re.sub(r"\s*(?:\.|->)\s*", ".", m_call.group(1))
             short = callee.split(".")[-1]
             if short not in _CONTROL_KEYWORDS:
                 if "." in callee:
                     recv, meth = callee.split(".", 1)
-                    rtype = local_types.get(recv) or field_types.get(recv)
+                    rtype = local_types.get(recv) or visible_fields.get(recv)
                     if rtype:
                         callee = f"{rtype}.{meth}"
                 call_line = decl.line + raw_decl.count("\n", 0, m_call.end(1))

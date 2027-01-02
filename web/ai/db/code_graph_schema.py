@@ -4,7 +4,7 @@ from __future__ import annotations
 
 import sqlite3
 
-_SCHEMA_VERSION = 10
+_SCHEMA_VERSION = 11
 
 
 def _init_schema(conn: sqlite3.Connection) -> bool:
