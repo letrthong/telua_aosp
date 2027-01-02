@@ -361,6 +361,7 @@ async function startLogcatStream() {
   }
 
   _logcatAbortController = new AbortController();
+  const controller = _logcatAbortController;
   const screen = $("#logcat-screen");
 
   try {
@@ -455,6 +456,15 @@ async function startLogcatStream() {
     if (badge) {
       badge.textContent = "Idle";
       badge.className = "run-badge";
+    }
+    // Stream ended without a stop request (e.g. target restart): reconnect.
+    let resume = false;
+    try { resume = sessionStorage.getItem(LOGCAT_AUTOSTART_KEY) === "1"; } catch { /* ignore */ }
+    if (resume && !controller.signal.aborted) {
+      setTimeout(() => {
+        // Check again: a stop may have arrived while waiting.
+        if (sessionStorage.getItem(LOGCAT_AUTOSTART_KEY) === "1") startLogcatStream();
+      }, 3000);
     }
   }
 }
@@ -1308,8 +1318,8 @@ function initLogcatEventStream() {
       try {
         const payload = JSON.parse(ev.data || "{}");
         toast(
-          "🎯 Logcat Watch Matched",
-          `Bắt được '${payload.pattern}' — đang gửi callback cho AI Agent.`,
+          payload.timed_out ? "⏱️ Logcat Watch Timeout" : "🎯 Logcat Watch Matched",
+          `${payload.timed_out ? "Hết giờ, không thấy" : "Bắt được"} '${payload.pattern}' — đang gửi callback cho AI Agent.`,
           "warn",
           4500
         );

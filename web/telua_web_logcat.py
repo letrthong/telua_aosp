@@ -94,14 +94,11 @@ def _record_logcat_line(line: str, device: str = "", buffer: str = "default") ->
         _LOGCAT_META["buffer"] = buffer or _LOGCAT_META.get("buffer", "default")
         _LOGCAT_META["total_lines"] = int(_LOGCAT_META.get("total_lines", 0)) + 1
 
-        expired_ids = []
         for wid, w in list(_LOGCAT_WATCHES.items()):
             if w["status"] != "watching":
                 continue
             if now >= w["expires_at"]:
-                w["status"] = "expired"
-                expired_ids.append(wid)
-                continue
+                continue  # _on_watch_timeout() reports and removes it
             if w["regex"].search(clean):
                 ctx_n = int(w.get("context_lines", 25))
                 ctx = list(_LOGCAT_RING)[-max(1, ctx_n):]
@@ -116,8 +113,6 @@ def _record_logcat_line(line: str, device: str = "", buffer: str = "default") ->
                     "matched_line": clean,
                     "context_lines": ctx,
                 })
-        for wid in expired_ids:
-            _LOGCAT_WATCHES.pop(wid, None)
 
     for payload in triggered_payloads:
         _broadcast_logcat_event("watch_triggered", payload)
@@ -241,6 +236,25 @@ def read_logcat_snapshot(
     }
 
 
+def _on_watch_timeout(watch_id: str) -> None:
+    """Report a watch that reached its timeout without matching, then remove it."""
+    with _LOGCAT_SYNC_LOCK:
+        w = _LOGCAT_WATCHES.get(watch_id)
+        if not w or w["status"] != "watching":
+            return  # already matched or cancelled
+        _LOGCAT_WATCHES.pop(watch_id, None)
+        payload = {
+            "watch_id": watch_id,
+            "pattern": w["pattern"],
+            "note": w["note"],
+            "device": _LOGCAT_META.get("device", ""),
+            "matched_line": f"(TIMEOUT after {w['timeout_s']}s: no match)",
+            "context_lines": list(_LOGCAT_RING)[-w["context_lines"]:],
+            "timed_out": True,
+        }
+    _broadcast_logcat_event("watch_triggered", payload)
+
+
 def register_logcat_watch(
     pattern: str,
     context_lines: int = 25,
@@ -271,6 +285,9 @@ def register_logcat_watch(
     }
     with _LOGCAT_SYNC_LOCK:
         _LOGCAT_WATCHES[wid] = entry
+    timer = threading.Timer(ttl, _on_watch_timeout, args=(wid,))
+    timer.daemon = True
+    timer.start()
     with _ACTIVE_LOGCAT_LOCK:
         streaming = len(_ACTIVE_LOGCAT_PROCS) > 0
 
