@@ -1300,9 +1300,7 @@ function initLogcatEventStream() {
       try {
         const w = JSON.parse(ev.data || "{}");
         toast("👁️ AI Logcat Watch", `AI Agent đang canh pattern: '${w.pattern}' (${w.timeout_s || 300}s).`, "info", 4000);
-        if (!w.streaming && typeof _logcatRunning !== "undefined" && !_logcatRunning && typeof startLogcat === "function") {
-          startLogcat();
-        }
+        if (!w.streaming) startLogcatStream();
       } catch { /* ignore */ }
     });
 
@@ -1336,27 +1334,22 @@ function initLogcatEventStream() {
         if (cfg.device && $("#logcat-device")) $("#logcat-device").value = cfg.device;
         if (cfg.buffer && $("#logcat-buffer")) $("#logcat-buffer").value = cfg.buffer;
         _applyAiFilters(cfg);
-        if (typeof startLogcat === "function" && (typeof _logcatRunning === "undefined" || !_logcatRunning)) {
-          startLogcat();
-        }
+        startLogcatStream();
         toast("🤖 Logcat Started", "AI Agent đã bật Tab Logcat.", "info", 2800);
       } catch { /* ignore */ }
     });
 
     es.addEventListener("control_stop", () => {
       try {
-        if (typeof stopLogcat === "function") stopLogcat();
+        try { sessionStorage.removeItem(LOGCAT_AUTOSTART_KEY); } catch { /* ignore */ }
+        if (_logcatStreaming) stopLogcatStream();
         toast("🤖 Logcat Stopped", "AI Agent đã dừng Tab Logcat.", "info", 2800);
       } catch { /* ignore */ }
     });
 
     es.addEventListener("control_clear", () => {
       try {
-        if (typeof clearLogcat === "function") clearLogcat();
-        else if (typeof _logcatLines !== "undefined") {
-          _logcatLines = [];
-          if (typeof renderLogcat === "function") renderLogcat();
-        }
+        clearLogcatView();
       } catch { /* ignore */ }
     });
 
