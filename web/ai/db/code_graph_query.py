@@ -127,7 +127,15 @@ def query_code_graph(
     except Exception as exc:
         _cg_logger().debug("src_dir_map unavailable in query_code_graph: %s", exc, exc_info=True)
 
+    abs_cache: Dict[Tuple[str, str], str] = {}
+
     def _abs_for(sid_val: str, rel_f: str) -> str:
+        key = (str(sid_val or ""), str(rel_f or ""))
+        if key not in abs_cache:
+            abs_cache[key] = _find_abs(sid_val, rel_f)
+        return abs_cache[key]
+
+    def _find_abs(sid_val: str, rel_f: str) -> str:
         if not rel_f:
             return ""
         base_s = src_dir_map.get(str(sid_val or ""))
@@ -261,11 +269,12 @@ def query_code_graph(
                             "SELECT e.source_id, e.kind, e.file, e.line, e.dst_name, n.name AS caller_name, "
                             "n.qname AS caller_qname, n.kind AS caller_kind "
                             "FROM edges e LEFT JOIN nodes n ON e.src_id = n.id "
-                            "WHERE e.kind = 'CALLS' AND ("
-                            "  e.dst_short = ? "
-                            "  OR e.dst_name = ? "
-                            "  OR (e.dst_name >= ? AND e.dst_name < ?)"
-                            ") LIMIT ?",
+                            # `kind` is repeated per branch so each one can use its own index;
+                            # unary `+` keeps SQLite from picking the low-selectivity `kind` index.
+                            "WHERE (e.kind = 'CALLS' AND e.dst_short = ?) "
+                            "  OR (+e.kind = 'CALLS' AND e.dst_name = ?) "
+                            "  OR (+e.kind = 'CALLS' AND e.dst_name >= ? AND e.dst_name < ?) "
+                            "LIMIT ?",
                             (tgt_short, tgt, f"{tgt}.", f"{tgt}/", cap),
                         ).fetchall()
                         for cr in c_rows:
