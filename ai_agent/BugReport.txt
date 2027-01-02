@@ -93,6 +93,9 @@ Still remaining:
 ================================================================================
 AI AGENT ENHANCEMENTS & TRIAGE NOTES (2026-12-30)
 ================================================================================
+⏳ Building Code Graph for ... có bô load rất lâu
+
+Total DB: 10.6 GB (VectorDB 9.4 GB · BM25s 1.1 GB) · >10 GB , phân tích vectordb  
 
 --------------------------------------------------------------------------------
 AI-001 [P2][Feature / Architecture] [PLANNED]
