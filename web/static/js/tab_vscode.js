@@ -7066,13 +7066,16 @@ function _renderVscodeCodeGraphTree(res) {
     defs.forEach(d => regLoc(d.qname || d.name, d.file, d.abs_path, d.line, d.kind));
     callers.forEach(c => {
       regLoc(c.caller, c.file, c.abs_path, c.line, "caller");
+      if (String(c.caller || "").includes(".")) regLoc(String(c.caller).split(".")[0], c.file, c.abs_path, c.line, "call-site");
       regLoc(c.callee, c.file, c.abs_path, c.line, "call-site");
     });
     callees.forEach(c => {
       regLoc(c.caller, c.file, c.abs_path, c.line, "caller");
+      if (String(c.caller || "").includes(".")) regLoc(String(c.caller).split(".")[0], c.file, c.abs_path, c.line, "call-site");
       regLoc(c.callee, c.file, c.abs_path, c.line, "call-site");
     });
     impls.forEach(m => regLoc(m.sub, m.file, m.abs_path, m.line, m.kind));
+    typeUsages.forEach(t => regLoc(t.sub, t.file, t.abs_path, t.line, "uses"));
 
     const _STD_NOISE_METHODS = /^(?:isEmpty|empty|startsWith|endsWith|length|size|equals|equalsIgnoreCase|toString|trim|strip|contains|indexOf|substring|charAt|split|replace|append|format|valueOf|hashCode|compareTo|get|put|add|remove|clear|containsKey|keySet|values|entrySet|push_back|emplace_back|c_str|data|begin|end|find|erase|insert|load|store|exchange|max|min|move|forward|swap|lock|unlock|notify_one|notify_all)$/;
     const _isMermaidNoiseCall = (dstSym) => {
@@ -7520,12 +7523,23 @@ function _renderVscodeCodeGraphTree(res) {
           }
           if (mySeq !== _vscCgMmdRenderSeq) return;
           applyZoom(_vscCgMmdZoom);
+          const _extractMermaidNodeLabel = (nd) => {
+            if (_vscCgMmdKind === "class") {
+              const idMatch = String(nd.id || "").match(/^classId-([A-Za-z0-9_]+)-\d+$/);
+              if (idMatch) return idMatch[1];
+              const titleEl = nd.querySelector(".classTitle, .label-group .nodeLabel, .label-group text");
+              const t = (titleEl?.textContent || nd.textContent || "").trim();
+              return t.split(/[+\-#(\r\n]/)[0].trim();
+            }
+            return (nd.textContent || "").replace(/^🔷\s*/, "").trim();
+          };
           el.querySelectorAll(".node, .actor, g[id^='flowchart-']").forEach((nd) => {
             nd.style.cursor = "context-menu";
             nd.addEventListener("contextmenu", (ev) => {
               ev.preventDefault();
               ev.stopPropagation();
-              const rawTxt = (nd.textContent || "").replace(/^🔷\s*/, "").trim();
+              const rawTxt = _extractMermaidNodeLabel(nd);
+              if (!rawTxt) return;
               const k = cleanId(rawTxt).toLowerCase();
               const shortK = cleanId(rawTxt.split(".").pop()).toLowerCase();
               const matches = locsByKey.get(k) || locsByKey.get(shortK) || [];
@@ -7640,17 +7654,33 @@ function _showMermaidNodeCtxMenu(x, y, rawLabel, matches) {
 
   const focusSym = String(rawLabel || "").split(".").pop().trim();
   const activeRoot = vscodeGetActiveTab()?.root || vscodeState.root || "toolkit";
+  const _roleRank = (r) => {
+    if (r === "class" || r === "interface" || r === "aidl") return 0;
+    if (r === "method" || r === "function") return 1;
+    if (r === "EXTENDS" || r === "IMPLEMENTS" || r === "AIDL_IMPL") return 2;
+    if (r === "uses") return 3;
+    return 4;
+  };
+  // Sort definitions first and deduplicate repeated call-sites/uses in the same file
+  const sortedMatches = [];
+  const seenFileRole = new Set();
+  for (const m of [...(matches || [])].sort((a, b) => (_roleRank(a.role) - _roleRank(b.role)) || ((a.line || 0) - (b.line || 0)))) {
+    const fKey = `${m.abs_path || m.file}::${_roleRank(m.role) >= 3 ? m.role : m.line}`;
+    if (seenFileRole.has(fKey)) continue;
+    seenFileRole.add(fKey);
+    sortedMatches.push(m);
+  }
   let html = "";
-  if (matches && matches.length) {
-    html += `<div class="meta" style="font-size:10px;padding:3px 8px;">📍 Go to source (${matches.length})</div>`;
-    matches.slice(0, 6).forEach((m, idx) => {
+  if (sortedMatches.length) {
+    html += `<div class="meta" style="font-size:10px;padding:3px 8px;">📍 Go to source (${sortedMatches.length})</div>`;
+    sortedMatches.slice(0, 6).forEach((m, idx) => {
       const fn = (m.file || "").split("/").pop();
       html += `<button type="button" class="btn btn-xs ghost vsc-mmd-goto" data-idx="${idx}" style="justify-content:flex-start;text-align:left;padding:5px 8px;font-size:11px;">📄 ${vscodeEscapeHtml(fn)}:${m.line} <span class="meta" style="margin-left:4px;">(${vscodeEscapeHtml(m.role)})</span></button>`;
     });
   } else {
-    html += `<div class="meta" style="font-size:10.5px;padding:5px 8px;">(Không có vị trí file local cho <code>${vscodeEscapeHtml(rawLabel)}</code>)</div>`;
+    html += `<div class="meta" style="font-size:10.5px;padding:5px 8px;">(No local file location for <code>${vscodeEscapeHtml(rawLabel)}</code>)</div>`;
   }
-  if (focusSym) {
+  if (focusSym && focusSym !== _vscCgCurrentSym) {
     html += `<button type="button" class="btn btn-xs ghost vsc-mmd-focus" style="justify-content:flex-start;text-align:left;padding:5px 8px;font-size:11px;border-top:1px solid var(--border);margin-top:2px;">🔍 Focus Graph on ${vscodeEscapeHtml(focusSym)}</button>`;
   }
   menu.innerHTML = html;
@@ -7658,7 +7688,7 @@ function _showMermaidNodeCtxMenu(x, y, rawLabel, matches) {
 
   menu.querySelectorAll(".vsc-mmd-goto").forEach((btn) => {
     btn.addEventListener("click", async () => {
-      const m = matches[Number(btn.dataset.idx)];
+      const m = sortedMatches[Number(btn.dataset.idx)];
       _hideVscodeStructCtxMenu();
       if (!m) return;
       $("#modal-vscode-code-graph")?.classList.add("hidden");
