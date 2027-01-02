@@ -28,14 +28,19 @@ class TestCodeGraphSamples(unittest.TestCase):
         cls._td.cleanup()
 
     def test_index_all_sample_files_cleanly(self):
+        expected_files = sum(
+            1 for p in SAMPLES_DIR.rglob("*")
+            if p.is_file() and p.suffix.lower() in cg.CODE_EXTS
+        )
+        self.assertGreaterEqual(expected_files, 23)
         self.assertTrue(self.index_res["ok"])
-        self.assertEqual(self.index_res["indexed"], 23)
+        self.assertEqual(self.index_res["indexed"], expected_files)
         self.assertEqual(self.index_res["skipped"], 0)
         self.assertEqual(self.index_res.get("scan_errors", []), [])
         self.assertGreater(self.index_res["nodes"], 100)
         self.assertGreater(self.index_res["edges"], 90)
 
-        # Incremental re-index must skip all 23 unchanged files
+        # Incremental re-index must skip all unchanged files
         res2 = cg.index_directory_to_code_graph(
             SAMPLES_DIR,
             self.db_path,
@@ -43,7 +48,7 @@ class TestCodeGraphSamples(unittest.TestCase):
         )
         self.assertTrue(res2["ok"])
         self.assertEqual(res2["indexed"], 0)
-        self.assertEqual(res2["skipped"], 23)
+        self.assertEqual(res2["skipped"], expected_files)
 
     def test_java_aidl_stub_and_interface_inheritance(self):
         q_aidl = cg.query_code_graph("ICarVolumeCallback", db_path=self.db_path)
@@ -199,11 +204,15 @@ class TestCodeGraphSamples(unittest.TestCase):
     def test_subfolder_reindex_preserves_sibling_language_files(self):
         with tempfile.TemporaryDirectory() as td:
             db_path = Path(td) / "code_graph.db"
+            expected_files = sum(
+                1 for p in SAMPLES_DIR.rglob("*")
+                if p.is_file() and p.suffix.lower() in cg.CODE_EXTS
+            )
             r_all = cg.index_directory_to_code_graph(
                 SAMPLES_DIR, db_path, source_id="samples_sub"
             )
             self.assertTrue(r_all["ok"])
-            self.assertEqual(r_all["indexed"], 23)
+            self.assertEqual(r_all["indexed"], expected_files)
 
             # Re-index only cpp/ subfolder -> java/ definitions must stay intact
             r_cpp = cg.index_directory_to_code_graph(

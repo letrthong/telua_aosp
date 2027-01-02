@@ -198,36 +198,7 @@ Suggested fix:
     (`Title\n=====` or `=====` overline/underline) BEFORE running Sphinx check,
     and return an actionable hint to the AI Agent.
 ----------------------------------------------------------------------------------
- A static code graph reports false callers
-Symptom: searching for the callers of one class's method also returns calls to a same-named method on an unrelated class.
-Cause
-The graph matches calls by method name and relies on the receiver's type to filter them. If the analyzer can't determine that type, the unrelated call gets through.
-JAVA
-📋 Copy
-class Screen {
-    void onKey() {
-        mListener.onChange();   // type of mListener not yet known
-    }
 
-    private @Nullable PowerListener mListener;
-}
-A search for callers of VolumeListener.onChange wrongly includes Screen.onKey.
-When it happens
-Two unrelated classes have methods with the same name.
-The field has an annotation such as @Nullable that the field pattern doesn't handle.
-The field is declared after the method that uses it, and the analyzer reads the file only once.
-Several classes in one file use the same field name, and types aren't kept per class.
-How to fix it
-Strip annotations, or use a real syntax parser, before reading declarations.
-Use two passes: collect field types first, then resolve calls.
-Store field types per class.
-Bump the index version or force a re-index, because unchanged files are normally skipped and keep their old results.
-Restart any running service so it loads the new code, then sync again.
-How to verify
-The unrelated caller is gone.
-Real callers are still listed.
-A regression test covers an annotated field declared after its use.
-If it still happens: check that the data was actually re-indexed, that the parser you changed is the one in use, and what receiver type was stored for that call.
 --------------------------------------------------------------------------------
 Yes, it does. I read the built-in extractor and part of the query filter, and these are the main weak points. I haven't run tests for them or reviewed the tree_sitter extractor.
 Priority	Weak point	Effect	Improvement
