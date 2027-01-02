@@ -379,5 +379,107 @@ class TestFlowAiToolsAndRunner(_FlowTestBase):
         self.assertIn("Invalid upstream_url", s_err)
 
 
+class TestFlowBugFixRegressions(_FlowTestBase):
+    """Regression tests for H1-H4 and M1-M5 fixes."""
+
+    def test_save_artifact_mtime_conflict_returns_409(self):
+        import os
+        feat, _ = flow_mod.create_feature({"title": "Conflict Guard Test", "brief": "Initial"})
+        slug = feat["meta"]["slug"]
+
+        f1, err = flow_mod.save_feature_artifact(slug, "plan", content="# Plan v1")
+        self.assertEqual(err, "")
+        stale_mtime = f1["meta"]["artifact_mtimes"]["plan"]
+        self.assertGreater(stale_mtime, 0.0)
+
+        # Simulate AI Agent updating plan.md with a newer mtime on disk
+        plan_path = self.speckit_dir / slug / "plan.md"
+        flow_mod.save_feature_artifact(slug, "plan", content="# Plan v2 by AI Agent")
+        os.utime(plan_path, (stale_mtime + 5.0, stale_mtime + 5.0))
+
+        # Stale editor save must return HTTP 409 conflict and NOT overwrite AI Agent's file
+        r_conflict = self.client.post(
+            f"/api/flow/features/{slug}/artifact",
+            json={"artifact": "plan", "content": "# Stale overwrite", "expected_mtime": stale_mtime},
+        )
+        self.assertEqual(r_conflict.status_code, 409)
+        self.assertTrue(r_conflict.get_json().get("conflict"))
+        self.assertIn("Plan v2 by AI Agent", plan_path.read_text(encoding="utf-8"))
+
+        # Force save (no expected_mtime) succeeds with HTTP 200
+        r_force = self.client.post(
+            f"/api/flow/features/{slug}/artifact",
+            json={"artifact": "plan", "content": "# Forced save"},
+        )
+        self.assertEqual(r_force.status_code, 200)
+        self.assertIn("Forced save", plan_path.read_text(encoding="utf-8"))
+
+    def test_export_rst_confines_docs_dir_and_does_not_mark_done_early(self):
+        feat, _ = flow_mod.create_feature({"title": "Export Guard Test", "brief": "Body"})
+        slug = feat["meta"]["slug"]
+
+        # 1. Outside docs directory must be rejected
+        outside = self.tmp_root / "outside_dir"
+        outside.mkdir(parents=True, exist_ok=True)
+        res_bad, err_bad = flow_mod.export_feature_to_rst(slug, docs_dir=str(outside))
+        self.assertIsNone(res_bad)
+        self.assertIn("outside allowed docs roots", err_bad)
+
+        # 2. Exporting from Plan stage (verify still idle) must NOT prematurely mark Step 07 report='done'
+        res_ok, err_ok = flow_mod.export_feature_to_rst(slug, docs_dir=str(self.docs_dir), mark_report_done=False)
+        self.assertEqual(err_ok, "")
+        self.assertTrue(Path(res_ok["rst_path"]).is_file())
+        loaded, _ = flow_mod.get_feature(slug)
+        self.assertNotEqual(loaded["meta"]["stage_states"].get("report"), "done")
+
+        # 3. Exporting explicitly from Step 07 (mark_report_done=True) marks report='done'
+        res_done, err_done = flow_mod.export_feature_to_rst(slug, docs_dir=str(self.docs_dir), mark_report_done=True)
+        self.assertEqual(err_done, "")
+        loaded2, _ = flow_mod.get_feature(slug)
+        self.assertEqual(loaded2["meta"]["stage_states"].get("report"), "done")
+
+    def test_sync_upstream_sets_non_interactive_env_and_blocks_concurrent_sync(self):
+        from web.ai.flow import storage as flow_storage
+
+        # 1. Concurrent sync blocked by _SYNC_LOCK
+        self.assertTrue(flow_storage._SYNC_LOCK.acquire(blocking=False))
+        try:
+            ok, _, err = flow_mod.sync_upstream_speckit()
+            self.assertFalse(ok)
+            self.assertIn("already in progress", err)
+        finally:
+            flow_storage._SYNC_LOCK.release()
+
+        # 2. GIT_TERMINAL_PROMPT=0 passed to subprocess.run
+        captured_env = {}
+        fake_res = MagicMock(returncode=0, stdout="", stderr="")
+
+        def _fake_run(*args, **kwargs):
+            captured_env.update(kwargs.get("env") or {})
+            return fake_res
+
+        with patch("subprocess.run", side_effect=_fake_run):
+            ok2, _, err2 = flow_mod.sync_upstream_speckit()
+        self.assertTrue(ok2, err2)
+        self.assertEqual(captured_env.get("GIT_TERMINAL_PROMPT"), "0")
+
+    def test_frontend_flow_contracts_for_dirty_tables_and_conflict(self):
+        repo_root = Path(__file__).resolve().parents[1]
+        flow_js = (repo_root / "web" / "static" / "js" / "tab_flow.js").read_text(encoding="utf-8")
+        app_js = (repo_root / "web" / "static" / "js" / "app.js").read_text(encoding="utf-8")
+
+        for token in (
+            "function flowHasUnsavedChanges()",
+            "function _flowMarkdownToHtml(",
+            "expected_mtime",
+            "CONFLICT:",
+            "_flowRetryBySlug",
+            "mark_report_done",
+            "_flowPreviewRenderSeq",
+        ):
+            self.assertIn(token, flow_js, f"Missing '{token}' in tab_flow.js")
+        self.assertIn("flowHasUnsavedChanges()", app_js)
+
+
 if __name__ == "__main__":
     unittest.main()

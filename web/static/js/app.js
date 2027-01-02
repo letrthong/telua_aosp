@@ -656,11 +656,12 @@ function wire() {
     }
   });
 
-  // Warn before leaving with unsaved changes (including Visual Code & Docs dirty editors)
+  // Warn before leaving with unsaved changes (including Visual Code, Docs & Flow dirty editors)
   window.addEventListener("beforeunload", (e) => {
     const vscodeDirty = typeof vscodeHasDirtyTabs === "function" && vscodeHasDirtyTabs();
     const docsDirty = typeof _docsDirty !== "undefined" && Boolean(_docsDirty);
-    if (state.dirty || state.plDirty || vscodeDirty || docsDirty) { e.preventDefault(); e.returnValue = ""; }
+    const flowDirty = typeof flowHasUnsavedChanges === "function" && flowHasUnsavedChanges();
+    if (state.dirty || state.plDirty || vscodeDirty || docsDirty || flowDirty) { e.preventDefault(); e.returnValue = ""; }
   });
 }
 

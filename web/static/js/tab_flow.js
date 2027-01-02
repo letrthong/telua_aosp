@@ -45,7 +45,20 @@ let _flowViewMode = "edit"; // "edit" | "preview"
 let _flowNewSource = "rtc";
 let _flowRunningCmd = false;
 let _flowLastVerifyError = "";
-let _flowRetryCounter = 0;
+let _flowRetryBySlug = {};
+let _flowDirty = false;
+let _flowPreviewRenderSeq = 0;
+
+function flowHasUnsavedChanges() {
+  return Boolean(_flowDirty);
+}
+
+function _confirmDiscardFlowDirty(actionLabel = "switch") {
+  if (!_flowDirty) return true;
+  const ok = window.confirm(`You have unsaved changes in Flow editor. Discard them and ${actionLabel}?`);
+  if (ok) _flowDirty = false;
+  return ok;
+}
 let _flowBrowserStatus = "active";
 let _flowBrowserProject = "";
 let _flowBrowserQuery = "";
@@ -62,7 +75,12 @@ function initFlowTab() {
 
   $("#flow-feature-select")?.addEventListener("change", (e) => {
     const slug = e.target.value;
-    if (slug) loadFlowFeatureDetail(slug);
+    if (!slug) return;
+    if (!_confirmDiscardFlowDirty("switch feature")) {
+      e.target.value = _flowCurrent?.meta?.slug || "";
+      return;
+    }
+    loadFlowFeatureDetail(slug);
   });
   $("#btn-flow-new-feature")?.addEventListener("click", openFlowNewFeatureModal);
   $("#btn-flow-browse")?.addEventListener("click", openFlowBrowserModal);
@@ -96,7 +114,10 @@ function initFlowTab() {
   $("#btn-flow-guide")?.addEventListener("click", () => $("#modal-flow-guide")?.classList.remove("hidden"));
   $("#btn-flow-guide-close")?.addEventListener("click", () => $("#modal-flow-guide")?.classList.add("hidden"));
   $("#btn-flow-delete-feature")?.addEventListener("click", deleteCurrentFlowFeature);
-  $("#btn-flow-refresh")?.addEventListener("click", () => loadFlowFeatures(true));
+  $("#btn-flow-refresh")?.addEventListener("click", () => {
+    if (!_confirmDiscardFlowDirty("refresh")) return;
+    loadFlowFeatures(true);
+  });
 
   $("#btn-flow-view-edit")?.addEventListener("click", () => setFlowViewMode("edit"));
   $("#btn-flow-view-preview")?.addEventListener("click", () => setFlowViewMode("preview"));
@@ -107,6 +128,9 @@ function initFlowTab() {
   $("#btn-flow-approve-next")?.addEventListener("click", approveAndAdvanceFlowStage);
   $("#btn-flow-replan-ai")?.addEventListener("click", () => sendFlowStagePromptToAI("replan"));
 
+  $("#flow-artifact-editor")?.addEventListener("input", () => {
+    if (!_flowDirty) _flowDirty = true;
+  });
   $("#flow-artifact-editor")?.addEventListener("keydown", (e) => {
     if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "s") {
       e.preventDefault();
@@ -238,6 +262,7 @@ async function loadFlowFeatureDetail(slug) {
   try {
     const res = await api(`/api/flow/features/${encodeURIComponent(slug)}`);
     _flowCurrent = res.feature || null;
+    _flowDirty = false;
     try { localStorage.setItem(FLOW_ACTIVE_SLUG_KEY, slug); } catch { /* ignore */ }
     renderFlowFeatureSelect();
     renderFlowWorkspace();
@@ -369,7 +394,11 @@ function renderFlowStepper() {
         );
         return;
       }
+      if (targetId !== _flowSelectedStage && !_confirmDiscardFlowDirty("switch stage")) {
+        return;
+      }
       _flowSelectedStage = targetId;
+      _flowDirty = false;
       if (_flowCurrent?.meta?.slug) {
         api("/api/flow/active-context", {
           method: "POST",
@@ -429,37 +458,35 @@ function _openFileInVisualCode(relPath) {
   }, 120);
 }
 
-function renderFlowArtifactPreview() {
-  const box = $("#flow-artifact-preview");
-  if (!box) return;
-  const raw = ($("#flow-artifact-editor")?.value ?? _getActiveArtifactContent()) || "";
-  if (!raw.trim()) {
-    box.innerHTML = `<div class="meta">(Empty artifact — click <b>🤖 Generate with AI</b> on the right panel or switch to <b>✏️ Edit</b>.)</div>`;
-    return;
-  }
-
-  const artKey = _getActiveArtifactKey();
-  const lines = raw.split(/\r?\n/);
+function _flowMarkdownToHtml(raw, opts = {}) {
+  const interactiveTasks = Boolean(opts.interactiveTasks);
+  const clickableFiles = Boolean(opts.clickableFiles);
+  const fullViewMermaid = Boolean(opts.fullViewMermaid);
+  const lines = String(raw || "").split(/\r?\n/);
   let html = "";
   let inCode = false;
   let codeLang = "";
   let codeBuf = [];
   let taskIdx = 0;
+  let nextBadgeShown = false;
+  const mermaidJobs = [];
 
   const fmtInline = (s) => {
     let out = esc(s);
     out = out.replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, `<a href="$2" target="_blank" rel="noopener">$1 ↗</a>`);
     out = out.replace(/`([^`]+)`/g, (_, code) => {
-      if (/\.(java|kt|cpp|cc|c|h|hpp|py|js|ts|xml|aidl|bp|mk|rst|md|json|sh)$/.test(code) && code.includes("/")) {
+      if (clickableFiles && /\.(java|kt|cpp|cc|c|h|hpp|py|js|ts|xml|aidl|bp|mk|rst|md|json|sh)$/.test(code) && code.includes("/")) {
         return `<code class="mono flow-jump-file" data-file="${code}" style="cursor:pointer;color:var(--accent);text-decoration:underline;" title="Open in Visual Code">${code}</code>`;
       }
       return `<code class="mono">${code}</code>`;
     });
     out = out.replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>");
+    out = out.replace(/(?<!\*)\*([^*\n]+)\*(?!\*)/g, "<i>$1</i>");
     return out;
   };
 
-  for (const ln of lines) {
+  for (let i = 0; i < lines.length; i++) {
+    const ln = lines[i];
     const tr = ln.trim();
     if (tr.startsWith("```")) {
       if (!inCode) {
@@ -469,7 +496,14 @@ function renderFlowArtifactPreview() {
       } else {
         inCode = false;
         if (codeLang.toLowerCase() === "mermaid") {
-          html += `<div class="mermaid-block flow-mmd-white" style="margin:10px 0;padding:12px 14px;background:#ffffff;color:#111827;border:1px solid #d0d7de;border-radius:8px;overflow-x:auto;"><div class="mermaid">${esc(codeBuf.join("\n"))}</div></div>`;
+          const mmdSrc = codeBuf.join("\n").trim();
+          const idx = mermaidJobs.length;
+          mermaidJobs.push(mmdSrc);
+          if (fullViewMermaid) {
+            html += `<div class="mermaid-block flow-mmd-white" data-mmd-slot="${idx}" style="margin:12px 0;padding:14px 16px;background:#ffffff;color:#111827;border:1px solid #d0d7de;border-radius:8px;overflow-x:auto;"><div class="mermaid-diagram-wrap"></div></div>`;
+          } else {
+            html += `<div class="mermaid-block flow-mmd-white" style="margin:10px 0;padding:12px 14px;background:#ffffff;color:#111827;border:1px solid #d0d7de;border-radius:8px;overflow-x:auto;"><div class="mermaid">${esc(mmdSrc)}</div></div>`;
+          }
         } else {
           html += `<pre class="mono"><code class="lang-${esc(codeLang)}">${esc(codeBuf.join("\n"))}</code></pre>`;
         }
@@ -480,23 +514,47 @@ function renderFlowArtifactPreview() {
       codeBuf.push(ln);
       continue;
     }
-    const mChk = ln.match(/^\s*[-*]\s+\[([ xX])\]\s+(.*)$/);
-    if (mChk && artKey === "tasks" && _flowCurrent?.meta?.slug) {
-      // Stage 04 (Tasks): show clean bullet points only — actual completion checkboxes belong in Stage 05 (Implement).
-      if (_flowSelectedStage !== "implement") {
-        html += `<div style="padding-left:14px;">• ${fmtInline(mChk[2])}</div>`;
-        continue;
+    if (/^-{3,}$/.test(tr)) {
+      html += `<hr style="border:none;border-top:1px solid var(--border);margin:10px 0;">`;
+      continue;
+    }
+    // Markdown tables (| a | b |)
+    if (tr.startsWith("|") && tr.includes("|", 1) && i + 1 < lines.length && /^\s*\|[\s:|-]+\|\s*$/.test(lines[i + 1])) {
+      const headers = tr.replace(/^\|/, "").replace(/\|$/, "").split("|").map(c => c.trim());
+      i += 1; // skip separator
+      const rows = [];
+      while (i + 1 < lines.length && lines[i + 1].trim().startsWith("|")) {
+        i += 1;
+        const cols = lines[i].trim().replace(/^\|/, "").replace(/\|$/, "").split("|").map(c => c.trim());
+        while (cols.length < headers.length) cols.push("");
+        rows.push(cols.slice(0, headers.length));
       }
+      html += `<div style="overflow-x:auto;margin:8px 0;"><table style="width:100%;border-collapse:collapse;font-size:12px;"><thead><tr>` +
+        headers.map(h => `<th style="text-align:left;padding:6px 8px;border:1px solid var(--border);background:rgba(128,128,128,0.12);">${fmtInline(h)}</th>`).join("") +
+        `</tr></thead><tbody>` +
+        rows.map(r => `<tr>` + r.map(c => `<td style="padding:5px 8px;border:1px solid var(--border);vertical-align:top;">${fmtInline(c)}</td>`).join("") + `</tr>`).join("") +
+        `</tbody></table></div>`;
+      continue;
+    }
+    const mChk = ln.match(/^\s*[-*]\s+\[([ xX])\]\s+(.*)$/);
+    if (mChk) {
       const checked = mChk[1].toLowerCase() === "x";
-      const idx = taskIdx++;
-      const isNextActive = !checked && !html.includes("flow-next-task-badge");
-      const nextBadge = isNextActive
-        ? `<span class="chip flow-next-task-badge" style="font-size:10px;padding:1px 6px;background:rgba(88,166,255,0.2);color:#58a6ff;border-color:rgba(88,166,255,0.5);font-weight:600;margin-left:4px;">▶ Doing / Next</span>`
-        : "";
-      const rowStyle = isNextActive
-        ? `background:rgba(88,166,255,0.08);border-left:3px solid #58a6ff;padding-left:8px;`
-        : "";
-      html += `<label class="flow-task-check-row" style="${rowStyle}"><input type="checkbox" class="flow-task-cb" data-idx="${idx}" ${checked ? "checked" : ""}><span style="${checked ? "text-decoration:line-through;opacity:0.7;" : ""}">${fmtInline(mChk[2])}${nextBadge}</span></label>`;
+      if (interactiveTasks) {
+        const idx = taskIdx++;
+        const isNextActive = !checked && !nextBadgeShown;
+        if (isNextActive) nextBadgeShown = true;
+        const nextBadge = isNextActive
+          ? `<span class="chip flow-next-task-badge" style="font-size:10px;padding:1px 6px;background:rgba(88,166,255,0.2);color:#58a6ff;border-color:rgba(88,166,255,0.5);font-weight:600;margin-left:4px;">▶ Doing / Next</span>`
+          : "";
+        const rowStyle = isNextActive
+          ? `background:rgba(88,166,255,0.08);border-left:3px solid #58a6ff;padding-left:8px;`
+          : "";
+        html += `<label class="flow-task-check-row" style="${rowStyle}"><input type="checkbox" class="flow-task-cb" data-idx="${idx}" ${checked ? "checked" : ""}><span style="${checked ? "text-decoration:line-through;opacity:0.7;" : ""}">${fmtInline(mChk[2])}${nextBadge}</span></label>`;
+      } else if (fullViewMermaid) {
+        html += `<div style="padding:3px 0;">${checked ? "✅" : "☐"} <span style="${checked ? "text-decoration:line-through;opacity:0.75;" : ""}">${fmtInline(mChk[2])}</span></div>`;
+      } else {
+        html += `<div style="padding-left:14px;">• ${fmtInline(mChk[2])}</div>`;
+      }
       continue;
     }
     const mH = tr.match(/^(#{1,4})\s+(.+)$/);
@@ -505,71 +563,82 @@ function renderFlowArtifactPreview() {
       html += `<h${lvl}>${fmtInline(mH[2])}</h${lvl}>`;
     } else if (!tr) {
       html += `<div style="height:6px;"></div>`;
+    } else if (tr.startsWith(">")) {
+      html += `<blockquote style="margin:6px 0;padding:4px 10px;border-left:3px solid var(--border);opacity:0.88;">${fmtInline(tr.replace(/^>\s?/, ""))}</blockquote>`;
     } else if (tr.startsWith("- ") || tr.startsWith("* ")) {
       html += `<div style="padding-left:14px;">• ${fmtInline(tr.slice(2))}</div>`;
     } else {
       html += `<div>${fmtInline(ln)}</div>`;
     }
   }
+  return { html, mermaidJobs };
+}
+
+function renderFlowArtifactPreview() {
+  const box = $("#flow-artifact-preview");
+  if (!box) return;
+  const raw = ($("#flow-artifact-editor")?.value ?? _getActiveArtifactContent()) || "";
+  if (!raw.trim()) {
+    box.innerHTML = `<div class="meta">(Empty artifact — click <b>🤖 Generate with AI</b> on the right panel or switch to <b>✏️ Edit</b>.)</div>`;
+    return;
+  }
+
+  const artKey = _getActiveArtifactKey();
+  const interactiveTasks = Boolean(artKey === "tasks" && _flowCurrent?.meta?.slug && _flowSelectedStage === "implement");
+  const { html } = _flowMarkdownToHtml(raw, { interactiveTasks, clickableFiles: true, fullViewMermaid: false });
   box.innerHTML = html;
 
-  // Render each Mermaid diagram independently (1 bad block never breaks other blocks)
-  // and size each SVG to its exact natural viewBox width/height so wide sequence/component diagrams never clip.
-  if (window.mermaid && box.querySelector(".mermaid")) {
-    try {
-      window.mermaid.initialize({
-        startOnLoad: false,
-        theme: "default",
-        securityLevel: "loose",
-        flowchart: { useMaxWidth: false, htmlLabels: true, nodeSpacing: 40, rankSpacing: 55, padding: 16 },
-        sequence: { useMaxWidth: false, actorMargin: 50, boxMargin: 12, messageMargin: 35 },
-      });
-      const nodes = Array.from(box.querySelectorAll(".mermaid"));
-      const renderSeq = Date.now();
-      (async () => {
-        for (let i = 0; i < nodes.length; i++) {
-          const el = nodes[i];
-          const src = (el.textContent || "").trim();
-          if (!src) continue;
-          const uid = `flow_mmd_${renderSeq}_${i}`;
-          try {
-            const out = await window.mermaid.render(uid, src);
-            el.innerHTML = out?.svg || "";
-            const svg = el.querySelector("svg");
-            if (svg) {
-              const vb = (svg.getAttribute("viewBox") || "").trim().split(/[\s,]+/).map(Number);
-              if (vb.length === 4 && vb[2] > 0 && vb[3] > 0) {
-                const natW = Math.ceil(vb[2]);
-                const natH = Math.ceil(vb[3]);
-                svg.removeAttribute("width");
-                svg.removeAttribute("height");
-                // Fit diagram comfortably inside the Flow preview pane instead of blowing up the layout
-                svg.style.width = "100%";
-                svg.style.maxWidth = `${natW}px`;
-                svg.style.height = "auto";
-                svg.style.maxHeight = "440px";
-                svg.style.display = "block";
-                svg.style.margin = "0 auto";
-                if (natW > 760 || natH > 440) {
-                  const block = el.closest(".mermaid-block");
-                  if (block && !block.querySelector(".flow-mmd-fit-hint")) {
-                    const hint = document.createElement("div");
-                    hint.className = "flow-mmd-fit-hint";
-                    hint.style.cssText = "font-size:10px;color:#57606a;text-align:right;margin-top:6px;";
-                    hint.textContent = "🔍 Diagram auto-fitted — click Full View ↗ to zoom in/out";
-                    block.appendChild(hint);
-                  }
+  // Render each Mermaid diagram independently with stale-render guard and per-diagram init directive
+  if (window.mermaid?.render && box.querySelector(".mermaid")) {
+    const mySeq = ++_flowPreviewRenderSeq;
+    const initPrefix = `%%{init: {'theme': 'default', 'securityLevel': 'loose', 'flowchart': {'useMaxWidth': false, 'htmlLabels': true, 'nodeSpacing': 40, 'rankSpacing': 55, 'padding': 16}, 'sequence': {'useMaxWidth': false, 'actorMargin': 50, 'boxMargin': 12, 'messageMargin': 35}}}%%\n`;
+    const nodes = Array.from(box.querySelectorAll(".mermaid"));
+    const renderSeq = Date.now();
+    (async () => {
+      for (let i = 0; i < nodes.length; i++) {
+        if (mySeq !== _flowPreviewRenderSeq) return;
+        const el = nodes[i];
+        const src = (el.textContent || "").trim();
+        if (!src) continue;
+        const uid = `flow_mmd_${renderSeq}_${i}`;
+        try {
+          const out = await window.mermaid.render(uid, initPrefix + src);
+          if (mySeq !== _flowPreviewRenderSeq) return;
+          el.innerHTML = out?.svg || "";
+          const svg = el.querySelector("svg");
+          if (svg) {
+            const vb = (svg.getAttribute("viewBox") || "").trim().split(/[\s,]+/).map(Number);
+            if (vb.length === 4 && vb[2] > 0 && vb[3] > 0) {
+              const natW = Math.ceil(vb[2]);
+              const natH = Math.ceil(vb[3]);
+              svg.removeAttribute("width");
+              svg.removeAttribute("height");
+              svg.style.width = "100%";
+              svg.style.maxWidth = `${natW}px`;
+              svg.style.height = "auto";
+              svg.style.maxHeight = "440px";
+              svg.style.display = "block";
+              svg.style.margin = "0 auto";
+              if (natW > 760 || natH > 440) {
+                const block = el.closest(".mermaid-block");
+                if (block && !block.querySelector(".flow-mmd-fit-hint")) {
+                  const hint = document.createElement("div");
+                  hint.className = "flow-mmd-fit-hint";
+                  hint.style.cssText = "font-size:10px;color:#57606a;text-align:right;margin-top:6px;";
+                  hint.textContent = "🔍 Diagram auto-fitted — click Full View ↗ to zoom in/out";
+                  block.appendChild(hint);
                 }
               }
             }
-          } catch (err) {
-            el.innerHTML =
-              `<div style="font-size:11px;color:#cf222e;margin-bottom:6px;">⚠️ Mermaid syntax error: ${esc(err?.message || String(err))}</div>` +
-              `<pre class="mono" style="margin:0;white-space:pre-wrap;color:#111827;background:#f6f8fa;padding:8px;border-radius:6px;">${esc(src)}</pre>`;
           }
+        } catch (err) {
+          if (mySeq !== _flowPreviewRenderSeq) return;
+          el.innerHTML =
+            `<div style="font-size:11px;color:#cf222e;margin-bottom:6px;">⚠️ Mermaid syntax error: ${esc(err?.message || String(err))}</div>` +
+            `<pre class="mono" style="margin:0;white-space:pre-wrap;color:#111827;background:#f6f8fa;padding:8px;border-radius:6px;">${esc(src)}</pre>`;
         }
-      })();
-    } catch { /* ignore */ }
+      }
+    })();
   }
 
   box.querySelectorAll(".flow-jump-file").forEach(el => {
@@ -816,76 +885,18 @@ function _flowPopoutIsOpen() {
 async function _buildFlowFullViewHtml() {
   const raw = ($("#flow-artifact-editor")?.value ?? _getActiveArtifactContent()) || "";
   if (!raw.trim()) return '<div class="dv-empty">(Empty Spec-Kit artifact)</div>';
-  const lines = raw.split(/\r?\n/);
-  let html = "";
-  let inCode = false;
-  let codeLang = "";
-  let codeBuf = [];
-  const mermaidJobs = [];
-  const fmtInline = (s) => {
-    let out = esc(s);
-    out = out.replace(/\[([^\]]+)\]\((https?:\/\/[^)\s]+)\)/g, `<a href="$2" target="_blank" rel="noopener">$1 ↗</a>`);
-    out = out.replace(/`([^`]+)`/g, `<code class="mono">$1</code>`);
-    out = out.replace(/\*\*([^*]+)\*\*/g, "<b>$1</b>");
-    return out;
-  };
-  for (const ln of lines) {
-    const tr = ln.trim();
-    if (tr.startsWith("```")) {
-      if (!inCode) {
-        inCode = true;
-        codeLang = tr.slice(3).trim();
-        codeBuf = [];
-      } else {
-        inCode = false;
-        if (codeLang.toLowerCase() === "mermaid") {
-          const idx = mermaidJobs.length;
-          const mmdSrc = codeBuf.join("\n").trim();
-          mermaidJobs.push(mmdSrc);
-          html += `<div class="mermaid-block flow-mmd-white" data-mmd-slot="${idx}" style="margin:12px 0;padding:14px 16px;background:#ffffff;color:#111827;border:1px solid #d0d7de;border-radius:8px;overflow-x:auto;"><div class="mermaid-diagram-wrap"></div></div>`;
-        } else {
-          html += `<pre class="mono"><code>${esc(codeBuf.join("\n"))}</code></pre>`;
-        }
-      }
-      continue;
-    }
-    if (inCode) { codeBuf.push(ln); continue; }
-    const mChk = ln.match(/^\s*[-*]\s+\[([ xX])\]\s+(.*)$/);
-    if (mChk) {
-      const done = mChk[1].toLowerCase() === "x";
-      html += `<div style="padding:3px 0;">${done ? "✅" : "☐"} <span style="${done ? "text-decoration:line-through;opacity:0.75;" : ""}">${fmtInline(mChk[2])}</span></div>`;
-      continue;
-    }
-    const mH = tr.match(/^(#{1,4})\s+(.+)$/);
-    if (mH) {
-      html += `<h${mH[1].length}>${fmtInline(mH[2])}</h${mH[1].length}>`;
-    } else if (!tr) {
-      html += `<div style="height:6px;"></div>`;
-    } else if (tr.startsWith("- ") || tr.startsWith("* ")) {
-      html += `<div style="padding-left:14px;">• ${fmtInline(tr.slice(2))}</div>`;
-    } else {
-      html += `<div>${fmtInline(ln)}</div>`;
-    }
-  }
+  const { html, mermaidJobs } = _flowMarkdownToHtml(raw, { interactiveTasks: false, clickableFiles: false, fullViewMermaid: true });
   const temp = document.createElement("div");
   temp.innerHTML = html;
-  if (window.mermaid && mermaidJobs.length) {
-    try {
-      window.mermaid.initialize({
-        startOnLoad: false,
-        theme: "default",
-        securityLevel: "loose",
-        flowchart: { useMaxWidth: false, htmlLabels: true, nodeSpacing: 40, rankSpacing: 55, padding: 16 },
-        sequence: { useMaxWidth: false },
-      });
-    } catch { /* ignore */ }
+  if (window.mermaid?.render && mermaidJobs.length) {
+    const initPrefix = `%%{init: {'theme': 'default', 'securityLevel': 'loose', 'flowchart': {'useMaxWidth': false, 'htmlLabels': true, 'nodeSpacing': 40, 'rankSpacing': 55, 'padding': 16}, 'sequence': {'useMaxWidth': false}}}%%\n`;
     for (let i = 0; i < mermaidJobs.length; i++) {
       const slot = temp.querySelector(`[data-mmd-slot="${i}"] .mermaid-diagram-wrap`);
       if (!slot) continue;
       const src = mermaidJobs[i];
       try {
         const uid = `flow_fv_mmd_${Date.now()}_${i}`;
-        const res = await window.mermaid.render(uid, src);
+        const res = await window.mermaid.render(uid, initPrefix + src);
         slot.innerHTML = res?.svg || `<pre class="mono">${esc(src)}</pre>`;
       } catch {
         slot.innerHTML = `<pre class="mono" style="color:#111827;background:#f6f8fa;padding:8px;border-radius:4px;">${esc(src)}</pre>`;
@@ -942,7 +953,7 @@ async function openFlowFullViewWindow() {
   }, 600);
 }
 
-async function saveCurrentFlowArtifact(silent = false, extraState = null) {
+async function saveCurrentFlowArtifact(silent = false, extraState = null, forceSave = false, stateOnly = false) {
   const key = _getActiveArtifactKey();
   const curState = _getStageState(_flowSelectedStage);
   if (_flowCurrent?.meta?.slug && (curState === "approved" || curState === "done") && !extraState) {
@@ -954,8 +965,10 @@ async function saveCurrentFlowArtifact(silent = false, extraState = null) {
   const content = $("#flow-artifact-editor")?.value ?? "";
   try {
     if (key === "constitution") {
-      await api("/api/flow/constitution", { method: "POST", body: JSON.stringify({ content }) });
-      _flowConstitution = content;
+      if (!stateOnly) {
+        await api("/api/flow/constitution", { method: "POST", body: JSON.stringify({ content }) });
+        _flowConstitution = content;
+      }
       if (_flowCurrent?.meta?.slug && extraState) {
         const res = await api(`/api/flow/features/${encodeURIComponent(_flowCurrent.meta.slug)}/artifact`, {
           method: "POST",
@@ -967,38 +980,58 @@ async function saveCurrentFlowArtifact(silent = false, extraState = null) {
         });
         if (res.feature) _flowCurrent = res.feature;
       }
+      _flowDirty = false;
       if (!silent) toast("Constitution Saved 📜", "Saved to config/overlay/speckit/constitution.md", "ok", 2200);
       renderFlowWorkspace();
       return true;
     }
     if (!_flowCurrent?.meta?.slug) return false;
+    const expectedMtime = (!forceSave && !stateOnly) ? (_flowCurrent?.meta?.artifact_mtimes?.[key] ?? null) : null;
+    const bodyObj = {
+      artifact: stateOnly ? "" : key,
+      stage_state: extraState || undefined,
+      stage_name: _flowSelectedStage,
+    };
+    if (!stateOnly) {
+      bodyObj.content = content;
+      if (expectedMtime) bodyObj.expected_mtime = expectedMtime;
+    }
     const res = await api(`/api/flow/features/${encodeURIComponent(_flowCurrent.meta.slug)}/artifact`, {
       method: "POST",
-      body: JSON.stringify({
-        artifact: key,
-        content,
-        stage_state: extraState || undefined,
-        stage_name: _flowSelectedStage,
-      }),
+      body: JSON.stringify(bodyObj),
     });
     if (res.feature) _flowCurrent = res.feature;
+    _flowDirty = false;
     if (!silent) toast("Saved 💾", `${_flowCurrent.meta.slug}/${key}.md updated.`, "ok", 2200);
     await loadFlowFeatures(true);
     return true;
   } catch (err) {
+    if (!forceSave && String(err?.message || "").includes("CONFLICT:")) {
+      const doForce = window.confirm(
+        `${err.message}\n\nClick OK to Force Save (overwrite disk), or Cancel to Reload the latest version from disk.`
+      );
+      if (doForce) return saveCurrentFlowArtifact(silent, extraState, true, stateOnly);
+      if (_flowCurrent?.meta?.slug) await loadFlowFeatureDetail(_flowCurrent.meta.slug);
+      return false;
+    }
     toast("Save Failed", err.message, "err", 4000);
     return false;
   }
 }
 
 async function approveAndAdvanceFlowStage() {
-  const saved = await saveCurrentFlowArtifact(true, "approved");
+  // On Stage 05 (implement) and Stage 07 (report), approve stage state ONLY so we never overwrite
+  // tasks.md checkboxes ticked by AI Agent or verify.md logs written by Stage 06.
+  const stateOnly = (_flowSelectedStage === "implement" || _flowSelectedStage === "report") && !_flowDirty;
+  const saved = await saveCurrentFlowArtifact(true, "approved", false, stateOnly);
   if (!saved) return;
   const idx = FLOW_STAGES.findIndex(s => s.id === _flowSelectedStage);
   if (idx >= 0 && idx < FLOW_STAGES.length - 1) {
     _flowSelectedStage = FLOW_STAGES[idx + 1].id;
+    toast("Stage Approved ✅", `Moved to Step 0${(FLOW_STAGES.find(s => s.id === _flowSelectedStage)?.step || 1)}.`, "ok", 2200);
+  } else {
+    toast("Feature Completed ✅", "Step 07 (Review & Docs) approved.", "ok", 2500);
   }
-  toast("Stage Approved ✅", `Moved to Step 0${(FLOW_STAGES.find(s => s.id === _flowSelectedStage)?.step || 1)}.`, "ok", 2200);
   renderFlowWorkspace();
 }
 
@@ -1159,12 +1192,15 @@ async function resyncFlowFromRtc() {
 
 async function exportFlowFeatureToDocs() {
   if (!_flowCurrent?.meta?.slug) return;
-  await saveCurrentFlowArtifact(true);
+  if (_flowDirty) await saveCurrentFlowArtifact(true);
   const activeDocsDir = typeof aiGetActiveDocsDir === "function" ? aiGetActiveDocsDir() : "";
   try {
     const res = await api(`/api/flow/features/${encodeURIComponent(_flowCurrent.meta.slug)}/export-rst`, {
       method: "POST",
-      body: JSON.stringify({ docs_dir: activeDocsDir }),
+      body: JSON.stringify({
+        docs_dir: activeDocsDir,
+        mark_report_done: _flowSelectedStage === "report",
+      }),
     });
     if (res.feature) _flowCurrent = res.feature;
     renderFlowWorkspace();
@@ -1205,7 +1241,7 @@ async function runFlowVerifyCmd(action) {
       con.textContent = `$ ${cwdPrefix}\n(exit code: ${res.exit_code})\n\n${res.output || "(no output)"}`;
     }
     if (res.passed) {
-      _flowRetryCounter = 0;
+      _flowRetryBySlug[_flowCurrent.meta.slug] = 0;
       toast("Verification Passed ✅", `${res.cmd} succeeded (exit 0).`, "ok", 3200);
     } else {
       _flowLastVerifyError = `${res.cmd} failed (exit ${res.exit_code}):\n${(res.output || "").slice(-2000)}`;
@@ -1234,15 +1270,16 @@ async function stopFlowVerifyCmd() {
 
 function sendFlowVerifyErrorToAI() {
   if (!_flowCurrent?.meta?.slug) return;
-  if (_flowRetryCounter >= FLOW_MAX_RETRIES) {
-    toast("Retry Limit Reached", `Reached max ${FLOW_MAX_RETRIES} auto-fix retries. Please inspect the error manually to avoid token loops.`, "err", 4500);
+  const slug = _flowCurrent.meta.slug;
+  const curRetries = _flowRetryBySlug[slug] || 0;
+  if (curRetries >= FLOW_MAX_RETRIES) {
+    toast("Retry Limit Reached", `Reached max ${FLOW_MAX_RETRIES} auto-fix retries for ${slug}. Please inspect the error manually to avoid token loops.`, "err", 4500);
     return;
   }
-  _flowRetryCounter += 1;
-  const slug = _flowCurrent.meta.slug;
+  _flowRetryBySlug[slug] = curRetries + 1;
   const errSnippet = _flowLastVerifyError || (_flowCurrent.artifacts?.verify || "").slice(-2000);
   const prompt =
-    `[Spec-Kit Auto-Fix Retry ${_flowRetryCounter}/${FLOW_MAX_RETRIES} for \`${slug}\`]\n` +
+    `[Spec-Kit Auto-Fix Retry ${_flowRetryBySlug[slug]}/${FLOW_MAX_RETRIES} for \`${slug}\`]\n` +
     `1. Call \`speckit_read_context(slug="${slug}")\` to review \`constitution.md\`, \`spec.md\`, and \`plan.md\`.\n` +
     `2. Diagnose and fix the following build/test failure with a surgical code patch:\n\n\`\`\`text\n${errSnippet}\n\`\`\``;
   _dispatchToAIAgent(prompt);
@@ -1664,12 +1701,16 @@ async function loadFlowBrowserList() {
         e.stopPropagation();
         const slug = btn.dataset.slug;
         const nextPin = btn.dataset.pin !== "1";
-        await api(`/api/flow/features/${encodeURIComponent(slug)}/meta`, {
-          method: "POST",
-          body: JSON.stringify({ pinned: nextPin }),
-        });
-        await loadFlowFeatures(true);
-        await loadFlowBrowserList();
+        try {
+          await api(`/api/flow/features/${encodeURIComponent(slug)}/meta`, {
+            method: "POST",
+            body: JSON.stringify({ pinned: nextPin }),
+          });
+          await loadFlowFeatures(true);
+          await loadFlowBrowserList();
+        } catch (err) {
+          toast("Pin Failed", err.message, "err", 3500);
+        }
       });
     });
 
@@ -1678,13 +1719,17 @@ async function loadFlowBrowserList() {
         e.stopPropagation();
         const slug = btn.dataset.slug;
         const nextArch = btn.dataset.arch !== "1";
-        await api(`/api/flow/features/${encodeURIComponent(slug)}/meta`, {
-          method: "POST",
-          body: JSON.stringify({ archived: nextArch }),
-        });
-        toast(nextArch ? "Feature Archived 📦" : "Feature Restored ♻️", slug, "ok", 2200);
-        await loadFlowFeatures(true);
-        await loadFlowBrowserList();
+        try {
+          await api(`/api/flow/features/${encodeURIComponent(slug)}/meta`, {
+            method: "POST",
+            body: JSON.stringify({ archived: nextArch }),
+          });
+          toast(nextArch ? "Feature Archived 📦" : "Feature Restored ♻️", slug, "ok", 2200);
+          await loadFlowFeatures(true);
+          await loadFlowBrowserList();
+        } catch (err) {
+          toast("Archive Failed", err.message, "err", 3500);
+        }
       });
     });
 
@@ -1693,10 +1738,17 @@ async function loadFlowBrowserList() {
         e.stopPropagation();
         const slug = btn.dataset.slug;
         if (!confirm(`Delete Spec-Kit feature "${slug}" permanently?`)) return;
-        await api(`/api/flow/features/${encodeURIComponent(slug)}`, { method: "DELETE" });
-        if (_flowCurrent?.meta?.slug === slug) _flowCurrent = null;
-        await loadFlowFeatures(true);
-        await loadFlowBrowserList();
+        try {
+          await api(`/api/flow/features/${encodeURIComponent(slug)}`, { method: "DELETE" });
+          if (_flowCurrent?.meta?.slug === slug) {
+            _flowCurrent = null;
+            _flowDirty = false;
+          }
+          await loadFlowFeatures(true);
+          await loadFlowBrowserList();
+        } catch (err) {
+          toast("Delete Failed", err.message, "err", 3500);
+        }
       });
     });
   } catch (err) {

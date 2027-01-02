@@ -154,17 +154,21 @@ def api_flow_templates_reset():
 
 @flow_bp.get("/api/flow/active-context")
 def api_flow_active_context_get():
-    return jsonify({"ok": True, **_ACTIVE_CONTEXT})
+    with _FLOW_LOCK:
+        snap = dict(_ACTIVE_CONTEXT)
+    return jsonify({"ok": True, **snap})
 
 
 @flow_bp.post("/api/flow/active-context")
 def api_flow_active_context_post():
     data = request.get_json(silent=True) or {}
-    if "slug" in data:
-        _ACTIVE_CONTEXT["slug"] = str(data.get("slug") or "").strip()
-    if "stage" in data:
-        _ACTIVE_CONTEXT["stage"] = str(data.get("stage") or "specify").strip()
-    return jsonify({"ok": True, **_ACTIVE_CONTEXT})
+    with _FLOW_LOCK:
+        if "slug" in data:
+            _ACTIVE_CONTEXT["slug"] = str(data.get("slug") or "").strip()
+        if "stage" in data:
+            _ACTIVE_CONTEXT["stage"] = str(data.get("stage") or "specify").strip()
+        snap = dict(_ACTIVE_CONTEXT)
+    return jsonify({"ok": True, **snap})
 
 
 @flow_bp.get("/api/flow/features")
@@ -233,14 +237,23 @@ def api_flow_feature_delete(slug):
 @flow_bp.post("/api/flow/features/<slug>/artifact")
 def api_flow_feature_artifact(slug):
     data = request.get_json(silent=True) or {}
+    exp_mtime = data.get("expected_mtime")
+    if exp_mtime is not None:
+        try:
+            exp_mtime = float(exp_mtime)
+        except (TypeError, ValueError):
+            exp_mtime = None
     feat, err = save_feature_artifact(
         slug,
         artifact=str(data.get("artifact") or ""),
         content=data.get("content"),
         stage_state=data.get("stage_state"),
         stage_name=data.get("stage_name"),
+        expected_mtime=exp_mtime,
     )
     if err or not feat:
+        if str(err).startswith("CONFLICT:"):
+            return jsonify({"ok": False, "conflict": True, "error": err}), 409
         return jsonify({"ok": False, "error": err}), 400
     return jsonify({"ok": True, "feature": feat})
 
@@ -313,7 +326,12 @@ def api_flow_feature_resync_rtc(slug):
 def api_flow_feature_export_rst(slug):
     data = request.get_json(silent=True) or {}
     docs_dir = str(data.get("docs_dir") or "").strip() or None
-    res, err = export_feature_to_rst(slug, docs_dir=docs_dir)
+    mark_done = data.get("mark_report_done")
+    res, err = export_feature_to_rst(
+        slug,
+        docs_dir=docs_dir,
+        mark_report_done=None if mark_done is None else bool(mark_done),
+    )
     if err or not res:
         return jsonify({"ok": False, "error": err}), 400
     feat, _ = get_feature(slug)

@@ -4,16 +4,40 @@ from __future__ import annotations
 
 import hashlib
 import json
+import os
 import re
 import shutil
 import subprocess
+import tempfile
 import threading
 from datetime import datetime
 from pathlib import Path
 from typing import Dict, List, Optional, Tuple
 
 _FLOW_LOCK = threading.Lock()
+_SYNC_LOCK = threading.Lock()
 _ACTIVE_CONTEXT: Dict[str, str] = {"slug": "", "stage": "specify"}
+
+
+def _atomic_write_text(path: Path, text: str) -> None:
+    """Atomically write UTF-8 text via temp file + fsync + os.replace."""
+    path.parent.mkdir(parents=True, exist_ok=True)
+    fd, tmp_name = tempfile.mkstemp(prefix=f".{path.name}.", suffix=".tmp", dir=str(path.parent))
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8", newline="") as fh:
+            fh.write(text)
+            fh.flush()
+            try:
+                os.fsync(fh.fileno())
+            except OSError:
+                pass
+        os.replace(tmp_name, str(path))
+    except Exception:
+        try:
+            os.unlink(tmp_name)
+        except OSError:
+            pass
+        raise
 
 VALID_ARTIFACTS = ("spec", "plan", "tasks", "verify")
 VALID_STAGES = ("constitution", "specify", "plan", "tasks", "implement", "verify", "report")
@@ -137,8 +161,9 @@ def save_flow_config(updates: dict) -> dict:
             cfg["docs_export_subdir"] = sub or "specs"
         if "last_synced_at" in updates:
             cfg["last_synced_at"] = str(updates["last_synced_at"] or "")
-        p.parent.mkdir(parents=True, exist_ok=True)
-        p.write_text(json.dumps(cfg, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        _atomic_write_text(p, json.dumps(cfg, indent=2, ensure_ascii=False) + "\n")
+        upstream_dir = _speckit_dir() / "upstream"
+        cfg["upstream_cloned"] = (upstream_dir / ".git").exists() or upstream_dir.is_dir()
         return cfg
 
 
@@ -170,9 +195,8 @@ def _stamp_artifact_footer(content: str) -> str:
 def save_constitution(content: str) -> str:
     with _FLOW_LOCK:
         p = _speckit_dir() / "constitution.md"
-        p.parent.mkdir(parents=True, exist_ok=True)
         txt = _stamp_artifact_footer(str(content or ""))
-        p.write_text(txt, encoding="utf-8")
+        _atomic_write_text(p, txt)
         return txt
 
 
@@ -183,7 +207,11 @@ def sync_upstream_speckit() -> Tuple[bool, dict, str]:
     if not url.startswith(("https://", "http://", "git@")):
         return False, {}, "Invalid upstream_url (expected https:// or git@ URL)."
 
+    if not _SYNC_LOCK.acquire(blocking=False):
+        return False, {}, "Upstream Spec-Kit sync is already in progress."
+
     upstream = _speckit_dir() / "upstream"
+    git_env = {**os.environ, "GIT_TERMINAL_PROMPT": "0"}
     try:
         if (upstream / ".git").exists():
             proc = subprocess.run(
@@ -191,6 +219,7 @@ def sync_upstream_speckit() -> Tuple[bool, dict, str]:
                 capture_output=True,
                 text=True,
                 timeout=45,
+                env=git_env,
             )
             action = "pull"
         else:
@@ -201,6 +230,7 @@ def sync_upstream_speckit() -> Tuple[bool, dict, str]:
                 capture_output=True,
                 text=True,
                 timeout=60,
+                env=git_env,
             )
             action = "clone"
     except FileNotFoundError:
@@ -209,6 +239,8 @@ def sync_upstream_speckit() -> Tuple[bool, dict, str]:
         return False, {}, "Timed out syncing upstream Spec-Kit repository (check network/proxy)."
     except Exception as exc:
         return False, {}, str(exc)
+    finally:
+        _SYNC_LOCK.release()
 
     if proc.returncode != 0:
         err = (proc.stderr or proc.stdout or "git command failed").strip()[:400]
@@ -293,9 +325,18 @@ def _read_feature_unlocked(fdir: Path) -> Optional[dict]:
         return None
 
     artifacts = {}
+    artifact_mtimes: Dict[str, float] = {}
     for art in VALID_ARTIFACTS:
         p = fdir / f"{art}.md"
-        artifacts[art] = p.read_text(encoding="utf-8", errors="replace") if p.is_file() else ""
+        if p.is_file():
+            artifacts[art] = p.read_text(encoding="utf-8", errors="replace")
+            try:
+                artifact_mtimes[art] = float(p.stat().st_mtime)
+            except OSError:
+                artifact_mtimes[art] = 0.0
+        else:
+            artifacts[art] = ""
+            artifact_mtimes[art] = 0.0
 
     spec_hash = _sha1_short(artifacts["spec"])
     plan_spec_hash = str(meta.get("plan_spec_hash") or "")
@@ -322,6 +363,7 @@ def _read_feature_unlocked(fdir: Path) -> Optional[dict]:
     meta["tasks_done"] = done_cnt
     meta["tasks_total"] = total_cnt
     meta["rst_out_of_sync"] = rst_out_of_sync
+    meta["artifact_mtimes"] = artifact_mtimes
     return {"meta": meta, "artifacts": artifacts}
 
 
@@ -612,6 +654,7 @@ def save_feature_artifact(
     content: Optional[str] = None,
     stage_state: Optional[str] = None,
     stage_name: Optional[str] = None,
+    expected_mtime: Optional[float] = None,
 ) -> Tuple[Optional[dict], str]:
     fdir, err = _safe_feature_dir(slug)
     if err or fdir is None:
@@ -628,8 +671,16 @@ def save_feature_artifact(
         now = _now_iso()
 
         if art and content is not None:
+            art_path = fdir / f"{art}.md"
+            if expected_mtime is not None and art_path.is_file():
+                try:
+                    cur_mtime = float(art_path.stat().st_mtime)
+                    if abs(cur_mtime - float(expected_mtime)) > 1e-3:
+                        return None, f"CONFLICT: `{slug}/{art}.md` was modified on disk (e.g. by AI Agent). Reload or Force Save."
+                except (OSError, TypeError, ValueError):
+                    pass
             stamped = _stamp_artifact_footer(str(content))
-            (fdir / f"{art}.md").write_text(stamped, encoding="utf-8")
+            _atomic_write_text(art_path, stamped)
 
         spec_text = (fdir / "spec.md").read_text(encoding="utf-8", errors="replace") if (fdir / "spec.md").is_file() else ""
         spec_hash = _sha1_short(spec_text)
@@ -653,7 +704,7 @@ def save_feature_artifact(
                 states[st_key] = "draft"
 
         meta["updated_at"] = now
-        meta_file.write_text(json.dumps(meta, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+        _atomic_write_text(meta_file, json.dumps(meta, indent=2, ensure_ascii=False) + "\n")
         updated = _read_feature_unlocked(fdir)
     if updated and updated.get("meta") and (art in ("tasks", "verify") or stage_state in ("done", "approved")):
         _sync_feature_progress_to_task(updated["meta"], link_only=False)

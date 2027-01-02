@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import os
 import re
+import shlex
 import shutil
 import signal
 import subprocess
@@ -64,11 +65,10 @@ def run_feature_verification_cmd(slug: str, action: str) -> Tuple[bool, dict, st
                     break
         except Exception:
             pass
-        safe_cwd = run_cwd.replace('"', '\\"')
         wrapped_cmd = (
-            f'tel() {{ bash "{build_script}" "$@"; }}\n'
-            f'telua() {{ bash "{build_script}" "$@"; }}\n'
-            f'cd "{safe_cwd}" || exit 1\n'
+            f"tel() {{ bash {shlex.quote(build_script)} \"$@\"; }}\n"
+            f"telua() {{ bash {shlex.quote(build_script)} \"$@\"; }}\n"
+            f"cd {shlex.quote(run_cwd)} || exit 1\n"
             f"{shell_cmd}\n"
         )
         bash_bin = shutil.which("bash") or "bash"

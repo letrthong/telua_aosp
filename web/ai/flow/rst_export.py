@@ -167,7 +167,33 @@ def _ensure_toctree_entry(index_path: Path, entry: str, title: str) -> None:
     index_path.write_text(new_txt, encoding="utf-8")
 
 
-def export_feature_to_rst(slug: str, docs_dir: Optional[str] = None) -> Tuple[Optional[dict], str]:
+def _is_allowed_export_docs_dir(base_docs: Path, repo_root: Path) -> bool:
+    """Ensure export target docs_dir is inside repo docs/ or a configured Docs root."""
+    resolved = base_docs.resolve()
+    allowed_roots: List[Path] = [(repo_root / "docs").resolve()]
+    try:
+        try:
+            from ...telua_web_docs_paths import _is_within_allowed_docs_roots
+        except ImportError:
+            from telua_web_docs_paths import _is_within_allowed_docs_roots
+        if _is_within_allowed_docs_roots(resolved):
+            return True
+    except Exception:
+        pass
+    for root in allowed_roots:
+        try:
+            resolved.relative_to(root)
+            return True
+        except ValueError:
+            continue
+    return False
+
+
+def export_feature_to_rst(
+    slug: str,
+    docs_dir: Optional[str] = None,
+    mark_report_done: Optional[bool] = None,
+) -> Tuple[Optional[dict], str]:
     """Deterministically compile spec.md + plan.md + tasks.md + verify.md into Sphinx .rst."""
     data, err = _st.get_feature(slug)
     if err or not data:
@@ -185,6 +211,8 @@ def export_feature_to_rst(slug: str, docs_dir: Optional[str] = None) -> Tuple[Op
     base_docs = base_docs.resolve()
     if not base_docs.is_dir():
         return None, f"Active Docs Directory does not exist: {base_docs.as_posix()}"
+    if not _is_allowed_export_docs_dir(base_docs, root):
+        return None, f"Export Docs Directory is outside allowed docs roots: {base_docs.as_posix()}"
 
     meta = data["meta"]
     arts = data["artifacts"]
@@ -228,8 +256,7 @@ def export_feature_to_rst(slug: str, docs_dir: Optional[str] = None) -> Tuple[Op
         pass
 
     target_rst = base_docs / subdir / f"{slug}.rst"
-    target_rst.parent.mkdir(parents=True, exist_ok=True)
-    target_rst.write_text(rst_text, encoding="utf-8")
+    _st._atomic_write_text(target_rst, rst_text)
 
     _ensure_toctree_entry(base_docs / subdir / "index.rst", slug, "Spec-Kit Specifications")
     root_idx = base_docs / "index.rst"
@@ -247,8 +274,17 @@ def export_feature_to_rst(slug: str, docs_dir: Optional[str] = None) -> Tuple[Op
                 m_obj["exported_rst_path"] = target_rst.as_posix()
                 m_obj["exported_rst_rel"] = rel_rst
                 m_obj["exported_rst_at"] = now
-                m_obj.setdefault("stage_states", {})["report"] = "done"
-                mf.write_text(json.dumps(m_obj, indent=2, ensure_ascii=False) + "\n", encoding="utf-8")
+                states = m_obj.setdefault("stage_states", {})
+                # Only mark Step 07 (report) done when verify is already done/approved or explicitly requested;
+                # exporting a draft from Step 03 (plan) must NOT prematurely mark the feature Done.
+                should_mark_done = (
+                    bool(mark_report_done)
+                    if mark_report_done is not None
+                    else states.get("verify") in ("done", "approved")
+                )
+                if should_mark_done:
+                    states["report"] = "done"
+                _st._atomic_write_text(mf, json.dumps(m_obj, indent=2, ensure_ascii=False) + "\n")
 
     return {
         "rst_path": target_rst.as_posix(),
