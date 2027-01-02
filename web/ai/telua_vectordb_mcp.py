@@ -241,6 +241,11 @@ def _get_tool_definitions() -> List[Dict[str, Any]]:
                 "project": {"type": "string", "description": "Optional project shard filter."},
                 "aosp_version": {"type": "string", "description": "Optional AOSP version filter."},
                 "file_hint": {"type": "string", "description": "Optional filename/path substring to prioritize."},
+                "mermaid_kind": {
+                    "type": "string",
+                    "enum": ["", "class", "sequence", "flowchart", "all"],
+                    "description": "Optional: append ground-truth Mermaid diagram(s) ('class', 'sequence', 'flowchart', or 'all') from Code Graph.",
+                },
             },
             "required": ["symbol"],
         },
@@ -420,6 +425,67 @@ def _get_tool_definitions() -> List[Dict[str, Any]]:
                 },
             },
         ])
+    tools.extend([
+        {
+            "name": "speckit_list_features",
+            "description": (
+                "List Telua Flow (Spec-Kit) features with status, task progress, and exact on-disk folder paths "
+                "(config/overlay/speckit/<slug>) so external AI agents can locate spec/plan/tasks files."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "query": {"type": "string", "description": "Optional search keyword."},
+                    "status": {"type": "string", "description": "Filter: 'active' (default), 'all', 'pinned', 'outdated', 'done', 'archived'."},
+                    "project": {"type": "string", "description": "Optional project filter."},
+                },
+            },
+        },
+        {
+            "name": "speckit_read_context",
+            "description": (
+                "Read a Spec-Kit feature's constitution.md, spec.md, plan.md, tasks.md, exact on-disk artifact file paths, "
+                "and active AOSP workspace paths (AOSP_ROOT_DIR / Active Source Dir) for implementation handoff."
+            ),
+            "inputSchema": {
+                "type": "object",
+                "properties": {
+                    "slug": {"type": "string", "description": "Feature slug (omit to use active/latest feature)."},
+                    "stage": {"type": "string", "description": "Optional stage hint ('spec', 'plan', 'tasks')."},
+                },
+            },
+        },
+    ])
+    if not _is_read_only_mode():
+        tools.extend([
+            {
+                "name": "speckit_write_artifact",
+                "description": "Write or append Markdown content to a Spec-Kit feature artifact (spec, plan, tasks, verify, or constitution).",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "slug": {"type": "string", "description": "Feature slug."},
+                        "stage": {"type": "string", "enum": ["constitution", "spec", "plan", "tasks", "verify"]},
+                        "content": {"type": "string", "description": "Markdown content to save."},
+                        "append": {"type": "boolean", "description": "Append to existing file instead of replacing (default false)."},
+                    },
+                    "required": ["stage", "content"],
+                },
+            },
+            {
+                "name": "speckit_check_task",
+                "description": "Mark a task checkbox [x]/[ ] in a Spec-Kit feature's tasks.md by 0-based index after implementation.",
+                "inputSchema": {
+                    "type": "object",
+                    "properties": {
+                        "slug": {"type": "string", "description": "Feature slug."},
+                        "task_index": {"type": "integer", "description": "0-based checkbox index in tasks.md."},
+                        "done": {"type": "boolean", "description": "True to check [x], False to uncheck [ ] (default true)."},
+                    },
+                    "required": ["task_index"],
+                },
+            },
+        ])
     return tools
 
 
@@ -440,6 +506,7 @@ def _exec_query_code_graph(args: Dict[str, Any]) -> str:
     project = str(args.get("project") or "").strip().lower()
     aosp_version = str(args.get("aosp_version") or "").strip().lower()
     file_hint = str(args.get("file_hint") or "").strip()
+    mermaid_kind = str(args.get("mermaid_kind") or "").strip().lower()
 
     res = query_code_graph(
         symbol,
@@ -451,7 +518,16 @@ def _exec_query_code_graph(args: Dict[str, Any]) -> str:
     )
     if not res.get("ok"):
         raise ValueError(res.get("error") or "Code Graph query failed.")
-    return str(res.get("markdown") or "")
+    md = str(res.get("markdown") or "")
+    if mermaid_kind in ("class", "sequence", "flowchart", "all"):
+        try:
+            from ai.db.code_graph_mermaid import render_code_graph_mermaid
+        except ImportError:
+            from web.ai.db.code_graph_mermaid import render_code_graph_mermaid
+        mmd_sec = render_code_graph_mermaid(res, kind=mermaid_kind)
+        if mmd_sec:
+            md = f"{md.rstrip()}\n{mmd_sec}\n"
+    return md
 
 
 def _exec_search_vectordb(args: Dict[str, Any]) -> str:
@@ -912,6 +988,21 @@ def handle_mcp_request(request: Dict[str, Any]) -> Optional[Dict[str, Any]]:
                         "control_logcat": _lc_tools._tool_control_logcat,
                     }
                     text = _lc_dispatch[tool_name](args)
+            elif tool_name in ("speckit_list_features", "speckit_read_context", "speckit_write_artifact", "speckit_check_task"):
+                if tool_name in ("speckit_write_artifact", "speckit_check_task") and _is_read_only_mode():
+                    text = f"[ERROR] {tool_name} is disabled in read-only MCP mode."
+                else:
+                    try:
+                        from .flow import tools as _sk_tools
+                    except ImportError:
+                        from ai.flow import tools as _sk_tools
+                    _sk_dispatch = {
+                        "speckit_list_features": _sk_tools._tool_speckit_list_features,
+                        "speckit_read_context": _sk_tools._tool_speckit_read_context,
+                        "speckit_write_artifact": _sk_tools._tool_speckit_write_artifact,
+                        "speckit_check_task": _sk_tools._tool_speckit_check_task,
+                    }
+                    text = _sk_dispatch[tool_name](args)
             else:
                 return {
                     "jsonrpc": "2.0",

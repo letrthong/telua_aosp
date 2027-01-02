@@ -22,6 +22,34 @@ def _load_active_template_hint(stage: str = "") -> str:
     )
 
 
+def _tool_speckit_list_features(args: dict) -> str:
+    """List Spec-Kit features with status, task progress, and exact on-disk directory paths."""
+    q = str(args.get("query") or "").strip()
+    status = str(args.get("status") or "active").strip().lower()
+    project = str(args.get("project") or "").strip()
+    feats, counts, _ = _st.list_features(query=q, status_filter=status, project_filter=project)
+    base_dir = _st._speckit_dir().resolve()
+    const_path = (base_dir / "constitution.md").as_posix()
+    lines = [
+        f"=== SPEC-KIT FEATURES ({len(feats)} shown / {counts.get('total', 0)} total) ===",
+        f"Spec-Kit Root: `{base_dir.as_posix()}`",
+        f"Constitution: `{const_path}`",
+    ]
+    if not feats:
+        lines.append("(No matching Spec-Kit features found.)")
+        return "\n".join(lines)
+    for m in feats[:30]:
+        slug = m.get("slug") or ""
+        fdir = (base_dir / slug).as_posix()
+        prog = f"{m.get('tasks_done', 0)}/{m.get('tasks_total', 0)}"
+        lines.append(
+            f"- `{slug}` — **{m.get('title') or slug}** "
+            f"[project={m.get('project') or '-'}, target={m.get('aosp_version') or '-'}, tasks={prog}] "
+            f"· dir: `{fdir}`"
+        )
+    return "\n".join(lines)
+
+
 def _tool_speckit_read_context(args: dict) -> str:
     slug = str(args.get("slug") or _st._ACTIVE_CONTEXT.get("slug") or "").strip()
     const_txt = _st.get_constitution()
@@ -57,12 +85,27 @@ def _tool_speckit_read_context(args: dict) -> str:
     except Exception:
         workspace_line = ""
 
+    fdir, _ = _st._safe_feature_dir(slug)
+    artifact_paths_line = ""
+    if fdir is not None:
+        base_dir = _st._speckit_dir().resolve()
+        artifact_paths_line = (
+            f"Artifact Paths: dir=`{fdir.as_posix()}` | "
+            f"constitution=`{(base_dir / 'constitution.md').as_posix()}` | "
+            f"spec=`{(fdir / 'spec.md').as_posix()}` | "
+            f"plan=`{(fdir / 'plan.md').as_posix()}` | "
+            f"tasks=`{(fdir / 'tasks.md').as_posix()}` | "
+            f"verify=`{(fdir / 'verify.md').as_posix()}`"
+        )
+
     out = [
         f"=== SPEC-KIT FEATURE: {slug} ({meta.get('title')}) ===",
         f"Project: {meta.get('project') or '-'} | Target: {meta.get('aosp_version') or '-'} | RTC: {meta.get('rtc_id') or '-'} | Gerrit CL: {meta.get('gerrit_cl') or '-'}",
         f"Stage States: {json.dumps(meta.get('stage_states') or {})}",
         f"Outdated Flags: {json.dumps(meta.get('outdated') or {})}",
     ]
+    if artifact_paths_line:
+        out.append(artifact_paths_line)
     if workspace_line:
         out.append(workspace_line)
     if rej_line:

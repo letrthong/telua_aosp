@@ -480,6 +480,38 @@ class TestFlowBugFixRegressions(_FlowTestBase):
             self.assertIn(token, flow_js, f"Missing '{token}' in tab_flow.js")
         self.assertIn("flowHasUnsavedChanges()", app_js)
 
+    def test_mcp_exposes_speckit_tools_artifact_paths_and_code_graph_mermaid(self):
+        from web.ai.flow.tools import _tool_speckit_list_features
+        from web.ai import telua_vectordb_mcp as mcp_mod
+
+        feat, _ = flow_mod.create_feature({"title": "MCP Handoff Feature", "brief": "External AI handoff"})
+        slug = feat["meta"]["slug"]
+
+        # speckit_list_features & speckit_read_context expose exact on-disk paths
+        listed = _tool_speckit_list_features({})
+        self.assertIn(slug, listed)
+        self.assertIn("dir:", listed)
+        ctx = flow_mod._tool_speckit_read_context({"slug": slug, "stage": "plan"})
+        self.assertIn("Artifact Paths:", ctx)
+        self.assertIn(f"{slug}/plan.md", ctx)
+        self.assertIn(f"{slug}/tasks.md", ctx)
+
+        # MCP tool list exposes speckit_* tools & query_code_graph.mermaid_kind
+        with patch.object(mcp_mod, "_is_read_only_mode", return_value=False):
+            tools = mcp_mod._get_tool_definitions()
+        names = {t["name"]: t for t in tools}
+        for req in ("speckit_list_features", "speckit_read_context", "speckit_write_artifact", "speckit_check_task"):
+            self.assertIn(req, names)
+        self.assertIn("mermaid_kind", names["query_code_graph"]["inputSchema"]["properties"])
+
+        # Read-only mode hides write tools
+        with patch.object(mcp_mod, "_is_read_only_mode", return_value=True):
+            ro_names = {t["name"] for t in mcp_mod._get_tool_definitions()}
+        self.assertIn("speckit_list_features", ro_names)
+        self.assertIn("speckit_read_context", ro_names)
+        self.assertNotIn("speckit_write_artifact", ro_names)
+        self.assertNotIn("speckit_check_task", ro_names)
+
 
 if __name__ == "__main__":
     unittest.main()
