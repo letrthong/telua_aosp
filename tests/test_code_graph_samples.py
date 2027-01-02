@@ -379,6 +379,21 @@ class TestCodeGraphSamples(unittest.TestCase):
         self.assertIn("CheckoutService --> PriceCalculator : uses", mmd)
         self.assertIn("CheckoutService --> PaymentGateway : uses", mmd)
 
+    def test_listener_scope_sample_no_false_callers(self):
+        # Query VolumeListener.onChange -> ONLY VolumePanel.adjust (NOT Screen.onKey)
+        q_vol = cg.query_code_graph("VolumeListener.onChange", db_path=self.db_path, direction="callers", depth=1)
+        self.assertTrue(q_vol["ok"])
+        vol_callers = {c["caller"] for c in q_vol["callers"]}
+        self.assertIn("VolumePanel.adjust", vol_callers)
+        self.assertNotIn("Screen.onKey", vol_callers)
+
+        # Query PowerListener.onChange -> ONLY Screen.onKey (NOT VolumePanel.adjust)
+        q_pwr = cg.query_code_graph("PowerListener.onChange", db_path=self.db_path, direction="callers", depth=1)
+        self.assertTrue(q_pwr["ok"])
+        pwr_callers = {c["caller"] for c in q_pwr["callers"]}
+        self.assertIn("Screen.onKey", pwr_callers)
+        self.assertNotIn("VolumePanel.adjust", pwr_callers)
+
 
 class TestCodeGraphParserConfigAndTreeSitterFallback(unittest.TestCase):
     """Tests for py-tree-sitter vs built-in AST config, fallback, route, and UI contracts."""
@@ -437,6 +452,56 @@ class TestCodeGraphParserConfigAndTreeSitterFallback(unittest.TestCase):
             nodes2, edges2 = extract_file_graph("java/CarVolumeService.java", src, parser_mode="tree_sitter")
             self.assertEqual(nodes2, fake_nodes)
             self.assertEqual(edges2, [])
+
+    def test_ast_and_treesitter_parity_on_samples(self):
+        """Run identical Java & C++ sample fixtures through both `ast` and `tree_sitter`
+        (skipping cleanly if tree-sitter or a language grammar is not installed).
+        """
+        from web.ai.db import code_graph_treesitter as cg_ts
+        from web.ai.db.code_graph_extract import extract_file_graph
+
+        status = cg_ts.get_treesitter_status(force_refresh=True)
+        if not status.get("available"):
+            self.skipTest("py-tree-sitter not installed in this environment")
+        langs = status.get("languages") or {}
+
+        if langs.get("java"):
+            # 1. ListenerScopeSample.java: both parsers must resolve annotated fields after use per-class
+            p_ls = SAMPLES_DIR / "java" / "ListenerScopeSample.java"
+            src_ls = p_ls.read_text(encoding="utf-8")
+            _, e_ast = extract_file_graph("java/ListenerScopeSample.java", src_ls, parser_mode="ast")
+            _, e_ts = extract_file_graph("java/ListenerScopeSample.java", src_ls, parser_mode="tree_sitter")
+            calls_ast = {(s, d) for s, d, k, _, _ in e_ast if k == "CALLS"}
+            calls_ts = {(s, d) for s, d, k, _, _ in e_ts if k == "CALLS"}
+            for expected in (("Screen.onKey", "PowerListener.onChange"), ("VolumePanel.adjust", "VolumeListener.onChange")):
+                self.assertIn(expected, calls_ast)
+                self.assertIn(expected, calls_ts)
+
+            # 2. OrderService.java: both parsers must agree on methods and key CALLS
+            p_os = SAMPLES_DIR / "java" / "weborder" / "OrderService.java"
+            src_os = p_os.read_text(encoding="utf-8")
+            n_ast, e_ast = extract_file_graph("java/weborder/OrderService.java", src_os, parser_mode="ast")
+            n_ts, e_ts = extract_file_graph("java/weborder/OrderService.java", src_os, parser_mode="tree_sitter")
+            self.assertEqual(
+                {n[0] for n in n_ast if n[2] == "method"},
+                {n[0] for n in n_ts if n[2] == "method"},
+            )
+            for req_edge in (("OrderService.createOrder", "OrderValidator.validateInput"),
+                             ("OrderService.createOrder", "OrderRepository.saveOrder")):
+                self.assertIn(req_edge, {(s, d) for s, d, k, _, _ in e_ast if k == "CALLS"})
+                self.assertIn(req_edge, {(s, d) for s, d, k, _, _ in e_ts if k == "CALLS"})
+
+        if langs.get("cpp"):
+            p_cpp = SAMPLES_DIR / "cpp" / "telemetry" / "CanBusTelemetrySink.cpp"
+            src_cpp = p_cpp.read_text(encoding="utf-8")
+            n_ast, e_ast = extract_file_graph("cpp/telemetry/CanBusTelemetrySink.cpp", src_cpp, parser_mode="ast")
+            n_ts, e_ts = extract_file_graph("cpp/telemetry/CanBusTelemetrySink.cpp", src_cpp, parser_mode="tree_sitter")
+            for meth in ("writeMetric", "flush", "encodeFrame", "transmitFrame"):
+                self.assertIn(meth, {n[0] for n in n_ast if n[2] == "method"})
+                self.assertIn(meth, {n[0] for n in n_ts if n[2] == "method"})
+            for callee in ("encodeFrame", "transmitFrame"):
+                self.assertTrue(any(d.endswith(callee) for _, d, k, _, _ in e_ast if k == "CALLS"))
+                self.assertTrue(any(d.endswith(callee) for _, d, k, _, _ in e_ts if k == "CALLS"))
 
 
 if __name__ == "__main__":

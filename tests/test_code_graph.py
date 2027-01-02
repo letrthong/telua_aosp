@@ -1031,6 +1031,86 @@ class TestCodeGraphScannerOverloads(unittest.TestCase):
             self.assertIn("KtScreen.onKtKey", pwr_callers)
             self.assertNotIn("VolumePanel.adjust", pwr_callers)
 
+    def test_inherited_field_cross_file_same_named_packages_and_chained_calls(self):
+        """Cover BugReport edge cases:
+        1) Inherited field declared in parent class in another file (`protected AuditService mAudit;`).
+        2) Same-named classes in two different packages (`com/a/FocusManager.java` vs `com/b/FocusManager.java`).
+        3) Chained return-type call (`getHelper().apply()`).
+        """
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td) / "src"
+            (src / "com" / "a").mkdir(parents=True)
+            (src / "com" / "b").mkdir(parents=True)
+            db_path = Path(td) / "shards" / "aosp_aaos__v1" / "code_graph.db"
+
+            # 1. Cross-file inherited field: BaseCtrl declares mAudit, SubCtrl calls mAudit.record()
+            (src / "AuditService.java").write_text(
+                "public class AuditService {\n"
+                "    public void record(String event) {}\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            (src / "BaseCtrl.java").write_text(
+                "public abstract class BaseCtrl {\n"
+                "    protected AuditService mAudit;\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            (src / "SubCtrl.java").write_text(
+                "public class SubCtrl extends BaseCtrl {\n"
+                "    public void handleRequest() {\n"
+                "        mAudit.record(\"req\");\n"
+                "        getHelper().apply();\n"
+                "    }\n"
+                "    private PolicyHelper getHelper() { return null; }\n"
+                "}\n"
+                "class PolicyHelper {\n"
+                "    void apply() {}\n"
+                "}\n",
+                encoding="utf-8",
+            )
+
+            # 2. Same-named class in two different packages
+            (src / "com" / "a" / "FocusManager.java").write_text(
+                "package com.a;\n"
+                "public class FocusManager {\n"
+                "    public void requestFocus() {}\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            (src / "com" / "b" / "FocusManager.java").write_text(
+                "package com.b;\n"
+                "public class FocusManager {\n"
+                "    public void requestFocus() {}\n"
+                "}\n",
+                encoding="utf-8",
+            )
+
+            res = cg.index_directory_to_code_graph(src, db_path, source_id="s_edge_cases")
+            self.assertTrue(res["ok"], res)
+
+            # Inherited field call: AuditService.record finds SubCtrl.handleRequest
+            q_aud = cg.query_code_graph("AuditService.record", db_path=db_path, direction="callers", depth=1)
+            self.assertTrue(q_aud["ok"])
+            aud_callers = {c["caller"] for c in q_aud["callers"]}
+            self.assertIn("SubCtrl.handleRequest", aud_callers)
+            # BaseCtrl -> AuditService USES_TYPE & SubCtrl -> BaseCtrl EXTENDS are recorded
+            q_sub = cg.query_code_graph("SubCtrl", db_path=db_path, depth=2)
+            self.assertTrue(any(i["kind"] == "EXTENDS" and i["base"] == "BaseCtrl" for i in q_sub["impls"]))
+
+            # Chained return-type call `getHelper().apply()` captures both calls on line 4
+            sub_callees = {(c["callee"], c["line"]) for c in q_sub["callees"]}
+            self.assertIn(("getHelper", 4), sub_callees)
+            self.assertIn(("apply", 4), sub_callees)
+
+            # Same-named classes in 2 packages disambiguated by file_hint
+            q_a = cg.query_code_graph("FocusManager", db_path=db_path, file_hint="com/a/FocusManager.java")
+            q_b = cg.query_code_graph("FocusManager", db_path=db_path, file_hint="com/b/FocusManager.java")
+            files_a = {d["file"] for d in q_a["definitions"]}
+            files_b = {d["file"] for d in q_b["definitions"]}
+            self.assertEqual(files_a, {"com/a/FocusManager.java"})
+            self.assertEqual(files_b, {"com/b/FocusManager.java"})
+
 
 if __name__ == "__main__":
     unittest.main()
