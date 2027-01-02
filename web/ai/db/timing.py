@@ -21,6 +21,14 @@ def timed(step: str, slow_s: float = SLOW_STEP_SECONDS) -> Iterator[None]:
     try:
         yield
     finally:
-        elapsed = time.perf_counter() - start
-        level = logging.WARNING if elapsed >= slow_s else logging.DEBUG
-        _log.log(level, "%s took %.3fs", step, elapsed)
+        log_elapsed(step, start, slow_s)
+
+
+def log_elapsed(step: str, start: float, slow_s: float = SLOW_STEP_SECONDS) -> None:
+    """Log the time since ``start``, a ``time.perf_counter()`` value.
+
+    Use directly when a step starts and ends in different threads.
+    """
+    elapsed = time.perf_counter() - start
+    level = logging.WARNING if elapsed >= slow_s else logging.DEBUG
+    _log.log(level, "%s took %.3fs", step, elapsed)

@@ -33,6 +33,7 @@ from collections import Counter
 from pathlib import Path
 from typing import Any, Dict, List, Optional, Tuple
 
+from .timing import timed
 from .utils import iter_collection_documents, is_symbol_like_query, matches_meta_filters
 
 import logging
@@ -308,7 +309,8 @@ class ShardBM25Index:
         """Load the saved snapshot off-lock, then publish under self._lock."""
         with self._lock:
             start_drop_gen = self._drop_generation
-        loaded = self._read_snapshot_from_disk_off_lock(expected_count)
+        with timed(f"bm25 load [{self.shard_name}]"):
+            loaded = self._read_snapshot_from_disk_off_lock(expected_count)
         if loaded is None:
             return False
         ids, docs, metas, count, retriever, engine = loaded
@@ -326,7 +328,8 @@ class ShardBM25Index:
     def ensure_synced_with_collection(self, collection: Any, *, allow_async_rebuild: bool = False) -> None:
         """Ensure this shard's BM25 index matches the ChromaDB collection without blocking queries."""
         try:
-            cnt = int(collection.count())
+            with timed(f"bm25 count [{self.shard_name}]"):
+                cnt = int(collection.count())
         except Exception:
             return
         with self._lock:
@@ -360,7 +363,8 @@ class ShardBM25Index:
             if allow_async_rebuild and (has_snapshot or self._try_load_from_disk(None)):
                 def _bg_rebuild() -> None:
                     try:
-                        self._rebuild_and_publish(collection)
+                        with timed(f"bm25 background rebuild [{self.shard_name}]"):
+                            self._rebuild_and_publish(collection)
                     finally:
                         self._build_lock.release()
 
@@ -371,7 +375,8 @@ class ShardBM25Index:
                 ).start()
                 bg_started = True
                 return
-            self._rebuild_and_publish(collection)
+            with timed(f"bm25 blocking rebuild [{self.shard_name}]"):
+                self._rebuild_and_publish(collection)
         finally:
             if not bg_started:
                 self._build_lock.release()

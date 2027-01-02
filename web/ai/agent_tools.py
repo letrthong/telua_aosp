@@ -872,7 +872,10 @@ def _tool_search_knowledge(args: dict) -> str:
     # timed-out worker can never mutate live session state.
     worker_sess_snapshot = {"chunks": set(sess_state.get("chunks") or ())}
 
+    submitted_at = time.perf_counter()
+
     def _worker() -> Tuple[str, List[str], List[Tuple[str, str, str]]]:
+        log_elapsed("search pool wait", submitted_at)
         if cancelled.is_set():
             return "", [], []
         try:
@@ -903,6 +906,12 @@ def _tool_search_knowledge(args: dict) -> str:
         fut.cancel()
         _SEARCH_DEGRADED_UNTIL = time.monotonic() + _SEARCH_DEGRADED_COOLDOWN_S
         return _run_bm25_fallback(timeout_s, via_cooldown=False)
+
+
+try:
+    from .db.timing import log_elapsed
+except ImportError:
+    from db.timing import log_elapsed
 
 
 try:

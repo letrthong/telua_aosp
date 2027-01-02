@@ -11,6 +11,7 @@ from typing import Any, Dict, List, Optional, Tuple
 from ..base import DEFAULT_COLLECTION_NAME
 from ..bm25_index import merge_bm25_shard_hits, merge_hybrid_rrf
 from ..reranker import candidate_pool_size, rerank_hits
+from ..timing import timed
 from ..utils import resolve_search_params
 from .health import (
     _chroma_where,
@@ -71,8 +72,9 @@ def execute_chroma_query(
                 _record_warning(f"shard '{key}' busy (lock timeout {lock_timeout_s:.2f}s) — skipped; other parts queried")
                 continue
             try:
-                col = store._open_collection(path, collection_name)
-                cnt = fast_cnt if (fast_cnt is not None and fast_cnt > 0) else int(_with_sqlite_retry(lambda: col.count()))
+                with timed(f"shard open [{key}]"):
+                    col = store._open_collection(path, collection_name)
+                    cnt = fast_cnt if (fast_cnt is not None and fast_cnt > 0) else int(_with_sqlite_retry(lambda: col.count()))
             finally:
                 slock.release()
             if cnt <= 0:
@@ -91,7 +93,8 @@ def execute_chroma_query(
 
     eff_query_embedding = query_embedding
     if use_vector and eff_query_embedding is None:
-        eff_query_embedding = store._get_or_compute_query_embedding(query_text, col=shard_cols[0][3])
+        with timed("query embedding (includes model load)"):
+            eff_query_embedding = store._get_or_compute_query_embedding(query_text, col=shard_cols[0][3])
 
     def _query_one_vector_shard(entry: Tuple[str, Path, bool, Any, int]) -> List[dict]:
         key, _path, is_legacy, col, cnt = entry
@@ -115,7 +118,8 @@ def execute_chroma_query(
                 _record_warning(f"shard '{key}' busy (lock timeout {lock_timeout_s:.2f}s) — skipped; other parts queried")
                 return []
             try:
-                res = _with_sqlite_retry(lambda: col.query(**q_kwargs))
+                with timed(f"vector query [{key}]"):
+                    res = _with_sqlite_retry(lambda: col.query(**q_kwargs))
             finally:
                 slock.release()
             ids_out = (res.get("ids") or [[]])[0]
