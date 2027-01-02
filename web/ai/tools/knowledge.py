@@ -303,6 +303,28 @@ def _tool_search_knowledge_impl_with_refs(
                 pass
 
         banners = []
+        # Detect distinctive code identifiers in the query (PascalCase/camelCase/snake_case)
+        # that do NOT appear verbatim in any returned chunk so the AI never mistakes a
+        # semantically similar hit (e.g. TelemetryCollector) for a missing symbol (TelemetryDaemon).
+        _ident_cands = []
+        for _tok in re.findall(r"\b[A-Za-z_][A-Za-z0-9_]{4,}\b", str(query or "")):
+            is_camel = any(c.isupper() for c in _tok[1:]) and any(c.islower() for c in _tok)
+            is_snake = "_" in _tok and len(_tok) >= 6
+            if (is_camel or is_snake) and _tok not in _ident_cands:
+                _ident_cands.append(_tok)
+        if _ident_cands and records:
+            _hay = "\n".join(
+                f"{r.get('document') or ''}\n{(r.get('meta') or {}).get('rel_path') or ''}\n"
+                f"{(r.get('meta') or {}).get('file') or ''}\n{(r.get('meta') or {}).get('symbol_name') or ''}"
+                for r in records
+            ).lower()
+            _missing = [t for t in _ident_cands if t.lower() not in _hay]
+            if _missing:
+                _fmt = ", ".join(f"`{m}`" for m in _missing[:4])
+                banners.append(
+                    f"⚠️ [NO EXACT MATCH for {_fmt}] — Results below are semantically similar only; "
+                    f"do NOT assume {_fmt} exists in the codebase without verifying via grep_search / read_file."
+                )
         if q_warnings:
             warn_lines = "\n".join(f"- {w}" for w in q_warnings[:6])
             banners.append(f"[SEARCH WARNINGS — partial results; some shard(s)/branch(es) failed]:\n{warn_lines}")

@@ -54,10 +54,12 @@ class _DeterministicTokenEF:
 
 
 def _load_sample_chunks():
-    """Load all 8 Java & C++ fixture files from tests/code/ as chunk dicts."""
+    """Load all Java & C++ fixture files recursively from tests/code/ as chunk dicts."""
     chunks = []
     for sub in ("java", "cpp"):
-        for fp in sorted((SAMPLES_DIR / sub).glob("*.*")):
+        for fp in sorted((SAMPLES_DIR / sub).rglob("*.*")):
+            if not fp.is_file():
+                continue
             text = fp.read_text(encoding="utf-8")
             rel = fp.relative_to(SAMPLES_DIR).as_posix()
             total_lines = max(1, len(text.splitlines()))
@@ -90,7 +92,7 @@ class TestSearchStackOnSamples(unittest.TestCase):
         cls._td = tempfile.TemporaryDirectory()
         cls.base_dir = Path(cls._td.name) / "vdb"
         cls.chunks = _load_sample_chunks()
-        assert len(cls.chunks) == 8, f"Expected 8 sample files in {SAMPLES_DIR}, got {len(cls.chunks)}"
+        assert len(cls.chunks) >= 24, f"Expected >=24 sample files in {SAMPLES_DIR}, got {len(cls.chunks)}"
 
         # 1. Index into real ChromaVectorDB (using fast deterministic token embeddings)
         cls.vdb = ChromaVectorDB(base_dir=cls.base_dir)
@@ -216,7 +218,7 @@ class TestSearchStackOnSamples(unittest.TestCase):
     # ── 3. Code Graph accuracy (Java + C++) ───────────────────────────────────
     def test_code_graph_returns_accurate_java_and_cpp_relationships(self):
         self.assertTrue(self.cg_res["ok"])
-        self.assertEqual(self.cg_res["indexed"], 8)
+        self.assertEqual(self.cg_res["indexed"], len(self.chunks))
 
         # Java: AIDL_IMPL + callers of CarVolumeService.setGroupVolume
         q_aidl = cg.query_code_graph("ICarVolumeCallback", db_path=self.cg_db_path)
@@ -262,6 +264,43 @@ class TestSearchStackOnSamples(unittest.TestCase):
         self.assertIn("Code Graph", rendered)
         self.assertIn("CarAudioFocusController.requestTransientDuck", rendered)
         self.assertIn("VehiclePolicyEngine.evaluateGain", rendered)
+
+    # ── 5. VectorDB & BM25 accuracy across weborder, webcheckout & cpp/telemetry ──
+    def test_vectordb_and_bm25_on_weborder_webcheckout_and_cpp_telemetry(self):
+        cases = [
+            ("TelemetryCollector validateReading collectAndPublish", "TelemetryCollector.cpp"),
+            ("CanBusTelemetrySink encodeFrame transmitFrame", "CanBusTelemetrySink.cpp"),
+            ("OrderApiController handleCreateOrder OrderService", "OrderApiController.java"),
+            ("SqlOrderRepository executeInsert openConnection", "SqlOrderRepository.java"),
+            ("CheckoutController STATUS_CONFLICT repeated requestId", "CheckoutController.java"),
+            ("PriceCalculator FREE_SHIPPING_THRESHOLD_CENTS applyCoupon", "PriceCalculator.java"),
+        ]
+        for query, expected_file in cases:
+            for mode in ("keyword", "vector", "hybrid"):
+                hits, _ = self.vdb.query(
+                    query_text=query,
+                    n_results=3,
+                    project=PROJECT,
+                    aosp_version=VERSION,
+                    search_mode=mode,
+                )
+                top_files = [(h.get("meta") or {}).get("rel_path", "") for h in hits]
+                self.assertTrue(
+                    any(f.endswith(expected_file) for f in top_files),
+                    f"mode={mode} query={query!r} expected {expected_file} in {top_files}",
+                )
+
+    # ── 6. Missing symbol warning: TelemetryDaemon must flag NO EXACT MATCH ──
+    def test_search_knowledge_warns_no_exact_match_for_missing_symbol(self):
+        with patch("web.ai.db.get_vector_db", return_value=self.vdb), \
+             patch("web.ai.agent_tools._effective_chroma_data_dir", return_value=self.base_dir):
+            rendered = knowledge_tools._tool_search_knowledge_impl({
+                "query": "TelemetryDaemon",
+                "project": PROJECT,
+                "aosp_version": VERSION,
+                "n_results": 3,
+            })
+        self.assertIn("[NO EXACT MATCH for `TelemetryDaemon`]", rendered)
 
 
 if __name__ == "__main__":

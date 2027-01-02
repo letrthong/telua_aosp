@@ -37,7 +37,9 @@ When assisting a developer, **ALWAYS prefer using `telua` (or `./build_apk.sh`) 
 │   ├── telua_web.py          # Flask application entrypoint & REST routing
 │   ├── telua_web_bi.py       # Business Intelligence & multi-tab workbook engine
 │   ├── telua_web_power_controls.py # Dual-output hardware relay control (Main Power + ACC)
-│   ├── telua_web_logcat.py   # Realtime ADB Logcat SSE streaming, filters & rotating crash/stop debug logging
+│   ├── telua_web_aosp_jobs.py # Async AOSP `tel b` / `tel t` job runner + SSE live stream + AI auto-callback
+│   ├── telua_web_docs.py     # Sphinx Docs blueprint facade + 4 modules (`telua_web_docs_{paths,convert,templates,preview}.py`)
+│   ├── telua_web_logcat.py   # Realtime ADB Logcat SSE streaming, ring-buffer snapshot, event watcher & 2-way AI control
 │   ├── ai/                   # AI Agent, Spec-Kit Flow, Bugs Triage & Hybrid RAG subsystem
 │   │   ├── telua_web_ai.py   # Flask `ai_bp` core (hooks, token usage/pricing, provider config, guardrails & route registration)
 │   │   ├── routes/           # Modular REST & SSE route handlers registered on `ai_bp`
@@ -49,7 +51,9 @@ When assisting a developer, **ALWAYS prefer using `telua` (or `./build_apk.sh`) 
 │   │   ├── tools/            # Modular AI Agent tool implementations & schemas
 │   │   │   ├── schemas.py    # `TOOL_SCHEMAS` (OpenAI / Anthropic JSON tool definitions)
 │   │   │   ├── file_ops.py   # `run_tel`, `read_file`, staging writes, `grep_search`
-│   │   │   ├── knowledge.py  # `search_knowledge` (with top-3 Code Graph enrichment), `query_code_graph` (`_CHAT_CTX` scope), `save_training_knowledge`, `get/list_telua_skills`
+│   │   │   ├── knowledge.py  # `search_knowledge` (with top-3 Code Graph enrichment), `query_code_graph` (`_CHAT_CTX` scope + `mermaid_kind`), `save_training_knowledge`, `get/list_telua_skills`
+│   │   │   ├── aosp_jobs.py  # `trigger_aosp_job`, `read_aosp_job_log`, `list_tel_commands`
+│   │   │   ├── logcat_tools.py # `read_logcat`, `watch_logcat`, `control_logcat` (2-way Tab Logcat sync)
 │   │   │   ├── rst_docs.py   # Sphinx / reST / Mermaid validation, auto toctree & templates
 │   │   │   ├── devops.py     # Git history/diff, GitHub issue & fix-branch tools
 │   │   │   └── tasks_schedules.py # BI Studio, Visual Code, Tasks & Schedules tools
@@ -66,7 +70,7 @@ When assisting a developer, **ALWAYS prefer using `telua` (or `./build_apk.sh`) 
 │   │   │   ├── base.py       # Abstract `VectorDB` interface & shard key helpers
 │   │   │   ├── chroma/store.py # Sharded ChromaDB, parallel Vector+BM25s RRF, safe `.corrupt-*` HNSW quarantine recovery, strict `delete_by_source`
 │   │   │   ├── bm25_index.py # Per-shard BM25s index, off-lock disk load, async query rebuild, `merge_bm25_shard_hits` & `merge_hybrid_rrf`
-│   │   │   ├── code_graph.py # Thin facade for 9-module SQLite Code Graph (Schema v8): `code_graph_{common,schema,scanner,extract,indexer,query,render,sync}.py`
+│   │   │   ├── code_graph.py # Thin facade for 11-module SQLite Code Graph (Schema v12): `code_graph_{common,schema,scanner,extract,treesitter,mermaid,indexer,query,render,sync}.py` (2-pass per-class Java/Kotlin/C++ field scoping, C++ paired-header resolution, polymorphic callers)
 │   │   │   ├── reranker.py   # Second-stage reranker (`heuristic` default / optional `cross_encoder` / `off`, env `TELUA_RERANK`)
 │   │   │   ├── embeddings.py # Thread-local ONNX (`all-MiniLM-L6-v2` / `bge-m3`, `_BGE_POOL_GEN` cancel guard) & API embeddings
 │   │   │   ├── weaviate/     # Optional Weaviate backend (HTTP 200 per-object/GraphQL error checks & `"key"` status)
@@ -75,7 +79,8 @@ When assisting a developer, **ALWAYS prefer using `telua` (or `./build_apk.sh`) 
 │   │   ├── mcp_code_tools.py # 5 HTTP MCP code-navigation tools (`read_file_chunk`, `find_references`, `git_history`, `list_symbols_in_file`, `search_by_error`)
 │   │   ├── hash_store.py / sync_cleanup.py / sync_embed_window.py / mcp_git_sync.py / mcp_sync_snapshot.py
 │   │   ├── ai_agent_session.py # Session tool cache, loop breaker & New Session reset
-│   │   ├── telua_web_flow.py # Spec-Kit Flow engine (HLD/LLD Plan, Clarify A/B/C, Sphinx .rst export)
+│   │   ├── telua_web_flow.py # Spec-Kit Flow `flow_bp` facade & `/api/flow/*` routes
+│   │   ├── flow/             # Modular Spec-Kit Flow subsystem (`storage.py`, `templates.py`, `rst_export.py`, `runner.py`, `tools.py`) — atomic writes, HTTP 409 `expected_mtime` guard, confined `.rst` export & MCP handoff
 │   │   ├── telua_web_bugs.py # Bugs & Logcat Triage `bugs_bp` facade & constants
 │   │   ├── bugs/             # Modular Bugs & Logcat Triage subsystem (see `web/ai/bugs/DESIGN.md`)
 │   │   │   ├── logcat_diff.py # ADB logcat pull & OK-vs-FAIL Drain-style diff engine
@@ -254,7 +259,10 @@ The toolkit provides an integrated tool-calling AI agent available in the Web UI
 | `get_file_git_history` | `filepath` (str), `limit` (int, def 10, max 30) | Returns commit history (`hash \| date \| author \| subject`) of a specific file for regression analysis. |
 | `get_commit_diff` | `commit_hash` (str), `filepath` (str, optional) | Inspects `git show --stat -p <hash>`. Output is automatically truncated at guardrail limit to prevent token blowup. |
 | `run_tel` | `cmd` (str) | Runs shell/tel commands (e.g. `tel build`, `tel dump car-service`). Destructive commands (`rm -rf /`, `mkfs`, force pushes) are blocked. |
-| `search_knowledge` | `query` (str), `n_results` (int, def 4) | Queries local persistent ChromaDB vector store (`ai_agent/data`) for verified AOSP notes and training data. |
+| `search_knowledge` | `query` (str), `n_results` (int, def 4) | Queries local persistent ChromaDB/BM25s hybrid vector store (`ai_agent/data`) with automatic top-3 Code Graph caller/callee enrichment. |
+| `query_code_graph` | `symbol` (str), `direction` (`both`\|`callers`\|`callees`), `depth` (1..3), `mermaid_kind` (`""`\|`class`\|`sequence`\|`flowchart`\|`all`) | Queries SQLite Code Graph (definitions, callers, callees, inheritance/AIDL, `USES_TYPE`, polymorphic callers) and optionally appends ground-truth Mermaid diagrams. |
+| `trigger_aosp_job` / `read_aosp_job_log` / `list_tel_commands` | `command`, `job_id`, `tail`, `category` | Starts async `tel b`/`tel t` jobs with Tab AOSP live SSE log streaming + AI completion callback, reads job logs, and discovers available `tel` CLI commands. |
+| `read_logcat` / `watch_logcat` / `control_logcat` | `action`, `filter`, `pattern`, `tail` | 2-way synced ADB Logcat ring-buffer reader (with spam collapse), pattern watcher, and start/stop/clear/filter controller. |
 | `save_training_knowledge` | `content` (str), `topic` (str), `source` (str) | Persists verified debugging solutions or architectural patterns permanently to disk. |
 | `list_telua_skills` | `source` (str, optional), `category` (str, optional) | Lists pre-indexed MCP skills across `telua_skill` (Java_Android), `claude-code-java`, and custom sources. |
 | `get_telua_skill` | `name` or `rel_path` (str) | Fetches the full markdown documentation and code examples of a specific skill. |
@@ -266,8 +274,8 @@ The toolkit provides an integrated tool-calling AI agent available in the Web UI
 | `rtc_get_comments` / `rtc_add_comment` | `work_item_id`, `comment` | Fetches discussion comments from an IBM RTC ticket or posts a new comment (guarded by `allow_comment`, disabled by default). |
 | `trello_list_cards` / `trello_create_card` | `board_id`, `list_id`, `name`, `desc` | Lists open Trello cards or creates a card (guarded by `allow_write`, disabled by default). |
 | `sync_rtc_tasks` / `sync_trello_tasks` / `sync_gerrit_tasks` / `sync_all_external_tasks` | `query`, `limit` | Pulls work items/cards/CLs into **Tasks** (deduplicated; zero-LLM scheduled sync supported). |
-| `speckit_read_context` | `slug` (str, opt) | Reads active **Flow · Spec-Kit** workspace (`constitution.md`, `spec.md`, `plan.md`, `tasks.md`, outdated flags, and cloned upstream `github/spec-kit` template). |
-| `speckit_write_artifact` | `slug` (str, opt), `stage` (`spec`\|`plan`\|`tasks`\|`verify`), `content` (str) | Writes Spec-Kit Markdown artifacts directly into `config/overlay/speckit/<slug>/` and updates stage state & `spec_hash`. |
+| `speckit_list_features` / `speckit_read_context` | `slug` (str, opt), `stage` (str, opt) | Lists Spec-Kit features or reads `constitution.md`, `spec.md`, `plan.md`, `tasks.md` with exact on-disk artifact & AOSP workspace paths (also exposed on MCP for external AI handoff). |
+| `speckit_write_artifact` | `slug` (str, opt), `stage` (`constitution`\|`spec`\|`plan`\|`tasks`\|`verify`), `content` (str), `append` (bool, opt) | Atomically writes/appends Spec-Kit Markdown artifacts into `config/overlay/speckit/<slug>/` and updates stage state & `spec_hash`. |
 | `speckit_check_task` | `slug` (str, opt), `task_index` (int), `done` (bool) | Checks/unchecks a specific `- [ ]` item in `tasks.md` as implementation progresses. |
 | `search_confluence` | `query` (str), `limit` (int, def 10), `cql` (str, opt) | Live CQL search on internal Confluence wiki (automatically applies Multi-Project OR filters from config). |
 | `get_confluence_page` | `page_id` (str) | Reads a Confluence page converted to clean markdown. |
@@ -436,4 +444,7 @@ telua replace "<old_text>" "<new_text>" [path]  # Fast literal text replacement 
 | **Disk usage, shard prune, source purge/folders** | `web/ai/mcp/disk_and_purge.py`, `web/ai/mcp/folder_tree.py`, `web/ai/mcp/aosp_discovery.py` | `tests/test_ai_modules.py` |
 | **Tool schema mismatch / file/grep/git/Sphinx tools** | `web/ai/agent_tools.py`, `web/ai/tools/schemas.py`, `file_ops.py`, `rst_docs.py`, `devops.py`, `tasks_schedules.py` | `tests/test_config_paths_sync.py`, `tests/test_telua_devops.py`, `tests/test_telua_web_docs.py` |
 | **API 404/500 on MCP / Gerrit / Confluence / Teams / Email** | `web/ai/routes/mcp_ops.py`, `web/ai/routes/mcp_sources.py`, `web/ai/routes/integrations.py` | `tests/test_config_paths_sync.py`, `tests/test_ai_integrations.py` |
+| **Spec-Kit Flow (CRUD, 409 conflict, templates, RST export, MCP handoff)** | `web/ai/telua_web_flow.py`, `web/ai/flow/{storage,templates,rst_export,runner,tools}.py`, `web/static/js/tab_flow.js` | `tests/test_telua_web_flow.py` |
+| **Code Graph (false callers, C++ headers, Mermaid, tree-sitter)** | `web/ai/db/code_graph_{extract,treesitter,query,mermaid,indexer,schema}.py` | `tests/test_code_graph.py`, `tests/test_code_graph_samples.py`, `tests/test_search_stack_on_samples.py` |
+| **Async AOSP build/test jobs & Logcat 2-way sync** | `web/telua_web_aosp_jobs.py`, `web/telua_web_logcat.py`, `web/ai/tools/{aosp_jobs,logcat_tools}.py` | `tests/test_aosp_jobs.py` |
 | **Missing / rotated debug logs** | `web/ai/ai_log.py` (`logs/telua_ai_debug.log`, `logs/telua_web.log`) | `tests/test_ai_log.py` |
