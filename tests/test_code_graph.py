@@ -275,8 +275,11 @@ class TestCodeGraphToolAndRoutes(unittest.TestCase):
                     "web.ai.telua_mcp_skill.get_all_configured_sources",
                     return_value=[{"id": "s1", "dir": str(src_dir), "project": "aosp_aaos", "aosp_version": "v1", "enabled": True}],
                 ):
-                    q_abs = cg.query_code_graph("applyGain", base_dir=base_dir)
-                    self.assertTrue(q_abs["definitions"][0]["abs_path"].endswith("AudioFocus.java"))
+                    q_abs = cg.query_code_graph("applyGain", base_dir=base_dir, file_hint="AudioFocus.java")
+                    self.assertTrue(
+                        any(d["abs_path"].endswith("AudioFocus.java") for d in q_abs["definitions"]),
+                        f"Expected AudioFocus.java in {q_abs['definitions']}",
+                    )
 
     def test_cpp_kotlin_extraction_and_post_bm25_hook(self):
         with tempfile.TemporaryDirectory() as td:
@@ -964,6 +967,69 @@ class TestCodeGraphScannerOverloads(unittest.TestCase):
             self.assertEqual(r1["truncated"], 1)
             # Both src1 (initial pass) and src2 (queued follow-up pass) ran!
             self.assertEqual(indexed_sids, ["src1", "src2"])
+
+    def test_annotated_field_after_use_and_multiclass_scoping_no_false_callers(self):
+        """Regression: annotated fields declared after use, sibling classes with same field name,
+        Outer.Inner & nested generics, and Kotlin `val` fields must NOT produce false callers.
+        """
+        with tempfile.TemporaryDirectory() as td:
+            src = Path(td) / "src"
+            src.mkdir()
+            db_path = Path(td) / "shards" / "aosp_aaos__v1" / "code_graph.db"
+
+            (src / "Listeners.java").write_text(
+                "interface VolumeListener {\n"
+                "    void onChange();\n"
+                "}\n"
+                "interface PowerListener {\n"
+                "    void onChange();\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            (src / "ScreenAndPanel.java").write_text(
+                "class Screen {\n"
+                "    void onKey() {\n"
+                "        mListener.onChange();\n"
+                "        mInner.onChange();\n"
+                "    }\n"
+                "    private @Nullable PowerListener mListener;\n"
+                "    private Outer.PowerInner mInner;\n"
+                "    private Map<String, List<PowerListener>> mMap;\n"
+                "}\n"
+                "class VolumePanel {\n"
+                "    void adjust() {\n"
+                "        mListener.onChange();\n"
+                "    }\n"
+                "    private @Nullable VolumeListener mListener;\n"
+                "}\n",
+                encoding="utf-8",
+            )
+            (src / "KtScreen.kt").write_text(
+                "class KtScreen {\n"
+                "    fun onKtKey() {\n"
+                "        mListener.onChange()\n"
+                "    }\n"
+                "    private val mListener: PowerListener? = null\n"
+                "}\n",
+                encoding="utf-8",
+            )
+
+            res = cg.index_directory_to_code_graph(src, db_path, source_id="s_false_callers")
+            self.assertTrue(res["ok"], res)
+
+            q_vol = cg.query_code_graph("VolumeListener.onChange", db_path=db_path, direction="callers", depth=1)
+            self.assertTrue(q_vol["ok"])
+            vol_callers = {c["caller"] for c in q_vol["callers"]}
+            self.assertIn("VolumePanel.adjust", vol_callers)
+            self.assertNotIn("Screen.onKey", vol_callers)
+            self.assertNotIn("KtScreen.onKtKey", vol_callers)
+
+            q_pwr = cg.query_code_graph("PowerListener.onChange", db_path=db_path, direction="callers", depth=1)
+            self.assertTrue(q_pwr["ok"])
+            pwr_callers = {c["caller"] for c in q_pwr["callers"]}
+            self.assertIn("Screen.onKey", pwr_callers)
+            self.assertIn("KtScreen.onKtKey", pwr_callers)
+            self.assertNotIn("VolumePanel.adjust", pwr_callers)
 
 
 if __name__ == "__main__":

@@ -51,7 +51,11 @@ _JAVA_DECL_RE = re.compile(
 )
 _JAVA_FIELD_RE = re.compile(
     r"^\s*(?:(?:public|private|protected|static|final|volatile|transient)\s+)*"
-    r"([A-Za-z_][A-Za-z0-9_]*)(?:<[^>]*>)?(?:\[\])*\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:=[^;]*)?;\s*$"
+    r"([A-Za-z_][A-Za-z0-9_.]*)(?:\[\])*\s+([A-Za-z_][A-Za-z0-9_]*)\s*(?:=[^;]*)?;\s*$"
+)
+_KT_FIELD_RE = re.compile(
+    r"^\s*(?:(?:public|private|protected|internal|override|lateinit|const|open|final)\s+)*"
+    r"(?:val|var)\s+([A-Za-z_][A-Za-z0-9_]*)\s*:\s*([A-Za-z_][A-Za-z0-9_.]*)"
 )
 _CALL_RE = re.compile(r"\b([A-Za-z_][A-Za-z0-9_]*(?:\s*(?:\.|->)\s*[A-Za-z_][A-Za-z0-9_]*)?)\s*\(")
 _CPP_FIELD_RE = re.compile(
@@ -178,12 +182,47 @@ def extract_cpp_header_field_types(text: str) -> Dict[str, str]:
 _INLINE_ANNOTATION_RE = re.compile(r"@(?!interface\b)[\w.]+(?:\s*\([^()]*\))?\s*")
 
 
+def _strip_balanced_generics(stmt: str) -> str:
+    """Remove balanced `<...>` generic arguments (including nested `Map<K, List<V>>`) before field regexes."""
+    if "<" not in stmt:
+        return stmt
+    out: List[str] = []
+    depth = 0
+    for ch in stmt:
+        if ch == "<":
+            depth += 1
+        elif ch == ">" and depth > 0:
+            depth -= 1
+        elif depth == 0:
+            out.append(ch)
+    return "".join(out)
+
+
 def _strip_annotations(stmt: str) -> str:
-    """Drop annotations such as `private @Nullable Foo mFoo;` so field regexes match."""
-    return _INLINE_ANNOTATION_RE.sub("", stmt)
+    """Drop annotations (`@Nullable`, `@GuardedBy("mLock")`) and nested generics before field matching."""
+    return _strip_balanced_generics(_INLINE_ANNOTATION_RE.sub("", stmt))
 
 
-def _collect_java_field_types(decls: list) -> Dict[Tuple[str, ...], Dict[str, str]]:
+def _match_java_or_kt_field(stmt: str, ext: str) -> Optional[Tuple[str, str]]:
+    """Return `(short_type, field_name)` for a Java/Kotlin field or local variable declaration."""
+    clean = _strip_annotations(stmt)
+    if ext in (".kt", ".kts"):
+        m_kt = _KT_FIELD_RE.match(clean)
+        if m_kt:
+            fname, raw_t = m_kt.group(1), m_kt.group(2)
+            ftype = raw_t.split(".")[-1].strip()
+            if ftype and ftype not in _PRIMITIVE_TYPES and ftype[0].isupper():
+                return ftype, fname
+    m_fld = _JAVA_FIELD_RE.match(clean)
+    if m_fld:
+        raw_t, fname = m_fld.group(1), m_fld.group(2)
+        ftype = raw_t.split(".")[-1].strip()
+        if ftype and ftype not in _PRIMITIVE_TYPES and ftype[0].isupper():
+            return ftype, fname
+    return None
+
+
+def _collect_java_field_types(decls: list, ext: str = ".java") -> Dict[Tuple[str, ...], Dict[str, str]]:
     """Map each class scope (outer-to-inner names) to its field types, before calls are resolved."""
     scopes: Dict[Tuple[str, ...], Dict[str, str]] = {}
     stack: List[Tuple[str, int]] = []
@@ -197,13 +236,15 @@ def _collect_java_field_types(decls: list) -> Dict[Tuple[str, ...], Dict[str, st
                 stack.append((m_cls.group(2), decl.depth))
             continue
         # Only direct class members: deeper declarations are method or block locals.
-        if not stack or decl.depth != stack[-1][1] + 1 or decl.terminator != ";":
+        if not stack or decl.depth != stack[-1][1] + 1:
             continue
-        m_fld = _JAVA_FIELD_RE.match(_strip_annotations(f"{text};"))
-        if m_fld:
-            ftype, fname = m_fld.group(1), m_fld.group(2)
-            if ftype not in _PRIMITIVE_TYPES and ftype[0].isupper():
-                scopes.setdefault(tuple(name for name, _ in stack), {})[fname] = ftype
+        if ext not in (".kt", ".kts") and decl.terminator != ";":
+            continue
+        stmt = f"{text};" if decl.terminator == ";" else text
+        matched = _match_java_or_kt_field(stmt, ext)
+        if matched:
+            ftype, fname = matched
+            scopes.setdefault(tuple(name for name, _ in stack), {})[fname] = ftype
     return scopes
 
 
@@ -271,7 +312,7 @@ def _extract_brace_lang_graph(
 
     masked = mask_source(text, ext)
     decls = scan_declarations(masked, ext)
-    scoped_fields = _collect_java_field_types(decls) if ext in (".java", ".kt", ".kts") else {}
+    scoped_fields = _collect_java_field_types(decls, ext=ext) if ext in (".java", ".kt", ".kts") else {}
 
     for decl in decls:
         while class_stack and decl.depth <= class_stack[-1][1]:
@@ -382,12 +423,13 @@ def _extract_brace_lang_graph(
                 raw_decl = masked[decl.start:decl.stop]
                 eq_pos = raw_decl.find("=")
                 if eq_pos >= 0:
+                    visible_expr_fields = {**field_types, **_visible_field_types(scoped_fields, class_stack)}
                     for m_call in _CALL_RE.finditer(raw_decl, eq_pos + 1):
                         callee = re.sub(r"\s*\.\s*", ".", m_call.group(1))
                         if callee.split(".")[-1] not in _CONTROL_KEYWORDS:
                             if "." in callee:
                                 recv, meth = callee.split(".", 1)
-                                rtype = ptypes.get(recv) or field_types.get(recv)
+                                rtype = ptypes.get(recv) or visible_expr_fields.get(recv)
                                 if rtype:
                                     callee = f"{rtype}.{meth}"
                             call_line = decl.line + raw_decl.count("\n", 0, m_call.end(1))
@@ -418,11 +460,10 @@ def _extract_brace_lang_graph(
 
         # Field type declarations inside a class (not inside a method)
         if not decl.has_body and ext in (".java", ".kt", ".kts") and class_stack and not method_stack:
-            m_fld = _JAVA_FIELD_RE.match(_strip_annotations(stmt))
-            if m_fld:
-                ftype = m_fld.group(1)
-                if ftype not in _PRIMITIVE_TYPES and ftype[0].isupper():
-                    edges.append((f"{rel_path}::{class_stack[-1][0]}", ftype, "USES_TYPE", rel_path, idx))
+            matched_fld = _match_java_or_kt_field(stmt, ext)
+            if matched_fld:
+                ftype, _fname = matched_fld
+                edges.append((f"{rel_path}::{class_stack[-1][0]}", ftype, "USES_TYPE", rel_path, idx))
 
         if not decl.has_body and ext in (".cpp", ".cc", ".cxx", ".c", ".h", ".hpp") and class_stack and not method_stack:
             m_cfld = _CPP_FIELD_RE.match(stmt)
@@ -440,11 +481,10 @@ def _extract_brace_lang_graph(
         # Local variable type declarations inside a method
         local_types = method_stack[-1][3] if method_stack else {}
         if not decl.has_body and ext in (".java", ".kt", ".kts") and method_stack:
-            m_loc = _JAVA_FIELD_RE.match(_strip_annotations(stmt))
-            if m_loc:
-                ltype, lname = m_loc.group(1), m_loc.group(2)
-                if ltype not in _PRIMITIVE_TYPES and ltype[0].isupper():
-                    local_types[lname] = ltype
+            matched_loc = _match_java_or_kt_field(stmt, ext)
+            if matched_loc:
+                ltype, lname = matched_loc
+                local_types[lname] = ltype
 
         # Call edges inside current method (or class/file) — scan masked raw slice to preserve exact call lines
         caller_q = (

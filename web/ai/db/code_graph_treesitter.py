@@ -157,7 +157,44 @@ def _extract_java_ts(
     file_qname = rel_path
     total_lines = max(1, src_bytes.count(b"\n") + 1)
     nodes.append((Path(rel_path).stem, file_qname, "file", rel_path, 1, total_lines, ""))
-    field_types: Dict[str, str] = {}
+    # Pass 1: collect per-class field types so fields declared after methods (and same-named fields
+    # in sibling classes) resolve accurately without leaking across class boundaries.
+    scoped_fields: Dict[Tuple[str, ...], Dict[str, str]] = {}
+
+    def _collect_fields(node: Any, cstack: List[str]) -> None:
+        ntype = node.type
+        if ntype in ("class_declaration", "interface_declaration", "enum_declaration", "record_declaration"):
+            name_node = node.child_by_field_name("name") or _child_by_type(node, "identifier")
+            cname = _node_text(name_node, src_bytes).strip() if name_node else ""
+            if cname:
+                cstack.append(cname)
+                for ch in node.children:
+                    _collect_fields(ch, cstack)
+                cstack.pop()
+                return
+        if ntype == "field_declaration" and cstack:
+            t_node = node.child_by_field_name("type")
+            ftype = _node_text(t_node, src_bytes).split("<")[0].rstrip("[]").split(".")[-1].strip() if t_node else ""
+            if ftype and ftype not in _PRIMITIVE_TYPES and ftype[0].isupper():
+                scope_map = scoped_fields.setdefault(tuple(cstack), {})
+                for ch in node.children:
+                    if ch.type == "variable_declarator":
+                        v_node = ch.child_by_field_name("name") or _child_by_type(ch, "identifier")
+                        if v_node:
+                            scope_map[_node_text(v_node, src_bytes).strip()] = ftype
+            return
+        if ntype in ("method_declaration", "constructor_declaration"):
+            return
+        for ch in node.children:
+            _collect_fields(ch, cstack)
+
+    def _visible_ts_fields(cstack: List[str]) -> Dict[str, str]:
+        vis: Dict[str, str] = {}
+        for sz in range(1, len(cstack) + 1):
+            vis.update(scoped_fields.get(tuple(cstack[:sz]), {}))
+        return vis
+
+    _collect_fields(root, [])
 
     def _walk(node: Any, class_stack: List[str], method_q: str, local_types: Dict[str, str]) -> None:
         ntype = node.type
@@ -208,11 +245,6 @@ def _extract_java_ts(
             t_node = node.child_by_field_name("type")
             ftype = _node_text(t_node, src_bytes).split("<")[0].rstrip("[]").split(".")[-1].strip() if t_node else ""
             if ftype and ftype not in _PRIMITIVE_TYPES and ftype[0].isupper():
-                for ch in node.children:
-                    if ch.type == "variable_declarator":
-                        v_node = ch.child_by_field_name("name") or _child_by_type(ch, "identifier")
-                        if v_node:
-                            field_types[_node_text(v_node, src_bytes).strip()] = ftype
                 edges.append((f"{rel_path}::{class_stack[-1]}", ftype, "USES_TYPE", rel_path, ln))
             return
 
@@ -258,7 +290,8 @@ def _extract_java_ts(
                 callee = meth
                 if obj_node is not None and obj_node.type == "identifier":
                     recv = _node_text(obj_node, src_bytes).strip()
-                    rtype = local_types.get(recv) or field_types.get(recv)
+                    vis_fields = _visible_ts_fields(class_stack)
+                    rtype = local_types.get(recv) or vis_fields.get(recv)
                     callee = f"{rtype}.{meth}" if rtype else f"{recv}.{meth}"
                 caller = method_q or (f"{rel_path}::{class_stack[-1]}" if class_stack else file_qname)
                 edges.append((caller, callee, "CALLS", rel_path, call_ln))

@@ -28,9 +28,10 @@ class TestCodeGraphSamples(unittest.TestCase):
         cls._td.cleanup()
 
     def test_index_all_sample_files_cleanly(self):
+        code_exts = (".java", ".kt", ".kts", ".aidl", ".cpp", ".cc", ".cxx", ".c", ".h", ".hpp", ".py", ".js", ".ts", ".mjs")
         expected_files = sum(
             1 for p in SAMPLES_DIR.rglob("*")
-            if p.is_file() and p.suffix.lower() in cg.CODE_EXTS
+            if p.is_file() and p.suffix.lower() in code_exts
         )
         self.assertGreaterEqual(expected_files, 23)
         self.assertTrue(self.index_res["ok"])
@@ -204,9 +205,10 @@ class TestCodeGraphSamples(unittest.TestCase):
     def test_subfolder_reindex_preserves_sibling_language_files(self):
         with tempfile.TemporaryDirectory() as td:
             db_path = Path(td) / "code_graph.db"
+            code_exts = (".java", ".kt", ".kts", ".aidl", ".cpp", ".cc", ".cxx", ".c", ".h", ".hpp", ".py", ".js", ".ts", ".mjs")
             expected_files = sum(
                 1 for p in SAMPLES_DIR.rglob("*")
-                if p.is_file() and p.suffix.lower() in cg.CODE_EXTS
+                if p.is_file() and p.suffix.lower() in code_exts
             )
             r_all = cg.index_directory_to_code_graph(
                 SAMPLES_DIR, db_path, source_id="samples_sub"
@@ -331,6 +333,51 @@ class TestCodeGraphSamples(unittest.TestCase):
         mmd_cpp = render_code_graph_mermaid(q_sink, kind="class")
         self.assertIn("ITelemetrySink <|-- CanBusTelemetrySink", mmd_cpp)
         self.assertIn("TelemetryCollector --> ITelemetrySink : uses", mmd_cpp)
+
+    def test_webcheckout_graph_callers_callees_and_mermaid(self):
+        from web.ai.db.code_graph_mermaid import render_code_graph_mermaid
+
+        # 1. CheckoutController -> CheckoutService -> InventoryService / PriceCalculator / PaymentGateway
+        q_ctrl = cg.query_code_graph("CheckoutController", db_path=self.db_path, depth=2)
+        self.assertTrue(q_ctrl["ok"])
+        ctrl_uses = {(t["sub"], t["base"]) for t in q_ctrl["type_usages"]}
+        self.assertIn(("CheckoutController", "CheckoutService"), ctrl_uses)
+        ctrl_callers = {c["caller"] for c in q_ctrl["callers"]}
+        self.assertIn("CheckoutTest.repeatedRequestChargesOnce", ctrl_callers)
+        ctrl_callees = {c["callee"] for c in q_ctrl["callees"]}
+        for expected in ("CheckoutService.checkout", "InventoryService.reserveAll",
+                         "PriceCalculator.total", "PaymentGateway.charge"):
+            self.assertIn(expected, ctrl_callees, f"Expected '{expected}' in {ctrl_callees}")
+
+        # 2. CheckoutService: callers (prod + test), callees, and all 3 USES_TYPE dependencies
+        q_svc = cg.query_code_graph("CheckoutService", db_path=self.db_path, depth=2)
+        self.assertTrue(q_svc["ok"])
+        svc_uses = {(t["sub"], t["base"]) for t in q_svc["type_usages"]}
+        self.assertIn(("CheckoutService", "InventoryService"), svc_uses)
+        self.assertIn(("CheckoutService", "PriceCalculator"), svc_uses)
+        self.assertIn(("CheckoutService", "PaymentGateway"), svc_uses)
+        svc_callers = {c["caller"] for c in q_svc["callers"]}
+        self.assertIn("CheckoutController.post", svc_callers)
+        self.assertIn("CheckoutTest.declinedPaymentReleasesStock", svc_callers)
+
+        # 3. InventoryService & PriceCalculator internal calls + callers
+        q_inv = cg.query_code_graph("InventoryService.reserveAll", db_path=self.db_path, depth=1)
+        inv_callers = {c["caller"] for c in q_inv["callers"]}
+        self.assertIn("CheckoutService.checkout", inv_callers)
+        self.assertIn("CheckoutTest.reservationIsAllOrNothing", inv_callers)
+        self.assertTrue(any(c["callee"].endswith("getStock") for c in q_inv["callees"]))
+
+        q_price = cg.query_code_graph("PriceCalculator.total", db_path=self.db_path, direction="callees", depth=1)
+        price_callees = {c["callee"] for c in q_price["callees"]}
+        self.assertIn("applyCoupon", price_callees)
+        self.assertIn("shippingFee", price_callees)
+
+        # 4. Mermaid output for CheckoutService
+        mmd = render_code_graph_mermaid(q_svc, kind="all")
+        self.assertIn("CheckoutController --> CheckoutService : uses", mmd)
+        self.assertIn("CheckoutService --> InventoryService : uses", mmd)
+        self.assertIn("CheckoutService --> PriceCalculator : uses", mmd)
+        self.assertIn("CheckoutService --> PaymentGateway : uses", mmd)
 
 
 class TestCodeGraphParserConfigAndTreeSitterFallback(unittest.TestCase):
